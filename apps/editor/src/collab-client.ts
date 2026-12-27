@@ -4,6 +4,7 @@ import {
   applyPatch,
   canEditRole,
   canReadCommentAction,
+  canReadPatch,
   ClientId,
   ClientMessage,
   normalizeReplica,
@@ -664,7 +665,7 @@ export class CollabClient {
     if (this.joined) {
       this.status = this.joinedStatus();
 
-      if (this.held === null) for (const patch of unclaimed.edits) this.sendPatch(patch);
+      for (const patch of unclaimed.edits) this.sendUnlessHeld(patch);
     }
 
     this.emit();
@@ -784,9 +785,8 @@ export class CollabClient {
     void this.persistTabQueue();
 
     if (this.joined && this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
+      this.sendUnlessHeld(patch);
       this.setStatus(this.joinedStatus());
-
-      if (this.held === null) this.sendPatch(patch);
     } else if (this.accessError === null) {
       this.setStatus("offline");
     }
@@ -929,6 +929,26 @@ export class CollabClient {
     if (this.pending.length === 0) return "synced";
 
     return this.held === null ? "syncing" : "held";
+  }
+
+  /** Edits after a held one wait with it, so that the server gets them in order. */
+  private sendUnlessHeld(patch: SyncPatch): void {
+    if (this.held === null && this.readable(patch)) this.sendPatch(patch);
+  }
+
+  /** Hold a patch that the server is known not to read, and everything after it. */
+  private readable(patch: SyncPatch): boolean {
+    const { serverVersion } = this;
+
+    if (serverVersion === null || canReadPatch(serverVersion, patch)) return true;
+
+    this.held = {
+      from: patch.opId,
+      serverVersion,
+      warning: cannotShare("linked shader colors and new shader values", serverVersion),
+    };
+
+    return false;
   }
 
   private sendPatch(patch: SyncPatch): void {
@@ -1399,6 +1419,8 @@ export class CollabClient {
 
         for (const pendingPatch of this.pending) {
           if (heldFrom !== undefined && sameOpId(pendingPatch.opId, heldFrom)) break;
+
+          if (!this.readable(pendingPatch)) break;
           this.sendPatch(pendingPatch);
         }
 

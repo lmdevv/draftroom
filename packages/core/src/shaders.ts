@@ -1755,11 +1755,42 @@ function carriedColorLinks(
   return links;
 }
 
+/** The token links that still hold once a shader has these parameters and colors. */
+function carriedLinks(
+  fill: ShaderFill,
+  params: ShaderFill["params"],
+  colors: readonly string[],
+): Record<string, ColorTokenId> | undefined {
+  if (fill.colorTokens === undefined) return undefined;
+
+  const kept = Object.entries(fill.colorTokens).filter(
+    ([slot]) =>
+      !colorSlotPattern.test(slot) &&
+      sameShaderColor(String(fill.params[slot]), String(params[slot])),
+  );
+
+  return Object.fromEntries([...kept, ...carriedColorLinks(fill, colors)]);
+}
+
+/**
+ * Give an edited copy of a shader the token links of the original, for every color that the edit
+ * left alone. The opacity of a color can change without losing its link.
+ */
+export function carryShaderLinks(original: ShaderFill, edited: ShaderFill): ShaderFill {
+  const { colorTokens: _links, ...plain } = edited;
+
+  if (original.kind !== edited.kind) return plain;
+  const links = carriedLinks(original, edited.params, edited.colors ?? []);
+
+  return links === undefined || Object.keys(links).length === 0
+    ? plain
+    : { ...plain, colorTokens: links };
+}
+
 /** Apply a validated partial patch to a shader fill, returning undefined if any value violates constraints. */
 export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): ShaderFill | undefined {
   const def = shaderDefinition(fill.kind);
   const params = { ...fill.params };
-  const changedParamSlots = new Set<string>();
 
   if (patch.params !== undefined) {
     const known = new Map(def.params.map((param) => [param.key, param]));
@@ -1768,9 +1799,6 @@ export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): Shade
       const param = known.get(key);
 
       if (param === undefined || !validParamValue(param, value)) return undefined;
-
-      if (param.type === "color" && !sameShaderColor(String(params[key]), String(value)))
-        changedParamSlots.add(key);
       params[key] = value;
     }
   }
@@ -1807,21 +1835,7 @@ export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): Shade
   const fit = patch.fit === undefined ? fill.fit : (patch.fit ?? def.defaultFit);
 
   let nextTokens: Record<string, ColorTokenId> | undefined =
-    patch.colorTokens === null
-      ? undefined
-      : fill.colorTokens === undefined
-        ? undefined
-        : { ...fill.colorTokens };
-
-  if (nextTokens !== undefined) {
-    for (const slot of changedParamSlots) delete nextTokens[slot];
-
-    if (patch.colors !== undefined) {
-      const kept = Object.entries(nextTokens).filter(([slot]) => !colorSlotPattern.test(slot));
-
-      nextTokens = Object.fromEntries([...kept, ...carriedColorLinks(fill, patch.colors)]);
-    }
-  }
+    patch.colorTokens === null ? undefined : carriedLinks(fill, params, colors ?? []);
 
   if (patch.colorTokens !== undefined && patch.colorTokens !== null) {
     nextTokens ??= {};

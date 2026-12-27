@@ -6,6 +6,7 @@ import {
   buildUndoPatch,
   captureUndoEntry,
   changeColorToken,
+  changeShaderColor,
   changeComponent,
   changeTheme,
   ClientId,
@@ -23,6 +24,7 @@ import {
   patchShaderFill,
   readDesign,
   ServerSeq,
+  shaderColors,
   settleEdit,
   ThemeModeId,
   withShaderColorToken,
@@ -377,5 +379,46 @@ describe("a new color list for a shader", () => {
 
   it("still drops a link when its color goes away", () => {
     assert.isUndefined(linksAfter(["#00ff00", "#ffffff"], linked));
+  });
+});
+
+const colorAt = (fill: ShaderFill, slot: string) =>
+  shaderColors(fill).find((color) => color.slot === slot);
+
+const recolored = (fill: ShaderFill, slot: string, hex: string, seen = fill) => {
+  const target = colorAt(seen, slot);
+  assert.isDefined(target);
+
+  return changeShaderColor(fill, target, hex);
+};
+
+describe("one color of a shader that can move", () => {
+  const listed: ShaderFill = { ...linked, colors: ["#0000ff80", "#00ff00", "#ffffff"] };
+
+  it("keeps the link for a new opacity and drops it for a new color", () => {
+    const faded = recolored(listed, "colors.0", "#0000ff33");
+    assert.deepEqual(faded?.fill.colorTokens, { "colors.0": ink });
+    assert.deepEqual(faded?.target, { slot: "colors.0", color: "#0000ff33", token: ink });
+    const red = recolored(listed, "colors.0", "#ff0000");
+    assert.isUndefined(red?.fill.colorTokens);
+    assert.deepEqual(red?.target, { slot: "colors.0", color: "#ff0000" });
+  });
+
+  it("follows its color after others are added, removed or reordered", () => {
+    const moved = patchShaderFill(listed, { colors: ["#ffffff", "#0000ff80", "#00ff00"] });
+    assert.isDefined(moved);
+    const next = recolored(moved, "colors.1", "#123456", listed);
+    assert.deepEqual(next?.fill.colors, ["#ffffff", "#0000ff80", "#123456"]);
+    assert.deepEqual(next?.fill.colorTokens, { "colors.1": ink });
+  });
+
+  it("changes a linked color that has a new token value, and nothing once the color is gone", () => {
+    const red = { ...listed, colors: ["#ff000080", "#00ff00", "#ffffff"] };
+    assert.deepEqual(recolored(red, "colors.0", "#ff000011", listed)?.fill.colorTokens, {
+      "colors.0": ink,
+    });
+    const shorter = patchShaderFill(listed, { colors: ["#0000ff80", "#ffffff"] });
+    assert.isDefined(shorter);
+    assert.isUndefined(recolored(shorter, "colors.1", "#123456", listed));
   });
 });

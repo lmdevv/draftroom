@@ -13,6 +13,7 @@ import {
   RoomId,
   roomVersionParameter,
   ServerMessage,
+  ServerSeq,
   UNSTATED_ROOM_VERSION,
   type AccessRole,
   type ClientId,
@@ -26,6 +27,11 @@ import {
   type PresencePayload,
   type RoomVersion,
   type ServerErrorCode,
+  applyPatch,
+  canReadPatch,
+  patchForOlderApp,
+  replicaForOlderApp,
+  shaderLinkVersion,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
 import { openAgentCredentialsStore, type AgentCredentialsStore } from "./agent-credentials.ts";
@@ -52,7 +58,7 @@ import { clientAddress, createRateLimiter } from "./rate-limit.ts";
 import { makeSignInCodes } from "./sign-in-codes.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
-import { openRoomStore, type RoomStore, type StorageError } from "./storage.ts";
+import { openRoomStore, type RoomStore, type StorageError, type CommitResult } from "./storage.ts";
 
 const decodeClientMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ClientMessage), {
   onExcessProperty: "error",
@@ -533,6 +539,31 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     return set;
   }
 
+  /** Load a room in the form that an app of this version can read. */
+  const loadRoomFor = Effect.fn("server.loadRoomFor")(function* (
+    version: RoomVersion,
+    roomId: RoomId,
+    lastSeq: ServerSeq,
+  ) {
+    if (version >= shaderLinkVersion) return yield* store.loadRoom(roomId, lastSeq);
+    const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
+
+    if (loaded.snapshot === null) return loaded;
+
+    const replica = loaded.patches.reduce(
+      (state, { patch, serverSeq }) => applyPatch(state, patch, serverSeq),
+      loaded.snapshot,
+    );
+
+    const readable = replicaForOlderApp(replica);
+
+    if (readable === replica && loaded.patches.every(({ patch }) => canReadPatch(version, patch)))
+      return yield* store.loadRoom(roomId, lastSeq);
+
+    // The changes since its last visit do not say which linked colors they gave a new value.
+    return { ...loaded, snapshot: readable, patches: [] };
+  });
+
   /** Send every comment again to a client that cannot read a single change. */
   async function resendComments(client: RoomClient): Promise<void> {
     const message = await loadRoomCommentsMessage(
@@ -548,8 +579,34 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     } else if (!client.revoked) sendJson(client.socket, message);
   }
 
-  function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
+  /** Send a patch to the room. An app from before shader color links gets the colors instead. */
+  function broadcastPatch(roomId: RoomId, { confirmed, change }: CommitResult): void {
+    const { serverSeq, patch } = confirmed;
+
+    broadcast(roomId, ServerMessage.cases.PatchAccepted.make({ confirmed }), undefined, () =>
+      ServerMessage.cases.PatchAccepted.make({
+        confirmed: {
+          serverSeq,
+          patch: change === undefined ? patch : patchForOlderApp(patch, change),
+        },
+      }),
+    );
+  }
+
+  /** @param older - The message for an app from before shader color links, when it differs. */
+  function broadcast(
+    roomId: RoomId,
+    message: ServerMessage,
+    except?: RoomClient,
+    older?: () => ServerMessage,
+  ): void {
     const encoded = encodeServerMessage(message);
+    let encodedOlder: string | undefined;
+
+    const encodedFor = (version: RoomVersion): string =>
+      older === undefined || version >= shaderLinkVersion
+        ? encoded
+        : (encodedOlder ??= encodeServerMessage(older()));
 
     const canRead = (version: RoomVersion): boolean =>
       !Predicate.isTagged(message, "CommentAccepted") ||
@@ -563,7 +620,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       for (const backlog of joinBacklogs) {
         if (backlog.roomId !== roomId) continue;
 
-        if (canRead(backlog.roomVersion)) backlog.messages.push(encoded);
+        if (canRead(backlog.roomVersion)) backlog.messages.push(encodedFor(backlog.roomVersion));
         else backlog.staleComments = true;
       }
     }
@@ -577,7 +634,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         continue;
       }
 
-      if (canRead(member.roomVersion)) member.socket.send(encoded);
+      if (canRead(member.roomVersion)) member.socket.send(encodedFor(member.roomVersion));
       else void resendComments(member);
     }
   }
@@ -979,7 +1036,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
-              store.loadRoom(roomId, lastSeq).pipe(
+              loadRoomFor(roomVersion, roomId, lastSeq).pipe(
                 Effect.match({
                   onFailure: (error) => ({ ok: false as const, error }),
                   onSuccess: (loaded) => ({ ok: true as const, loaded }),
@@ -1303,7 +1360,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             : Option.none();
 
           const committed = await Effect.runPromise(
-            store.commitPatch(client.roomId, patch).pipe(
+            store.commitPatch(client.roomId, patch, { sender: client.roomVersion }).pipe(
               Effect.match({
                 onFailure: (error) => ({ ok: false as const, error }),
                 onSuccess: (result) => ({ ok: true as const, result }),
@@ -1327,12 +1384,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           const { deduplicated, confirmed } = committed.result;
           options.onAfterCommitBeforeBroadcast?.(confirmed);
 
-          const accepted = ServerMessage.cases.PatchAccepted.make({ confirmed });
-
           if (deduplicated) {
-            sendJson(socket, accepted);
+            sendJson(socket, ServerMessage.cases.PatchAccepted.make({ confirmed }));
           } else {
-            broadcast(client.roomId, accepted);
+            broadcastPatch(client.roomId, committed.result);
 
             if (Option.isSome(preReplicaOption)) {
               const postReplicaOption = await Effect.runPromise(
@@ -1632,6 +1687,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     parseBearer,
     readBody,
     broadcastRoomMessage: (roomId, message) => broadcast(roomId, message),
+    broadcastPatch,
     setRemoteAgentPresence,
     ...(options.onAfterCommitBeforeBroadcast !== undefined && {
       onAfterCommitBeforeBroadcast: options.onAfterCommitBeforeBroadcast,

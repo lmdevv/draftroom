@@ -58,7 +58,7 @@ import { patchDeletesLayers, reconcileDeletedLayerAnchors } from "./comments-han
 import type { CommentStore } from "./comments-store.ts";
 import { executeServerReadTool, planServerEditTool } from "./mcp-tools.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
-import type { RoomNotFound, RoomStore, StorageError } from "./storage.ts";
+import type { CommitResult, RoomNotFound, RoomStore, StorageError } from "./storage.ts";
 
 const DEFAULT_MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -165,6 +165,8 @@ export interface McpHttpContext {
   readonly parseBearer: (header: string | undefined) => Redacted.Redacted | undefined;
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly broadcastRoomMessage: (roomId: RoomId, message: ServerMessage) => void;
+  /** Send a new change to everyone in the room, in the form that each app can read. */
+  readonly broadcastPatch: (roomId: RoomId, committed: CommitResult) => void;
   readonly setRemoteAgentPresence: (
     roomId: RoomId,
     agentId: ClientId,
@@ -715,10 +717,8 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
             const patch = diffReplica(replica, plan.design, { clientId: opClientId, seq: opSeq });
 
             if (patch.ops.length > 0) {
-              const committed = yield* ctx.store.commitPatch(
-                authResult.roomId,
-                patch,
-                (confirmed) =>
+              const committed = yield* ctx.store.commitPatch(authResult.roomId, patch, {
+                alongside: (confirmed) =>
                   ctx.agentCredentials.recordIdempotency({
                     roomId: authResult.roomId,
                     credentialId: authResult.credentialId,
@@ -729,15 +729,12 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                     serverSeq: confirmed.serverSeq,
                     responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
                   }),
-              );
+              });
 
               ctx.onAfterCommitBeforeBroadcast?.(committed.confirmed);
 
               if (!committed.deduplicated) {
-                ctx.broadcastRoomMessage(
-                  authResult.roomId,
-                  ServerMessage.cases.PatchAccepted.make({ confirmed: committed.confirmed }),
-                );
+                ctx.broadcastPatch(authResult.roomId, committed);
 
                 // Comments pinned to a deleted layer keep their last place on the page.
                 if (patchDeletesLayers(patch)) {

@@ -27,14 +27,14 @@ import {
 type Fills = Pick<Layer, "fill" | "fillStack">;
 
 /** Where a fill sits on its layer. */
-type FillPlace =
+export type FillPlace =
   | { readonly list: "own" }
   | { readonly list: "above" | "below"; readonly index: number };
 
 type ColorTokens = ReadonlyMap<ColorTokenId, ColorToken>;
 
 /** Rewrite each shader fill of a layer. Without a change, the same object comes back. */
-function mapShaderFills<Item extends Fills>(
+export function mapShaderFills<Item extends Fills>(
   item: Item,
   revise: (fill: ShaderFill, place: FillPlace) => ShaderFill,
 ): Item {
@@ -136,7 +136,8 @@ export function showsTokenColor(color: string, value: string): boolean {
   return sameShaderColor(toSrgbHex(value), color);
 }
 
-function fillAt(item: Fills, place: FillPlace): Fill | undefined {
+/** The fill at a place, or undefined when the layer has no such fill. */
+export function fillAt(item: Fills, place: FillPlace): Fill | undefined {
   return place.list === "own" ? item.fill : item.fillStack?.[place.list][place.index]?.fill;
 }
 

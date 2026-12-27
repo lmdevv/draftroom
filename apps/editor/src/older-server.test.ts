@@ -3,19 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ClientId,
   ClientMessage,
+  ColorTokenId,
   CommentAction,
   CommentAuthorId,
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  defaultShaderFill,
   designToReplica,
   fromSheet,
   LayerId,
   OperationSeq,
   PageId,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
+  withShaderColorToken,
   type CommentAnchor,
   type CommentThread,
   type PatchOp,
@@ -252,14 +256,16 @@ describe("a room on an older server", () => {
     const old = openSession();
     await old.start();
     expect(new URL(server.addresses[0] ?? "").pathname).toBe("/ws");
-    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe("2");
+    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe(
+      String(ROOM_VERSION),
+    );
     expect(old.client.getSnapshot().serverVersion).toBe(1);
     old.client.stop();
 
-    server.roomVersion = 2;
+    server.roomVersion = ROOM_VERSION;
     const current = openSession();
     await current.start();
-    expect(current.client.getSnapshot().serverVersion).toBe(2);
+    expect(current.client.getSnapshot().serverVersion).toBe(ROOM_VERSION);
     current.client.stop();
   });
 
@@ -368,12 +374,51 @@ describe("a room on an older server", () => {
 
     // Once the server is updated, the kept edits go out in order.
     server.canRead = () => true;
-    server.roomVersion = 2;
+    server.roomVersion = ROOM_VERSION;
     server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
     await vi.advanceTimersByTimeAsync(5_000);
     expect(server.patches()).toEqual([1, 2, 2, 3, 4]);
     expect(client.getSnapshot().pendingCount).toBe(0);
     expect(client.getSnapshot().heldWarning).toBeNull();
+    expect(client.getSnapshot().status).toBe("synced");
+    client.stop();
+  });
+
+  it("holds back a linked shader color without sending it, and says so", async () => {
+    const { client, start, edit } = openSession();
+    await start();
+
+    const linked = withShaderColorToken(
+      defaultShaderFill("mesh-gradient"),
+      "colors.0",
+      ColorTokenId.make("ink"),
+    );
+
+    edit({ op: "doc.name", value: "Readable" });
+    edit({
+      op: "layer.set",
+      id: LayerId.make("card"),
+      set: { field: "fill", value: linked },
+    });
+    edit({ op: "doc.name", value: "Written after it" });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(server.patches()).toEqual([1]);
+    expect(server.addresses).toHaveLength(1);
+    expect(client.getSnapshot().status).toBe("held");
+    expect(client.getSnapshot().pendingCount).toBe(2);
+    expect(client.getSnapshot().heldWarning).toMatch(/older version.*linked shader colors/i);
+
+    // A new connection to the same server waits as well.
+    server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(server.patches()).toEqual([1]);
+    expect(client.getSnapshot().status).toBe("held");
+
+    server.roomVersion = ROOM_VERSION;
+    server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(server.patches()).toEqual([1, 2, 3]);
     expect(client.getSnapshot().status).toBe("synced");
     client.stop();
   });

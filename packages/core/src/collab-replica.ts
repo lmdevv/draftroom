@@ -1387,7 +1387,7 @@ function lostColorTokens(
 }
 
 /** Reads stored fills the way a room shows them. */
-type ShownFills = {
+export type ShownFills = {
   readonly onLayer: (record: LayerRecord) => LayerRecord;
   readonly inOverride: (
     instance: LayerId,
@@ -1397,7 +1397,7 @@ type ShownFills = {
 };
 
 /** For values that both come from what the room stores. */
-const asStored: ShownFills = {
+export const asStored: ShownFills = {
   onLayer: (record) => record,
   inOverride: (_instance, _slot, set) => set,
 };
@@ -1408,7 +1408,7 @@ const asStored: ShownFills = {
  *
  * @param settled - The room with the token and theme changes of the same patch.
  */
-function shownFills(
+export function shownFills(
   settled: () => Replica,
   after: DesignFile,
   layers: readonly Layer[],
@@ -1436,7 +1436,7 @@ function shownFills(
 
     for (const layer of layers) {
       const outer = layer.parent === null ? undefined : instances.get(layer.parent);
-      const instance = layer.instanceOf === undefined ? outer : layer.id;
+      const instance = outer ?? (layer.instanceOf === undefined ? undefined : layer.id);
 
       if (instance === undefined) continue;
       instances.set(layer.id, instance);
@@ -1520,6 +1520,54 @@ const optionalLayerFieldSet: ReadonlySet<string> = new Set(optionalLayerFields);
 
 function isOptionalLayerField(field: LayerFieldSet["field"]): field is OptionalLayerField {
   return optionalLayerFieldSet.has(field);
+}
+
+/** Write the operations that give a stored layer these fields. Where the layer sits is separate. */
+export function diffLayerContent(
+  prev: LayerRecord,
+  nextFields: LayerFieldsRecord,
+  shown: ShownFills,
+  opId: OpId,
+  ops: PatchOp[],
+): void {
+  const { id } = prev;
+  const fillOps = planFillOps(id, prev, nextFields, opId);
+  ops.push(...fillOps);
+  // The own fill fields may hold another paint now, so compare them after the stack changes.
+  const filled = fillOps.reduce(applyFillOp, prev);
+  const ownFill = primaryFill(filled);
+
+  for (const field of allLayerFields) {
+    if (field === "fillStack") continue;
+
+    if (field === "overrides") {
+      diffLayerOverrides(id, prev.fields.overrides, nextFields.overrides, shown, ops);
+      continue;
+    }
+
+    const prevVal = readLayerField(filled.fields, field);
+    const nextVal = readLayerField(nextFields, field);
+
+    if (prevVal === undefined && nextVal === undefined) continue;
+
+    if (nextVal === undefined) {
+      const write = ownFill === firstFill ? undefined : ownFillUnset(field);
+
+      if (write !== undefined) ops.push({ op: "layer.fill.set", id, fill: ownFill, write });
+      else if (isOptionalLayerField(field)) ops.push({ op: "layer.unset", id, field });
+      continue;
+    }
+
+    if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
+      const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
+
+      ops.push(
+        write === undefined
+          ? { op: "layer.set", id, set: nextVal }
+          : { op: "layer.fill.set", id, fill: ownFill, write },
+      );
+    }
+  }
 }
 
 /**
@@ -1718,45 +1766,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        const fillOps = planFillOps(layer.id, prev, nextFields, opId);
-        ops.push(...fillOps);
-        // The own fill fields may hold another paint now, so compare them after the stack changes.
-        const filled = fillOps.reduce(applyFillOp, prev);
-        const ownFill = primaryFill(filled);
-
-        for (const field of allLayerFields) {
-          if (field === "fillStack") continue;
-
-          if (field === "overrides") {
-            diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, shown, ops);
-            continue;
-          }
-
-          const prevVal = readLayerField(filled.fields, field);
-          const nextVal = readLayerField(nextFields, field);
-
-          if (prevVal === undefined && nextVal === undefined) continue;
-
-          if (nextVal === undefined) {
-            const write = ownFill === firstFill ? undefined : ownFillUnset(field);
-
-            if (write !== undefined)
-              ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write });
-            else if (isOptionalLayerField(field))
-              ops.push({ op: "layer.unset", id: layer.id, field });
-            continue;
-          }
-
-          if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
-            const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
-
-            ops.push(
-              write === undefined
-                ? { op: "layer.set", id: layer.id, set: nextVal }
-                : { op: "layer.fill.set", id: layer.id, fill: ownFill, write },
-            );
-          }
-        }
+        diffLayerContent(prev, nextFields, shown, opId, ops);
       }
     }
   }

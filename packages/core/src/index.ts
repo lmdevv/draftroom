@@ -583,8 +583,24 @@ export {
   ROOM_VERSION,
   roomVersionParameter,
   RoomVersion,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  changeShaderColor,
+  shaderColors,
+  withShaderColor,
+  type ShaderColorRef,
+} from "./shader-colors.ts";
+
+export {
+  canReadPatch,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  type RoomChange,
+} from "./older-app.ts";
 
 export {
   applyCommentAction,

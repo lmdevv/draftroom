@@ -1,0 +1,203 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  applyPatch,
+  canReadPatch,
+  ClientId,
+  ColorTokenId,
+  defaultShaderFill,
+  designToReplica,
+  diffReplica,
+  fromSheet,
+  isDesign,
+  isShaderFill,
+  LayerId,
+  newLayer,
+  normalizeReplica,
+  OperationSeq,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  RoomVersion,
+  settleEdit,
+  shaderLinkVersion,
+  withShaderColorToken,
+  type DesignFile,
+  type Layer,
+  type Replica,
+  type ShaderFill,
+  type SyncPatch,
+} from "./index.ts";
+
+const ink = ColorTokenId.make("ink");
+
+const card = LayerId.make("card");
+
+const stacked = LayerId.make("stacked");
+
+const older = RoomVersion.make(2);
+
+const linked = withShaderColorToken(
+  { ...defaultShaderFill("mesh-gradient"), colors: ["#0000ff80", "#ffffff"], speed: 20 },
+  "colors.0",
+  ink,
+);
+
+const paper: ShaderFill = {
+  ...defaultShaderFill("paper-texture"),
+  params: { ...defaultShaderFill("paper-texture").params, angle: -90 },
+};
+
+const box = { x: 0, y: 0, width: 200, height: 120 };
+
+const empty = fromSheet({ version: 1, name: "Mixed versions", layers: [] });
+
+const design: DesignFile = {
+  ...empty,
+  pages: [
+    {
+      ...empty.pages[0],
+      layers: [
+        { ...newLayer(card, "Rectangle", box), fill: linked },
+        {
+          ...newLayer(stacked, "Rectangle", box),
+          fill: paper,
+          fillStack: { above: [{ fill: linked, fillEnabled: true, fillOpacity: 1 }], below: [] },
+        },
+      ],
+    },
+  ],
+  colorTokens: [{ id: ink, name: "Ink", value: "#0000ff" }],
+};
+
+const opId = (seq: number) => ({ clientId: ClientId.make("person"), seq: OperationSeq.make(seq) });
+
+/** Everything an older app would refuse to read. */
+const unreadable = (value: Replica | SyncPatch) =>
+  /"colors\.0"|"speed":(20|-)|"angle":-/.test(JSON.stringify(value));
+
+function editCard(room: Replica, change: (layer: Layer) => Layer, seq = 1): SyncPatch {
+  const before = normalizeReplica(room);
+  const [page, ...rest] = before.pages;
+  const layers = page.layers.map((layer) => (layer.id === card ? change(layer) : layer));
+  const after = settleEdit(before, { ...before, pages: [{ ...page, layers }, ...rest] }, false);
+
+  return diffReplica(room, after, opId(seq));
+}
+
+const editShader = (room: Replica, change: (fill: ShaderFill) => ShaderFill, seq = 1) =>
+  editCard(
+    room,
+    (layer) => (isShaderFill(layer.fill) ? { ...layer, fill: change(layer.fill) } : layer),
+    seq,
+  );
+
+function shaderOf(room: Replica): ShaderFill {
+  const layer = normalizeReplica(room).pages[0].layers.find(({ id }) => id === card);
+  assert.isTrue(layer !== undefined && isShaderFill(layer.fill));
+
+  return layer !== undefined && isShaderFill(layer.fill) ? layer.fill : linked;
+}
+
+const recolor = (room: Replica, value: string, seq = 1): SyncPatch => ({
+  opId: opId(seq),
+  ops: [{ op: "colorToken.value", id: ink, value }],
+});
+
+describe("a room with linked shader colors and an older app", () => {
+  const room = designToReplica(design);
+
+  it("shows the older app a document it can read", () => {
+    assert.isTrue(unreadable(room));
+    const shown = replicaForOlderApp(room);
+    assert.isFalse(unreadable(shown));
+    assert.isTrue(isDesign(normalizeReplica(shown)));
+    assert.deepEqual(shaderOf(shown).colors, ["#0000ff80", "#ffffff"]);
+    assert.strictEqual(shaderOf(shown).speed, 4);
+    const second = shown.layers[stacked]?.fields.fill;
+    assert.isTrue(second !== undefined && isShaderFill(second) && second.params.angle === 270);
+  });
+
+  it("gives back the same document when there is nothing newer in it", () => {
+    const plain = designToReplica(
+      fromSheet({ version: 1, name: "Plain", layers: [newLayer(card, "Rectangle", box)] }),
+    );
+
+    assert.strictEqual(replicaForOlderApp(plain), plain);
+    const patch: SyncPatch = { opId: opId(1), ops: [{ op: "doc.name", value: "Next" }] };
+    const change = { before: plain, after: applyPatch(plain, patch) };
+    assert.strictEqual(patchForOlderApp(patch, change), patch);
+    assert.isTrue(canReadPatch(older, patch));
+  });
+
+  it("keeps the older app's copy in step with edits and token changes", () => {
+    let current = room;
+    let copy = replicaForOlderApp(room);
+
+    const steps = [
+      (state: Replica) => recolor(state, "#ff0000", 1),
+      (state: Replica) =>
+        editShader(state, (fill) => ({ ...fill, params: { ...fill.params, swirl: 0.7 } }), 2),
+      () => ({
+        opId: opId(3),
+        ops: [{ op: "colorToken.alive", id: ink, value: false }] as const,
+      }),
+      (state: Replica) => editShader(state, (fill) => ({ ...fill, speed: -3 }), 4),
+    ];
+
+    for (const step of steps) {
+      const patch = step(current);
+      const after = applyPatch(current, patch);
+      const sent = patchForOlderApp(patch, { before: current, after });
+      assert.isFalse(unreadable(sent));
+      copy = applyPatch(copy, sent);
+      current = after;
+      assert.deepEqual(normalizeReplica(copy), normalizeReplica(replicaForOlderApp(current)));
+    }
+
+    assert.deepEqual(shaderOf(copy).colors, ["#ff000080", "#ffffff"]);
+    assert.strictEqual(shaderOf(copy).params.swirl, 0.7);
+  });
+
+  it("keeps the links and values that an edit from the older app left alone", () => {
+    const copy = replicaForOlderApp(room);
+
+    const swirl = editShader(copy, (fill) => ({
+      ...fill,
+      params: { ...fill.params, swirl: 0.7 },
+    }));
+
+    assert.isFalse(unreadable(swirl));
+    const edited = applyPatch(room, patchFromOlderApp(swirl, room));
+    assert.strictEqual(shaderOf(edited).params.swirl, 0.7);
+    assert.strictEqual(shaderOf(edited).speed, 20);
+    assert.deepEqual(shaderOf(edited).colorTokens, { "colors.0": ink });
+
+    const recolored = editShader(copy, (fill) => ({
+      ...fill,
+      speed: 2,
+      colors: ["#00ff00", "#ffffff"],
+    }));
+
+    const changed = applyPatch(room, patchFromOlderApp(recolored, room));
+    assert.strictEqual(shaderOf(changed).speed, 2);
+    assert.deepEqual(shaderOf(changed).colors, ["#00ff00", "#ffffff"]);
+    assert.isUndefined(shaderOf(changed).colorTokens);
+  });
+
+  it("keeps the link when the older app edits right after a token change", () => {
+    const red = applyPatch(room, recolor(room, "#ff0000"));
+    const copy = replicaForOlderApp(red);
+    const grain = editShader(copy, (fill) => ({ ...fill, scale: 2 }), 2);
+    const edited = applyPatch(red, patchFromOlderApp(grain, red));
+    assert.deepEqual(shaderOf(edited).colorTokens, { "colors.0": ink });
+    assert.deepEqual(shaderOf(edited).colors, ["#ff000080", "#ffffff"]);
+    assert.strictEqual(shaderOf(edited).scale, 2);
+  });
+
+  it("knows which side can read a patch", () => {
+    const link = editShader(room, (fill) => ({ ...fill, scale: 2 }));
+    assert.isFalse(canReadPatch(older, link));
+    assert.isTrue(canReadPatch(shaderLinkVersion, link));
+    assert.isTrue(canReadPatch(older, recolor(room, "#ff0000")));
+  });
+});
