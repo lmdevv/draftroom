@@ -1,5 +1,10 @@
-import { LayerId, newLayer } from "@draftroom/core";
+import { LayerId, newLayer, readDesign, writeDesign } from "@draftroom/core";
+import { startCollabServer } from "@draftroom/server";
 import { expect, test, type Page } from "@playwright/test";
+import { Effect, Redacted, Schema } from "effect";
+import { directory, FileId } from "../src/file-directory.ts";
+import { FolderId } from "../src/file-folders.ts";
+import { createE2eDb } from "./collab-fixture.ts";
 import { addPage, expectItems, menuItem, openFiles, pick } from "./menu.ts";
 
 function frame(name: string, x: number, fill: string) {
@@ -582,4 +587,242 @@ test("a failed storage write on rename or archive keeps the previous state", asy
   await openFiles(page);
   await expect(button(page, "Open Harbor Book")).toBeVisible();
   await expect(button(page, "Open Harbor Book copy")).toBeVisible();
+});
+
+/** Fill My files with copies of Harbor Book, stored as the browser keeps them. */
+async function openLibrary(page: Page, names: readonly string[], stamp = Date.now()) {
+  const design = Effect.runSync(readDesign(harbor));
+
+  const library = Schema.encodeSync(Schema.fromJsonString(Schema.Struct({ directory })))({
+    directory: {
+      current: { id: FileId.make("first"), folder: null, createdAt: stamp, updatedAt: stamp },
+      folders: [{ id: FolderId.make("shed"), name: "Shed", parent: null }],
+      files: names.map((name, index) => ({
+        id: FileId.make("file-" + String(index)),
+        folder: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+        design: { ...design, name },
+      })),
+    },
+  });
+
+  await page.goto("/");
+  await page.evaluate(
+    ([document, files]) => {
+      localStorage.setItem("draftroom.document.v1", document);
+      localStorage.setItem("draftroom.files.v1", files);
+    },
+    [Effect.runSync(writeDesign(design)), library] as const,
+  );
+  await page.reload();
+  await expect(button(page, "Bay")).toBeVisible();
+  await openFiles(page);
+}
+
+function card(page: Page, name: string) {
+  return page.locator("[data-file-id]").filter({ has: button(page, "Open " + name) });
+}
+
+async function chooseFor(page: Page, name: string, command: string) {
+  await card(page, name).click({ button: "right" });
+  await pick(page, command);
+}
+
+async function renameFile(page: Page, name: string, next: string) {
+  await chooseFor(page, name, "Rename");
+  await page.getByLabel("File name", { exact: true }).fill(next);
+  await page.getByLabel("File name", { exact: true }).press("Enter");
+}
+
+test("the time of the last edit survives a reload and a switch to another file", async ({
+  page,
+}) => {
+  await openLibrary(page, ["Pier Notes"], Date.now() - 3 * 86_400_000);
+  await button(page, "List view").click();
+  const edited = card(page, "Harbor Book").getByLabel("Last edited");
+  await expect(edited).toHaveText("3 days ago");
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => {
+    const save = localStorage.setItem.bind(localStorage);
+    document.documentElement.dataset.fileWrites = "0";
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "draftroom.files.v1") {
+        const count = Number(document.documentElement.dataset.fileWrites ?? "0");
+        document.documentElement.dataset.fileWrites = String(count + 1);
+      }
+
+      save(key, value);
+    };
+  });
+  await addPage(page);
+  await addPage(page);
+  await addPage(page);
+  // Edits within a minute share one write of the file list.
+  await expect(page.locator("html")).toHaveAttribute("data-file-writes", "1");
+
+  await page.reload();
+  await openFiles(page);
+  await expect(edited).toHaveText("just now");
+  await button(page, "Open Pier Notes").click();
+  await openFiles(page);
+  await expect(edited).toHaveText("just now");
+  await expect(card(page, "Pier Notes").getByLabel("Last edited")).toHaveText("3 days ago");
+});
+
+test("files that a search no longer shows are left alone by commands on the selection", async ({
+  page,
+}) => {
+  await openLibrary(page, ["Pier One", "Pier Two", "Pier Three"]);
+  await page.getByRole("searchbox", { name: "Search files" }).fill("Pier");
+  await button(page, "Select Pier One").click();
+  await button(page, "Select Pier Two").click();
+  await button(page, "Select Pier Three").click();
+  await expect(page.locator(".file-tools")).toContainText("3 selected");
+
+  // The new name takes the file out of the results, and out of the selection.
+  await renameFile(page, "Pier One", "Harbor Notes");
+  await expect(button(page, "Open Pier One")).toHaveCount(0);
+  await expect(page.locator(".file-tools")).toContainText("2 selected");
+  await chooseFor(page, "Pier Two", "Archive");
+  await button(page, "All files").click();
+  await expect(button(page, "Open Harbor Notes")).toBeVisible();
+  await expect(page.getByText("Archived items (2)")).toBeVisible();
+
+  // The same holds for Duplicate and Move.
+  await page.getByText("Archived items (2)").click();
+  await button(page, "Restore file Pier Two").click();
+  await button(page, "Restore file Pier Three").click();
+  await page.getByRole("searchbox", { name: "Search files" }).fill("Pier");
+  await button(page, "Select Pier Two").click();
+  await button(page, "Select Pier Three").click();
+  await renameFile(page, "Pier Three", "Harbor Plan");
+  await expect(page.locator(".file-tools")).toContainText("1 selected");
+  await button(page, "Move").click();
+  await page.getByLabel("Destination folder").selectOption("shed");
+  await button(page, "Move here").click();
+  await expect(button(page, "Open Pier Two")).toBeVisible();
+  await expect(button(page, "Open Harbor Plan")).toHaveCount(0);
+});
+
+test("Move to and its messages stay in view and take the focus in a long list", async ({
+  page,
+}, info) => {
+  await openLibrary(
+    page,
+    Array.from({ length: 48 }, (_, index) => "Sheet " + String(index + 1)),
+  );
+  await button(page, "List view").click();
+  await card(page, "Sheet 48").scrollIntoViewIfNeeded();
+  await chooseFor(page, "Sheet 48", "Move to…");
+  const destination = page.getByLabel("Destination folder");
+  await expect(destination).toBeInViewport();
+  await expect(destination).toBeFocused();
+  await page.screenshot({ path: info.outputPath("move-form-scrolled.png") });
+  await button(page, "New destination").click();
+  await expect(page.getByLabel("Folder name")).toBeFocused();
+  await page.getByLabel("Folder name").fill("Shed");
+  await button(page, "Create and move").click();
+  await expect(page.getByRole("alert")).toHaveText("Choose a unique folder name.");
+  await expect(page.getByRole("alert")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Personal files" })).toBeVisible();
+  await expect(button(page, "Sheet 48")).toBeFocused();
+});
+
+test("a change in another tab is named as the reason when Rename and Archive fail", async ({
+  page,
+  context,
+}) => {
+  await openLibrary(page, ["Pier One"]);
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(button(other, "Bay")).toBeVisible();
+  await addPage(other);
+
+  await renameFile(page, "Pier One", "Pier Two");
+  await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
+  await renameFile(page, "Harbor Book", "Harbor Two");
+  await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
+  await chooseFor(page, "Pier One", "Archive");
+  await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
+  await expect(button(page, "Open Pier One")).toBeVisible();
+  await expect(button(page, "Open Harbor Book")).toBeVisible();
+});
+
+test("focus moves to the next file when a command removes the focused one", async ({ page }) => {
+  await openLibrary(page, ["Pier One", "Pier Two", "Pier Three"]);
+  await chooseFor(page, "Pier One", "Archive");
+  await expect(button(page, "Pier Two")).toBeFocused();
+  await chooseFor(page, "Pier Three", "Archive");
+  await expect(button(page, "Pier Two")).toBeFocused();
+
+  const search = page.getByRole("searchbox", { name: "Search files" });
+  await search.fill("Pier");
+  await renameFile(page, "Pier Two", "Harbor Notes");
+  await expect(button(page, "Open Pier Two")).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
+test("times have visible labels in a narrow list, and a damaged time is left out", async ({
+  page,
+}, info) => {
+  await openLibrary(page, ["Pier One"]);
+  await page.evaluate(() => {
+    const raw = localStorage.getItem("draftroom.files.v1") ?? "";
+    localStorage.setItem(
+      "draftroom.files.v1",
+      raw.replace(/"id":"first","folder":null,"createdAt":\d+/, (found) =>
+        found.replace(/\d+$/, "9000000000000000"),
+      ),
+    );
+  });
+  await page.reload();
+  await openFiles(page);
+  await button(page, "List view").click();
+  await expect(card(page, "Harbor Book").getByLabel("Last edited")).toHaveText("just now");
+  await expect(card(page, "Harbor Book").locator(".file-time time")).toHaveCount(1);
+
+  await page.setViewportSize({ width: 600, height: 800 });
+
+  const label = (name: string) =>
+    card(page, "Pier One")
+      .getByLabel(name)
+      .evaluate((node) => getComputedStyle(node, "::before").content);
+
+  expect(await label("Last edited")).toContain("Edited");
+  expect(await label("Created")).toContain("Created");
+  await page.screenshot({ path: info.outputPath("narrow-list.png") });
+});
+
+test("a shared room offers no command that would change this browser's files", async ({ page }) => {
+  const tmp = await createE2eDb();
+  const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+  try {
+    const room = await server.createRoom({ design: Effect.runSync(readDesign(harbor)) });
+
+    await page.goto(
+      "/#" +
+        new URLSearchParams({
+          room: room.roomId,
+          token: Redacted.value(room.editorToken),
+          server: server.wsUrl,
+          name: "Alice",
+          color: "#6346ed",
+        }).toString(),
+    );
+    await expect(page.locator('[data-collab-status="synced"]')).toBeVisible();
+    await openFiles(page);
+    await card(page, "Harbor Book").click({ button: "right" });
+    await expectItems(page, "File menu", ["Open"]);
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Select Harbor Book")).toHaveCount(0);
+    await expect(button(page, "New file")).toHaveCount(0);
+  } finally {
+    await page.close();
+    await server.close();
+    await tmp.remove();
+  }
 });

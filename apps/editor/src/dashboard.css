@@ -36,6 +36,8 @@ button.brand svg {
   border: none;
   background: var(--dash-bg);
   color: var(--dash-text);
+  /* Keep a focused file clear of the messages and tools at the top. */
+  scroll-padding-top: 96px;
 }
 .files-header,
 .files-header label,
@@ -163,6 +165,11 @@ button.brand svg {
   padding: 12px;
   border-radius: 8px;
   margin: 16px 0;
+}
+.files-status {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 .files-notice {
   display: block;
@@ -436,6 +443,9 @@ button.brand svg {
   }
   .file-row .file-time:empty {
     display: none;
+  }
+  .file-time[data-label]::before {
+    content: attr(data-label) " ";
   }
 }
 @media (max-width: 540px) {

@@ -23,7 +23,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type RefObject,
 } from "react";
 import { isVisibleArtboard } from "./artboard-title.tsx";
 import { collab } from "./collab-client.ts";
@@ -32,9 +31,11 @@ import {
   buildDashboardFileLink,
   currentTimestamp,
   duplicateFileEntries,
+  focusAfterRemoval,
   formatRelativeTime,
   libraryFailureMessage,
   resolveMenuTargets,
+  storedDate,
 } from "./dashboard-helpers.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { FileId, type Directory, type FileEntry } from "./file-directory.ts";
@@ -63,18 +64,66 @@ function RelativeTimeCell({
 }: {
   readonly timestamp: number | undefined;
   readonly now: number;
-  readonly label: string;
+  readonly label: "Last edited" | "Created";
 }) {
-  if (timestamp === undefined) return <span className="file-time" />;
+  const date = storedDate(timestamp);
 
-  const date = new Date(timestamp);
+  if (timestamp === undefined || date === undefined) return <span className="file-time" />;
 
   return (
-    <span className="file-time" aria-label={label}>
+    <span
+      className="file-time"
+      aria-label={label}
+      data-label={label === "Last edited" ? "Edited" : label}
+    >
       <time dateTime={date.toISOString()} title={date.toLocaleString()}>
         {formatRelativeTime(timestamp, now)}
       </time>
     </span>
+  );
+}
+
+/** The new name stays in this field, so typing does not draw every preview again. */
+function RenameField({
+  name,
+  commit,
+  cancel,
+}: {
+  readonly name: string;
+  readonly commit: (name: string, restoreFocus: boolean) => void;
+  readonly cancel: () => void;
+}) {
+  const field = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(name);
+
+  useLayoutEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+
+  return (
+    <input
+      ref={field}
+      type="text"
+      className="file-rename-input"
+      aria-label="File name"
+      value={draft}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+
+        if (event.nativeEvent.isComposing) return;
+
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit(draft, true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        }
+      }}
+      onBlur={() => commit(draft, false)}
+    />
   );
 }
 
@@ -86,11 +135,8 @@ function FileItem({
   selected,
   active,
   renaming,
-  renameDraft,
   now,
-  renameInputRef,
   setTitleRef,
-  onRenameDraftChange,
   onCommitRename,
   onCancelRename,
   select,
@@ -105,12 +151,9 @@ function FileItem({
   readonly selected: boolean;
   readonly active: boolean;
   readonly renaming: boolean;
-  readonly renameDraft: string;
   readonly now: number;
-  readonly renameInputRef: RefObject<HTMLInputElement | null>;
   readonly setTitleRef: (node: HTMLButtonElement | null) => void;
-  readonly onRenameDraftChange: (value: string) => void;
-  readonly onCommitRename: (restoreFocus: boolean) => void;
+  readonly onCommitRename: (name: string, restoreFocus: boolean) => void;
   readonly onCancelRename: () => void;
   readonly select: () => void;
   readonly open: () => void;
@@ -176,28 +219,7 @@ function FileItem({
 
   const titleControl =
     renaming && !readOnly ? (
-      <input
-        ref={renameInputRef}
-        type="text"
-        className="file-rename-input"
-        aria-label="File name"
-        value={renameDraft}
-        onChange={(event) => onRenameDraftChange(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-
-          if (event.nativeEvent.isComposing) return;
-
-          if (event.key === "Enter") {
-            event.preventDefault();
-            onCommitRename(true);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            onCancelRename();
-          }
-        }}
-        onBlur={() => onCommitRename(false)}
-      />
+      <RenameField name={design.name} commit={onCommitRename} cancel={onCancelRename} />
     ) : (
       <button
         ref={setTitleRef}
@@ -328,7 +350,7 @@ type Panel =
 
 /** The modal keeps the current canvas mounted so closing the dashboard restores its view. */
 export function Dashboard({
-  readOnly = false,
+  readOnly: viewer = false,
   directory,
   design,
   close,
@@ -341,10 +363,12 @@ export function Dashboard({
   readonly warning: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const renameInputRef = useRef<HTMLInputElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const tools = useRef<HTMLFormElement>(null);
   const titleRefs = useRef(new Map<FileId, HTMLButtonElement>());
   const renameHandledRef = useRef(false);
-  const restoreFocusIdRef = useRef<FileId | null>(null);
+  /** Files to try for the focus after the next render. The search field comes last. */
+  const nextFocus = useRef<readonly FileId[] | null>(null);
   const dashboardView = useDashboardView();
   const [now, setNow] = useState(() => Date.now());
   const [folder, setFolder] = useState(directory.current.folder);
@@ -360,7 +384,6 @@ export function Dashboard({
   } | null>(null);
 
   const [renamingId, setRenamingId] = useState<FileId | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
 
   const { folders, current, files } = directory;
   const view = dashboardView.value;
@@ -385,7 +408,15 @@ export function Dashboard({
     query ? item.name.toLowerCase().includes(query) : item.parent === folder,
   );
 
-  const canCopyLink = desktopKey === undefined && !collab.isCollaborative();
+  // A search or a rename can hide a selected file. Commands only touch the ones on screen.
+  const chosen: ReadonlySet<FileId> = new Set(
+    visible.flatMap((file) => (selected.has(file.id) ? [file.id] : [])),
+  );
+
+  // A shared room keeps the files of this browser as they are.
+  const inRoom = collab.isCollaborative();
+  const readOnly = viewer || inRoom;
+  const canCopyLink = desktopKey === undefined && !inRoom;
   const menuFile = fileMenu === null ? undefined : visible.find((item) => item.id === fileMenu.id);
   const alertMessage = error ?? warning ?? dashboardView.warning;
 
@@ -427,23 +458,23 @@ export function Dashboard({
   }, []);
 
   useLayoutEffect(() => {
-    if (renamingId !== null) {
-      const input = renameInputRef.current;
+    if (panel.kind === "browse") return;
 
-      if (input !== null) {
-        input.focus();
-        input.select();
-      }
+    tools.current
+      ?.querySelector<HTMLElement>(panel.kind === "create" ? "input" : "select")
+      ?.focus({ preventScroll: true });
+  }, [panel.kind]);
 
-      return;
-    }
+  useLayoutEffect(() => {
+    if (nextFocus.current === null) return;
 
-    if (restoreFocusIdRef.current !== null) {
-      const target = titleRefs.current.get(restoreFocusIdRef.current);
-      restoreFocusIdRef.current = null;
-      target?.focus({ preventScroll: true });
-    }
-  }, [renamingId]);
+    const [title] = nextFocus.current.flatMap((id) => titleRefs.current.get(id) ?? []);
+
+    nextFocus.current = null;
+
+    if (title === undefined) searchField.current?.focus();
+    else title.focus();
+  });
 
   function reset() {
     setSelected(new Set());
@@ -458,6 +489,12 @@ export function Dashboard({
     reset();
     setSearch("");
     setFolder(id);
+  }
+
+  /** Close the form and return to the files it was for. */
+  function closePanel() {
+    nextFocus.current = [...chosen];
+    reset();
   }
 
   function save(next: Directory, target?: FileEntry) {
@@ -505,7 +542,8 @@ export function Dashboard({
   }
 
   function restore(call: Extract<FileCall, { name: "restore_file" | "restore_folder" }>) {
-    runLibrary(call, "Could not restore this item. Check available storage and reload.");
+    if (runLibrary(call, "Could not restore this item. Check available storage and reload."))
+      nextFocus.current = call.name === "restore_file" ? [call.arguments.fileId] : [];
   }
 
   function duplicateTargets(targets: ReadonlySet<FileId>) {
@@ -522,12 +560,14 @@ export function Dashboard({
 
   function move(parent: FolderId | null, nextFolders = folders) {
     const next = {
-      current: selected.has(current.id) ? { ...current, folder: parent } : current,
+      current: chosen.has(current.id) ? { ...current, folder: parent } : current,
       folders: nextFolders,
-      files: files.map((file) => (selected.has(file.id) ? { ...file, folder: parent } : file)),
+      files: files.map((file) => (chosen.has(file.id) ? { ...file, folder: parent } : file)),
     };
 
-    if (save(next)) browse(parent);
+    if (!save(next)) return;
+    nextFocus.current = [...chosen];
+    browse(parent);
   }
 
   function create(name: string, parent: FolderId | null) {
@@ -546,19 +586,21 @@ export function Dashboard({
   function startRename(file: FileEntry) {
     renameHandledRef.current = false;
     setRenamingId(file.id);
-    setRenameDraft(file.design.name);
     setError(null);
     setNotice(null);
   }
 
-  function commitRename(file: FileEntry, restoreFocus: boolean) {
+  function commitRename(file: FileEntry, name: string, restoreFocus: boolean) {
     if (renameHandledRef.current) return;
 
     renameHandledRef.current = true;
 
-    if (restoreFocus) restoreFocusIdRef.current = file.id;
+    if (restoreFocus) {
+      const ids = visible.map((item) => item.id);
+      nextFocus.current = [file.id, ...focusAfterRemoval(ids, new Set([file.id]))];
+    }
 
-    const trimmed = renameDraft.trim();
+    const trimmed = name.trim();
     setRenamingId(null);
 
     if (trimmed === "" || trimmed === file.design.name) return;
@@ -574,7 +616,7 @@ export function Dashboard({
     if (renameHandledRef.current) return;
 
     renameHandledRef.current = true;
-    restoreFocusIdRef.current = fileId;
+    nextFocus.current = [fileId];
     setRenamingId(null);
   }
 
@@ -597,7 +639,12 @@ export function Dashboard({
         ? { name: "archive_file", arguments: { fileId: first } }
         : { name: "archive_resources", arguments: { resourceIds: [first, ...rest] } };
 
-    runLibrary(call, "Could not archive this file. Check available storage and reload.");
+    if (runLibrary(call, "Could not archive this file. Check available storage and reload.")) {
+      nextFocus.current = focusAfterRemoval(
+        visible.map((item) => item.id),
+        targets,
+      );
+    }
   }
 
   function copyFileLink(file: FileEntry) {
@@ -629,7 +676,7 @@ export function Dashboard({
 
     if (readOnly) return [primary];
 
-    const targets = resolveMenuTargets(file.id, selected);
+    const targets = resolveMenuTargets(file.id, chosen);
 
     return [
       primary,
@@ -660,7 +707,7 @@ export function Dashboard({
         if (fileMenu !== null) setFileMenu(null);
         else if (renamingId !== null) cancelRename(renamingId);
         else if (panel.kind === "browse") close();
-        else reset();
+        else closePanel();
       }}
     >
       <div className="files-header">
@@ -671,6 +718,7 @@ export function Dashboard({
         <label>
           <Search />
           <input
+            ref={searchField}
             type="search"
             aria-label="Search files"
             placeholder="Search all files and folders"
@@ -755,8 +803,85 @@ export function Dashboard({
             </button>
           </fieldset>
         </div>
-        {alertMessage !== null && <p role="alert">{alertMessage}</p>}
-        {notice !== null && <output className="files-notice">{notice}</output>}
+        <div className="files-status">
+          {alertMessage !== null && <p role="alert">{alertMessage}</p>}
+          {notice !== null && <output className="files-notice">{notice}</output>}
+          {panel.kind !== "browse" ? (
+            <form
+              ref={tools}
+              className="file-tools"
+              onSubmit={(event) => {
+                event.preventDefault();
+
+                if (panel.kind === "move") move(panel.parent);
+                else create(event.currentTarget.querySelector("input")?.value ?? "", panel.parent);
+              }}
+            >
+              <label>
+                {panel.kind === "move" ? "Move to" : "Create in"}{" "}
+                <select
+                  aria-label="Destination folder"
+                  value={panel.parent ?? ""}
+                  onChange={(event) =>
+                    setPanel({
+                      ...panel,
+                      parent: event.currentTarget.value
+                        ? FolderId.make(event.currentTarget.value)
+                        : null,
+                    })
+                  }
+                >
+                  <option value="">My files</option>
+                  {destinations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {folderPath(folders, item.id)
+                        .map((part) => part.name)
+                        .join(" / ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {panel.kind === "move" ? (
+                <button
+                  type="button"
+                  onClick={() => setPanel({ kind: "create", parent: panel.parent })}
+                >
+                  <FolderPlus />
+                  New destination
+                </button>
+              ) : (
+                <input name="folder" aria-label="Folder name" placeholder="Folder name" required />
+              )}
+              <button className="files-primary" type="submit">
+                {panel.kind === "move"
+                  ? "Move here"
+                  : chosen.size
+                    ? "Create and move"
+                    : "Create folder"}
+              </button>
+              <button type="button" onClick={closePanel}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            chosen.size > 0 && (
+              <div className="file-tools">
+                <strong>{chosen.size} selected</strong>
+                <button type="button" onClick={() => duplicateTargets(chosen)}>
+                  <Copy />
+                  Duplicate files
+                </button>
+                <button type="button" onClick={() => setPanel({ kind: "move", parent: folder })}>
+                  <FolderInput />
+                  Move
+                </button>
+                <button type="button" aria-label="Clear selection" onClick={reset}>
+                  <X />
+                </button>
+              </div>
+            )
+          )}
+        </div>
         {!readOnly && !query && (archived.length > 0 || removed.length > 0) && (
           <details className="file-archive">
             <summary>
@@ -792,80 +917,6 @@ export function Dashboard({
               </div>
             ))}
           </details>
-        )}
-        {panel.kind !== "browse" ? (
-          <form
-            className="file-tools"
-            onSubmit={(event) => {
-              event.preventDefault();
-
-              if (panel.kind === "move") move(panel.parent);
-              else create(event.currentTarget.querySelector("input")?.value ?? "", panel.parent);
-            }}
-          >
-            <label>
-              {panel.kind === "move" ? "Move to" : "Create in"}{" "}
-              <select
-                aria-label="Destination folder"
-                value={panel.parent ?? ""}
-                onChange={(event) =>
-                  setPanel({
-                    ...panel,
-                    parent: event.currentTarget.value
-                      ? FolderId.make(event.currentTarget.value)
-                      : null,
-                  })
-                }
-              >
-                <option value="">My files</option>
-                {destinations.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {folderPath(folders, item.id)
-                      .map((part) => part.name)
-                      .join(" / ")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {panel.kind === "move" ? (
-              <button
-                type="button"
-                onClick={() => setPanel({ kind: "create", parent: panel.parent })}
-              >
-                <FolderPlus />
-                New destination
-              </button>
-            ) : (
-              <input name="folder" aria-label="Folder name" placeholder="Folder name" required />
-            )}
-            <button className="files-primary" type="submit">
-              {panel.kind === "move"
-                ? "Move here"
-                : selected.size
-                  ? "Create and move"
-                  : "Create folder"}
-            </button>
-            <button type="button" onClick={reset}>
-              Cancel
-            </button>
-          </form>
-        ) : (
-          selected.size > 0 && (
-            <div className="file-tools">
-              <strong>{selected.size} selected</strong>
-              <button type="button" onClick={() => duplicateTargets(selected)}>
-                <Copy />
-                Duplicate files
-              </button>
-              <button type="button" onClick={() => setPanel({ kind: "move", parent: folder })}>
-                <FolderInput />
-                Move
-              </button>
-              <button type="button" aria-label="Clear selection" onClick={reset}>
-                <X />
-              </button>
-            </div>
-          )
         )}
         {children.length > 0 && (
           <div className={view === "list" ? "folders-list" : "files-grid"}>
@@ -908,15 +959,12 @@ export function Dashboard({
                 active={file.id === current.id}
                 selected={selected.has(file.id)}
                 renaming={renamingId === file.id}
-                renameDraft={renameDraft}
                 now={now}
-                renameInputRef={renameInputRef}
                 setTitleRef={(node) => {
                   if (node === null) titleRefs.current.delete(file.id);
                   else titleRefs.current.set(file.id, node);
                 }}
-                onRenameDraftChange={setRenameDraft}
-                onCommitRename={(restoreFocus) => commitRename(file, restoreFocus)}
+                onCommitRename={(name, restoreFocus) => commitRename(file, name, restoreFocus)}
                 onCancelRename={() => cancelRename(file.id)}
                 select={() => {
                   setPanel({ kind: "browse" });
