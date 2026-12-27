@@ -1259,13 +1259,85 @@ function replaceBranches(
   return { ...file, pages };
 }
 
+/**
+ * Make a layer independent of its component.
+ *
+ * Instances of a variant store their overrides under the slots of the variant's layers, so a layer
+ * inside a variant keeps its slot.
+ */
+function freezeLayer(layer: Layer, inVariant: boolean): Layer {
+  const frozen = ordinaryLayer(layer);
+
+  return inVariant && layer.slotId !== undefined ? { ...frozen, slotId: layer.slotId } : frozen;
+}
+
+function isInsideVariant(file: DesignFile, id: LayerId): boolean {
+  const layers = file.pages.find((page) => page.layers.some((layer) => layer.id === id))?.layers;
+  const byId = new Map(layers?.map((layer) => [layer.id, layer]));
+  let parent = byId.get(id)?.parent ?? null;
+
+  while (parent !== null) {
+    const layer = byId.get(parent);
+
+    if (layer?.variantOf !== undefined) return true;
+    parent = layer?.parent ?? null;
+  }
+
+  return false;
+}
+
 /** Freeze a rendered branch in place, retaining every layer ID and resolved style. */
 export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
   const branch = indexBranches(file)(id);
 
   if (!branch?.[0]?.instanceOf) return file;
+  const inVariant = isInsideVariant(file, id);
 
-  return replaceBranches(file, new Map([[id, branch.map(ordinaryLayer)]]));
+  return replaceBranches(
+    file,
+    new Map([[id, branch.map((layer) => freezeLayer(layer, inVariant))]]),
+  );
+}
+
+/** What a layer passes on to the layers inside it while orphans are frozen. */
+type Enclosing = {
+  /** An instance without a main component surrounds the layer. */
+  readonly orphan: boolean;
+  /** Whether the surrounding variant still has a main component. */
+  readonly variant: "live" | "orphan" | undefined;
+};
+
+/** Make the instances and variants ordinary whose main component is gone. */
+function freezeOrphans(file: DesignFile, mains: ReadonlyMap<ComponentId, Layer>): DesignFile {
+  const pages = Arr.map(file.pages, (page) => {
+    const enclosing = new Map<LayerId, Enclosing>();
+
+    const layers = page.layers.map((layer) => {
+      const outer = layer.parent === null ? undefined : enclosing.get(layer.parent);
+
+      const orphan =
+        outer?.orphan === true || (layer.instanceOf !== undefined && !mains.has(layer.instanceOf));
+
+      const own =
+        layer.variantOf === undefined ? undefined : mains.has(layer.variantOf) ? "live" : "orphan";
+
+      const variant = outer?.variant === "live" ? "live" : (own ?? outer?.variant);
+
+      if (orphan || variant !== undefined) enclosing.set(layer.id, { orphan, variant });
+
+      if (orphan || own === "orphan") return freezeLayer(layer, outer?.variant === "live");
+
+      return outer?.variant === "orphan" && layer.slotId !== undefined
+        ? Struct.omit(layer, ["slotId"])
+        : layer;
+    });
+
+    return layers.every((layer, index) => layer === page.layers[index])
+      ? page
+      : { ...page, layers };
+  });
+
+  return pages.every((page, index) => page === file.pages[index]) ? file : { ...file, pages };
 }
 
 /**
@@ -1295,34 +1367,16 @@ export function propagateComponents(edited: DesignFile, previous: DesignFile): D
 
   const taken = new Set(file.pages.flatMap((page) => page.layers.map((node) => node.id)));
   const instances = new Map<ComponentId, Layer[]>();
-  const orphans = new Map<LayerId, readonly Layer[]>();
-  const branch = indexBranches(file);
+  let next = freezeOrphans(file, index.mains);
 
-  for (const page of file.pages) {
+  for (const page of next.pages) {
     for (const node of page.layers) {
-      const target = node.instanceOf ?? node.variantOf;
-
-      if (!target) continue;
-
-      if (!index.mains.has(target)) {
-        const frozen = branch(node.id) ?? [];
-        orphans.set(
-          node.id,
-          node.instanceOf
-            ? frozen.map(ordinaryLayer)
-            : frozen.map((item) =>
-                item.id === node.id ? ordinaryLayer(item) : Struct.omit(item, ["slotId"]),
-              ),
-        );
-      } else if (node.instanceOf) {
-        const group = instances.get(target) ?? [];
-        group.push(node);
-        instances.set(target, group);
-      }
+      if (node.instanceOf === undefined) continue;
+      const group = instances.get(node.instanceOf) ?? [];
+      group.push(node);
+      instances.set(node.instanceOf, group);
     }
   }
-
-  let next = orphans.size === 0 ? file : replaceBranches(file, orphans);
 
   for (const id of index.ordered) {
     const group = instances.get(id);
@@ -1838,7 +1892,7 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
     case "demote":
       if (node.componentId === undefined) return undefined;
 
-      return revise(file, ordinaryLayer(node));
+      return revise(file, freezeLayer(node, isInsideVariant(file, node.id)));
     case "property": {
       const prop = command.property;
 
