@@ -427,7 +427,7 @@ const textLayout = {
   verticalAlign: Schema.optionalKey(Schema.Literals(verticalAligns)),
 };
 
-const pin = Schema.Literals(["start", "center", "end", "stretch"]);
+const pin = Schema.Literals(["start", "center", "end", "stretch", "scale"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
 
@@ -776,6 +776,9 @@ export function numberValue(layer: Layer, property: NumberProperty): number | un
       return flow?.wrap?.enabled === true ? flow.wrap.gap : undefined;
     case "width":
     case "height":
+      if (layer.pins?.[property === "width" ? "horizontal" : "vertical"] === "scale")
+        return undefined;
+
       return (layer[property === "width" ? "widthSizing" : "heightSizing"]?.mode ?? "fixed") ===
         "fixed"
         ? layer[property]

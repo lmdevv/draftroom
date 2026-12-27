@@ -11,7 +11,7 @@ import { otherStyleCssProperties } from "./other-style-css.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { visibleStroke } from "./paints.ts";
-import { formatPercent } from "./resize.ts";
+import { formatPercent, formatSignedPercent, parentContentBox, scalePinInsets } from "./resize.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
@@ -44,6 +44,12 @@ function relativeDimensionCss(percent: number, roundRelative: boolean): string {
   const formatted = formatPercent(percent);
 
   return roundRelative && percent !== 100 ? "round(" + formatted + ", 1px)" : formatted;
+}
+
+function scalePinCss(percent: number, roundRelative: boolean): string {
+  const formatted = formatSignedPercent(percent);
+
+  return roundRelative ? "round(" + formatted + ", 0.5px)" : formatted;
 }
 
 /** Flex growth is meaningful only along the parent's main axis. */
@@ -115,14 +121,33 @@ export function layerStyle(
 
   const backdrop = formatFilterCss(node.filters, "backdrop");
   const roundRelative = options.canvas === true || options.roundRelative === true;
+  const inner = free && parent !== undefined ? parentContentBox(parent, false) : undefined;
+
+  const scaleX =
+    inner !== undefined && node.pins?.horizontal === "scale"
+      ? scalePinInsets(node.x, node.width, inner.width)
+      : undefined;
+
+  const scaleY =
+    inner !== undefined && node.pins?.vertical === "scale"
+      ? scalePinInsets(node.y, node.height, inner.height)
+      : undefined;
+
+  const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);
 
   const placement = {
     ...otherStyleCssProperties(node.otherStyles, options.canvas === true),
     position: free ? ("absolute" as const) : ("relative" as const),
-    ...sizeStyle(node, parent, options.hollow === true, roundRelative),
+    ...sized,
+    width: scaleX !== undefined ? undefined : sized.width,
+    height: scaleY !== undefined ? undefined : sized.height,
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
-    left: free ? node.x : undefined,
-    top: free ? node.y : undefined,
+    left:
+      scaleX !== undefined ? scalePinCss(scaleX.start, roundRelative) : free ? node.x : undefined,
+    right: scaleX !== undefined ? scalePinCss(scaleX.end, roundRelative) : undefined,
+    top:
+      scaleY !== undefined ? scalePinCss(scaleY.start, roundRelative) : free ? node.y : undefined,
+    bottom: scaleY !== undefined ? scalePinCss(scaleY.end, roundRelative) : undefined,
     transform: layerTransformCss(node),
     opacity: node.opacity,
     filter: layerFilterCss(node),

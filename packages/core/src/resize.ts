@@ -50,6 +50,39 @@ export function formatPercent(percent: number): string {
   return String(clean) + "%";
 }
 
+/** Format a signed percentage for CSS inset rules without trailing decimal noise. */
+export function formatSignedPercent(percent: number): string {
+  const clean = Number((percent + 0).toFixed(4)) + 0;
+
+  return String(clean) + "%";
+}
+
+/** Round a coordinate or length to the nearest half pixel, matching CSS `round(X%, 0.5px)`. */
+export function roundHalf(value: number): number {
+  return Math.round(value * 2) / 2 + 0;
+}
+
+type ScalePinInsets = {
+  readonly start: number;
+  readonly end: number;
+  readonly size: number;
+};
+
+/** Compute start, end, and size percentage shares of a parent's inner axis for proportional pins. */
+export function scalePinInsets(
+  origin: number,
+  length: number,
+  parentInner: number,
+): ScalePinInsets | undefined {
+  if (parentInner <= 0) return undefined;
+
+  return {
+    start: (origin / parentInner) * 100,
+    end: ((parentInner - origin - length) / parentInner) * 100,
+    size: (length / parentInner) * 100,
+  };
+}
+
 /**
  * Containing-block size that CSS percentage widths and heights resolve against.
  *
@@ -93,7 +126,22 @@ function pinnedAxis(
   length: number,
   delta: number,
   sizing: Layer["widthSizing"],
+  beforeInner: number,
+  afterInner: number,
 ) {
+  if (mode === "scale") {
+    if (beforeInner <= 0 || afterInner <= 0) return { origin, length };
+    const startShare = origin / beforeInner;
+    const endShare = (beforeInner - origin - length) / beforeInner;
+    const nextStart = roundHalf(startShare * afterInner);
+    const nextEnd = roundHalf(endShare * afterInner);
+
+    return {
+      origin: nextStart,
+      length: constrained(afterInner - nextStart - nextEnd, sizing),
+    };
+  }
+
   // Fill already resolves against the new parent size on this axis.
   if (sizing?.mode === "fill") return { origin, length };
 
@@ -133,6 +181,10 @@ export function constrained(value: number, limits: Layer["widthSizing"]) {
 type ParentResize = {
   readonly width: number;
   readonly height: number;
+  readonly beforeInnerWidth: number;
+  readonly afterInnerWidth: number;
+  readonly beforeInnerHeight: number;
+  readonly afterInnerHeight: number;
   readonly scaleX: number;
   readonly scaleY: number;
   readonly group: boolean;
@@ -183,6 +235,8 @@ export function updateLayers(source: readonly Layer[], update: (layer: Layer) =>
           layer.width,
           parent.width,
           layer.widthSizing,
+          parent.beforeInnerWidth,
+          parent.afterInnerWidth,
         );
 
         const down = pinnedAxis(
@@ -191,6 +245,8 @@ export function updateLayers(source: readonly Layer[], update: (layer: Layer) =>
           layer.height,
           parent.height,
           layer.heightSizing,
+          parent.beforeInnerHeight,
+          parent.afterInnerHeight,
         );
 
         next = {
@@ -212,16 +268,31 @@ export function updateLayers(source: readonly Layer[], update: (layer: Layer) =>
       (next.width !== layer.width ||
         next.height !== layer.height ||
         next.widthSizing !== layer.widthSizing ||
-        next.heightSizing !== layer.heightSizing)
+        next.heightSizing !== layer.heightSizing ||
+        next.border !== layer.border)
     ) {
       const beforeWidth = constrained(layer.width, layer.widthSizing);
       const beforeHeight = constrained(layer.height, layer.heightSizing);
       const afterWidth = constrained(next.width, next.widthSizing);
       const afterHeight = constrained(next.height, next.heightSizing);
 
+      const beforeInner = parentContentBox(
+        { ...layer, width: beforeWidth, height: beforeHeight },
+        false,
+      );
+
+      const afterInner = parentContentBox(
+        { ...next, width: afterWidth, height: afterHeight },
+        false,
+      );
+
       resized.set(layer.id, {
         width: afterWidth - beforeWidth,
         height: afterHeight - beforeHeight,
+        beforeInnerWidth: beforeInner.width,
+        afterInnerWidth: afterInner.width,
+        beforeInnerHeight: beforeInner.height,
+        afterInnerHeight: afterInner.height,
         scaleX: afterWidth / beforeWidth,
         scaleY: afterHeight / beforeHeight,
         group: next.group === true,

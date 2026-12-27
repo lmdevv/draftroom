@@ -65,10 +65,13 @@ export {
   fixedDimensions,
   fixedSizing,
   formatPercent,
+  formatSignedPercent,
   freezeFill,
   parentContentBox,
   relativePercent,
   relativeSizing,
+  roundHalf,
+  scalePinInsets,
   sizingLimits,
   sizingWithMode,
 } from "./resize.ts";
