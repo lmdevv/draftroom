@@ -371,3 +371,112 @@ test.describe("Mod while resizing a frame keeps children in place", () => {
     await expect(badge).toHaveCSS("left", "130px");
   });
 });
+
+test.describe("Mod while dropping into a flex frame makes layer Absolute", () => {
+  const stackId = LayerId.make("flex-row");
+
+  const sheet: Sheet = {
+    version: 1,
+    name: "ModDrop",
+    layers: [
+      {
+        ...newLayer(stackId, "Frame", { x: 80, y: 80, width: 320, height: 180 }),
+        name: "Flex Row",
+        fill: "#f4f4f8",
+        layout: { direction: "row", gap: 12, padding: 16, align: "start", justify: "start" },
+      },
+      {
+        ...newLayer(
+          LayerId.make("slot-a"),
+          "Rectangle",
+          { x: 0, y: 0, width: 80, height: 60 },
+          stackId,
+        ),
+        name: "Slot A",
+        fill: "#3b82f6",
+      },
+      {
+        ...newLayer(
+          LayerId.make("slot-b"),
+          "Rectangle",
+          { x: 0, y: 0, width: 80, height: 60 },
+          stackId,
+        ),
+        name: "Slot B",
+        fill: "#10b981",
+      },
+      {
+        ...newLayer(LayerId.make("floater"), "Rectangle", { x: 80, y: 310, width: 70, height: 50 }),
+        name: "Floater",
+        fill: "#ef4444",
+      },
+    ],
+  };
+
+  test("drops a layer into a flex frame as Absolute at the drop spot and undoes in one step", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    const stack = page.locator('[data-id="flex-row"]');
+    const slotB = page.locator('[data-id="slot-b"]');
+    const floater = page.locator('[data-id="floater"]');
+    const stackBox = await stack.boundingBox();
+    const beforeB = await slotB.boundingBox();
+    const startBox = await floater.boundingBox();
+
+    if (stackBox === null || beforeB === null || startBox === null)
+      throw new Error("Missing drop geometry");
+
+    const fromX = startBox.x + startBox.width / 2;
+    const fromY = startBox.y + startBox.height / 2;
+    const dropX = stackBox.x + 240;
+    const dropY = stackBox.y + 125;
+
+    await page.mouse.move(fromX, fromY);
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(dropX, dropY, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+
+    // The dropped layer is now a child of the flex frame with Absolute positioning at the drop place.
+    const dropped = page.locator('[data-id="flex-row"] [data-id="floater"]');
+    await expect(dropped).toHaveCount(1);
+
+    const droppedBox = await dropped.boundingBox();
+    const afterB = await slotB.boundingBox();
+
+    if (droppedBox === null || afterB === null) throw new Error("Missing dropped geometry");
+    expect(droppedBox.x + droppedBox.width / 2).toBeCloseTo(dropX, 2);
+    expect(droppedBox.y + droppedBox.height / 2).toBeCloseTo(dropY, 2);
+    // Existing flex siblings did not move.
+    expect(afterB.x).toBeCloseTo(beforeB.x, 1);
+    expect(afterB.y).toBeCloseTo(beforeB.y, 1);
+
+    await expect(button(page, "Floater").getByTitle("Absolute position")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("mod-drop-flex-absolute.png") });
+
+    // Survives reload and undoes cleanly in one step.
+    await page.reload();
+    await expect(page.locator('[data-id="flex-row"] [data-id="floater"]')).toHaveCount(1);
+
+    // One undo (in fresh tab or before reload) — test undo on a fresh load.
+    await openSheet(page, sheet);
+    const s2 = await stack.boundingBox();
+    const f2 = await floater.boundingBox();
+
+    if (s2 === null || f2 === null) throw new Error("Missing boxes");
+    await page.mouse.move(f2.x + f2.width / 2, f2.y + f2.height / 2);
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(s2.x + 240, s2.y + 125, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+    await expect(page.locator('[data-id="flex-row"] [data-id="floater"]')).toHaveCount(1);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('[data-id="flex-row"] [data-id="floater"]')).toHaveCount(0);
+    await expect(page.locator('[data-id="floater"]')).toHaveCount(1);
+  });
+});

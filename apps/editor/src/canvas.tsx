@@ -1343,9 +1343,11 @@ export function Canvas({
       ) {
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
         const target = parent === null ? undefined : current.scene.byId.get(parent);
+        const keepAbsolute = e.ctrlKey || e.metaKey;
 
         // A grabbed layer that stays in its stack moves by itself, and so do the others.
         const joinsFlow =
+          !keepAbsolute &&
           current.moving.get(current.id)?.parent !== parent &&
           isStackFrame(target) &&
           [...current.moving.values()].some((item) => {
@@ -1371,6 +1373,7 @@ export function Canvas({
           moving: current.moving.keys(),
           snap: current.pixels.point,
           ...(before !== undefined && { before }),
+          ...(keepAbsolute && isStackFrame(target) && { absolute: true }),
         });
 
         if (command !== null) return command;

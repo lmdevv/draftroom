@@ -108,7 +108,10 @@ type Drop = {
   readonly moving?: Iterable<LayerId>;
   readonly snap?: (position: Point) => Point;
   readonly before?: LayerId | null;
+  readonly absolute?: boolean;
 };
+
+const defaultAbsolutePins = { horizontal: "start", vertical: "start" } as const;
 
 function editableTarget(
   layers: ReadonlyMap<LayerId, Layer>,
@@ -151,7 +154,15 @@ export function relocate(
   const dx = snapped.x - anchor.x;
   const dy = snapped.y - anchor.y;
   const placements = new Map<LayerId, ReparentPlacement>();
-  const placedAnchor = { ...anchor, x: snapped.x, y: snapped.y };
+  const anchorPins = drop?.absolute === true ? (grabbed.pins ?? defaultAbsolutePins) : undefined;
+
+  const placedAnchor: ReparentPlacement = {
+    ...anchor,
+    x: snapped.x,
+    y: snapped.y,
+    ...(anchorPins !== undefined && { pins: anchorPins }),
+  };
+
   placements.set(
     id,
     grabbed.parent === parent ? placedAnchor : { ...freezeFill(grabbed), ...placedAnchor },
@@ -165,7 +176,15 @@ export function relocate(
 
     if (item === undefined || item.locked || item.hidden || ancestors.has(other)) return null;
     const pose = relativePose(scene, item, parent, delta);
-    const placed = { ...pose, x: pose.x + dx, y: pose.y + dy };
+    const itemPins = drop?.absolute === true ? (item.pins ?? defaultAbsolutePins) : undefined;
+
+    const placed: ReparentPlacement = {
+      ...pose,
+      x: pose.x + dx,
+      y: pose.y + dy,
+      ...(itemPins !== undefined && { pins: itemPins }),
+    };
+
     placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
   }
 

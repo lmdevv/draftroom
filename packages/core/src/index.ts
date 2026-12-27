@@ -894,7 +894,9 @@ export type DimensionPatch = Partial<
 /** Target pose and optional dimension updates for each root moved by a reparent command. */
 export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> &
   Partial<Pick<Layer, "flipX" | "flipY">> &
-  DimensionPatch;
+  DimensionPatch & {
+    readonly pins?: Layer["pins"];
+  };
 
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
@@ -1096,11 +1098,13 @@ function applyPlacement(
   const pins =
     parent === null
       ? null
-      : inStack
-        ? wasInStack && layer.pins != null
-          ? layer.pins
-          : null
-        : (layer.pins ?? null);
+      : placement.pins !== undefined
+        ? placement.pins
+        : inStack
+          ? wasInStack && layer.pins != null
+            ? layer.pins
+            : null
+          : (layer.pins ?? null);
 
   const base = parent === null ? layer : Struct.omit(layer, ["breakpoints", "activeBreakpoint"]);
 
