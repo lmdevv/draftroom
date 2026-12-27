@@ -1381,10 +1381,11 @@ const placementStyles = new Set(["position", "left", "top", "width", "height"]);
 
 /**
  * A drawing in copied code carries the placement and effects of its layer. Move those to a plain
- * box, so the importer reads them as it reads any other layer.
+ * box, so the importer reads them as it reads any other layer. The copy stays in the template's own
+ * document. In the page's document, a pasted picture would load and its handlers would run.
  */
 function splitDrawing(element: SVGSVGElement) {
-  const drawing = document.importNode(element, true);
+  const drawing = element.ownerDocument.importNode(element, true);
   const box = document.createElement("div");
   box.setAttribute("data-draftroom-kind", "Rectangle");
   box.style.cssText = element.getAttribute("style") ?? "";
