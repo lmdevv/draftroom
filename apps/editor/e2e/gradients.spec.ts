@@ -345,3 +345,47 @@ test("multi-selection edits mixing, midpoint, and distribute on all selected lay
   await expect(page.locator('[data-name="CardA"]')).toHaveCSS("background-image", /25%/);
   await expect(page.locator('[data-name="CardB"]')).toHaveCSS("background-image", /25%/);
 });
+
+test("layers of different sizes each turn, and change to radial, by their own size", async ({
+  page,
+}, info) => {
+  const grad = "linear-gradient(180deg in oklab, #ff3355 0%, #2255ff 100%)";
+
+  const card = (name: string, left: number, width: number, height: number) =>
+    `<div layer-name="${name}" style="position:absolute;left:${String(left)}px;top:10px;` +
+    `width:${String(width)}px;height:${String(height)}px;background:${grad}"></div>`;
+
+  await page.goto("/");
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "sizes.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      '<article layer-name="Pair" style="position:relative;width:300px;height:140px;background:#ffffff">' +
+        card("Tall", 10, 80, 120) +
+        card("Wide", 150, 120, 80) +
+        "</article>",
+    ),
+  });
+
+  const tall = page.locator('[data-name="Tall"]');
+  const wide = page.locator('[data-name="Wide"]');
+  await button(page, "Tall").click();
+  await button(page, "Wide").click({ modifiers: ["Shift"] });
+  await button(page, "Rotate gradient").click();
+  await expect(tall).toHaveCSS("background-image", /90deg in oklab, .* -25%, .* 125%/);
+  await expect(wide).toHaveCSS("background-image", /90deg in oklab, .* 16\.6\d*%, .* 83\.3\d*%/);
+
+  // The ramp shows the whole line, so no stop falls off its ends.
+  await button(page, "Tall").click();
+  await expect(field(page, "Stop 1 position")).toHaveValue("-25");
+  await expect(page.locator(".gradient-ramp > span").first()).toHaveAttribute("style", /left: 0%/);
+  await page.locator(".gradient-editor").screenshot({ path: info.outputPath("tall-ramp.png") });
+
+  await button(page, "Undo").click();
+  await button(page, "Tall").click();
+  await button(page, "Wide").click({ modifiers: ["Shift"] });
+  await field(page, "Fill type").selectOption("radial");
+  await expect(tall).toHaveCSS("background-image", /radial-gradient\(75% 50%/);
+  await expect(wide).toHaveCSS("background-image", /radial-gradient\(33\.3\d*% 50%/);
+});

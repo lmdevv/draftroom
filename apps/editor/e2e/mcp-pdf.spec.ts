@@ -1,5 +1,5 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { LayerId, PageId, newLayer, type DesignFile } from "@draftroom/core";
+import { LayerId, PageId, newLayer, type DesignFile, type Layer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import type { Schema } from "effect";
 import {
@@ -755,4 +755,112 @@ test("Vector PDF keeps selectable text with ordered filters, shadows, gradients 
   await expect(page.locator("output.status")).toContainText(
     "Backdrop filter on “Multiply Glass” could not be flattened for PDF (blend mode)",
   );
+});
+
+test("a PDF shows gradients in the colors of the canvas", async ({ page }, info) => {
+  const board = LayerId.make("mixes");
+
+  const strip = (label: string, y: number, fill: Layer["fill"]): Layer => ({
+    ...newLayer(LayerId.make(label), "Rectangle", { x: 0, y, width: 300, height: 40 }, board),
+    name: label,
+    fill,
+  });
+
+  const ends = [
+    { position: 0, color: "#ffff00", opacity: 1 },
+    { position: 100, color: "#0000ff", opacity: 1 },
+  ];
+
+  const [yellow, blue] = ends;
+
+  if (yellow === undefined || blue === undefined) throw new Error("Missing stops");
+
+  const layers: readonly Layer[] = [
+    { ...newLayer(board, "Frame", { x: 0, y: 0, width: 300, height: 240 }), name: "Mixes" },
+    strip("sRGB", 0, { kind: "linear", angle: 90, stops: ends }),
+    strip("OKLAB", 40, { kind: "linear", angle: 90, mix: "oklab", stops: ends }),
+    strip("OKLCH", 80, {
+      kind: "linear",
+      angle: 90,
+      mix: "oklch",
+      stops: [{ ...yellow, hint: 30 }, blue],
+    }),
+    strip("Fade", 120, {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [yellow, { ...blue, opacity: 0 }],
+    }),
+    strip("Wide color", 160, {
+      kind: "linear",
+      angle: 90,
+      stops: [{ ...yellow, color: "oklch(0.96 0.2 109)" }, blue],
+    }),
+    {
+      ...strip("Rings", 200, "#ffffff"),
+      fillStack: {
+        above: [
+          {
+            fillEnabled: true,
+            fillOpacity: 1,
+            fill: {
+              kind: "radial",
+              radius: { x: 50, y: 50 },
+              x: 50,
+              y: 50,
+              mix: "oklab",
+              stops: ends,
+            },
+          },
+        ],
+        below: [],
+      },
+    },
+  ];
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "mixes.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Mixes", layers })),
+  });
+  await button(page, "Mixes").click();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(2, 2);
+
+  const shown = await page
+    .locator(".camera > [data-id]")
+    .screenshot({ path: info.outputPath("canvas.png") });
+
+  await button(page, "Mixes").click();
+  await page.getByLabel("Export format").selectOption("pdf");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const file = info.outputPath("mixes.pdf");
+  await (await pending).saveAs(file);
+  const printed = renderPdfPagePng(file, 1, info.outputPath("mixes"), 96);
+
+  const read = (png: Buffer) =>
+    page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + data;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 300;
+      canvas.height = 240;
+      const ctx = canvas.getContext("2d");
+
+      if (ctx === null) throw new Error("Missing canvas");
+      ctx.drawImage(image, 0, 0, 300, 240);
+
+      // The very middle of the rings is a point, which half a pixel moves.
+      return [20, 60, 100, 140, 180, 220].flatMap((y) =>
+        [50, 100, 140, 200, 250].flatMap((x) => Array.from(ctx.getImageData(x, y, 1, 1).data)),
+      );
+    }, png.toString("base64"));
+
+  const canvas = await read(shown);
+  const pdf = await read(await readPdfArtifact(printed));
+  const worst = Math.max(...canvas.map((value, index) => Math.abs(value - (pdf[index] ?? 255))));
+  expect(worst).toBeLessThanOrEqual(8);
 });

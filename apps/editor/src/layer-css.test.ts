@@ -309,7 +309,8 @@ it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", ()
 
   expect(firstRule).toContain("align-items: baseline;");
   expect(lastRule).toContain("align-items: last baseline;");
-  expect(freeRule).not.toContain("align-items:");
+  // A free frame keeps its saved alignment, but its baseline belongs to rows only.
+  expect(freeRule).toContain("align-items: start;");
   expect(tailwindClass("align-items", "baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "first baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");

@@ -136,10 +136,12 @@ export {
 export { parseGradientCss, type GradientBox } from "./gradient-css.ts";
 
 export {
+  cropStops,
+  flattenGradientStops,
+  gradientMixOf,
   hintFactor,
   interpolateStops,
   sampleGradientAt,
-  sampleGradientStopsForSvg,
   type SampledStop,
   type SvgGradientStop,
 } from "./gradient-sample.ts";
@@ -349,6 +351,7 @@ export {
   type Border,
   blendModes,
   gradientMixes,
+  gradientReach,
   type GradientMix,
   type GradientStop,
   type RadialRadius,

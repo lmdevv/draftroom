@@ -12,6 +12,7 @@ import {
   reverseStops,
   rotateLinearGradient,
   setStopHint,
+  type Gradient,
 } from "./gradients.ts";
 
 // Each pair is a solid color and the second stop Paper gave the gradient made from it.
@@ -144,6 +145,68 @@ test("rotateLinearGradient preserves pixel span length and normalizes 0/270 to 1
   expect(step4.stops[0]?.color).toBe("#112233");
 });
 
+test("a tall layer keeps every stop through Rotate, past the box as Paper stores them", () => {
+  const box = { width: 80, height: 120 };
+
+  const start: Gradient = {
+    kind: "linear",
+    angle: 180,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#dddddd", opacity: 1 },
+      { position: 10, color: "#123456", opacity: 1, hint: 80 },
+      { position: 100, color: "#a4a4a4", opacity: 1 },
+    ],
+  };
+
+  const once = rotateLinearGradient(start, box);
+  expect(once.angle).toBe(90);
+  expect(once.stops.map((stop) => stop.position)).toEqual([-25, -10, 125]);
+  expect(once.stops[1]?.hint).toBe(95);
+
+  let turned = once;
+
+  for (let turn = 1; turn < 4; turn++) turned = rotateLinearGradient(turned, box);
+  expect(turned).toEqual(start);
+});
+
+test("changing the gradient type keeps its reach on tall and wide layers", () => {
+  const tall = { width: 80, height: 120 };
+  const linear = changeFill("#dddddd", "linear", tall);
+
+  if (!isGradient(linear) || linear.kind !== "linear") throw new Error("Expected linear");
+  const turned = rotateLinearGradient(linear, tall);
+
+  // Measured in Paper on an 80 by 120 layer.
+  for (const fill of ["#dddddd", linear, turned]) {
+    const radial = changeFill(fill, "radial", tall);
+    expect(radial).toMatchObject({ kind: "radial", radius: { x: 75, y: 50 }, x: 50, y: 50 });
+    expect(isGradient(radial) && radial.stops.map((stop) => stop.position)).toEqual([0, 100]);
+  }
+
+  const partial = changeFill(
+    { ...turned, stops: moveStopPosition(turned.stops, 0, 12.8) },
+    "radial",
+    tall,
+  );
+
+  expect(isGradient(partial) && partial.stops[0]?.position).toBeCloseTo(25.2, 9);
+  expect(isGradient(partial) && partial.stops[1]?.position).toBe(100);
+
+  const wideRadial = {
+    kind: "radial" as const,
+    radius: { x: 168.75, y: 112.5 },
+    x: 50,
+    y: 50,
+    stops: linear.stops,
+  };
+
+  const back = changeFill(wideRadial, "linear", tall);
+  expect(isGradient(back) && back.stops.map((stop) => stop.position)).toEqual([-62.5, 162.5]);
+  expect(changeFill(back, "radial", tall)).toEqual(wideRadial);
+  expect(changeFill(turned, "conic", tall)).toMatchObject({ angle: 90, stops: linear.stops });
+});
+
 test("distributeStops spaces stops evenly and removes hints, and reverseStops mirrors hints", () => {
   const stops = [
     { position: 5, color: "#111111", opacity: 1, hint: 12 },
@@ -155,6 +218,14 @@ test("distributeStops spaces stops evenly and removes hints, and reverseStops mi
   const distributed = distributeStops(stops);
   expect(distributed.map((s) => s.position)).toEqual([0, 33.33, 66.67, 100]);
   expect(distributed.every((s) => s.hint === undefined)).toBe(true);
+
+  const reaching = distributeStops([
+    { position: -25, color: "#111111", opacity: 1 },
+    { position: 0, color: "#555555", opacity: 1 },
+    { position: 125, color: "#eeeeee", opacity: 1 },
+  ]);
+
+  expect(reaching.map((s) => s.position)).toEqual([-25, 50, 125]);
 
   const reversed = reverseStops(stops);
   expect(reversed.map((s) => s.position)).toEqual([5, 30, 75, 95]);

@@ -312,6 +312,8 @@ describe("convertSnapshotDocument", () => {
         boxShadow: "rgba(15, 23, 42, 0.12) 0px 12px 24px -4px",
         gridColumnStart: "1",
         gridColumnEnd: "span 1",
+        backgroundImage:
+          "radial-gradient(329px 177px at 164.5px 0px in oklab, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
       }),
       children: [
         {
@@ -457,6 +459,8 @@ describe("convertSnapshotDocument", () => {
 
     expect(byName.get("feature-card")).toMatchObject({
       kind: "Frame",
+      // The card is 660 by 180 px, and its gradient fills the 658 by 177 px inside the border.
+      fill: { kind: "radial", radius: { x: 50, y: 100 }, x: 25, y: 0, mix: "oklab" },
       radius: { topLeft: 16, topRight: 16, bottomRight: 8, bottomLeft: 8 },
       layout: {
         direction: "column",

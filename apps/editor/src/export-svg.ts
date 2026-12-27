@@ -1,10 +1,11 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
+  cropStops,
+  flattenGradientStops,
   hasVisibleFilters,
   isShaderFill,
   isSizedRadial,
   layerSvgTransform,
-  sampleGradientStopsForSvg,
   visibleOutline,
   visibleStroke,
   type Layer,
@@ -48,6 +49,11 @@ function paint(defs: Element, layer: Layer) {
 
   if (fill.kind === "image" || fill.kind === "conic" || isShaderFill(fill)) return undefined;
   let gradient: Element;
+  let stops = flattenGradientStops(fill.stops, fill.mix);
+  // SVG has no stops past 100%, so a radial gradient that uses them gets a larger circle.
+  const reach = fill.kind === "radial" ? Math.max(1, (stops.at(-1)?.position ?? 100) / 100) : 1;
+
+  if (reach > 1) stops = stops.map((stop) => ({ ...stop, position: stop.position / reach }));
 
   if (fill.kind === "linear") {
     const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
@@ -55,8 +61,8 @@ function paint(defs: Element, layer: Layer) {
   } else if (isSizedRadial(fill)) {
     const cx = (fill.x / 100) * layer.width;
     const cy = (fill.y / 100) * layer.height;
-    const rx = (fill.radius.x / 100) * layer.width;
-    const ry = (fill.radius.y / 100) * layer.height;
+    const rx = (fill.radius.x / 100) * layer.width * reach;
+    const ry = (fill.radius.y / 100) * layer.height * reach;
 
     gradient =
       rx <= 0 || ry <= 0
@@ -74,8 +80,8 @@ function paint(defs: Element, layer: Layer) {
       dy = Math.abs(end.y - start.y);
 
     const radius = Math.hypot(dx, dy);
-    const rx = fill.contour === "ellipse" ? dx * Math.SQRT2 : radius;
-    const ry = fill.contour === "ellipse" ? dy * Math.SQRT2 : radius;
+    const rx = (fill.contour === "ellipse" ? dx * Math.SQRT2 : radius) * reach;
+    const ry = (fill.contour === "ellipse" ? dy * Math.SQRT2 : radius) * reach;
 
     gradient = element("radialGradient", {
       cx: 0,
@@ -87,7 +93,7 @@ function paint(defs: Element, layer: Layer) {
 
   gradient.setAttribute("gradientUnits", "userSpaceOnUse");
 
-  for (const stop of sampleGradientStopsForSvg(fill.stops, fill.mix))
+  for (const stop of cropStops(stops))
     gradient.append(
       element("stop", {
         offset: String(stop.position) + "%",

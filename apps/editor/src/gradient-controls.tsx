@@ -1,20 +1,23 @@
 import { Equal } from "effect";
 import { useRef, useState } from "react";
 import { AlignHorizontalSpaceAround, ArrowLeftRight, Minus, Plus, RotateCcw } from "lucide-react";
-import type { GradientBox, GradientMix } from "@draftroom/core";
+import { gradientMixOf, gradientReach, type GradientBox, type GradientMix } from "@draftroom/core";
 import { ColorPicker } from "./color-picker.tsx";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import {
   addStop,
   distributeStops,
+  fitStops,
   gradientCss,
   isSizedRadial,
   moveStopPosition,
+  omitMix,
   removeStop,
   resolvedRadialRadius,
   reverseStops,
   rotateLinearGradient,
   setStopHint,
+  stopSpan,
   type ColorStop,
   type Gradient,
 } from "./gradients.ts";
@@ -47,48 +50,18 @@ type HintDrag = {
 
 const MIDPOINT_SNAP_PX = 2;
 
-function omitMix(gradient: Gradient): Gradient {
-  if (gradient.kind === "linear") {
-    return { kind: "linear", angle: gradient.angle, stops: gradient.stops };
-  }
-
-  if (gradient.kind === "conic") {
-    return {
-      kind: "conic",
-      angle: gradient.angle,
-      x: gradient.x,
-      y: gradient.y,
-      stops: gradient.stops,
-    };
-  }
-
-  return isSizedRadial(gradient)
-    ? {
-        kind: "radial",
-        radius: gradient.radius,
-        x: gradient.x,
-        y: gradient.y,
-        stops: gradient.stops,
-      }
-    : {
-        kind: "radial",
-        contour: gradient.contour,
-        x: gradient.x,
-        y: gradient.y,
-        stops: gradient.stops,
-      };
-}
-
 /** Commit each stop, midpoint, mixing, or direction change in one history entry. */
 export function GradientControls({
-  apply,
+  change,
   gradient,
   size,
 }: {
-  apply: (fill: Gradient) => void;
+  /** Layers with the same gradient can differ in size, so each one gets its own result. */
+  change: (paint: (size: GradientBox) => Gradient) => void;
   gradient: Gradient;
   size: GradientBox;
 }) {
+  const apply = (next: Gradient) => change(() => next);
   const rampRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<HintDrag | null>(null);
 
@@ -123,16 +96,18 @@ export function GradientControls({
 
   function applyRadius(patch: { readonly x?: number; readonly y?: number }) {
     if (gradient.kind !== "radial") return;
-    const current = resolvedRadialRadius(gradient, size);
-    const radius = { x: patch.x ?? current.x, y: patch.y ?? current.y };
 
-    apply({
-      kind: "radial",
-      x: gradient.x,
-      y: gradient.y,
-      radius,
-      ...(gradient.mix !== undefined && { mix: gradient.mix }),
-      stops: gradient.stops,
+    change((box) => {
+      const current = resolvedRadialRadius(gradient, box);
+
+      return {
+        kind: "radial",
+        x: gradient.x,
+        y: gradient.y,
+        radius: { x: patch.x ?? current.x, y: patch.y ?? current.y },
+        ...(gradient.mix !== undefined && { mix: gradient.mix }),
+        stops: gradient.stops,
+      };
     });
   }
 
@@ -141,10 +116,11 @@ export function GradientControls({
     const right = drag.initial.stops[drag.index + 1];
 
     if (left === undefined || right === undefined || drag.rect.width <= 0) return undefined;
-    const raw = ((clientX - drag.rect.left) / drag.rect.width) * 100;
+    const { start, length } = stopSpan(drag.initial.stops);
+    const raw = start + ((clientX - drag.rect.left) / drag.rect.width) * length;
     const clamped = Math.max(left.position, Math.min(right.position, raw));
     const middle = (left.position + right.position) / 2;
-    const snapPercent = (MIDPOINT_SNAP_PX / drag.rect.width) * 100;
+    const snapPercent = (MIDPOINT_SNAP_PX / drag.rect.width) * length;
 
     if (!free && Math.abs(clamped - middle) <= snapPercent) return undefined;
 
@@ -246,14 +222,18 @@ export function GradientControls({
     if (!Equal.equals(nextStops, stops)) setStops(nextStops);
   }
 
+  const mix = gradientMixOf(gradient.stops, gradient.mix);
+  const span = stopSpan(stops);
+  const along = (position: number) => String(((position - span.start) / span.length) * 100) + "%";
+
   const radialRadius = gradient.kind === "radial" ? resolvedRadialRadius(gradient, size) : null;
 
   return (
     <div className="gradient-editor fields">
       <SelectField
         label="Mixing"
-        value={gradient.mix ?? "srgb"}
-        options={gradient.mix === undefined ? legacyMixOptions : modernMixOptions}
+        value={mix ?? "srgb"}
+        options={mix === undefined ? legacyMixOptions : modernMixOptions}
         onChange={applyMix}
       />
       {gradient.kind === "radial" ? (
@@ -299,7 +279,8 @@ export function GradientControls({
             caption="X %"
             percentage
             value={gradient.x}
-            max={100}
+            min={-gradientReach}
+            max={gradientReach}
             onCommit={(x) => apply({ ...gradient, x })}
           />
           <NumberField
@@ -307,7 +288,8 @@ export function GradientControls({
             caption="Y %"
             percentage
             value={gradient.y}
-            max={100}
+            min={-gradientReach}
+            max={gradientReach}
             onCommit={(y) => apply({ ...gradient, y })}
           />
         </div>
@@ -320,7 +302,7 @@ export function GradientControls({
             className="fill-toggle"
             title="Rotate gradient 90°"
             aria-label="Rotate gradient"
-            onClick={() => apply(rotateLinearGradient(gradient, size))}
+            onClick={() => change((box) => rotateLinearGradient(gradient, box))}
           >
             <RotateCcw aria-hidden="true" />
           </button>
@@ -367,7 +349,7 @@ export function GradientControls({
               kind: "linear",
               angle: 90,
               ...(activeGradient.mix !== undefined && { mix: activeGradient.mix }),
-              stops,
+              stops: fitStops(stops),
             }),
           }}
         />
@@ -393,7 +375,7 @@ export function GradientControls({
               value={rounded}
               aria-valuetext={String(rounded) + "%"}
               title={label + " · " + String(rounded) + "% (double-click to reset)"}
-              style={{ left: String(pos) + "%" }}
+              style={{ left: along(pos) }}
               onChange={(event) => {
                 const value = Number(event.currentTarget.value);
 
@@ -413,10 +395,7 @@ export function GradientControls({
           );
         })}
         {stops.map((stop, i) => (
-          <span
-            key={i}
-            style={{ left: String(stop.position) + "%", backgroundColor: stop.color }}
-          />
+          <span key={i} style={{ left: along(stop.position), backgroundColor: stop.color }} />
         ))}
       </div>
       {stops.map((stop, i) => {
@@ -430,7 +409,8 @@ export function GradientControls({
               caption="%"
               percentage
               value={stop.position}
-              max={100}
+              min={gradient.kind === "linear" ? -gradientReach : Math.min(0, stop.position)}
+              max={gradient.kind === "linear" ? gradientReach : Math.max(100, stop.position)}
               onCommit={(position) => edit(i, { position })}
             />
             <NumberField

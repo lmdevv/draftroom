@@ -487,6 +487,19 @@ const rowAlignOptions: readonly Choice<RowAlign>[] = [
   { value: "last baseline", label: "Last baseline" },
 ];
 
+/** A column or free frame shows Start while it keeps the baseline setting of the row it was. */
+const keptBaseline = "kept-baseline";
+
+const keptBaselineOption = { value: keptBaseline, label: "Start (baseline in rows)" } as const;
+
+function shownAlign(layer: Layer) {
+  const layout = layer.layout;
+
+  return layout?.direction === "column" && layout.baseline !== undefined
+    ? keptBaseline
+    : layout?.align;
+}
+
 const justifyOptions: readonly Choice<LayoutJustify>[] = [
   { value: "start", label: "Start" },
   { value: "center", label: "Center" },
@@ -524,7 +537,8 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
     layers.length === 1 && first.layout?.direction === "grid" ? first.layout : undefined;
 
   const stacks = layers.filter((layer) => stackOf(layer) !== undefined);
-  const rows = stacks.filter((layer) => layer.layout?.direction === "row");
+  const flows = layers.filter((layer) => (layer.layout?.direction ?? "free") !== "free");
+  const baselineFlows = flows.filter((layer) => layer.layout?.direction !== "column");
   const wrappedStacks = stacks.filter((layer) => stackOf(layer)?.wrap?.enabled === true);
   const allWrapped = stacks.length > 0 && wrappedStacks.length === stacks.length;
   const anyWrapped = wrappedStacks.length > 0;
@@ -537,16 +551,19 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
     }));
   }
 
-  function changeAlign(align: RowAlign) {
-    const targets = isBaselineAlign(align) ? rows : stacks;
+  const align = shared(flows, shownAlign);
+
+  function changeAlign(next: RowAlign | typeof keptBaseline) {
+    if (next === keptBaseline) return;
+    const targets = isBaselineAlign(next) ? baselineFlows : flows;
 
     editLayers(targets, (layer) => {
       const current = layer.layout;
 
       if (current === undefined) return {};
-      const next = setLayoutAlign(current, align);
+      const layout = setLayoutAlign(current, next);
 
-      return next === undefined ? {} : { layout: next };
+      return layout === undefined ? {} : { layout };
     });
   }
 
@@ -653,36 +670,43 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
                 label="Pack lines"
                 options={lineOptions}
                 value={shared(wrappedStacks, (layer) => stackOf(layer)?.wrap?.align)}
-                onChange={(align) =>
+                onChange={(lines) =>
                   editLayers(wrappedStacks, (layer) => {
                     const stack = stackOf(layer);
 
                     return stack?.wrap === undefined
                       ? {}
-                      : { layout: { ...stack, wrap: { ...stack.wrap, align } } };
+                      : { layout: { ...stack, wrap: { ...stack.wrap, align: lines } } };
                   })
                 }
               />
             ) : null}
-            <SelectField
-              label="Align"
-              value={shared(stacks, (layer) => stackOf(layer)?.align)}
-              options={rows.length > 0 ? rowAlignOptions : alignOptions}
-              onChange={changeAlign}
-            />
-            <SelectField
-              label="Justify"
-              value={shared(stacks, (layer) => stackOf(layer)?.justify)}
-              options={justifyOptions}
-              onChange={(justify) =>
-                editLayers(stacks, (layer) => {
-                  const stack = stackOf(layer);
-
-                  return stack === undefined ? {} : { layout: { ...stack, justify } };
-                })
-              }
-            />
           </>
+        ) : null}
+        {flows.length > 0 ? (
+          <SelectField
+            label="Align"
+            value={align}
+            options={[
+              ...(align === keptBaseline ? [keptBaselineOption] : []),
+              ...(baselineFlows.length > 0 ? rowAlignOptions : alignOptions),
+            ]}
+            onChange={changeAlign}
+          />
+        ) : null}
+        {stacks.length > 0 ? (
+          <SelectField
+            label="Justify"
+            value={shared(stacks, (layer) => stackOf(layer)?.justify)}
+            options={justifyOptions}
+            onChange={(justify) =>
+              editLayers(stacks, (layer) => {
+                const stack = stackOf(layer);
+
+                return stack === undefined ? {} : { layout: { ...stack, justify } };
+              })
+            }
+          />
         ) : null}
         <SelectField
           label="Overflow"
@@ -1504,7 +1528,7 @@ export function Inspector({
           selection={selection}
           swap={swap}
           focusLayer={focusLayer}
-          rendered={scene.byId.get(first.id)}
+          rendered={scene.byId}
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
         />

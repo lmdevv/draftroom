@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vitest";
 import type { Point } from "@draftroom/core";
-import type { Gradient } from "./gradients.ts";
+import { isSizedRadial, type Gradient } from "./gradients.ts";
 import { dragGradient, gradientTrack, type GradientHandle } from "./gradient-motion.ts";
 
 const defaultOptions = { shift: false, free: false } as const;
@@ -72,6 +72,9 @@ function assertAllFinite(track: ReturnType<typeof gradientTrack>): void {
 
   assert.isTrue(Number.isFinite(track.radius));
 }
+
+const centerTo = (fill: Gradient, y: number) =>
+  dragGradient(fill, 120, 80, 1, { kind: "center" }, { x: 60, y }, defaultOptions).fill;
 
 describe("gradientTrack", () => {
   it("projects linear tracks on non-square boxes with CSS gradient line length", () => {
@@ -324,7 +327,7 @@ describe("dragGradient angle rotation", () => {
 });
 
 describe("dragGradient centers and zoom snapping", () => {
-  it("clamps center to 0..100% and snaps within 5 screen pixels scaled by zoom", () => {
+  it("moves the center past the box and snaps within 5 screen pixels scaled by zoom", () => {
     const startRadial: Gradient = {
       kind: "radial",
       contour: "circle",
@@ -377,12 +380,12 @@ describe("dragGradient centers and zoom snapping", () => {
     assert.closeTo(freeCenter.fill.kind === "radial" ? freeCenter.fill.y : NaN, 52, 1e-9);
     assert.isFalse(freeCenter.snapped);
 
-    // Far outside the box clamps to 0..100% without reporting a magnetic snap.
-    const clamped = drag(conic, { kind: "center" }, { x: -40, y: 160 });
+    // Paper lets the center leave the box, and no magnet pulls it back.
+    const outside = drag(conic, { kind: "center" }, { x: -40, y: 160 });
 
-    assert.equal(clamped.fill.kind === "conic" ? clamped.fill.x : NaN, 0);
-    assert.equal(clamped.fill.kind === "conic" ? clamped.fill.y : NaN, 100);
-    assert.isFalse(clamped.snapped);
+    assert.equal(outside.fill.kind === "conic" ? outside.fill.x : NaN, -20);
+    assert.equal(outside.fill.kind === "conic" ? outside.fill.y : NaN, 160);
+    assert.isFalse(outside.snapped);
   });
 
   it("preserves a stationary center axis even when it sits within snap range of 50%", () => {
@@ -894,6 +897,71 @@ describe("sized radial handles and hinted stop drags", () => {
       assert.strictEqual(shifted.fill.y, 50);
       assert.deepStrictEqual(shifted.fill.radius, sizedRadial.radius);
     }
+  });
+
+  it("lets the center pass the anchored end and grow again, as Paper does", () => {
+    const start: Gradient = {
+      kind: "radial",
+      radius: { x: 75, y: 112.5 },
+      x: 50,
+      y: 50,
+      stops: twoStops,
+    };
+
+    // The bottom end sits at 130 px. Ten pixels before and thirty past it.
+    const before = centerTo(start, 120);
+    const past = centerTo(start, 160);
+    assert.deepInclude(before, { y: 150 });
+    assert.deepInclude(past, { y: 200 });
+    assert.closeTo(isSizedRadial(before) ? before.radius.x : NaN, 8.3333, 1e-3);
+    assert.closeTo(isSizedRadial(before) ? before.radius.y : NaN, 12.5, 1e-9);
+    assert.closeTo(isSizedRadial(past) ? past.radius.x : NaN, 25, 1e-9);
+    assert.closeTo(isSizedRadial(past) ? past.radius.y : NaN, 37.5, 1e-9);
+  });
+
+  it("does not snap a radial to nothing and lets an empty one grow back", () => {
+    // Its end sits on the bottom edge, where the center would otherwise snap to 100%.
+    const near = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "center" },
+      { x: 60, y: 78 },
+      defaultOptions,
+    );
+
+    assert.isFalse(near.snapped);
+    assert.closeTo(isSizedRadial(near.fill) ? near.fill.radius.y : NaN, 2.5, 1e-9);
+
+    const empty: Gradient = { ...sizedRadial, radius: { x: 0, y: 0 } };
+    const track = gradientTrack(empty, 120, 80, 1);
+
+    for (const stop of track.stops) assert.isAbove(stop.x, track.center.x + 10);
+
+    for (const kind of ["radius-y", "center"] as const) {
+      const grown = dragGradient(
+        empty,
+        120,
+        80,
+        1,
+        { kind },
+        { x: 60, y: 60 },
+        { shift: false, free: true },
+      ).fill;
+
+      assert.closeTo(isSizedRadial(grown) ? grown.radius.y : NaN, 25, 1e-9, kind);
+      assert.closeTo(isSizedRadial(grown) ? grown.radius.x : NaN, 16.6667, 1e-3, kind);
+    }
+  });
+
+  it("drags the ends of a linear gradient past the box", () => {
+    const line: Gradient = { kind: "linear", angle: 90, stops: twoStops };
+
+    const start = drag(line, { kind: "stop", index: 0 }, { x: -50, y: 50 }).fill;
+    const end = drag(line, { kind: "stop", index: 1 }, { x: 300, y: 50 }).fill;
+    assert.strictEqual(start.stops[0]?.position, -25);
+    assert.strictEqual(end.stops[1]?.position, 150);
   });
 
   it("handles one zero radius and rescales hints when dragging stops on canvas", () => {

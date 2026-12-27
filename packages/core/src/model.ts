@@ -113,9 +113,15 @@ export type Breakpoint = typeof Breakpoint.Type;
 
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
-
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Furthest percentage a gradient stop or center can lie from its box. */
+export const gradientReach = 1_000_000;
+
+/** Stops and centers can lie outside the box, as when a gradient turns to the short side. */
+const gradientPosition = Schema.Finite.check(
+  Schema.isBetween({ minimum: -gradientReach, maximum: gradientReach }),
+);
 
 /** Explicit CSS color interpolation spaces stored on gradients. Omitted means legacy sRGB. */
 export const gradientMixes = ["oklab", "oklch"] as const;
@@ -134,10 +140,10 @@ const radialRadius = Schema.Struct({
 export type RadialRadius = typeof radialRadius.Type;
 
 const gradientStop = Schema.Struct({
-  position: percentage,
+  position: gradientPosition,
   color: Color,
   opacity,
-  hint: Schema.optionalKey(percentage),
+  hint: Schema.optionalKey(gradientPosition),
 });
 
 /** Single color stop on a gradient, with an optional transition hint before the next stop. */
@@ -169,8 +175,8 @@ const gradientStops = Schema.Array(gradientStop).check(
 
 const radialBase = {
   kind: Schema.Literal("radial"),
-  x: percentage,
-  y: percentage,
+  x: gradientPosition,
+  y: gradientPosition,
   mix: Schema.optionalKey(gradientMix),
   stops: gradientStops,
 };
@@ -194,8 +200,8 @@ const gradient = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("conic"),
     angle: Schema.Finite,
-    x: percentage,
-    y: percentage,
+    x: gradientPosition,
+    y: gradientPosition,
     mix: Schema.optionalKey(gradientMix),
     stops: gradientStops,
   }),

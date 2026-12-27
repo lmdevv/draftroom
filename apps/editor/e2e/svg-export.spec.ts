@@ -435,3 +435,52 @@ test("exports OKLAB hints and explicit radial radii natively with accurate sampl
 
   expect(probeDiff).toBeLessThanOrEqual(2);
 });
+
+test("see-through, wide and out-of-box gradients look the same in the exported SVG", async ({
+  page,
+}, info) => {
+  const strip = (name: string, y: number, fill: Layer["fill"]): Layer => ({
+    ...newLayer(LayerId.make(name), "Rectangle", { x: 0, y, width: 280, height: 45 }, board.id),
+    name,
+    fill,
+  });
+
+  const fade = [
+    { position: 0, color: "#ff2244", opacity: 1 },
+    { position: 100, color: "#1166ff", opacity: 0 },
+  ];
+
+  const layers: readonly Layer[] = [
+    { ...board, radius: 0, fill: "#ffffff" },
+    strip("Fade", 0, { kind: "linear", angle: 90, stops: fade }),
+    strip("Fade OKLAB", 45, { kind: "linear", angle: 90, mix: "oklab", stops: fade }),
+    strip("Beyond", 90, {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [
+        { position: -25, color: "#ffff00", opacity: 1 },
+        { position: 125, color: "#0000ff", opacity: 1 },
+      ],
+    }),
+    strip("Wide ring", 135, {
+      kind: "radial",
+      radius: { x: 20, y: 60 },
+      x: 50,
+      y: 50,
+      stops: [
+        { position: 0, color: "#ffff00", opacity: 1 },
+        { position: 200, color: "#0000ff", opacity: 1 },
+      ],
+    }),
+  ];
+
+  await open(page, layers);
+  await page.mouse.move(2, 2);
+  const shown = await canvas(page).screenshot({ path: info.outputPath("canvas.png") });
+  const offline = await save(page, info.outputPath("Reef.svg"));
+  await expect(offline.locator("foreignObject,image")).toHaveCount(0);
+  const exported = await offline.locator("svg").screenshot({ path: info.outputPath("svg.png") });
+  await comparePixels(page, shown, exported, 280, 180);
+  await offline.close();
+});

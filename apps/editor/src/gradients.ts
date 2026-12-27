@@ -3,6 +3,8 @@ import {
   colorSpaceOf,
   defaultShaderFill,
   fitSrgb,
+  gradientMixOf,
+  gradientReach,
   hintFactor,
   interpolateStops,
   isGradient,
@@ -103,24 +105,104 @@ function stopsFromColors(colors: readonly string[]): Gradient["stops"] {
   }));
 }
 
-/** A circle centered in the box that touches its nearest sides (radius = half the short side). */
-function nearestCircleRadius(size?: GradientBox): RadialRadius {
-  if (
-    size === undefined ||
-    !Number.isFinite(size.width) ||
-    !Number.isFinite(size.height) ||
-    size.width <= 0 ||
-    size.height <= 0
-  ) {
-    return { x: 50, y: 50 };
+function usableBox(size: GradientBox | undefined): GradientBox | undefined {
+  return size !== undefined &&
+    Number.isFinite(size.width) &&
+    Number.isFinite(size.height) &&
+    size.width > 0 &&
+    size.height > 0
+    ? size
+    : undefined;
+}
+
+/** A circle around the box center, as percentages of the box. */
+function circleRadius(pixels: number, size: GradientBox): RadialRadius {
+  return {
+    x: cleanPercent((pixels / size.width) * 100),
+    y: cleanPercent((pixels / size.height) * 100),
+  };
+}
+
+/** Like Paper, a new radial reaches as far as a downward linear gradient: half the height. */
+function defaultRadius(size?: GradientBox): RadialRadius {
+  const box = usableBox(size);
+
+  return box === undefined ? { x: 50, y: 50 } : circleRadius(box.height / 2, box);
+}
+
+/** The part of the gradient line that stops cover, centered like the line, at least 0 to 100%. */
+export function stopSpan(stops: Gradient["stops"]) {
+  const first = stops[0]?.position ?? 0;
+  const last = stops.at(-1)?.position ?? 100;
+  const half = Math.max(50, 50 - first, last - 50);
+
+  return { start: 50 - half, length: half * 2 };
+}
+
+/** Move every stop and midpoint, keeping midpoints between their stops. */
+function mapStops(stops: Gradient["stops"], move: (position: number) => number): Gradient["stops"] {
+  const place = (value: number) => snapNearInteger(move(value));
+
+  return stops.map((stop, index) => {
+    const next = stops[index + 1];
+
+    return withOptionalHint(
+      { color: stop.color, opacity: stop.opacity, position: place(stop.position) },
+      stop.hint === undefined ? undefined : place(stop.hint),
+      next === undefined ? undefined : place(next.position),
+    );
+  });
+}
+
+/** Fit stops that reach past the box into 0 to 100%, as radial and conic gradients need. */
+export function fitStops(stops: Gradient["stops"]): Gradient["stops"] {
+  const { start, length } = stopSpan(stops);
+
+  return length === 100 ? stops : mapStops(stops, (value) => ((value - start) / length) * 100);
+}
+
+/** A radial made from a linear gradient reaches as far from the center as its line did. */
+function radiusFor(fill: Gradient | string, size?: GradientBox): RadialRadius {
+  const box = usableBox(size);
+
+  if (box === undefined || Predicate.isString(fill) || fill.kind !== "linear")
+    return defaultRadius(size);
+  const line = linearLineLength(fill.angle, box.width, box.height);
+
+  return circleRadius((line * stopSpan(fill.stops).length) / 200, box);
+}
+
+/** The same gradient mixed the way CSS mixes plain sRGB colors. */
+export function omitMix(gradient: Gradient): Gradient {
+  if (gradient.kind === "linear") {
+    return { kind: "linear", angle: gradient.angle, stops: gradient.stops };
   }
 
-  const radius = Math.min(size.width, size.height) / 2;
+  if (gradient.kind === "conic") {
+    return {
+      kind: "conic",
+      angle: gradient.angle,
+      x: gradient.x,
+      y: gradient.y,
+      stops: gradient.stops,
+    };
+  }
 
-  return {
-    x: cleanPercent((radius / size.width) * 100),
-    y: cleanPercent((radius / size.height) * 100),
-  };
+  return isSizedRadial(gradient)
+    ? {
+        kind: "radial",
+        radius: gradient.radius,
+        x: gradient.x,
+        y: gradient.y,
+        stops: gradient.stops,
+      }
+    : {
+        kind: "radial",
+        contour: gradient.contour,
+        x: gradient.x,
+        y: gradient.y,
+        stops: gradient.stops,
+      };
 }
 
 /** Compute the effective width and height radii in percent for any radial gradient. */
@@ -192,7 +274,7 @@ export function changeFill(
 
     return kind === "conic"
       ? { kind, x: 50, y: 50, angle: 180, mix: "oklab", stops }
-      : { kind, x: 50, y: 50, radius: nearestCircleRadius(size), mix: "oklab", stops };
+      : { kind, x: 50, y: 50, radius: defaultRadius(size), mix: "oklab", stops };
   }
 
   if (!Predicate.isString(fill) && fill.kind === "image") return changeFill("#9d9bff", kind, size);
@@ -206,13 +288,26 @@ export function changeFill(
   const mixField = mix === undefined ? {} : { mix };
   const angle = solid || fill.kind === "radial" ? 180 : fill.angle;
 
-  if (kind === "linear") return { kind, angle, ...mixField, stops };
+  if (kind === "linear") {
+    // The line gets the diameter of the circle, so turning a linear into a radial can be undone.
+    const reach = !solid && isSizedRadial(fill) ? fill.radius.y / 50 : 1;
+
+    return {
+      kind,
+      angle,
+      ...mixField,
+      stops:
+        reach === 1 || reach <= 0 ? stops : mapStops(stops, (value) => 50 + (value - 50) * reach),
+    };
+  }
+
+  const fitted = fitStops(stops);
   const x = solid || fill.kind === "linear" ? 50 : fill.x;
   const y = solid || fill.kind === "linear" ? 50 : fill.y;
 
   return kind === "conic"
-    ? { kind, x, y, angle, ...mixField, stops }
-    : { kind, x, y, radius: nearestCircleRadius(size), ...mixField, stops };
+    ? { kind, x, y, angle, ...mixField, stops: fitted }
+    : { kind, x, y, radius: radiusFor(fill, size), ...mixField, stops: fitted };
 }
 
 /** Options for inserting a new gradient stop into the longest gap. */
@@ -246,6 +341,7 @@ export function addStop(stops: Gradient["stops"], options?: AddStopOptions): Gra
     }
   }
 
+  const mix = gradientMixOf(stops, options?.mix);
   const mid = (left.position + right.position) / 2;
   const span = right.position - left.position;
 
@@ -257,7 +353,7 @@ export function addStop(stops: Gradient["stops"], options?: AddStopOptions): Gra
     opacity = 1;
   } else {
     const h = span <= 0 || left.hint === undefined ? 0.5 : (left.hint - left.position) / span;
-    const sampled = interpolateStops(left, right, hintFactor(0.5, h), options?.mix);
+    const sampled = interpolateStops(left, right, hintFactor(0.5, h), mix);
     color = sampled.color;
     opacity = sampled.opacity;
   }
@@ -301,16 +397,19 @@ export function reverseStops(stops: Gradient["stops"]): Gradient["stops"] {
   });
 }
 
-/** Space stops evenly from 0% to 100% and clear all midpoint hints. */
+/** Space stops evenly along the line and clear all midpoint hints. */
 export function distributeStops(stops: Gradient["stops"]): Gradient["stops"] {
   const last = stops.length - 1;
 
   if (last <= 0) return stops;
+  const { start, length } = stopSpan(stops);
 
   return stops.map((stop, index) => ({
     color: stop.color,
     opacity: stop.opacity,
-    position: index === 0 ? 0 : index === last ? 100 : Math.round((index / last) * 10000) / 100,
+    position: snapNearInteger(
+      index === last ? start + length : start + Math.round((index / last) * length * 100) / 100,
+    ),
   }));
 }
 
@@ -360,7 +459,7 @@ export function moveStopPosition(
   const current = stops[index];
 
   if (current === undefined) return stops;
-  const nextPos = clamp(position, 0, 100);
+  const nextPos = clamp(position, -gradientReach, gradientReach);
   const prev = stops[index - 1];
   const next = stops[index + 1];
 
@@ -434,6 +533,7 @@ function linearLineLength(angle: number, width: number, height: number): number 
 /**
  * Rotate a linear gradient by a quarter turn while preserving its pixel span length.
  *
+ * On a tall layer the line gets shorter, so its stops move past 0% and 100% as Paper's do.
  * Normalizes 0° to 180° and 270° to 90° by reversing stops and hints, matching Paper's cycle.
  */
 export function rotateLinearGradient(
@@ -447,21 +547,9 @@ export function rotateLinearGradient(
   const newLength = linearLineLength(nextAngle, w, h);
   const ratio = oldLength > 0 && newLength > 0 ? oldLength / newLength : 1;
 
-  const mapPos = (value: number) => clamp(snapNearInteger(50 + (value - 50) * ratio), 0, 100);
-
-  const positions = gradient.stops.map((stop) => mapPos(stop.position));
-
-  const mapped: ColorStop[] = gradient.stops.map((stop, index) => {
-    const position = positions[index] ?? stop.position;
-    const nextPosition = positions[index + 1];
-    const hint = stop.hint === undefined ? undefined : mapPos(stop.hint);
-
-    return withOptionalHint(
-      { color: stop.color, opacity: stop.opacity, position },
-      hint,
-      nextPosition,
-    );
-  });
+  const mapped = mapStops(gradient.stops, (value) =>
+    clamp(50 + (value - 50) * ratio, -gradientReach, gradientReach),
+  );
 
   if (nextAngle === 0 || nextAngle === 270) {
     return {

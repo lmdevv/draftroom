@@ -1,5 +1,6 @@
 import type { ParsedCssColor } from "./color-input.ts";
-import type { GradientMix, GradientStop, RadialRadius } from "./model.ts";
+import { gradientReach, type GradientMix, type GradientStop, type RadialRadius } from "./model.ts";
+import { gradientMixOf } from "./gradient-sample.ts";
 import { splitTopLevel } from "./other-styles.ts";
 import type { Gradient } from "./paint-css.ts";
 
@@ -30,30 +31,38 @@ const linearDirections: ReadonlyMap<string, number> = new Map([
   ["to left", 270],
 ]);
 
-const nonNegativeNumber = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const cssNumber = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
-const signedNumber = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
-
-function parseNonNegative(token: string): number | undefined {
-  if (!nonNegativeNumber.test(token)) return undefined;
+function parseNumber(token: string): number | undefined {
+  if (!cssNumber.test(token)) return undefined;
   const value = Number(token);
 
-  return Number.isFinite(value) && value >= 0 ? value : undefined;
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function parseNonNegative(token: string): number | undefined {
+  const value = parseNumber(token);
+
+  return value !== undefined && value >= 0 ? value : undefined;
+}
+
+function parsePlace(token: string): number | undefined {
+  const value = parseNumber(token);
+
+  return value !== undefined && Math.abs(value) <= gradientReach ? value : undefined;
 }
 
 function parsePositionValue(token: string, conic: boolean): number | undefined {
   const lower = token.toLowerCase();
 
   if (lower.endsWith("%")) {
-    const pct = parseNonNegative(lower.slice(0, -1));
-
-    return pct !== undefined && pct <= 100 ? pct : undefined;
+    return parsePlace(lower.slice(0, -1));
   }
 
   if (conic && lower.endsWith("deg")) {
-    const deg = parseNonNegative(lower.slice(0, -3));
+    const deg = parsePlace(lower.slice(0, -3));
 
-    return deg !== undefined && deg <= 360 ? (deg / 360) * 100 : undefined;
+    return deg === undefined ? undefined : (deg / 360) * 100;
   }
 
   return undefined;
@@ -118,13 +127,15 @@ function resolveStops(
 
   const resolved: { color: string; opacity: number; position: number; hint?: number }[] = [];
   const pending: StopEntry[] = [];
-  let start = 0;
+  // The first stop may lie before 0%, and one without a position sits at 0%.
+  let start = stops[0]?.position ?? 0;
 
   for (const [index, current] of stops.entries()) {
     pending.push(current);
 
     const end =
-      current.position ?? (index === 0 ? 0 : index === stops.length - 1 ? 100 : undefined);
+      current.position ??
+      (index === 0 ? 0 : index === stops.length - 1 ? Math.max(100, start) : undefined);
 
     if (end === undefined) continue;
 
@@ -161,7 +172,8 @@ function resolveStops(
 }
 
 type MixExtraction = {
-  readonly mix: GradientMix | undefined;
+  /** The stated color space. sRGB is the default for legacy colors, but not for wide ones. */
+  readonly mix: GradientMix | "srgb" | undefined;
   readonly rest: readonly string[];
 };
 
@@ -190,7 +202,7 @@ function extractMix(tokens: readonly string[]): MixExtraction | undefined {
   const next1 = tokens[inIndex + 2]?.toLowerCase();
   const next2 = tokens[inIndex + 3]?.toLowerCase();
 
-  let mix: GradientMix | undefined;
+  let mix: GradientMix | "srgb";
   let consumed = 2;
 
   if (space === "oklab") {
@@ -206,7 +218,7 @@ function extractMix(tokens: readonly string[]): MixExtraction | undefined {
     mix = "oklch";
   } else if (space === "srgb") {
     if (next1 !== undefined && hueMethods.has(next1)) return undefined;
-    mix = undefined;
+    mix = "srgb";
   } else {
     return undefined;
   }
@@ -221,6 +233,7 @@ function parseLengthOrPercent(
   token: string,
   axisSize: number | undefined,
   allowPercent: boolean,
+  parse: (token: string) => number | undefined = parseNonNegative,
 ): number | undefined {
   const lower = token.toLowerCase();
 
@@ -229,11 +242,11 @@ function parseLengthOrPercent(
   if (lower.endsWith("%")) {
     if (!allowPercent) return undefined;
 
-    return parseNonNegative(lower.slice(0, -1));
+    return parse(lower.slice(0, -1));
   }
 
   if (lower.endsWith("px")) {
-    const px = parseNonNegative(lower.slice(0, -2));
+    const px = parse(lower.slice(0, -2));
 
     if (px === undefined) return undefined;
 
@@ -266,9 +279,7 @@ function parseCenterCoord(
     if (lower === "bottom") return 100;
   }
 
-  const value = parseLengthOrPercent(lower, axisSize, true);
-
-  return value !== undefined && value >= 0 && value <= 100 ? value : undefined;
+  return parseLengthOrPercent(lower, axisSize, true, parsePlace);
 }
 
 function parsePosition(
@@ -407,12 +418,8 @@ function parseDegreeToken(token: string): number | undefined {
   const lower = token.toLowerCase();
 
   if (!lower.endsWith("deg")) return undefined;
-  const num = lower.slice(0, -3);
 
-  if (!signedNumber.test(num)) return undefined;
-  const value = Number(num);
-
-  return Number.isFinite(value) ? value : undefined;
+  return parseNumber(lower.slice(0, -3));
 }
 
 /**
@@ -420,7 +427,7 @@ function parseDegreeToken(token: string): number | undefined {
  *
  * Supports `in oklab`, `in oklch` (including default `shorter hue`), color hints, and explicit
  * radial radii in `%` or `px` (resolved against `box`). Rejects unsupported color spaces,
- * unsupported extent keywords, and malformed stop/hint syntax.
+ * sRGB mixing of wide colors, unsupported extent keywords, and malformed stop/hint syntax.
  */
 export function parseGradientCss(
   image: string,
@@ -450,7 +457,13 @@ export function parseGradientCss(
   const extracted = extractMix(tokens);
 
   if (extracted === undefined) return undefined;
-  const { mix, rest } = extracted;
+  const { mix: stated, rest } = extracted;
+
+  // Browsers leave out the space when it is the default, so read it back from the colors.
+  const mix = gradientMixOf(stops, stated === "srgb" ? undefined : stated);
+
+  // Draftroom has no way to keep wide colors mixed in sRGB. Report it instead of changing it.
+  if (stated === "srgb" && mix !== undefined) return undefined;
   const mixField = mix === undefined ? {} : { mix };
 
   if (kind === "linear") {

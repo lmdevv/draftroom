@@ -4,10 +4,12 @@ import {
   changePage,
   commit,
   copyLayers,
+  cropStops,
   decodeLayers,
   editableRoots,
   encodeLayers,
   encodeStyles,
+  flattenGradientStops,
   fromSheet,
   gradientCss,
   hintFactor,
@@ -22,7 +24,6 @@ import {
   readDesign,
   readSheet,
   sampleGradientAt,
-  sampleGradientStopsForSvg,
   swapPaints,
   withSheet,
   writeDesign,
@@ -237,21 +238,21 @@ it.effect(
           ...linear,
           stops: [first, { ...first, position: 50 }, { ...last, position: 49.9 }, last],
         },
-        { ...linear, stops: [{ ...first, position: -0.01 }, last] },
-        { ...linear, stops: [first, { ...last, position: 100.01 }] },
+        { ...linear, stops: [{ ...first, position: -1_000_001 }, last] },
+        { ...linear, stops: [first, { ...last, position: 1_000_001 }] },
         { ...linear, stops: [{ ...first, position: Number.NaN }, last] },
         { ...linear, stops: [{ ...first, color: "#fff" }, last] },
         { ...linear, stops: [{ ...first, color: "red" }, last] },
         { ...linear, stops: [{ ...first, opacity: -0.01 }, last] },
         { ...linear, stops: [{ ...first, opacity: 1.01 }, last] },
         { ...linear, stops: [{ ...first, opacity: Infinity }, last] },
-        { ...radialCircle, x: -1 },
-        { ...radialCircle, x: 101 },
+        { ...radialCircle, x: -1_000_001 },
+        { ...radialCircle, x: 1_000_001 },
         { ...radialCircle, y: Number.NaN },
         { ...radialEllipse, y: Infinity },
         { ...conic, angle: Number.NaN },
-        { ...conic, x: -0.1 },
-        { ...conic, y: 100.1 },
+        { ...conic, x: -1_000_001 },
+        { ...conic, y: 1_000_001 },
       ];
 
       for (const badFill of invalidTypedFills) {
@@ -731,10 +732,69 @@ it("formats and parses gradient CSS with mixing, hints, and percent or pixel rad
   }
 });
 
-/** Evaluate piecewise linear premultiplied sRGB interpolation on expanded SVG stops. */
+it("keeps stops outside the box, and cuts them only where a format cannot", () => {
+  const turned: Gradient = {
+    kind: "linear",
+    angle: 90,
+    mix: "oklab",
+    stops: [
+      { position: -25, color: "#dddddd", opacity: 1, hint: 60 },
+      { position: 125, color: "#a4a4a4", opacity: 1 },
+    ],
+  };
+
+  const css = "linear-gradient(90deg in oklab, #dddddd -25%, 60%, #a4a4a4 125%)";
+  assert.strictEqual(gradientCss(turned), css);
+  assert.deepEqual(parseGradientCss(css, parseCssColor), turned);
+
+  const outside = parseGradientCss(
+    "radial-gradient(12.5% 8.335% at 50% -50%, #ff0000 1e-7%, #0000ff)",
+    parseCssColor,
+  );
+
+  assert.strictEqual(outside?.kind === "radial" ? outside.y : undefined, -50);
+  assert.strictEqual(outside?.stops[0]?.position, 1e-7);
+  assert.isUndefined(
+    parseGradientCss("linear-gradient(#ff0000 -2000000%, #0000ff)", parseCssColor),
+  );
+
+  const cut = cropStops([
+    { position: -100, color: "#000000", opacity: 0 },
+    { position: 100, color: "#ffffff", opacity: 1 },
+    { position: 300, color: "#000000", opacity: 1 },
+  ]);
+
+  assert.deepEqual(cut, [
+    { position: 0, color: "#808080", opacity: 0.5 },
+    { position: 100, color: "#ffffff", opacity: 1 },
+    { position: 100, color: "#ffffff", opacity: 1 },
+  ]);
+
+  const beyond = [
+    { position: 120, color: "#ff0000", opacity: 1 },
+    { position: 160, color: "#0000ff", opacity: 1 },
+  ];
+
+  assert.deepEqual(cropStops(beyond), [{ position: 0, color: "#ff0000", opacity: 1 }]);
+});
+
+it("reads the mixing space that a browser leaves out for wide colors", () => {
+  const p3 = "color(display-p3 1 0.1 0.2)";
+  const plain = parseGradientCss("linear-gradient(" + p3 + ", #0000ff)", parseCssColor);
+  assert.strictEqual(plain?.mix, "oklab");
+  assert.isUndefined(
+    parseGradientCss("linear-gradient(in srgb, " + p3 + ", #0000ff)", parseCssColor),
+  );
+  const legacy = parseGradientCss("linear-gradient(in srgb, #ff0000, #0000ff)", parseCssColor);
+  assert.isDefined(legacy);
+  assert.isUndefined(legacy.mix);
+});
+
+/** What a renderer shows, as color times alpha. SVG blends color apart from alpha, CSS with it. */
 function evalSvgStopsAt(
-  svgStops: ReturnType<typeof sampleGradientStopsForSvg>,
+  svgStops: ReturnType<typeof flattenGradientStops>,
   position: number,
+  weighted: boolean,
 ): readonly [number, number, number, number] {
   for (let i = 0; i < svgStops.length - 1; i++) {
     const a = svgStops[i];
@@ -752,6 +812,14 @@ function evalSvgStopsAt(
       const [r0, g0, b0] = srgbChannelsOf(a.color);
       const [r1, g1, b1] = srgbChannelsOf(b.color);
       const alpha = a.opacity + (b.opacity - a.opacity) * t;
+
+      if (!weighted)
+        return [
+          (r0 * (1 - t) + r1 * t) * alpha,
+          (g0 * (1 - t) + g1 * t) * alpha,
+          (b0 * (1 - t) + b1 * t) * alpha,
+          alpha,
+        ];
 
       return [
         r0 * a.opacity * (1 - t) + r1 * b.opacity * t,
@@ -771,7 +839,7 @@ function evalSvgStopsAt(
 
 it("samples SVG stops within 2/255 per channel for OKLAB, OKLCH, hints, alpha, and wide gamut", () => {
   // Legacy sRGB without hints produces no extra stops.
-  const plain = sampleGradientStopsForSvg([
+  const plain = flattenGradientStops([
     { position: 0, color: "#ea6d51", opacity: 1 },
     { position: 100, color: "#f8cf72", opacity: 1 },
   ]);
@@ -826,6 +894,32 @@ it("samples SVG stops within 2/255 per channel for OKLAB, OKLCH, hints, alpha, a
       ],
     },
     {
+      name: "see-through sRGB stops",
+      mix: undefined,
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1 },
+        { position: 40, color: "#0000ff", opacity: 0 },
+        { position: 100, color: "#00ff00", opacity: 0.6 },
+      ],
+    },
+    {
+      name: "see-through hue sweep",
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 0 },
+        { position: 100, color: "#0060ff", opacity: 1 },
+      ],
+    },
+    {
+      name: "wide colors without a stated space",
+      mix: undefined,
+      stops: [
+        { position: 0, color: "color(display-p3 1 0.1 0.2)", opacity: 1 },
+        { position: 50, color: "#22cc55", opacity: 1 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    },
+    {
       name: "P3 and OKLCH stops with coincident hard edge",
       mix: "oklch",
       stops: [
@@ -838,34 +932,39 @@ it("samples SVG stops within 2/255 per channel for OKLAB, OKLCH, hints, alpha, a
   ];
 
   for (const item of cases) {
-    const svgStops = sampleGradientStopsForSvg(item.stops, item.mix);
-    assert.isTrue(svgStops.length > item.stops.length, item.name);
+    const svgStops = cropStops(flattenGradientStops(item.stops, item.mix));
 
-    for (let step = 1; step < 500; step++) {
-      const pos = (step / 500) * 100;
+    if (item.name !== "see-through sRGB stops")
+      assert.isTrue(svgStops.length > item.stops.length, item.name);
 
-      // Skip exact step discontinuities where left and right limits differ.
-      if (item.stops.some((s) => Math.abs(s.position - pos) < 0.05)) continue;
-      const expected = sampleGradientAt(item.stops, pos, item.mix);
-      const [er, eg, eb] = srgbChannelsOf(expected.color);
-      const ea = expected.opacity;
-      const expectedPremul = [er * ea, eg * ea, eb * ea, ea] as const;
-      const actualPremul = evalSvgStopsAt(svgStops, pos);
+    for (const weighted of [false, true])
+      for (let step = 1; step < 500; step++) {
+        const pos = (step / 500) * 100;
 
-      for (let channel = 0; channel < 4; channel++) {
-        const diff = Math.abs((actualPremul[channel] ?? 0) - (expectedPremul[channel] ?? 0)) * 255;
-        assert.isAtMost(
-          diff,
-          2,
-          item.name +
-            " at " +
-            String(pos) +
-            "% channel " +
-            String(channel) +
-            " diff=" +
-            String(diff),
-        );
+        // Skip exact step discontinuities where left and right limits differ.
+        if (item.stops.some((s) => Math.abs(s.position - pos) < 0.05)) continue;
+        const expected = sampleGradientAt(item.stops, pos, item.mix);
+        const [er, eg, eb] = srgbChannelsOf(expected.color);
+        const ea = expected.opacity;
+        const expectedPremul = [er * ea, eg * ea, eb * ea, ea] as const;
+        const actualPremul = evalSvgStopsAt(svgStops, pos, weighted);
+
+        for (let channel = 0; channel < 4; channel++) {
+          const diff =
+            Math.abs((actualPremul[channel] ?? 0) - (expectedPremul[channel] ?? 0)) * 255;
+
+          assert.isAtMost(
+            diff,
+            2,
+            item.name +
+              " at " +
+              String(pos) +
+              "% channel " +
+              String(channel) +
+              " diff=" +
+              String(diff),
+          );
+        }
       }
-    }
   }
 });

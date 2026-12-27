@@ -1619,9 +1619,13 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const bgColor = importColor(style.backgroundColor);
       const solid = isOpaqueOrVisibleSolid(bgColor) ? bgColor : undefined;
 
+      const borderResult = snapshotBorder(style, type.current);
+      const insets = borderInsetsOf(borderResult.border);
+
+      // CSS paints a gradient inside the border, so its pixel sizes count from there.
       const gradient = importGradient(style.backgroundImage, {
-        width: rawWidth,
-        height: rawHeight,
+        width: rawWidth - insets.left - insets.right,
+        height: rawHeight - insets.top - insets.bottom,
       });
 
       const rasterFill =
@@ -1647,8 +1651,6 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const shadows = importShadows(style, type.current);
 
       if (shadows.skipped) addOmission(omissions, "unsupported shadows");
-
-      const borderResult = snapshotBorder(style, type.current);
 
       if (borderResult.skipped) addOmission(omissions, "unsupported borders");
 
@@ -1893,7 +1895,6 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       layers.push(frameLayer);
 
-      const insets = borderInsetsOf(borderResult.border);
       const padLeft = effectiveAutoLayout ? nonNegativePixels(style.paddingLeft) : 0;
       const padRight = effectiveAutoLayout ? nonNegativePixels(style.paddingRight) : 0;
       const padTop = effectiveAutoLayout ? nonNegativePixels(style.paddingTop) : 0;

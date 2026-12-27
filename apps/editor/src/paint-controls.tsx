@@ -128,8 +128,8 @@ export function PaintControls({
   swap: () => void;
   sample: (channel: PaintChannel, layers?: readonly Layer[]) => void;
   focusLayer: (id: LayerId) => void;
-  /** The first layer with the size it has on the canvas. */
-  rendered: Layer | undefined;
+  /** Layers with the size they have on the canvas. */
+  rendered: ReadonlyMap<LayerId, Layer>;
   hasChildren: boolean;
   inFlow: boolean;
 }) {
@@ -139,7 +139,7 @@ export function PaintControls({
   const layer = surfaces[0] ?? layers[0];
 
   if (!layer) return null;
-  const paintSize = paddingBox(rendered ?? layer);
+  const paintSize = (item: Layer) => paddingBox(rendered.get(item.id) ?? item);
   const editable = surfaces.length > 0;
   const single = layers.length === 1 && editable;
   const primary = paintMode.index === primaryIndex(layer);
@@ -153,8 +153,10 @@ export function PaintControls({
   const shadows = shared(surfaces, (item) => item.shadows ?? []);
   const filters = shared(surfaces, (item) => item.filters ?? []);
 
-  const edit = (patch: Partial<FillPaint>) =>
-    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch));
+  const editEach = (patch: (item: Layer) => Partial<FillPaint>) =>
+    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch(item)));
+
+  const edit = (patch: Partial<FillPaint>) => editEach(() => patch);
 
   const add = () => {
     const change = changeStack(layer, { kind: "add" });
@@ -246,10 +248,13 @@ export function PaintControls({
                 value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
                 options={fills}
                 onChange={(kind) => {
-                  edit({
-                    fill: kind === "image" ? sampleImage : changeFill(first.fill, kind, paintSize),
+                  editEach((item) => ({
+                    fill:
+                      kind === "image"
+                        ? sampleImage
+                        : changeFill(first.fill, kind, paintSize(item)),
                     fillEnabled: true,
-                  });
+                  }));
                 }}
               />
             ) : null}
@@ -304,7 +309,7 @@ export function PaintControls({
                 />
                 {vectorizing ? (
                   <VectorizeDialog
-                    layer={rendered ?? layer}
+                    layer={rendered.get(layer.id) ?? layer}
                     fill={first.fill}
                     inFlow={inFlow}
                     fresh={() => LayerId.make(crypto.randomUUID())}
@@ -342,8 +347,10 @@ export function PaintControls({
                 ) : null}
                 <GradientControls
                   gradient={first.fill}
-                  size={paintSize}
-                  apply={(gradient) => edit({ fill: gradient, fillEnabled: true })}
+                  size={paintSize(layer)}
+                  change={(paint) =>
+                    editEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
+                  }
                 />
               </>
             ) : null}

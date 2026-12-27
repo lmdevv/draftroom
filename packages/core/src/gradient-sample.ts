@@ -11,7 +11,6 @@ import {
   parseColor,
   srgbChannelsOf,
   srgbHexFromChannels,
-  toDisplayP3,
   type Channels,
   type Color,
 } from "./color.ts";
@@ -104,6 +103,19 @@ function formatFromOklch(lch: Channels, left: Color, right: Color): Color {
 }
 
 /**
+ * The space a browser mixes a gradient in.
+ *
+ * Without a stated space, CSS mixes legacy sRGB colors in sRGB. One wide color moves the whole
+ * gradient to OKLAB.
+ */
+export function gradientMixOf(
+  stops: readonly Pick<GradientStop, "color">[],
+  mix: GradientMix | undefined,
+): GradientMix | undefined {
+  return mix ?? (stops.some((stop) => colorSpaceOf(stop.color) !== "srgb") ? "oklab" : undefined);
+}
+
+/**
  * Interpolate two gradient stops at an eased interpolation factor `factor` in `[0, 1]`.
  *
  * Uses CSS Color 4 alpha premultiplication for rectangular coordinates and keeps OKLCH hue
@@ -113,8 +125,9 @@ export function interpolateStops(
   left: Pick<GradientStop, "color" | "opacity">,
   right: Pick<GradientStop, "color" | "opacity">,
   factor: number,
-  mix?: GradientMix,
+  stated?: GradientMix,
 ): SampledStop {
+  const mix = gradientMixOf([left, right], stated);
   const t = Math.max(0, Math.min(1, factor));
 
   if (t <= 0) return { color: left.color, opacity: left.opacity };
@@ -147,43 +160,16 @@ export function interpolateStops(
     return { color: formatFromOklch([L, C, H], left.color, right.color), opacity };
   }
 
-  const leftSpace = colorSpaceOf(left.color);
-  const rightSpace = colorSpaceOf(right.color);
+  // Keep exact byte arithmetic at half-step rounding boundaries for legacy sRGB gradients.
+  const a = parseColor(left.color).components;
+  const b = parseColor(right.color).components;
 
-  if (leftSpace === "srgb" && rightSpace === "srgb") {
-    // Keep exact byte arithmetic at half-step rounding boundaries for legacy sRGB gradients.
-    const a = parseColor(left.color).components;
-    const b = parseColor(right.color).components;
+  const byte = (i: 0 | 1 | 2) =>
+    Math.round(lerp(a[i] * 255, b[i] * 255, weight))
+      .toString(16)
+      .padStart(2, "0");
 
-    const byte = (i: 0 | 1 | 2) =>
-      Math.round(lerp(a[i] * 255, b[i] * 255, weight))
-        .toString(16)
-        .padStart(2, "0");
-
-    return { color: "#" + byte(0) + byte(1) + byte(2), opacity };
-  }
-
-  if (leftSpace === "oklch" || rightSpace === "oklch") {
-    const [l0, c0, h0] = colorToOklchChannels(left.color);
-    const [l1, c1, h1] = colorToOklchChannels(right.color);
-    const L = lerp(l0, l1, weight);
-    const C = lerp(c0, c1, weight);
-    const H = interpolateShorterHue(h0, c0, h1, c1, t);
-
-    return { color: oklch([L, C, H]), opacity };
-  }
-
-  const a = parseColor(toDisplayP3(left.color)).components;
-  const b = parseColor(toDisplayP3(right.color)).components;
-
-  return {
-    color: displayP3([
-      lerp(a[0], b[0], weight),
-      lerp(a[1], b[1], weight),
-      lerp(a[2], b[2], weight),
-    ]),
-    opacity,
-  };
+  return { color: "#" + byte(0) + byte(1) + byte(2), opacity };
 }
 
 /** Sample a single `[left, right]` span at `position` along the gradient line, honoring `left.hint` and `mix`. */
@@ -206,12 +192,13 @@ function sampleStopSpan(
   return interpolateStops(left, right, hintFactor(x, h), mix);
 }
 
-/** Sample the visible color and opacity at any percentage `position` in `[0, 100]` along a gradient. */
+/** Sample the visible color and opacity at any percentage `position` along a gradient. */
 export function sampleGradientAt(
   stops: readonly GradientStop[],
   position: number,
-  mix?: GradientMix,
+  stated?: GradientMix,
 ): SampledStop {
+  const mix = gradientMixOf(stops, stated);
   const first = stops[0];
 
   if (first === undefined) return { color: "#000000", opacity: 1 };
@@ -247,123 +234,163 @@ function hasActiveHint(left: GradientStop, right: GradientStop): boolean {
   return Math.abs(left.hint - middle) > HINT_EPSILON;
 }
 
+/**
+ * Largest visible difference between the true color and a straight blend of the two ends.
+ *
+ * SVG blends color and alpha separately. A PDF printed from CSS blends colors weighted by alpha.
+ * Checking both keeps one list of stops right for either.
+ */
 function segmentChannelError(c0: Rgba, c1: Rgba, actual: Rgba, f: number): number {
-  const aLin = lerp(c0[3], c1[3], f);
-  let maxErr = Math.abs(actual[3] - aLin) * 255;
+  const alpha = lerp(c0[3], c1[3], f);
+  let error = Math.abs(actual[3] - alpha);
 
-  for (let i = 0; i < 3; i++) {
-    const v0 = c0[i] ?? 0;
-    const v1 = c1[i] ?? 0;
-    const actualV = actual[i] ?? 0;
-    const premulActual = actualV * actual[3];
-    const premulLin = lerp(v0 * c0[3], v1 * c1[3], f);
-    maxErr = Math.max(maxErr, Math.abs(premulActual - premulLin) * 255);
+  for (const i of [0, 1, 2] as const) {
+    const visible = actual[i] * actual[3];
 
-    if (actual[3] > 1e-4 && aLin > 1e-4) {
-      const unpremulLin = premulLin / aLin;
-      maxErr = Math.max(maxErr, Math.abs(actualV - unpremulLin) * 255);
-    }
-
-    if (c0[3] > 1e-4 && c1[3] > 1e-4) {
-      maxErr = Math.max(maxErr, Math.abs(actualV - lerp(v0, v1, f)) * 255);
-    }
+    error = Math.max(
+      error,
+      Math.abs(visible - lerp(c0[i], c1[i], f) * alpha),
+      Math.abs(visible - lerp(c0[i] * c0[3], c1[i] * c1[3], f)),
+    );
   }
 
-  return maxErr;
+  return error * 255;
 }
 
 function roundPosition(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
 
+/** A see-through end has no visible color of its own, so it takes the one the blend runs into. */
+const BLEND_EDGE = 1e-9;
+
+/** Whether a plain blend between two sRGB stops already gives the right colors everywhere. */
+function blendsPlainly(left: GradientStop, right: GradientStop, mix: GradientMix | undefined) {
+  if (hasActiveHint(left, right)) return false;
+
+  if (left.color === right.color) return true;
+
+  return mix === undefined && left.opacity === right.opacity;
+}
+
 /**
- * Expand a gradient's stops into sRGB-linear SVG stops when `mix` or color hints are active.
+ * Expand a gradient into stops that need no color space, hint or alpha weighting.
  *
- * Plain sRGB gradients without hints keep their exact original stops. Spans using OKLAB, OKLCH,
- * or non-midpoint hints are adaptively subdivided so no RGBA channel diverges by more than 1/255.
+ * SVG and PDF blend sRGB stops in a straight line, with color and alpha apart. Spans where that
+ * looks different are divided until no visible channel is off by more than 1/255.
  */
-export function sampleGradientStopsForSvg(
+export function flattenGradientStops(
   stops: readonly GradientStop[],
-  mix?: GradientMix,
+  stated?: GradientMix,
 ): readonly SvgGradientStop[] {
-  const needsSampling =
-    mix !== undefined ||
-    stops.some((stop, index) => {
-      const next = stops[index + 1];
-
-      return next !== undefined && hasActiveHint(stop, next);
-    });
-
-  if (!needsSampling) {
-    return stops.map(({ position, color, opacity }) => ({ position, color, opacity }));
-  }
-
+  const mix = gradientMixOf(stops, stated);
   const output: SvgGradientStop[] = [];
 
-  for (let index = 0; index < stops.length - 1; index++) {
-    const left = stops[index];
+  const push = (position: number, { color, opacity }: SampledStop) => {
+    const last = output.at(-1);
+
+    if (last?.position === position && last.color === color && last.opacity === opacity) return;
+    output.push({ position, color, opacity });
+  };
+
+  for (const [index, left] of stops.entries()) {
     const right = stops[index + 1];
 
-    if (left === undefined || right === undefined) continue;
-
-    if (index === 0)
-      output.push({ position: left.position, color: left.color, opacity: left.opacity });
+    if (right === undefined) {
+      push(left.position, left);
+      continue;
+    }
 
     const span = right.position - left.position;
 
-    if (span <= 0) {
-      output.push({ position: right.position, color: right.color, opacity: right.opacity });
-      continue;
-    }
-
-    const activeHint = hasActiveHint(left, right);
-
-    if (mix === undefined && !activeHint) {
-      output.push({ position: right.position, color: right.color, opacity: right.opacity });
-      continue;
-    }
-
-    if (left.hint !== undefined && Math.abs(left.hint - left.position) <= HINT_EPSILON) {
-      output.push({ position: left.position, color: right.color, opacity: right.opacity });
-      output.push({ position: right.position, color: right.color, opacity: right.opacity });
-      continue;
-    }
-
-    if (left.hint !== undefined && Math.abs(left.hint - right.position) <= HINT_EPSILON) {
-      output.push({ position: right.position, color: left.color, opacity: left.opacity });
-      output.push({ position: right.position, color: right.color, opacity: right.opacity });
+    if (span <= 0 || blendsPlainly(left, right, mix)) {
+      push(left.position, left);
       continue;
     }
 
     const h = left.hint === undefined ? 0.5 : (left.hint - left.position) / span;
 
-    const evalAt = (u: number) => interpolateStops(left, right, hintFactor(u, h), mix);
+    if (h <= HINT_EPSILON || h >= 1 - HINT_EPSILON) {
+      const edge = h <= HINT_EPSILON ? left.position : right.position;
 
-    const subdivide = (u0: number, c0: Rgba, u1: number, c1: Rgba, depth: number) => {
-      const uMid = (u0 + u1) / 2;
-      const midSample = evalAt(uMid);
-      const cMid = toSrgbRgba(midSample);
+      push(left.position, left);
+      push(edge, left);
+      push(edge, right);
+      continue;
+    }
 
-      const err = Math.max(
-        segmentChannelError(c0, c1, toSrgbRgba(evalAt(lerp(u0, u1, 0.25))), 0.25),
-        segmentChannelError(c0, c1, cMid, 0.5),
-        segmentChannelError(c0, c1, toSrgbRgba(evalAt(lerp(u0, u1, 0.75))), 0.75),
+    const at = (u: number) => interpolateStops(left, right, hintFactor(u, h), mix);
+
+    const edge = (stop: GradientStop, factor: number): SampledStop =>
+      stop.opacity === 0
+        ? { color: interpolateStops(left, right, factor, mix).color, opacity: 0 }
+        : stop;
+
+    const from = edge(left, BLEND_EDGE);
+    const to = edge(right, 1 - BLEND_EDGE);
+
+    const divide = (u0: number, c0: Rgba, u1: number, c1: Rgba, depth: number) => {
+      const middle = (u0 + u1) / 2;
+      const sample = at(middle);
+      const center = toSrgbRgba(sample);
+
+      const error = Math.max(
+        segmentChannelError(c0, c1, toSrgbRgba(at(lerp(u0, u1, 0.25))), 0.25),
+        segmentChannelError(c0, c1, center, 0.5),
+        segmentChannelError(c0, c1, toSrgbRgba(at(lerp(u0, u1, 0.75))), 0.75),
       );
 
-      if (err <= SVG_CHANNEL_TOLERANCE || depth >= SVG_MAX_DEPTH) return;
+      if (error <= SVG_CHANNEL_TOLERANCE || depth >= SVG_MAX_DEPTH) return;
 
-      subdivide(u0, c0, uMid, cMid, depth + 1);
-      output.push({
-        position: roundPosition(left.position + span * uMid),
-        color: midSample.color,
-        opacity: midSample.opacity,
-      });
-      subdivide(uMid, cMid, u1, c1, depth + 1);
+      divide(u0, c0, middle, center, depth + 1);
+      push(roundPosition(left.position + span * middle), sample);
+      divide(middle, center, u1, c1, depth + 1);
     };
 
-    subdivide(0, toSrgbRgba(left), 1, toSrgbRgba(right), 0);
-    output.push({ position: right.position, color: right.color, opacity: right.opacity });
+    push(left.position, from);
+    divide(0, toSrgbRgba(from), 1, toSrgbRgba(to), 0);
+    push(right.position, to);
   }
 
   return output;
+}
+
+/** Cut flattened stops at 0% and 100%, because SVG pulls offsets outside that range to its ends. */
+export function cropStops(stops: readonly SvgGradientStop[]): readonly SvgGradientStop[] {
+  const first = stops[0];
+  const last = stops.at(-1);
+
+  if (first === undefined || last === undefined) return stops;
+
+  if (first.position >= 0 && last.position <= 100) return stops;
+
+  if (last.position <= 0) return [{ ...last, position: 0 }];
+
+  if (first.position >= 100) return [{ ...first, position: 0 }];
+
+  const cut = (position: number) => {
+    const index = stops.findIndex((stop) => stop.position > position);
+    const right = stops[index];
+    const left = stops[index - 1];
+
+    if (right === undefined || left === undefined) return undefined;
+    const t = (position - left.position) / (right.position - left.position);
+    const a = srgbChannelsOf(left.color);
+    const b = srgbChannelsOf(right.color);
+
+    return {
+      position,
+      color: srgbHexFromChannels([lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]),
+      opacity: lerp(left.opacity, right.opacity, t),
+    };
+  };
+
+  const start = first.position < 0 ? cut(0) : undefined;
+  const end = last.position > 100 ? cut(100) : undefined;
+
+  return [
+    ...(start === undefined ? [] : [start]),
+    ...stops.filter((stop) => stop.position >= 0 && stop.position <= 100),
+    ...(end === undefined ? [] : [end]),
+  ];
 }

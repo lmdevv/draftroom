@@ -7,6 +7,7 @@ import {
   mulMatrix,
   newLayer,
   outlineOutset,
+  setLayoutAlign,
   setLayoutDirection,
   visibleStroke,
   type Layer,
@@ -291,7 +292,13 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
   const block = Math.max(0, Math.min(...children.map((child) => child.y)));
   const widest = Math.max(...children.map((child) => child.width));
   const gap = children.length === 1 ? block : inferred.gap;
-  const even = { ...inferred, gap, padding: block };
+
+  // Removing the flow keeps its baseline setting, which positions alone cannot show.
+  const kept = frame.layout?.direction === "free" ? frame.layout.baseline : undefined;
+  const spaced = { ...inferred, gap, padding: block };
+
+  const even =
+    direction === "row" && kept !== undefined ? (setLayoutAlign(spaced, kept) ?? spaced) : spaced;
 
   const layout =
     inline === block

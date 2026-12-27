@@ -143,9 +143,12 @@ it.effect("leaves older files without baseline fields unchanged", () =>
     const saved = yield* writeDesign(design);
     assert.notInclude(saved, "baseline");
     assert.deepEqual(yield* readDesign(saved), design);
-    assert.isUndefined(frameStyle(legacyFree).alignItems);
-    assert.isUndefined(frameStyle(legacyFree).gap);
-    assert.isUndefined(frameStyle(legacyFree).justifyContent);
+    // Exported HTML carries the saved flow settings of a free frame, so they survive a round trip.
+    assert.include(frameStyle(legacyFree), {
+      alignItems: "start",
+      gap: 8,
+      justifyContent: "start",
+    });
   }),
 );
 
@@ -239,7 +242,7 @@ it.effect(
       assert.strictEqual(cssOf(lastRow).get("align-items"), "last baseline");
       assert.strictEqual(cssOf(col).get("align-items"), "start");
       assert.strictEqual(cssOf(grid).get("align-items"), "last baseline");
-      assert.isFalse(cssOf(free).has("align-items"));
+      assert.strictEqual(cssOf(free).get("align-items"), "start");
 
       const toLast = yield* stylePatch(row, { alignItems: "last baseline" }, parseCssColor);
 

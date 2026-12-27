@@ -1,4 +1,4 @@
-import { isSizedRadial, type Point } from "@draftroom/core";
+import { gradientReach, isSizedRadial, type Point, type RadialRadius } from "@draftroom/core";
 import { moveStopPosition, type Gradient } from "./gradients.ts";
 
 /** Interactive handle on an on-canvas gradient track. */
@@ -149,8 +149,8 @@ function snapAxis(
 
   const result = snapPercent(
     rawPercent,
-    0,
-    100,
+    -gradientReach,
+    gradientReach,
     (target) => Math.abs(valuePx - (target / 100) * size),
     snapLocal,
     free,
@@ -229,6 +229,15 @@ function unwrapConicPosition(modPos: number, min: number, max: number, initial: 
   return modPos;
 }
 
+/** Scale both radii to a new height. A gradient without any size grows as a circle. */
+function scaleRadius(radius: RadialRadius, nextRyPx: number, w: number, h: number): RadialRadius {
+  const y = cleanZero((nextRyPx / h) * 100);
+
+  if (radius.y > 0) return { x: cleanZero(radius.x * (y / radius.y)), y };
+
+  return radius.x > 0 || w <= 0 ? { x: radius.x, y } : { x: (nextRyPx / w) * 100, y };
+}
+
 /**
  * Project a gradient's on-canvas track geometry into local padding-box pixels.
  *
@@ -302,7 +311,10 @@ export function gradientTrack(
           angle: undefined,
           radiusX,
           radiusY,
-          stops: fill.stops.map(() => center),
+          // Keep the stops beside the center, so the radius can be dragged out again.
+          stops: fill.stops.map((_, index) =>
+            pointAt(center.x + ((index + 1) * RADIAL_STOP_OFFSET_PX) / scale, center.y),
+          ),
           radius: 0,
           rx,
           ry,
@@ -432,8 +444,8 @@ export function gradientTrack(
  * Apply a single stateless pointer drag to a gradient handle in local padding-box coordinates.
  *
  * `point` is the original handle position plus pointer delta. Preserves the original `fill`
- * unchanged at rest or on inapplicable/degenerate inputs, clamps centers to `0..100%` and stops
- * to neighbor bounds, snaps centers and stops within 5 screen pixels to `0/50/100` unless `free`,
+ * unchanged at rest or on inapplicable/degenerate inputs, keeps stops between their neighbors,
+ * snaps centers and stops within 5 screen pixels to `0/50/100` unless `free`,
  * and normalizes edited angles with 45° magnetic snapping (or 15° steps with `shift`).
  */
 export function dragGradient(
@@ -457,27 +469,29 @@ export function dragGradient(
 
     if ((w <= 0 && h <= 0) || isAtRest(point, track.center)) return { fill, snapped: false };
     const nextX = snapAxis(point.x, track.center.x, w, fill.x, snapLocal, options.free);
-    const nextY = snapAxis(point.y, track.center.y, h, fill.y, snapLocal, options.free);
+    const bottomY = track.center.y + track.ry;
+    const pulled = snapAxis(point.y, track.center.y, h, fill.y, snapLocal, options.free);
+
+    // A magnet on the anchored end would shrink the gradient to nothing.
+    const nextY =
+      isSizedRadial(fill) && pulled.snapped && (pulled.percent / 100) * h === bottomY
+        ? snapAxis(point.y, track.center.y, h, fill.y, snapLocal, true)
+        : pulled;
+
     const snapped = nextX.snapped || nextY.snapped;
 
     if (nextX.percent === fill.x && nextY.percent === fill.y) return { fill, snapped };
 
     if (isSizedRadial(fill) && nextY.percent !== fill.y && h > 0) {
-      // Moving the center vertically keeps the bottom radius handle anchored and scales both radii.
-      const bottomY = track.center.y + track.ry;
-      const newCy = (nextY.percent / 100) * h;
-      const newRyPx = Math.max(0, bottomY - newCy);
-      const nextRy = cleanZero((newRyPx / h) * 100);
-
-      const nextRx =
-        fill.radius.y > 0 ? cleanZero(fill.radius.x * (nextRy / fill.radius.y)) : fill.radius.x;
+      // The bottom end stays put. Past it, the gradient grows again from the other side.
+      const nextRyPx = Math.abs(bottomY - (nextY.percent / 100) * h);
 
       return {
         fill: {
           ...fill,
           x: nextX.percent,
           y: nextY.percent,
-          radius: { x: nextRx, y: nextRy },
+          radius: scaleRadius(fill.radius, nextRyPx, w, h),
         },
         snapped,
       };
@@ -492,7 +506,7 @@ export function dragGradient(
 
     if (origin === undefined || Math.abs(point.x - origin.x) <= REST_EPSILON)
       return { fill, snapped: false };
-    const nextRxPx = Math.max(0, track.center.x - point.x);
+    const nextRxPx = Math.abs(track.center.x - point.x);
     const nextRx = cleanZero((nextRxPx / w) * 100);
 
     if (nextRx === fill.radius.x) return { fill, snapped: false };
@@ -506,15 +520,11 @@ export function dragGradient(
 
     if (origin === undefined || Math.abs(point.y - origin.y) <= REST_EPSILON)
       return { fill, snapped: false };
-    const nextRyPx = Math.max(0, point.y - track.center.y);
-    const nextRy = cleanZero((nextRyPx / h) * 100);
+    const radius = scaleRadius(fill.radius, Math.abs(point.y - track.center.y), w, h);
 
-    const nextRx =
-      fill.radius.y > 0 ? cleanZero(fill.radius.x * (nextRy / fill.radius.y)) : fill.radius.x;
+    if (radius.x === fill.radius.x && radius.y === fill.radius.y) return { fill, snapped: false };
 
-    if (nextRx === fill.radius.x && nextRy === fill.radius.y) return { fill, snapped: false };
-
-    return { fill: { ...fill, radius: { x: nextRx, y: nextRy } }, snapped: false };
+    return { fill: { ...fill, radius }, snapped: false };
   }
 
   if (handle.kind === "angle") {
@@ -540,8 +550,18 @@ export function dragGradient(
 
   if (stop === undefined || origin === undefined || isAtRest(point, origin))
     return { fill, snapped: false };
-  const min = fill.stops[handle.index - 1]?.position ?? 0;
-  const max = fill.stops[handle.index + 1]?.position ?? 100;
+
+  // The ends of a linear gradient can leave the box. A ring or a radius has fixed ends.
+  const linear = fill.kind === "linear";
+
+  const min =
+    fill.stops[handle.index - 1]?.position ??
+    (linear ? -gradientReach : Math.min(0, stop.position));
+
+  const max =
+    fill.stops[handle.index + 1]?.position ??
+    (linear ? gradientReach : Math.max(100, stop.position));
+
   let next: ReturnType<typeof snapPercent>;
 
   if (fill.kind === "conic") {

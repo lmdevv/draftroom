@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { Effect } from "effect";
-import { activePage, readDesign, LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { activePage, readDesign, LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 
 const frame = {
   ...newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 400, height: 300 }),
@@ -32,14 +32,14 @@ const tile = {
 
 const art: Sheet = { version: 1, name: "Stack study", layers: [frame, card, dot, tile] };
 
-async function open(page: Page, sheet: Sheet) {
+async function open(page: Page, sheet: Sheet, select = "Gallery") {
   await page.goto("/");
   await page.getByLabel("Open file").setInputFiles({
     name: "stack.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(sheet)),
   });
-  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await page.getByRole("button", { name: select, exact: true }).click();
 }
 
 async function bounds(object: Locator) {
@@ -512,10 +512,15 @@ test("baseline alignment aligns two text sizes and a rectangle on first and last
     /align-items: last baseline;/,
   );
 
-  // Switching to column falls back to start and hides baseline, then restores on return to row.
+  // Switching to column falls back to start, says so, and restores baseline on return to row.
   await direction.selectOption("column");
-  await expect(align).toHaveValue("start");
-  await expect(align.locator("option")).toHaveText(["Start", "Center", "End"]);
+  await expect(align.locator("option:checked")).toHaveText("Start (baseline in rows)");
+  await expect(align.locator("option")).toHaveText([
+    "Start (baseline in rows)",
+    "Start",
+    "Center",
+    "End",
+  ]);
   await expect(contents).toHaveCSS("align-items", "start");
   await direction.selectOption("row");
   await expect(align).toHaveValue("last baseline");
@@ -525,6 +530,16 @@ test("baseline alignment aligns two text sizes and a rectangle on first and last
   await page.getByRole("button", { name: "Remove flex", exact: true }).click();
   await expect(direction).toHaveValue("free");
   await direction.selectOption("row");
+  await expect(align).toHaveValue("last baseline");
+
+  // Adding flex back works the layout out from the positions, but keeps baseline.
+  const beforeRemoval = await bounds(chipEl);
+  await page.getByRole("button", { name: "Remove flex", exact: true }).click();
+  await page.getByRole("button", { name: "Add flex", exact: true }).click();
+  await expect(align).toHaveValue("last baseline");
+  expect((await bounds(chipEl)).y).toBeCloseTo(beforeRemoval.y, 0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(align).toHaveValue("last baseline");
 
   // Exported HTML and saved storage both round-trip last baseline.
@@ -547,7 +562,72 @@ test("baseline alignment aligns two text sizes and a rectangle on first and last
 
   // Explicitly changing alignment in a column clears the dormant baseline.
   await direction.selectOption("column");
-  await align.selectOption("center");
+  await align.selectOption("start");
+  await expect(align.locator("option")).toHaveText(["Start", "Center", "End"]);
   await direction.selectOption("row");
-  await expect(align).toHaveValue("center");
+  await expect(align).toHaveValue("start");
+});
+
+const item = (parent: Layer, name: string) => ({
+  ...newLayer(LayerId.make(name), "Rectangle", { x: 0, y: 0, width: 40, height: 20 }, parent.id),
+  name,
+});
+
+test("Align changes grids, alone and together with rows and columns", async ({ page }) => {
+  const layout = { padding: 0, gap: 8, justify: "start" } as const;
+  const grid = { columns: "80px 80px", rows: "auto", rowGap: 8, autoFlow: "row" } as const;
+
+  const rowFrame: Layer = {
+    ...newLayer(LayerId.make("row"), "Frame", { x: 0, y: 0, width: 200, height: 80 }),
+    name: "Row frame",
+    layout: { ...layout, direction: "row", align: "baseline" },
+  };
+
+  const gridFrame: Layer = {
+    ...newLayer(LayerId.make("grid"), "Frame", { x: 0, y: 100, width: 200, height: 80 }),
+    name: "Grid frame",
+    layout: { ...layout, direction: "grid", align: "baseline", grid },
+  };
+
+  const columnFrame: Layer = {
+    ...newLayer(LayerId.make("column"), "Frame", { x: 0, y: 200, width: 200, height: 80 }),
+    name: "Column frame",
+    layout: { ...layout, direction: "column", align: "start" },
+  };
+
+  const layers = [
+    rowFrame,
+    item(rowFrame, "A"),
+    gridFrame,
+    item(gridFrame, "B"),
+    columnFrame,
+    item(columnFrame, "C"),
+  ];
+
+  await open(page, { version: 1, name: "Flows", layers }, "Grid frame");
+
+  const align = page.getByLabel("Align", { exact: true });
+  const pick = (name: string) => page.getByRole("button", { name, exact: true });
+
+  const css = (id: string, value: string) =>
+    expect(page.locator(`[data-id="${id}"] > .contents`)).toHaveCSS("align-items", value);
+
+  await expect(align).toHaveValue("baseline");
+  await align.selectOption("end");
+  await css("grid", "end");
+  await align.selectOption("last baseline");
+  await css("grid", "last baseline");
+
+  await pick("Row frame").click({ modifiers: ["Shift"] });
+  await expect(align.locator("option:checked")).toHaveText("–");
+  await align.selectOption("center");
+  await css("grid", "center");
+  await css("row", "center");
+
+  // A column cannot hold baseline, so it stays as it is.
+  await pick("Column frame").click({ modifiers: ["Shift"] });
+  await align.selectOption("baseline");
+  await css("grid", "baseline");
+  await css("row", "baseline");
+  await css("column", "start");
 });
