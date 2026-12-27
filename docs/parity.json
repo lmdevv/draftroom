@@ -646,7 +646,7 @@
         "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Freeform and flex tests are joined by apps/editor/e2e/grid.spec.ts. Taking Jetty out of flow frees its cells, resizing keeps its right pin and returning to flow restores its two-column span. Leaving the flow raises the child, and it returns as the last one, as measured in Paper on 2026-12-27. Pins still need comparison."
+      "notes": "Freeform and flex tests are joined by apps/editor/e2e/grid.spec.ts. Taking Jetty out of flow frees its cells, resizing keeps its right pin and returning to flow restores its two-column span. Leaving the flow raises the child, and it returns as the last one, as measured in Paper on 2026-12-27. Pins still need comparison. Dashed lines join a single absolute layer to the edges it is pinned to, also in scrolled and rotated parents. apps/editor/src/pin-lines.test.ts and apps/editor/e2e/paper-details.spec.ts cover them."
     },
     {
       "id": "layout.clip-and-overflow",
@@ -798,7 +798,7 @@
         "productTest": "apps/editor/e2e/pages.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "The page list preserves each camera during the session. Opening a file restores page order, active page and layer trees. Legacy files open on Canvas. Direct comparison pending. Partly compared with Paper on 2026-12-27."
+      "notes": "The page list preserves each camera during the session. Opening a file restores page order, active page and layer trees. Legacy files open on Canvas. Direct comparison pending. Partly compared with Paper on 2026-12-27. Each page remembers its camera and selection while the file is open, also across undo to another page. apps/editor/e2e/paper-details.spec.ts covers it."
     },
     {
       "id": "documents.autosave-recovery",
@@ -916,7 +916,7 @@
         "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": "Bundled variable faces cover Inter (100-900), Source Serif 4 (200-900) and JetBrains Mono (100-800) in normal and italic styles. Orchard browser tests delay the italic woff2 load, verify auto-sized text and hug frame reflow, variable weight edits, axis clamping on family switch and keyboard steps, offline HTML with embedded @font-face and OFL metadata, Layer CSS font stacks and HTML round-trip. Unit tests in apps/editor/src/web-fonts.test.ts and apps/editor/src/mcp-fonts.test.ts cover Tailwind 4 scanning and MCP lookup. Arbitrary remote web font catalogs and direct Paper comparison remain open."
+      "notes": "Bundled variable faces cover Inter (100-900), Source Serif 4 (200-900) and JetBrains Mono (100-800) in normal and italic styles. Orchard browser tests delay the italic woff2 load, verify auto-sized text and hug frame reflow, variable weight edits, axis clamping on family switch and keyboard steps, offline HTML with embedded @font-face and OFL metadata, Layer CSS font stacks and HTML round-trip. Unit tests in apps/editor/src/web-fonts.test.ts and apps/editor/src/mcp-fonts.test.ts cover Tailwind 4 scanning and MCP lookup. Arbitrary remote web font catalogs and direct Paper comparison remain open. Paper Mono (OFL-1.1, weights 100 to 800, no italic) comes with the app, loads only when a document uses it, and exports embed only the weights in use. apps/editor/e2e/paper-details.spec.ts covers it."
     },
     {
       "id": "text.stroke",

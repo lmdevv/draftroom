@@ -44,7 +44,7 @@ import { sizedContours } from "./path-geometry.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import { formatShaderReactElement, shaderReactLink } from "./shader-react.ts";
 import { shaderMetadata, shaderMinLivePixelRatio, shaderSurface } from "./shader-render.ts";
-import { webFontFor, type WebFamily } from "./web-fonts.ts";
+import { collectBundledLayerFonts, type FaceLoader } from "./export-fonts.ts";
 
 /** Deduplicated import statement metadata emitted for linked components and live shaders. */
 type CodeImport = {
@@ -1011,25 +1011,6 @@ export function formatCopiedCode(
   };
 }
 
-type FaceLoader = () => Promise<{
-  readonly font: { readonly css: string; readonly license: string };
-}>;
-
-const fontLoaders = {
-  "Inter Variable": {
-    normal: () => import("./inter-normal.ts"),
-    italic: () => import("./inter-italic.ts"),
-  },
-  "Source Serif 4 Variable": {
-    normal: () => import("./source-serif-4-normal.ts"),
-    italic: () => import("./source-serif-4-italic.ts"),
-  },
-  "JetBrains Mono Variable": {
-    normal: () => import("./jetbrains-mono-normal.ts"),
-    italic: () => import("./jetbrains-mono-italic.ts"),
-  },
-} satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
-
 function collectFonts(
   scene: Scene,
   root: Layer,
@@ -1039,19 +1020,10 @@ function collectFonts(
   for (const node of collectVisibleSubtree(scene, root)) {
     if (node.kind !== "Text") continue;
     const type = typographyOf(node);
-    const family = webFontFor(type.family);
 
-    if (family !== undefined) {
-      styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
+    if (collectBundledLayerFonts(type, node.runs, styles)) continue;
 
-      if (node.runs) {
-        for (const run of node.runs) {
-          if (run.italic !== undefined) {
-            styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
-          }
-        }
-      }
-    } else if (isGoogleFamily(type.family)) {
+    if (isGoogleFamily(type.family)) {
       const bare = googleFamilyName(type.family);
       trackGoogleExportFace(googleFaces, {
         family: bare,

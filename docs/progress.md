@@ -804,6 +804,14 @@ Known gaps: in rooms, layers rescued from wrapped stacks and grids get an approx
 
 Tests: [slots](../packages/core/src/content-slots.test.ts), [rescue](../packages/core/src/content-slot-rescue.test.ts), [random edits](../packages/core/src/content-slots-random.test.ts), [the editor](../apps/editor/e2e/component-slots.spec.ts) and [lost slots](../apps/editor/e2e/component-slot-loss.spec.ts).
 
+## Paper Mono, pin lines and page selection
+
+Paper Mono comes with Draftroom under the OFL-1.1 license and is the mono font of the starter theme. It has the weights 100 to 800 and no italic. Files that use JetBrains Mono stay as they are. The font loads when a document uses it, and an export embeds only the weights in use.
+
+The dashed lines from a pinned layer to its frame now follow a scrolled frame, and a layer that touches the edge has none. Each page keeps its selection while the file is open. Undo to another page no longer replaces the selection of the page that it leaves.
+
+Tests: [paper-details.spec.ts](../apps/editor/e2e/paper-details.spec.ts), [pin-lines.test.ts](../apps/editor/src/pin-lines.test.ts) and [page-views.test.ts](../apps/editor/src/page-views.test.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

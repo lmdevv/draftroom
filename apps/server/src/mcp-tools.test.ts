@@ -389,6 +389,41 @@ describe("remote calls that need a browser", () => {
     for (const error of results) assert.instanceOf(error, BrowserRequired);
   });
 
+  it("reports bundled Paper Mono static weights without a browser", async () => {
+    const single = await Effect.runPromise(read("get_font_family_info", { family: "Paper Mono" }));
+
+    assert.deepEqual(single.data, {
+      family: "Paper Mono",
+      source: "web",
+      faces: [100, 200, 300, 400, 500, 600, 700, 800].map((weight) => ({
+        style: "normal",
+        weight: String(weight),
+      })),
+      localFontsChecked: false,
+    });
+
+    const batch = await Effect.runPromise(
+      read("get_font_family_info", { familyNames: ["Paper Mono", "Inter"] }),
+    );
+
+    assert.deepEqual(batch.data, {
+      fontsPerFamily: {
+        "Paper Mono": single.data,
+        Inter: {
+          family: "Inter Variable",
+          source: "web",
+          faces: [
+            { style: "normal", weight: "100 900" },
+            { style: "italic", weight: "100 900" },
+          ],
+          localFontsChecked: false,
+        },
+      },
+      errors: {},
+      localFontsChecked: false,
+    });
+  });
+
   it("still rejects an invalid request as invalid", async () => {
     const results = await Promise.all([
       attempt("move_nodes", { moves: [{ nodeId: "flow", parentId: "chip" }] }),
