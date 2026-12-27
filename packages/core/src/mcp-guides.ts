@@ -157,7 +157,7 @@ const guides: Readonly<Record<GuideTopic, GuideEntry>> = {
     content: [
       "# Designing Mobile Screens and Status Bars",
       "",
-      "- Create mobile artboards with `create_artboard` using standard phone sizes such as `390x844` (Phone) or `375x667` (Compact phone).",
+      "- Create mobile artboards with `create_artboard` using standard phone sizes such as `402x874` (iPhone 18 Pro) or `375x667` (iPhone SE).",
       '- Build a reusable status bar at the top of the frame (typically `44px` to `54px` tall, full width, horizontal flex layout with `justifyContent: "space-between"`, `alignItems: "center"`, and `padding: "0 24px"`) showing the time on the left and signal/battery indicators on the right.',
       "- Pin the status bar to the top of the artboard or place it as the first child of a column stack so content starts cleanly below the safe area.",
       "- Promote a shared status bar to a component with `write_jsx_component` (for example with light/dark variants) so multiple mobile screens stay consistent.",

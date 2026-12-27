@@ -444,7 +444,7 @@ test("right-click copies the selected frame exactly like the inspector", async (
   const tailwind = await text();
   expect(react).not.toBe(tailwind);
   await stampLayer.click({ button: "right" });
-  await expect(menuItem(page, "Copy")).toBeFocused();
+  await expect(menuItem(page, "Select layer")).toBeFocused();
   await pick(page, "Copy as");
   await expect(menuItem(page, "Copy as PNG")).toBeFocused();
   await page.screenshot({ path: info.outputPath("selection-copy.png") });

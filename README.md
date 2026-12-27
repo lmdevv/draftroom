@@ -19,7 +19,7 @@ Double-click a path or select it and press Enter to edit its points. Click a seg
 
 Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
-Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
+Press F to see phone, tablet, desktop, presentation, smartwatch, paper and social media sizes in the right panel. Open a group and pick a size, or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears in the middle of the view, or to the right of artwork in its way. Select a frame and choose **Layout** in the inspector to give it one of these sizes later. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
 Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter, Escape or a click elsewhere keeps the new name. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Press N or Shift+N to go to the next or previous artboard, row by row. The first press shows the artboard of the selected layer. Locked artboards are view-only.
 
@@ -37,7 +37,7 @@ Press `]` to bring selected layers to the front or `[` to send them to the back.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
-Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
+Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The inspector opens while a layer is selected, and the button beside the file name switches pages. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
 
 Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser and are also in the zoom menu, beside the zoom percentage. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
 
@@ -118,6 +118,8 @@ The clipboard contains Draftroom text data for the whole branch, including hidde
 Select one editable layer and choose **Copy styles** in the inspector or right-click menu. Select one or more targets and choose **Paste styles**. Use Command+Option+C or V on macOS and Alt+Shift+C or V on Windows and Linux. Ctrl+Alt+V still distributes vertically.
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
+
+Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 

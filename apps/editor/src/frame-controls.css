@@ -332,3 +332,24 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   font-size: 11px;
   line-height: 1.45;
 }
+
+.frame-size {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+}
+
+.frame-size:hover {
+  background: #ededf1;
+}
+
+.frame-size svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}

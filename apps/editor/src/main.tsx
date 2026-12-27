@@ -80,6 +80,7 @@ import {
   type Layer,
   type LayerId,
   type LayerOrder,
+  type PageCommand,
   type PageId,
   type Patch,
   type PeerPresence,
@@ -97,9 +98,10 @@ import { ArtboardNavigator } from "./artboard-navigator.tsx";
 import { isVisibleArtboard } from "./artboard-title.tsx";
 import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
+import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
-import { detachBranches, type TransferAction } from "./layer-transfer.ts";
+import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
   useDeepSelection,
   useNumberZoom,
@@ -121,7 +123,7 @@ import {
   relativePose,
   relocate,
 } from "./hierarchy.ts";
-import { type FitTarget, nextZoom, fit, selectionBounds } from "./viewport.ts";
+import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
 import {
   ancestry,
@@ -167,6 +169,8 @@ import {
 } from "./export-video.ts";
 import { collectVisibleSubtree } from "./export-html.ts";
 import { prepareAnimatedGifs } from "./gif-frames.ts";
+import { pastedText, pastedWords } from "./pasted-text.ts";
+import { readableColor } from "./text-defaults.ts";
 import { layerSource, type CopyOptions, type LayerSource, type Paste } from "./copy-layer.ts";
 import { sizeLabel } from "./export-size.ts";
 import { useExportSettings } from "./export-settings.ts";
@@ -744,6 +748,11 @@ function Editor() {
     };
   }, []);
 
+  function changePage(command: PageCommand) {
+    if (!viewer) session.pageCommand(command);
+    else if (command.kind === "select") selectViewerPage(command.id);
+  }
+
   function showInterface(next: InterfaceMode) {
     const stage = main.current;
 
@@ -823,12 +832,17 @@ function Editor() {
     const stage = main.current;
 
     if (!stage || hasActiveGesture() || sample !== null) return;
-    const x = nextArtboardX(indexScene(sheet, stage).byId.values());
-    const { name, width, height } = spec;
-    const frame = { ...newLayer(fresh(), "Frame", { x, y: 0, width, height }), name };
+    const { clientWidth, clientHeight } = stage;
+    const middle = toWorld(camera, { x: clientWidth / 2, y: clientHeight / 2 });
+    const { name, ...size } = spec;
+    const start = { x: Math.round(middle.x), y: Math.round(middle.y), ...size };
+    const box = { ...start, ...freePlace(indexScene(sheet, stage), start) };
+    const frame = { ...newLayer(fresh(), "Frame", box), name };
     session.dispatch({ kind: "add", layers: [frame] });
 
-    if (session.get().sheet !== sheet) jump(frame);
+    if (session.get().sheet === sheet) return;
+    select(frame);
+    setCamera(reveal(camera, box, clientWidth, clientHeight));
   }
 
   function placeShader(kind: ShaderKind) {
@@ -1698,6 +1712,20 @@ function Editor() {
     }
   }
 
+  async function addWords(words: string, stage: HTMLElement) {
+    const middle = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
+    const { file, design: target } = session.get();
+    const fill = readableColor(indexScene(sheet, stage), null, activePage(target).fill);
+    const layer = await pastedText(fresh(), words, toWorld(camera, middle), fill);
+    const current = session.get();
+
+    // Another page or file may have opened while the font loaded.
+    if (current.file !== file || current.design.activePageId !== target.activePageId) return;
+    session.dispatch({ kind: "add", layers: [layer] });
+
+    if (session.get().sheet !== current.sheet) selectPasted([layer.id]);
+  }
+
   const clipboard = useEffectEvent((event: ClipboardEvent) => {
     const stage = main.current;
     const data = event.clipboardData;
@@ -1751,6 +1779,14 @@ function Editor() {
 
     if ((source.format === "html" || source.format === "unsupported") && files.length > 0) {
       void addImages(files);
+
+      return true;
+    }
+
+    const words = pastedWords(plain, source);
+
+    if (words !== undefined) {
+      void addWords(words, stage);
 
       return true;
     }
@@ -2658,6 +2694,9 @@ function Editor() {
             if (name !== sheet.name) session.dispatch({ kind: "rename", name });
           }}
         />
+        {interfaceMode === "minimal" ? (
+          <PageSwitcher design={design} readOnly={viewer} change={changePage} />
+        ) : null}
         <output
           className="status"
           data-autosave={
@@ -2994,13 +3033,7 @@ function Editor() {
               design={design}
               readOnly={viewer}
               onCopyLink={copyPageLink}
-              change={
-                viewer
-                  ? (command) => {
-                      if (command.kind === "select") selectViewerPage(command.id);
-                    }
-                  : session.pageCommand
-              }
+              change={changePage}
             />
             <div className="layers-bar">
               <h2>
@@ -3051,6 +3084,9 @@ function Editor() {
         data-sampling={sample === null ? undefined : true}
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
+        }
+        data-panel={
+          selection.size > 0 || tool === "Frame" || commentsPanelOpen ? "true" : undefined
         }
       >
         <Canvas

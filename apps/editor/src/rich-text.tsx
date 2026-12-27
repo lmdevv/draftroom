@@ -79,10 +79,10 @@ const readClipboard = Schema.decodeOption(Schema.fromJsonString(clipboard));
 const validUrl = Schema.is(SafeUrl);
 
 const toggles = [
-  { name: "Bold", icon: Bold, code: "KeyB" },
-  { name: "Italic", icon: Italic, code: "KeyI" },
-  { name: "Underline", icon: Underline, code: "KeyU" },
-  { name: "Strikethrough", icon: Strikethrough, code: "" },
+  { name: "Bold", icon: Bold, code: "KeyB", shift: false },
+  { name: "Italic", icon: Italic, code: "KeyI", shift: false },
+  { name: "Underline", icon: Underline, code: "KeyU", shift: false },
+  { name: "Strikethrough", icon: Strikethrough, code: "KeyS", shift: true },
 ] as const;
 
 type Toggle = (typeof toggles)[number]["name"];
@@ -388,9 +388,12 @@ export function InlineText({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               const command = event.ctrlKey || event.metaKey;
-              const shortcut = toggles.find((item) => item.code === event.code && item.code !== "");
 
-              if (command && !event.altKey && !event.shiftKey && visible && shortcut) {
+              const shortcut = toggles.find(
+                (item) => item.code === event.code && item.shift === event.shiftKey,
+              );
+
+              if (command && !event.altKey && visible && shortcut) {
                 event.preventDefault();
                 event.stopPropagation();
                 toggle(shortcut.name);

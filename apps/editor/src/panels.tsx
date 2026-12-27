@@ -1,3 +1,4 @@
+import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
@@ -1441,7 +1442,11 @@ export function Inspector({
       <ActiveMode value={theme}>
         <section>
           <div className="fill-head">
-            <h2>Layout</h2>
+            {frames.length === layers.length ? (
+              <FrameSizeMenu frames={rendered} scene={scene} />
+            ) : (
+              <h2>Layout</h2>
+            )}
             {layers.length === 1 && (widthMode !== "fixed" || heightMode !== "fixed") ? (
               <RenderedSize key={id} layer={first} stage={stage} />
             ) : null}

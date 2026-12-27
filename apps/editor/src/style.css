@@ -377,16 +377,37 @@ main {
   isolation: isolate;
   overflow: hidden;
 }
-#root:has(> main:not([data-interface="full"])) > aside,
-#root:has(> main[data-interface="hidden"]) > header,
+#root:has(> main:not([data-interface="full"])) > .left,
+#root:has(> main[data-interface="minimal"]:not([data-panel])) > .right,
+#root:has(> main[data-interface="hidden"]) > :is(.right, header),
 main[data-interface="hidden"] > :is(.zoom, .toolbar) {
   display: none;
 }
 main[data-interface="minimal"] {
   grid-area: 2 / 1 / -1 / -1;
 }
+/* A minimized interface still shows the panel for the selection. */
+main[data-interface="minimal"][data-panel] {
+  grid-area: 2 / 1 / -1 / -2;
+}
 main[data-interface="hidden"] {
   grid-area: 1 / 1 / -1 / -1;
+}
+.page-switcher {
+  gap: 4px;
+  max-width: 160px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.page-switcher:hover {
+  background: var(--soft);
+}
+.page-switcher span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .stage {
   position: absolute;
@@ -619,6 +640,9 @@ button[aria-pressed="true"]:not(.item):hover {
   }
 }
 @media (max-width: 490px) {
+  main[data-interface="minimal"][data-panel] {
+    grid-area: 2 / 1 / 3 / -1;
+  }
   #root {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 52px minmax(0, 1fr) 30dvh;

@@ -210,7 +210,7 @@ The [Solstice browser tests](../apps/editor/e2e/folding.spec.ts) exercise nested
 
 ## Interface visibility
 
-Ctrl or Command with period hides the controls and restores the previous view. Shift with period or backslash toggles the sidebars. The minimized view keeps file actions, drawing tools and zoom controls available. The panel button beside zoom also toggles the sidebars. Each change compensates for the measured movement of the canvas origin, including saved page views. Renaming a layer restores the inspector.
+Ctrl or Command with period hides the controls and restores the previous view. Shift with period or backslash toggles the sidebars. The minimized view keeps file actions, drawing tools and zoom controls available. It also shows the inspector while a layer is selected and has a page menu, as Paper does. The panel button beside zoom also toggles the sidebars. Each change compensates for the measured movement of the canvas origin, including saved page views. Renaming a layer restores the inspector.
 
 The [interface tests](../apps/editor/e2e/interface.spec.ts) exercise the poster at 125% zoom, drawing, Tab navigation, typography shortcuts, inline text, page changes and undo. At a 491-pixel viewport, selecting text at 800% zoom shows the grid and selection commands together. Compact spacing keeps the Zoom out button visible. [Paper’s guide](https://paper.design/docs/support) confirms the keys. Compare retained controls, camera placement and the return path from a hidden interface in a live editor.
 
@@ -307,6 +307,8 @@ The Artboards menu lists visible top-level frames on the active page, including 
 On 4c8bc75, F enabled drawing and left the right panel on canvas settings. [Paper’s shortcuts](https://paper.design/docs/support) document F and the [build log](https://paper.design/build-log) mentions a YouTube thumbnail preset. Draftroom now offers eight sizes in the Frame inspector. The catalog, 1 to 10,000 whole pixel range, placement and automatic zoom are Draftroom choices pending comparison.
 
 I inspected the [preset panel, four artboards at 21% and the 540 × 360 Orchard frame](../apps/editor/e2e/artboard-presets.spec.ts). Changing its fill left the canvas background intact. Reload kept the name and color. The tests also cover undo, nested drawing, keyboard submission and selection inside a rotated frame.
+
+On 2026-12-27 the panel got the 53 sizes that Paper offers, in seven groups. A new artboard starts in the middle of the view and moves right past artwork in its way. **Layout** in the inspector gives an existing frame one of these sizes. The turn button now goes counterclockwise, and each selected layer turns around its own center. See the [comparison](comparisons/2026-12-27-inspector-and-export.md).
 
 The [Greenhouse MCP test](../apps/editor/e2e/mcp.spec.ts) reproduced a collision on an inactive page. Fern had a saved width of 60 but measured 200 × 400 before rotation. At 90° its right edge was 300. The old command placed Maple at x = 100. [Shared placement](../apps/editor/src/artboard.ts) now reserves a 40 px gap and puts it at x = 340. Explicit MCP coordinates still take priority.
 
@@ -717,6 +719,8 @@ A layer keeps a list of exports, each with a format, a size and a file suffix, a
 ## Copies, names and frames measured in Paper
 
 Pasted copies now land where Paper puts them: on the original, in the middle of a frame or the view, or beside a copied artboard. Shift+click in Layers adds a range and Ctrl or Command with a click toggles a row. A text layer is named after its words, and it grows from its aligned edge while someone types. Shift+F turns a plain rectangle into a frame. The reports on [the clipboard and layer list](comparisons/2026-12-27-clipboard-and-layer-list.md) and [text, sizing and the inspector](comparisons/2026-12-27-text-sizing-and-inspector.md) list the measurements and what stays different. Tests cover [the clipboard](../apps/editor/e2e/clipboard.spec.ts), [selection](../apps/editor/e2e/selection.spec.ts), [text and frames](../apps/editor/e2e/paper-behavior.spec.ts) and [names](../packages/core/src/text-names.test.ts).
+
+Words pasted from another app become one text layer in the middle of the view. Words copied from a web page lose its colors and sizes, unless the copy also has boxes, pictures or tables. Padding and gap handles stay under the pointer, and Shift stops them at multiples of 8. The [comparison](comparisons/2026-12-27-pasting-fitting-and-nesting.md) lists the measurements, including fitting, filling, wrapping, alignment and dragging into frames, which already matched. Tests cover [pasting](../apps/editor/e2e/paste.spec.ts) and [the handles](../apps/editor/e2e/gap-padding-handles.spec.ts).
 
 ## Next
 

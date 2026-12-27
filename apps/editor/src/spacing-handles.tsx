@@ -66,7 +66,7 @@ export function spacingDrag(scene: Scene, layer: Layer, target: EventTarget, sta
 
     const result = dragSpacingLayout(layout, kind, delta, {
       symmetric: alt,
-      allSides: alt && shift,
+      stepped: shift,
     });
 
     const motion: Command = {

@@ -74,15 +74,22 @@ it("edits gap and independent padding edges, clamps at zero, and collapses unifo
   };
 
   const widerGap = dragSpacingLayout(layout, "gap", { x: 12, y: 0 });
-  assert.equal(widerGap.layout.gap, 28);
-  assert.equal(widerGap.reading, "Gap · 28px");
+  assert.equal(widerGap.layout.gap, 40);
+  assert.equal(widerGap.reading, "Gap · 40px");
 
   const clampedGap = dragSpacingLayout(layout, "gap", { x: -100, y: 0 });
   assert.equal(clampedGap.layout.gap, 0);
 
   const leftPad = dragSpacingLayout(layout, "padding-left", { x: 10, y: 0 });
-  assert.deepEqual(paddingOf(leftPad.layout), { top: 20, right: 20, bottom: 20, left: 30 });
-  assert.equal(leftPad.reading, "Left padding · 30px");
+  assert.deepEqual(paddingOf(leftPad.layout), { top: 20, right: 20, bottom: 20, left: 40 });
+  assert.equal(leftPad.reading, "Left padding · 40px");
+
+  const both = dragSpacingLayout(layout, "padding-right", { x: -10, y: 0 }, { symmetric: true });
+  assert.deepEqual(paddingOf(both.layout), { top: 20, right: 40, bottom: 20, left: 40 });
+  assert.equal(both.reading, "Padding X · 40px");
+
+  const stepped = dragSpacingLayout(layout, "padding-top", { x: 0, y: 11 }, { stepped: true });
+  assert.deepEqual(paddingOf(stepped.layout), { top: 40, right: 20, bottom: 20, left: 20 });
 
   const collapsed = withPadding(leftPad.layout, { top: 24, right: 24, bottom: 24, left: 24 });
   assert.isUndefined(collapsed.paddingSides);
@@ -109,5 +116,5 @@ it("projects world drag deltas accurately on rotated and flipped flex frames", (
   const layout = flexLayoutOf(frame);
   assert.isDefined(layout);
   const updated = dragSpacingLayout(layout, "gap", delta);
-  assert.equal(updated.layout.gap, 36);
+  assert.equal(updated.layout.gap, 56);
 });

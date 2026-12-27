@@ -42,7 +42,8 @@ test("minimize sidebars and restore tools and selection across modes", async ({ 
   const before = await title.boundingBox();
   await page.keyboard.press("Shift+Period");
   await expect(button(page, "FORMA")).toBeHidden();
-  await expect(page.getByLabel("Layer name")).toBeHidden();
+  // The selected layer keeps its inspector. Without a selection the canvas has the whole width.
+  await expect(page.getByLabel("Layer name")).toBeVisible();
   await expect(button(page, "Rectangle")).toBeVisible();
   await expect(button(page, "Zoom in")).toBeVisible();
   expect(await title.boundingBox()).toEqual(before);
@@ -155,4 +156,36 @@ test("all zoom commands fit beside the inspector when both pixel grid and select
   await expect(button(page, "Zoom out")).toBeInViewport({ ratio: 1 });
   await button(page, "Minimize interface").click();
   await expect(button(page, "Restore panels")).toBeVisible();
+});
+
+test("a minimized interface hides the inspector without a selection and switches pages", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const title = page.locator('[data-id="FORMA"]');
+  const before = await title.boundingBox();
+  const name = page.getByLabel("Layer name");
+  await page.keyboard.press("Shift+Period");
+  await expect(name).toBeVisible();
+  await page.screenshot({ path: info.outputPath("minimal-inspector.png") });
+  await page.keyboard.press("Shift+Escape");
+  await expect(name).toHaveCount(0);
+  await expect(page.locator("aside.right")).toBeHidden();
+  expect(await title.boundingBox()).toEqual(before);
+
+  const pages = button(page, "Switch page");
+  await pages.click();
+  await page.getByRole("menuitem", { name: "New page" }).click();
+  await expect(pages).toHaveText("Page 2");
+  await expect(title).toHaveCount(0);
+  await pages.click();
+  await page.screenshot({ path: info.outputPath("minimal-pages.png") });
+  await page.getByRole("menuitemcheckbox").first().click();
+  await expect(title).toBeVisible();
+  await expect(pages).not.toHaveText("Page 2");
+
+  // The left panel lists the pages itself.
+  await page.keyboard.press("Shift+Period");
+  await expect(pages).toHaveCount(0);
 });
