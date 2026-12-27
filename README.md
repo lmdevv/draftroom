@@ -432,9 +432,11 @@ Click **Share** in any desktop tab to upload the open document to a collaboratio
 
 From the browser’s main menu, **Open in desktop app** opens the active shared room in Draftroom Desktop using a `draftroom://` link, carrying the current page and selected layer when there is one. Files stored only in this browser cannot be handed off, so the entry stays disabled with a short note.
 
-**Open links in desktop app** is a per-browser setting (off by default). When enabled, opening a shared room link in the browser asks your computer to launch Draftroom Desktop and displays **Opened in the desktop app** with a **Continue here** button so you can still load the room in the browser without connecting in both places at once. View-only links keep their access level, and Draftroom Desktop asks before connecting to a collaboration server you have not approved.
+**Open links in desktop app** is a per-browser setting (off by default). When enabled, opening a shared room link in the browser asks your computer to launch Draftroom Desktop and displays **Opened in the desktop app** with a **Continue here** button so you can still load the room in the browser without connecting in both places at once. A room you opened, shared or joined in a browser tab stays in that tab. View-only links keep their access level, and Draftroom Desktop asks before connecting to a collaboration server you have not approved.
 
-See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design.
+A link never carries your sign-in. If you are signed in to the server only in your browser, the desktop app says so and asks for an invitation link before you can edit there.
+
+See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design and [ADR 0008](docs/decisions/0008-links-and-offline-edits.md) for links and offline edits.
 
 ## Verify a change
 

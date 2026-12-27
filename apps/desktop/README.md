@@ -58,6 +58,8 @@ Packaged builds register the `draftroom://` URL scheme via `protocols` in [elect
 
 Incoming `draftroom://open#...` links are accepted through macOS `open-url` (registered before `app.whenReady()`), first-launch `argv`, and `second-instance` on Windows and Linux. Every link is parsed with Effect Schema, rejects non-room actions, credentials, query strings, unknown parameters, and invalid server URLs without touching open documents, requires explicit server approval before connecting, opens invitation links in the confirmation dialog rather than accepting them silently, and keeps tokens out of logs, window titles, recent files, and error dialogs.
 
+Links open one at a time. [ADR 0008](../../docs/decisions/0008-links-and-offline-edits.md) describes the limits on repeated links, a link to a room that is already open, and signing in.
+
 ## Packaging
 
 Packaging uses `electron-builder` configured in [electron-builder.yml](electron-builder.yml) with signing, publishing, and auto-update explicitly disabled:
