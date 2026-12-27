@@ -9,6 +9,8 @@ import {
   LAYER_ROW_HEIGHT,
   LAYER_VIRTUAL_OVERSCAN,
   LAYER_VIRTUAL_THRESHOLD,
+  layerListWidth,
+  mountedRows,
   verticalRevealScrollTop,
   visibleLayerWindow,
 } from "./layer-list.ts";
@@ -150,8 +152,8 @@ describe("flattenLayerTree and visibleLayerWindow", () => {
     const flat = flattenLayerTree(scene, new Set([foldedGroup.id]));
 
     assert.equal(flat.rows.length, 4999);
-    assert.isUndefined(flat.indexById.get(hiddenChild.id));
-    assert.equal(flat.indexById.get(id("n-4997")), 4998);
+    assert.isUndefined(flat.indexByKey.get(hiddenChild.id));
+    assert.equal(flat.indexByKey.get(id("n-4997")), 4998);
     assert.include(flat.rows[0], { kind: "layer", closed: true, expandable: true });
   });
 
@@ -183,20 +185,131 @@ describe("flattenLayerTree and visibleLayerWindow", () => {
     assert.deepEqual(visibleLayerWindow(LAYER_VIRTUAL_THRESHOLD - 1, 0, 600, 120), {
       start: 0,
       end: LAYER_VIRTUAL_THRESHOLD - 1,
-      virtualized: false,
     });
 
-    const atTop = visibleLayerWindow(5000, 0, 640, 120);
-    assert.isTrue(atTop.virtualized);
-    assert.equal(atTop.start, 0);
-    assert.equal(atTop.end, Math.ceil(640 / LAYER_ROW_HEIGHT) + LAYER_VIRTUAL_OVERSCAN);
+    assert.deepEqual(visibleLayerWindow(5000, 0, 640, 120), {
+      start: 0,
+      end: Math.ceil(640 / LAYER_ROW_HEIGHT) + LAYER_VIRTUAL_OVERSCAN,
+    });
 
-    const midScroll = 120 + 2500 * LAYER_ROW_HEIGHT;
-    const atMid = visibleLayerWindow(5000, midScroll, 640, 120);
-    assert.isTrue(atMid.virtualized);
-    assert.equal(atMid.start, 2500 - LAYER_VIRTUAL_OVERSCAN);
-    assert.equal(atMid.end, 2500 + 20 + LAYER_VIRTUAL_OVERSCAN);
-    assert.isBelow(atMid.end - atMid.start, 60);
+    assert.deepEqual(visibleLayerWindow(5000, 120 + 2500 * LAYER_ROW_HEIGHT, 640, 120), {
+      start: 2500 - LAYER_VIRTUAL_OVERSCAN,
+      end: 2500 + 20 + LAYER_VIRTUAL_OVERSCAN,
+    });
+  });
+
+  it("keeps the last window while the list has no height, instead of mounting every row", () => {
+    assert.isNull(visibleLayerWindow(5000, 0, 0, 120));
+  });
+
+  it("stays inside a list that became shorter than the scroll position", () => {
+    assert.deepEqual(visibleLayerWindow(120, 100_000, 640, 0), { start: 120, end: 120 });
+  });
+
+  it("puts an empty slot below its row as a row that is no layer", () => {
+    const instance: Layer = {
+      ...newLayer(id("copy"), "Frame", { x: 0, y: 0, width: 100, height: 100 }),
+      instanceOf: ComponentId.make("card"),
+    };
+
+    const slot: Layer = {
+      ...newLayer(id("slot"), "Frame", { x: 0, y: 0, width: 50, height: 50 }, instance.id),
+      sourceNodeId: id("body"),
+      contentSlot: "children",
+    };
+
+    const after = newLayer(id("after"), "Rectangle", { x: 0, y: 0, width: 10, height: 10 });
+    const scene = indexScene({ version: 1, name: "Slots", layers: [instance, slot, after] });
+    const open = flattenLayerTree(scene, new Set());
+    assert.deepEqual(
+      open.rows.map(({ kind, depth }) => kind + " " + String(depth)),
+      ["layer 0", "layer 1", "empty-slot 2", "layer 0"],
+    );
+    assert.equal(open.indexByKey.get(after.id), 3);
+    assert.equal(new Set(open.rows.map(({ key }) => key)).size, 4);
+    assert.isNull(firstVisibleSelectedRow(open.rows, new Set([id("x"), id("y")])));
+
+    const closed = flattenLayerTree(scene, new Set([slot.id]));
+    assert.deepEqual(
+      closed.rows.map(({ key }) => key),
+      [instance.id, slot.id, after.id],
+    );
+    assert.include(closed.rows[1], { kind: "layer", expandable: true, closed: true });
+  });
+});
+
+const heightOf = ({ rows, gapBelow }: ReturnType<typeof mountedRows>) =>
+  rows.reduce((height, row) => height + row.gapAbove + LAYER_ROW_HEIGHT, gapBelow);
+
+describe("mountedRows", () => {
+  it("mounts the kept rows in list order, each at its own place", () => {
+    const mounted = mountedRows(200, { start: 50, end: 53 }, [3, 199, 51, undefined, -1, 200]);
+    assert.deepEqual(
+      mounted.rows.map(({ index }) => index),
+      [3, 50, 51, 52, 199],
+    );
+    assert.equal(mounted.rows[0]?.gapAbove, 3 * LAYER_ROW_HEIGHT);
+    assert.equal(mounted.rows[1]?.gapAbove, 46 * LAYER_ROW_HEIGHT);
+    assert.equal(mounted.gapBelow, 0);
+  });
+
+  it("mounts every row of a short list, whatever the window says", () => {
+    const mounted = mountedRows(60, { start: 0, end: 10 }, []);
+    assert.lengthOf(mounted.rows, 60);
+    assert.equal(heightOf(mounted), 60 * LAYER_ROW_HEIGHT);
+  });
+
+  it("always takes the height of the whole list, with every row where it belongs", () => {
+    let seed = 0x5f3759df;
+
+    const upTo = (limit: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+
+      return Math.floor((seed / 0x1_0000_0000) * limit);
+    };
+
+    for (let trial = 0; trial < 300; trial += 1) {
+      const total = upTo(400);
+      const start = upTo(450);
+      const kept = Array.from({ length: upTo(6) }, () => upTo(455) - 5);
+      const mounted = mountedRows(total, { start, end: start + upTo(60) }, kept);
+      const indexes = new Set(mounted.rows.map(({ index }) => index));
+      assert.equal(heightOf(mounted), total * LAYER_ROW_HEIGHT);
+      assert.isTrue(kept.every((index) => index < 0 || index >= total || indexes.has(index)));
+      let top = 0;
+
+      for (const { index, gapAbove } of mounted.rows) {
+        assert.equal(top + gapAbove, index * LAYER_ROW_HEIGHT);
+        top += gapAbove + LAYER_ROW_HEIGHT;
+      }
+    }
+  });
+});
+
+describe("layerListWidth", () => {
+  it("counts indents, slot names and row buttons, also of rows that are not mounted", () => {
+    const outer = newLayer(id("outer"), "Frame", { x: 0, y: 0, width: 50, height: 50 });
+
+    const inner: Layer = {
+      ...newLayer(id("inner"), "Frame", { x: 0, y: 0, width: 50, height: 50 }, outer.id),
+      name: "Inner name",
+      contentSlot: "children",
+    };
+
+    const scene = indexScene({ version: 1, name: "Width", layers: [outer, inner] });
+    const { rows } = flattenLayerTree(scene, new Set());
+
+    const width = (actions: boolean, selectionDot = false) =>
+      layerListWidth(rows, (text) => text.length * 10, { actions, selectionDot });
+
+    const viewer = 14 + 53 + 100 + 18 + 80;
+    assert.equal(width(false), viewer);
+    assert.equal(width(true), viewer + 40);
+    assert.equal(width(true, true), viewer + 40 + 14);
+    assert.equal(
+      layerListWidth([], () => 0, { actions: true, selectionDot: false }),
+      0,
+    );
   });
 });
 

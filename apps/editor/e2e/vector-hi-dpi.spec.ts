@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { Effect } from "effect";
+import { scrollToRow } from "./layer-rows.ts";
 import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -511,6 +512,7 @@ test.describe("HiDPI DPR 2 sharpness and 250-layer frame pacing", () => {
 
     // Drag a tile layer inside Artboard 1 and verify responsive geometry update and single undo.
     await button(page, "Actual size").click();
+    await scrollToRow(page, button(page, "Artboard 1"));
     await button(page, "Artboard 1").click();
     await button(page, "Zoom to selection").click();
     await button(page, "Actual size").click();
@@ -546,6 +548,7 @@ test.describe("HiDPI DPR 2 sharpness and 250-layer frame pacing", () => {
     expect(undoneTile?.y).toBe(160);
 
     // Selecting an offscreen artboard from the Layers panel mounts it and frames it cleanly.
+    await scrollToRow(page, button(page, "Artboard 8"));
     await button(page, "Artboard 8").click();
     await expect(page.locator('[data-id="board-7"]')).toBeAttached();
     await button(page, "Zoom to selection").click();

@@ -211,7 +211,7 @@ h2 {
 }
 .layers-bar {
   position: sticky;
-  left: 0;
+  left: -8px;
   display: flex;
   align-items: center;
   margin: 0 -8px;

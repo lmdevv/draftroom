@@ -519,7 +519,7 @@ function Editor() {
   function hasActiveGesture() {
     return (
       main.current?.querySelector("[data-gesture]") != null ||
-      document.querySelector(".item[data-dragging]") !== null
+      document.querySelector(".layer-tree[data-row-drag]") !== null
     );
   }
 

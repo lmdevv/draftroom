@@ -1,4 +1,9 @@
 .layer-tree {
+  /* The space of rows that are not mounted is a margin, which must stay inside the list. */
+  display: flow-root;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   position: relative;
   width: max-content;
   min-width: 100%;
@@ -65,27 +70,35 @@
   flex-shrink: 0;
   margin-left: auto;
   position: sticky;
-  right: 0;
+  /* The panel has a padding of 8px, where a long name would show behind the buttons. */
+  right: -8px;
   border-radius: 6px;
-  pointer-events: none;
 }
 
 .row-actions[data-visible="true"] {
   background: white;
-  pointer-events: auto;
 }
 
 .row:hover .row-actions,
 .row:focus-within .row-actions {
   background: var(--soft);
-  pointer-events: auto;
 }
 
 .row.chosen .row-actions[data-visible="true"],
 .row.chosen:hover .row-actions,
 .row.chosen:focus-within .row-actions {
   background: #eeeaff;
-  pointer-events: auto;
+}
+
+/*
+ * A finger does not hover first, so it would press a button that nobody has seen. The browser
+ * counts a tap as a hover before it presses, so only a chosen or focused row has its buttons.
+ */
+@media (hover: none) {
+  .row:not(:focus-within, .chosen) .row-actions:not([data-visible="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .item[draggable="true"] {

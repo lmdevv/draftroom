@@ -1,6 +1,6 @@
 .pages-section {
   position: sticky;
-  left: 0;
+  left: -8px;
   margin: 0 -8px;
   padding: 6px 8px 10px;
   border-bottom: 1px solid var(--line);

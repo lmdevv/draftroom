@@ -12,8 +12,9 @@ export const LAYER_VIRTUAL_THRESHOLD = 100;
 export const LAYER_VIRTUAL_OVERSCAN = 12;
 
 /** A visible layer in top-to-bottom layer tree order. */
-type LayerRow = {
+export type LayerRow = {
   readonly kind: "layer";
+  readonly key: LayerId;
   readonly layer: Layer;
   readonly depth: number;
   readonly blockedBranch: boolean;
@@ -26,6 +27,8 @@ type LayerRow = {
 /** The place inside an instance where layers for an empty content slot can be dropped. */
 export type EmptySlotRow = {
   readonly kind: "empty-slot";
+  /** Differs from the key of the slot's own row, which stands above it. */
+  readonly key: string;
   /** The frame of the instance that takes the dropped layers. */
   readonly slot: Layer;
   readonly depth: number;
@@ -34,19 +37,23 @@ export type EmptySlotRow = {
 /** One row of the layer list. An empty slot takes the space of a row but is no layer. */
 export type LayerListRow = LayerRow | EmptySlotRow;
 
-/** Flattened layer tree with O(1) row lookup and a conservative floor width for virtualization. */
+/** Flattened layer tree with O(1) row lookup. A layer's ID is the key of its row. */
 export type FlattenedLayerTree = {
   readonly rows: readonly LayerListRow[];
-  readonly indexById: ReadonlyMap<LayerId, number>;
-  readonly minContentWidth: number;
+  readonly indexByKey: ReadonlyMap<string, number>;
 };
 
 /** Inclusive-start, exclusive-end row range to mount in the layer list. */
 export type LayerRowWindow = {
   readonly start: number;
   readonly end: number;
-  readonly virtualized: boolean;
 };
+
+/** A row to mount, and the height of the rows that are left out right above it. */
+export type MountedRow = { readonly index: number; readonly gapAbove: number };
+
+/** The rows to mount from top to bottom, and the height of the rows left out below them. */
+type MountedRows = { readonly rows: readonly MountedRow[]; readonly gapBelow: number };
 
 /** Whether a layer is an absolutely positioned child of a stack (row, column, or grid). */
 export function isAbsoluteStackChild(scene: Scene, layer: Layer): boolean {
@@ -61,8 +68,7 @@ export function isAbsoluteStackChild(scene: Scene, layer: Layer): boolean {
  */
 export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): FlattenedLayerTree {
   const rows: LayerListRow[] = [];
-  const indexById = new Map<LayerId, number>();
-  let minContentWidth = 0;
+  const indexByKey = new Map<string, number>();
 
   type Frame = {
     readonly items: readonly Layer[];
@@ -74,7 +80,7 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
   const roots = scene.children.get(null);
 
   if (roots === undefined || roots.length === 0) {
-    return { rows, indexById, minContentWidth: 0 };
+    return { rows, indexByKey };
   }
 
   const stack: Frame[] = [{ items: roots, index: 0, depth: 0, ancestorBlocked: false }];
@@ -99,9 +105,10 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
     const blockedBranch = top.ancestorBlocked || layer.locked || layer.hidden;
     const absolute = isAbsoluteStackChild(scene, layer);
 
-    indexById.set(layer.id, rows.length);
+    indexByKey.set(layer.id, rows.length);
     rows.push({
       kind: "layer",
+      key: layer.id,
       layer,
       depth: top.depth,
       blockedBranch,
@@ -110,12 +117,10 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
       absolute,
     });
 
-    const estimated = top.depth * LAYER_INDENT + 96 + Math.min(layer.name.length, 160) * 5.2;
-
-    if (estimated > minContentWidth) minContentWidth = estimated;
-
     if (emptySlot && !closed) {
-      rows.push({ kind: "empty-slot", slot: layer, depth: top.depth + 1 });
+      const key = "empty-slot/" + layer.id;
+      indexByKey.set(key, rows.length);
+      rows.push({ kind: "empty-slot", key, slot: layer, depth: top.depth + 1 });
     }
 
     if (hasChildren && !closed) {
@@ -128,11 +133,12 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
     }
   }
 
-  return { rows, indexById, minContentWidth: Math.ceil(minContentWidth) };
+  return { rows, indexByKey };
 }
 
 /**
- * Compute the `[start, end)` row slice to mount inside the scroll container.
+ * Compute the `[start, end)` row slice to mount inside the scroll container, or `null` while the
+ * container has no height, because a hidden list has nothing to show and keeps the rows it has.
  * Small lists below {@link LAYER_VIRTUAL_THRESHOLD} render in full so DOM queries and layout
  * stay exact without virtualization overhead.
  */
@@ -141,10 +147,10 @@ export function visibleLayerWindow(
   scrollTop: number,
   viewportHeight: number,
   listOffsetTop: number,
-): LayerRowWindow {
-  if (totalRows < LAYER_VIRTUAL_THRESHOLD || viewportHeight <= 0) {
-    return { start: 0, end: totalRows, virtualized: false };
-  }
+): LayerRowWindow | null {
+  if (totalRows < LAYER_VIRTUAL_THRESHOLD) return { start: 0, end: totalRows };
+
+  if (viewportHeight <= 0) return null;
 
   const relativeTop = Math.max(0, scrollTop - listOffsetTop);
   const start = Math.max(0, Math.floor(relativeTop / LAYER_ROW_HEIGHT) - LAYER_VIRTUAL_OVERSCAN);
@@ -154,7 +160,89 @@ export function visibleLayerWindow(
     Math.ceil((relativeTop + viewportHeight) / LAYER_ROW_HEIGHT) + LAYER_VIRTUAL_OVERSCAN,
   );
 
-  return { start, end, virtualized: true };
+  return { start: Math.min(start, end), end };
+}
+
+/**
+ * The rows to mount in list order: the visible window, and the rows someone is working with. A row
+ * that is dragged, renamed or focused loses its state when it is removed or moved to another parent.
+ */
+export function mountedRows(
+  totalRows: number,
+  window: LayerRowWindow,
+  kept: Iterable<number | undefined>,
+): MountedRows {
+  const all = totalRows < LAYER_VIRTUAL_THRESHOLD;
+  const indexes = new Set<number>();
+  const end = all ? totalRows : Math.min(window.end, totalRows);
+
+  for (let index = all ? 0 : window.start; index < end; index += 1) indexes.add(index);
+
+  for (const index of kept)
+    if (index !== undefined && index >= 0 && index < totalRows) indexes.add(index);
+
+  let next = 0;
+
+  const rows = [...indexes]
+    .toSorted((left, right) => left - right)
+    .map((index) => {
+      const gapAbove = (index - next) * LAYER_ROW_HEIGHT;
+      next = index + 1;
+
+      return { index, gapAbove };
+    });
+
+  return { rows, gapBelow: (totalRows - next) * LAYER_ROW_HEIGHT };
+}
+
+/** Measured width of a text in the font of layer names, or in the smaller one of slot names. */
+export type MeasureRowText = (text: string, font: "name" | "slot") => number;
+
+/** Everything in a row besides its indent and texts, as `layer-tree.css` lays it out. */
+const ROW_FRAME_WIDTH = 53;
+
+const ROW_ACTIONS_WIDTH = 40;
+
+const SLOT_BADGE_FRAME_WIDTH = 18;
+
+/** The dot of a closed row with selected layers inside, and the space before it. */
+const SELECTION_DOT_WIDTH = 14;
+
+const EMPTY_SLOT_ROW_WIDTH = 126;
+
+/**
+ * The width of the widest row. The rows that are not mounted count too, because the list would
+ * otherwise become narrower and jump sideways while someone scrolls down.
+ */
+export function layerListWidth(
+  rows: Iterable<LayerListRow>,
+  measure: MeasureRowText,
+  options: { readonly actions: boolean; readonly selectionDot: boolean },
+): number {
+  const frame =
+    ROW_FRAME_WIDTH +
+    (options.actions ? ROW_ACTIONS_WIDTH : 0) +
+    (options.selectionDot ? SELECTION_DOT_WIDTH : 0);
+
+  let width = 0;
+
+  for (const row of rows) {
+    const indent = row.depth * LAYER_INDENT;
+
+    if (row.kind === "empty-slot") {
+      width = Math.max(width, indent + EMPTY_SLOT_ROW_WIDTH);
+      continue;
+    }
+
+    const { name, contentSlot } = row.layer;
+
+    const badge =
+      contentSlot === undefined ? 0 : SLOT_BADGE_FRAME_WIDTH + measure(contentSlot, "slot");
+
+    width = Math.max(width, indent + frame + measure(name, "name") + badge);
+  }
+
+  return Math.ceil(width);
 }
 
 /**

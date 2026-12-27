@@ -3,7 +3,10 @@ import type { Layer, LayerId } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { update } from "./inspector-fields.tsx";
 
-/** Visible editable layer rows in top-to-bottom tree order, skipping folded and blocked branches. */
+/**
+ * Visible rows whose layers can be renamed, in top-to-bottom tree order. Folded and blocked
+ * branches are left out, and so are the parts of an instance, which are named in the component.
+ */
 export function visibleEditableRows(
   scene: Scene,
   folded: ReadonlySet<LayerId>,
@@ -14,7 +17,7 @@ export function visibleEditableRows(
     for (const layer of scene.children.get(parent) ?? []) {
       const blocked = ancestorBlocked || layer.locked || layer.hidden;
 
-      if (!blocked) rows.push(layer.id);
+      if (!blocked && layer.sourceNodeId === undefined) rows.push(layer.id);
 
       if (!folded.has(layer.id)) walk(layer.id, blocked);
     }
