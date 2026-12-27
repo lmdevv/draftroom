@@ -197,6 +197,7 @@ test("image fills survive web export and a hidden image never leaks into HTML", 
     mimeType: "image/png",
     buffer: Buffer.from(src.slice(src.indexOf(",") + 1), "base64"),
   });
+  await expect(button(page, "Replace image").locator("img")).toHaveAttribute("src", src);
   await field(page, "Image fit").selectOption("contain");
   await change(page, "Fill opacity", "50");
   const before = await sample(page);
@@ -250,4 +251,170 @@ test("three text paints clip to letters, remain editable and travel together in 
   await field(page, "Edit on canvas").press("Control+Enter");
   await expect(label).toHaveText("Channel");
   await expect(label).toHaveCSS("background-image", before);
+});
+
+test("per-fill Multiply blends within the layer only, matches PNG, keeps mode across hide/reorder/HTML, and works on text", async ({
+  page,
+}, info) => {
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "BlendScene.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      '<div layer-name="Stage" style="position:relative;width:360px;height:220px;background:#ffff00"><div layer-name="Chip" style="position:absolute;left:40px;top:30px;width:200px;height:120px;background:#80c0ff"></div></div>',
+    ),
+  });
+
+  const chip = page.locator('[data-name="Chip"]');
+  await chip.click();
+  await button(page, "Add fill").click();
+  await field(page, "Color").fill("#ff8080");
+  await expect(rows(page)).toHaveCount(2);
+
+  // Only non-bottom fills have the blend mode drop button.
+  await expect(button(page, "Blend mode for fill 1")).toBeVisible();
+  await expect(button(page, "Blend mode for fill 2")).toHaveCount(0);
+  await expect(button(page, "Blend mode for fill 1")).not.toHaveAttribute("data-blended", "true");
+
+  // Open the menu and verify all 17 modes appear in Paper's exact order.
+  await button(page, "Blend mode for fill 1").click();
+
+  const labels = await page
+    .getByRole("menu", { name: "Fill 1 blend mode" })
+    .getByRole("menuitemradio")
+    .allTextContents();
+
+  expect(labels).toEqual([
+    "Normal",
+    "Darken",
+    "Multiply",
+    "Color Burn",
+    "Lighten",
+    "Screen",
+    "Plus Lighter",
+    "Color Dodge",
+    "Overlay",
+    "Soft Light",
+    "Hard Light",
+    "Difference",
+    "Exclusion",
+    "Hue",
+    "Saturation",
+    "Color",
+    "Luminosity",
+  ]);
+  await page.screenshot({ path: info.outputPath("fill-blend-menu.png") });
+
+  // Pick Multiply (one undo step) and verify icon highlights, CSS matches, and canvas + PNG pixels equal multiplied color.
+  await page
+    .getByRole("menu", { name: "Fill 1 blend mode" })
+    .getByRole("menuitemradio", { name: "Multiply", exact: true })
+    .click();
+  await expect(button(page, "Blend mode for fill 1")).toHaveAttribute("data-blended", "true");
+  await expect(chip).toHaveCSS("background-blend-mode", "multiply, normal");
+  await page.screenshot({ path: info.outputPath("fill-blend-active.png") });
+
+  const sampleBuffer = async (buf: Buffer) =>
+    page.evaluate(async (encoded) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + encoded;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+
+      if (!ctx) throw new Error("Canvas unavailable");
+      ctx.drawImage(img, 0, 0);
+
+      return Array.from(
+        ctx.getImageData(Math.floor(img.width / 2), Math.floor(img.height / 2), 1, 1).data,
+      );
+    }, buf.toString("base64"));
+
+  // #ff8080 (255,128,128) * #80c0ff (128,192,255) = (128, 96, 128); yellow #ffff00 behind must not affect it.
+  const canvasPixel = await sampleBuffer(await chip.screenshot());
+  expect(canvasPixel[0]).toBeGreaterThanOrEqual(127);
+  expect(canvasPixel[0]).toBeLessThanOrEqual(129);
+  expect(canvasPixel[1]).toBeGreaterThanOrEqual(95);
+  expect(canvasPixel[1]).toBeLessThanOrEqual(97);
+  expect(canvasPixel[2]).toBeGreaterThanOrEqual(127);
+  expect(canvasPixel[2]).toBeLessThanOrEqual(129);
+  expect(canvasPixel[3]).toBe(255);
+
+  await field(page, "Export scale").selectOption("1");
+  const pngPath = await save(page, "Download PNG", "png");
+  const pngPixel = await sampleBuffer(await readFile(pngPath));
+  expect(pngPixel).toEqual(canvasPixel);
+
+  // Hiding and re-showing fill 1 preserves its Multiply mode.
+  await button(page, "Show fill 1").click();
+  await expect(chip).toHaveCSS("background-blend-mode", "normal");
+  await button(page, "Show fill 1").click();
+  await expect(chip).toHaveCSS("background-blend-mode", "multiply, normal");
+  expect(await sampleBuffer(await chip.screenshot())).toEqual(canvasPixel);
+
+  // Moving fill 1 to the bottom hides its blend control and disables its effect; moving back up restores it.
+  await button(page, "Move fill 1 down").click();
+  await expect(button(page, "Blend mode for fill 2")).toHaveCount(0);
+  await expect(chip).toHaveCSS("background-blend-mode", "normal, normal");
+  const unblendedPixel = await sampleBuffer(await chip.screenshot());
+  expect(unblendedPixel).toEqual([128, 192, 255, 255]);
+
+  await button(page, "Move fill 2 up").click();
+  await expect(button(page, "Blend mode for fill 1")).toHaveAttribute("data-blended", "true");
+  await expect(chip).toHaveCSS("background-blend-mode", "multiply, normal");
+
+  // One-step undo of a blend mode choice.
+  await button(page, "Blend mode for fill 1").click();
+  await page
+    .getByRole("menu", { name: "Fill 1 blend mode" })
+    .getByRole("menuitemradio", { name: "Screen", exact: true })
+    .click();
+  await expect(chip).toHaveCSS("background-blend-mode", "screen, normal");
+  await button(page, "Undo").click();
+  await chip.click();
+  await expect(chip).toHaveCSS("background-blend-mode", "multiply, normal");
+
+  // HTML export and plain CSS import round trip.
+  const htmlPath = await save(page, "Export HTML", "html");
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles(htmlPath);
+  await expect(page.locator('[data-name="Chip"]')).toHaveCSS(
+    "background-blend-mode",
+    "multiply, normal",
+  );
+
+  // Plain CSS (without Draftroom metadata) imports background-blend-mode into fills.
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "PlainCss.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      '<div layer-name="PlainBlend" style="width:180px;height:100px;background-image:linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff);background-blend-mode:multiply, normal"></div>',
+    ),
+  });
+  const plainBlend = page.locator('[data-name="PlainBlend"]');
+  await expect(plainBlend).toHaveCSS("background-blend-mode", "multiply, normal");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(button(page, "Blend mode for fill 1")).toHaveAttribute("data-blended", "true");
+
+  // Text layers also support per-fill blend modes.
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "BlendText.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      '<p layer-name="Headline" style="font-size:64px;width:240px;height:90px;font-weight:900;color:#80c0ff">██</p>',
+    ),
+  });
+  const headline = page.locator('[data-name="Headline"]');
+  await button(page, "Add fill").click();
+  await field(page, "Color").fill("#ff8080");
+  await button(page, "Blend mode for fill 1").click();
+  await page
+    .getByRole("menu", { name: "Fill 1 blend mode" })
+    .getByRole("menuitemradio", { name: "Multiply", exact: true })
+    .click();
+  await expect(headline).toHaveCSS("background-blend-mode", "multiply, normal");
 });

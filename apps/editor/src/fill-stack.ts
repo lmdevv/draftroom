@@ -9,7 +9,7 @@ export function paintLayer(layer: Layer, index: number | undefined): Layer {
   if (index === undefined || index === primaryIndex(layer)) return layer;
   const row = orderedFills(layer)[index];
 
-  return row ? { ...Struct.omit(layer, ["fillToken"]), ...row } : layer;
+  return row ? { ...Struct.omit(layer, ["fillToken", "fillBlendMode"]), ...row } : layer;
 }
 
 /** Route fill edits to their selected row while keeping stroke and geometry changes on the layer. */
@@ -21,11 +21,14 @@ export function paintPatch(layer: Layer, index: number | undefined, patch: Patch
   const row = rows[index];
 
   if (!row) return {};
-  const { fill, fillEnabled, fillOpacity, ...rest } = patch;
+  const { fill, fillEnabled, fillOpacity, fillBlendMode, ...rest } = patch;
+  const nextMode = fillBlendMode ?? row.fillBlendMode;
+
   rows[index] = {
     fill: fill ?? row.fill,
     fillEnabled: fillEnabled ?? row.fillEnabled,
     fillOpacity: fillOpacity ?? row.fillOpacity,
+    ...(nextMode !== undefined && nextMode !== "normal" && { fillBlendMode: nextMode }),
   };
 
   return { ...rest, fillStack: { above: rows.slice(0, primary), below: rows.slice(primary + 1) } };
@@ -73,8 +76,22 @@ export function changeStack(layer: Layer, action: Action) {
   const position = rows.indexOf(primary);
   const anchor = position < 0 ? index : position;
   const fillStack = { above: rows.slice(0, anchor), below: rows.slice(anchor + 1) };
+  const promoted = rows[anchor];
 
-  return { index, patch: position < 0 ? { ...rows[anchor], fillStack } : { fillStack } };
+  if (position < 0 && promoted !== undefined) {
+    return {
+      index,
+      patch: {
+        fill: promoted.fill,
+        fillEnabled: promoted.fillEnabled,
+        fillOpacity: promoted.fillOpacity,
+        fillBlendMode: promoted.fillBlendMode ?? "normal",
+        fillStack,
+      },
+    };
+  }
+
+  return { index, patch: { fillStack } };
 }
 
 /** A row can be edited together only when the stacks and primary positions agree. */

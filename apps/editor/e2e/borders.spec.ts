@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -221,4 +222,82 @@ test("the add button gives a border one side at a time, each as one undo step", 
   await page.screenshot({ path: info.outputPath("sides.png") });
   await button(page, "Undo").click();
   await expect(rectangle).toHaveCSS("border-width", "1px 0px 6px");
+});
+
+test("hiding one border side removes only its CSS, expands the content area, and restores on undo or show", async ({
+  page,
+}, info) => {
+  await open(
+    page,
+    '<article layer-name="Shoal" style="width:340px;height:168px;background:#f7e9d0;border-top:10px solid #004650;border-bottom:6px double #004650;border-left:8px dotted #b96442;border-radius:16px"><p layer-name="Location" style="font-size:28px;color:#004650">Low water</p></article>',
+  );
+  const node = frame(page);
+
+  const metrics = () =>
+    node.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const content = el.querySelector(".contents")?.getBoundingClientRect();
+
+      if (!content) throw new Error("Missing contents");
+
+      return [
+        Math.round(rect.width),
+        Math.round(rect.height),
+        Math.round(content.x - rect.x),
+        Math.round(content.y - rect.y),
+        Math.round(content.width),
+        Math.round(content.height),
+      ];
+    });
+
+  await expect.poll(metrics).toEqual([340, 168, 8, 10, 332, 152]);
+  await expect(button(page, "Show top border")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Show bottom border")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Show left border")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Show right border")).toHaveCount(0);
+
+  // Hide Top only: border-top disappears, Bottom and Left stay, content grows by 10px and shifts up by 10px.
+  await button(page, "Show top border").click();
+  await expect(button(page, "Show top border")).toHaveAttribute("aria-pressed", "false");
+  await expect(node).toHaveCSS("border-top-width", "0px");
+  await expect(node).toHaveCSS("border-top-style", "none");
+  await expect(node).toHaveCSS("border-bottom", "6px double rgb(0, 70, 80)");
+  await expect(node).toHaveCSS("border-left", "8px dotted rgb(185, 100, 66)");
+  await expect.poll(metrics).toEqual([340, 168, 8, 0, 332, 162]);
+
+  await button(page, "Show top border").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: info.outputPath("border-side-hidden.png") });
+
+  // Exported CSS omits border-top completely while keeping border-bottom and border-left.
+  await field(page, "Export format").selectOption("css");
+  const cssText = await readFile(await save(page, "Download CSS", "css"), "utf8");
+  expect(cssText).not.toContain("border-top:");
+  expect(cssText).toContain("border-bottom: 6px double #004650;");
+  expect(cssText).toContain("border-left: 8px dotted #b96442;");
+
+  // Undo restores Top in one step, including width, color, style, and content inset.
+  await button(page, "Undo").click();
+  await button(page, "Shoal").click();
+  await expect(node).toHaveCSS("border-top", "10px solid rgb(0, 70, 80)");
+  await expect.poll(metrics).toEqual([340, 168, 8, 10, 332, 152]);
+
+  // Hide Top again and show it again via the button: width, color, and style are restored.
+  await button(page, "Show top border").click();
+  await expect(node).toHaveCSS("border-top-width", "0px");
+  await button(page, "Show top border").click();
+  await expect(node).toHaveCSS("border-top", "10px solid rgb(0, 70, 80)");
+  await expect.poll(metrics).toEqual([340, 168, 8, 10, 332, 152]);
+
+  // Remove button removes one side in one undo step; side menu reassigns a side.
+  await button(page, "Remove left border").click();
+  await expect(node).toHaveCSS("border-left-width", "0px");
+  await expect(button(page, "Remove left border")).toHaveCount(0);
+  await expect.poll(metrics).toEqual([340, 168, 0, 10, 340, 152]);
+
+  await field(page, "Bottom border side").selectOption("right");
+  await expect(node).toHaveCSS("border-bottom-width", "0px");
+  await expect(node).toHaveCSS("border-right", "6px double rgb(0, 70, 80)");
+  await button(page, "Undo").click();
+  await button(page, "Shoal").click();
+  await expect(node).toHaveCSS("border-bottom", "6px double rgb(0, 70, 80)");
 });
