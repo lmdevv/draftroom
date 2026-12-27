@@ -75,6 +75,7 @@ import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { OtherStylesControls } from "./other-styles-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
@@ -513,7 +514,13 @@ function stackOf(layer: Layer): StackLayout | undefined {
   return layout?.direction === "row" || layout?.direction === "column" ? layout : undefined;
 }
 
-function FrameControls({ layers }: { layers: readonly Layer[] }) {
+function FrameControls({
+  layers,
+  themeTokens,
+}: {
+  layers: readonly Layer[];
+  themeTokens?: DesignFile["themeTokens"];
+}) {
   const first = layers[0];
 
   if (first === undefined) return null;
@@ -692,6 +699,33 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
           onChange={(next) => editLayers(layers, () => ({ overflow: next }))}
         />
       </div>
+      {layers.length === 1 && first.layout !== undefined && first.layout.direction !== "free" ? (
+        <>
+          <TokenBindingSelect
+            layerId={first.id}
+            property="padding"
+            label="Padding token"
+            binding={first.tokenBindings?.padding}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={first.id}
+            property="gap"
+            label="Gap token"
+            binding={first.tokenBindings?.gap}
+            tokens={themeTokens}
+          />
+          {first.layout.direction === "grid" || first.layout.wrap?.enabled === true ? (
+            <TokenBindingSelect
+              layerId={first.id}
+              property="lineGap"
+              label="Line gap token"
+              binding={first.tokenBindings?.lineGap}
+              tokens={themeTokens}
+            />
+          ) : null}
+        </>
+      ) : null}
     </section>
   );
 }
@@ -915,7 +949,7 @@ export function Inspector({
   addsFlex,
   removeLayout,
 }: Details) {
-  const { colorTokens, typographyTokens, numberVariables } = design;
+  const { colorTokens, typographyTokens, numberVariables, themeTokens } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
   const rendered = useRenderedLayers(layers, stage);
@@ -1477,8 +1511,35 @@ export function Inspector({
               </>
             ) : null}
           </div>
+          {layers.length === 1 && first.group !== true ? (
+            <>
+              {widthMode === "fixed" ? (
+                <TokenBindingSelect
+                  layerId={first.id}
+                  property="width"
+                  label="Width token"
+                  binding={first.tokenBindings?.width}
+                  tokens={themeTokens}
+                />
+              ) : null}
+              <TokenBindingSelect
+                layerId={first.id}
+                property="minWidth"
+                label="Min width token"
+                binding={first.tokenBindings?.minWidth}
+                tokens={themeTokens}
+              />
+              <TokenBindingSelect
+                layerId={first.id}
+                property="maxWidth"
+                label="Max width token"
+                binding={first.tokenBindings?.maxWidth}
+                tokens={themeTokens}
+              />
+            </>
+          ) : null}
         </section>
-        {frames.length > 0 ? <FrameControls layers={frames} /> : null}
+        {frames.length > 0 ? <FrameControls layers={frames} themeTokens={themeTokens} /> : null}
         {layers.length === 1 ? (
           <>
             {isBreakpointArtboard(first) ? (
@@ -1493,10 +1554,11 @@ export function Inspector({
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
         ) : null}
-        <CornerControls layers={layers} />
+        <CornerControls layers={layers} themeTokens={themeTokens} />
         <PaintControls
           visibility={<LayerVisibility scene={scene} selection={selection} />}
           colorTokens={colorTokens}
+          themeTokens={themeTokens}
           paintMode={paintMode}
           styles={styles}
           sample={sample}
@@ -1514,6 +1576,7 @@ export function Inspector({
             layers={texts}
             rendered={rendered.filter((layer) => layer.kind === "Text")}
             tokens={typographyTokens ?? []}
+            themeTokens={themeTokens}
             design={design}
             googleFontsEnabled={googleFonts.enabled}
           />
