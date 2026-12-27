@@ -1,4 +1,11 @@
-import { cieLabToOklch, displayP3, oklch, oklabToOklch, type Color } from "./color.ts";
+import {
+  cieLabToOklch,
+  displayP3,
+  oklch,
+  oklabToOklch,
+  type Color,
+  type ColorNotation,
+} from "./color.ts";
 import { namedCssColors } from "./named-colors.ts";
 
 /** Parsed CSS color with its opaque document paint and separate [0, 1] alpha channel. */
@@ -427,6 +434,91 @@ export function parseOpaqueCssColor(
   if (parsed === undefined || parsed.opacity !== 1) return undefined;
 
   return parsed.color;
+}
+
+/**
+ * Parse a compact color picker entry such as `9543E7 / 50%`, `57% 0.234 302° / 50%`,
+ * `270° 77% 58% / 50%`, `149 67 231 / 50%`, `0.543 0.281 0.873 / 50%`, or any standard CSS color.
+ * Preserves `fallbackOpacity` when no alpha is written.
+ */
+export function parseColorNotation(
+  input: string,
+  notation: ColorNotation | "p3",
+  fallbackOpacity = 1,
+): ParsedCssColor | undefined {
+  const trimmed = input.trim();
+
+  if (trimmed === "") return undefined;
+
+  // Full CSS Color 4 syntax (with or without embedded alpha).
+  const direct = parseCssColor(trimmed, { allowBareHex: true });
+
+  if (direct !== undefined) {
+    const hasExplicitAlpha =
+      trimmed.includes("/") ||
+      /^#(?:[0-9a-f]{4}|[0-9a-f]{8})$/i.test(trimmed) ||
+      /^(?:rgba|hsla)\([^)]*,[^)]*,[^)]*,/i.test(trimmed) ||
+      trimmed.toLowerCase() === "transparent";
+
+    return { color: direct.color, opacity: hasExplicitAlpha ? direct.opacity : fallbackOpacity };
+  }
+
+  // Split optional trailing "/ 50%" opacity from bare shorthand notation.
+  const slashIndex = trimmed.lastIndexOf("/");
+  const colorPart = slashIndex >= 0 ? trimmed.slice(0, slashIndex).trim() : trimmed;
+  const alphaPart = slashIndex >= 0 ? trimmed.slice(slashIndex + 1).trim() : undefined;
+
+  if (colorPart === "" || (slashIndex >= 0 && (alphaPart === undefined || alphaPart === "")))
+    return undefined;
+
+  const opacity = alphaPart === undefined ? fallbackOpacity : parseAlpha(alphaPart);
+
+  if (opacity === undefined) return undefined;
+
+  // Try CSS color on the left side (e.g. "9543E7 / 50%" or "#9543e7 / 50%" or "tomato / 50%").
+  const leftCss = parseCssColor(colorPart, { allowBareHex: true });
+
+  if (leftCss !== undefined && leftCss.opacity === 1) return { color: leftCss.color, opacity };
+
+  // Bare 3-token shorthand matching OKLCH, HSL, RGB, or Display P3.
+  const tokens = colorPart
+    .replaceAll("°", "deg")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+
+  if (tokens.length !== 3) return undefined;
+  const [t0 = "", t1 = "", t2 = ""] = tokens;
+
+  const asOklch = () => parseOklchFunction([t0, t1, t2].join(" "));
+  const asHsl = () => parseHslFunction([t0, t1, t2].join(" "));
+  const asRgb = () => parseRgbFunction([t0, t1, t2].join(" "));
+  const asP3 = () => parseColorFunction(["display-p3", t0, t1, t2].join(" "));
+
+  let parsers: readonly (() => ParsedCssColor | undefined)[];
+
+  switch (notation) {
+    case "oklch":
+      parsers = [asOklch, asHsl, asP3, asRgb];
+      break;
+    case "hsl":
+      parsers = [asHsl, asOklch, asRgb, asP3];
+      break;
+    case "p3":
+      parsers = [asP3, asOklch, asRgb, asHsl];
+      break;
+    case "hex":
+    case "rgb":
+      parsers = [asRgb, asHsl, asOklch, asP3];
+      break;
+  }
+
+  for (const attempt of parsers) {
+    const parsed = attempt();
+
+    if (parsed !== undefined) return { color: parsed.color, opacity };
+  }
+
+  return undefined;
 }
 
 const systemColors: ReadonlySet<string> = new Set([
