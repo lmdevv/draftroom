@@ -51,6 +51,7 @@ export {
 export {
   changeComponent,
   detachInstance,
+  isInstanceModified,
   propagateComponents,
   variantValue,
   type ComponentCommand,

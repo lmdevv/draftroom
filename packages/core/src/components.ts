@@ -42,6 +42,14 @@ export function variantValue(
   return frame.variantProps?.[axis.id] ?? axis.defaultValue;
 }
 
+/** Whether an instance has stored overrides or a non-default variant selection. */
+export function isInstanceModified(layer: Layer): boolean {
+  return (
+    layer.instanceOf !== undefined &&
+    (layer.variantProps !== undefined || Object.keys(layer.overrides ?? {}).length > 0)
+  );
+}
+
 function matches(main: Layer, frame: Layer, values: Selection) {
   return (
     main.componentProps?.every(
@@ -1301,7 +1309,8 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
 
 /** Mutations address frames by layer ID. New frames are placed on the active page. */
 export type ComponentCommand =
-  | { kind: "promote" | "detach"; id: LayerId }
+  | { kind: "promote" | "detach" | "demote"; id: LayerId }
+  | { kind: "rename"; id: LayerId; name: string }
   | {
       kind: "instantiate";
       id: LayerId;
@@ -1309,6 +1318,7 @@ export type ComponentCommand =
       parent: LayerId | null;
       x: number;
       y: number;
+      before?: LayerId | null | undefined;
     }
   | {
       kind: "variant";
@@ -1348,12 +1358,26 @@ function revise(file: DesignFile, layer: Layer): DesignFile {
   };
 }
 
-function append(file: DesignFile, layers: readonly Layer[]): DesignFile {
+function append(file: DesignFile, layers: readonly Layer[], before?: LayerId | null): DesignFile {
   return {
     ...file,
-    pages: Arr.map(file.pages, (page) =>
-      page.id === file.activePageId ? { ...page, layers: [...page.layers, ...layers] } : page,
-    ),
+    pages: Arr.map(file.pages, (page) => {
+      if (page.id !== file.activePageId) return page;
+
+      const at =
+        before === undefined || before === null
+          ? -1
+          : page.layers.findIndex(
+              (item) => item.id === before && item.parent === layers[0]?.parent,
+            );
+
+      if (at < 0) return { ...page, layers: [...page.layers, ...layers] };
+
+      return {
+        ...page,
+        layers: [...page.layers.slice(0, at), ...layers, ...page.layers.slice(at)],
+      };
+    }),
   };
 }
 
@@ -1476,21 +1500,25 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
     if (!main) return undefined;
 
     if (command.kind === "instantiate") {
-      const { x, y, parent } = command;
+      const { x, y, parent, before } = command;
       const frame = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
 
-      return append(file, [
-        {
-          ...frame,
-          id: command.id,
-          instanceOf: id,
-          parent,
-          x,
-          y,
-          variantProps: source.variantProps ?? {},
-          name: main.name + " instance",
-        },
-      ]);
+      return append(
+        file,
+        [
+          {
+            ...frame,
+            id: command.id,
+            instanceOf: id,
+            parent,
+            x,
+            y,
+            variantProps: source.variantProps ?? {},
+            name: main.name + " instance",
+          },
+        ],
+        before,
+      );
     }
 
     const name = command.axis.trim();
@@ -1541,6 +1569,44 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
       if (node.componentId || node.instanceOf || node.variantOf) return undefined;
 
       return revise(file, { ...node, componentId: ComponentId.make(node.id) });
+    case "rename": {
+      const componentId = node.componentId;
+      const nextName = command.name.trim();
+
+      if (componentId === undefined || nextName === "") return undefined;
+
+      if (nextName === node.name) return file;
+
+      const priorName = node.name;
+      const priorInstanceName = priorName + " instance";
+      const nextInstanceName = nextName + " instance";
+      const priorVariantPrefix = priorName + " · ";
+
+      const pages = Arr.map(file.pages, (page) => ({
+        ...page,
+        layers: page.layers.map((layer) => {
+          if (layer.id === node.id) return { ...layer, name: nextName };
+
+          if (layer.instanceOf === componentId) {
+            if (layer.name === priorName) return { ...layer, name: nextName };
+
+            if (layer.name === priorInstanceName) return { ...layer, name: nextInstanceName };
+          }
+
+          if (layer.variantOf === componentId && layer.name.startsWith(priorVariantPrefix))
+            return { ...layer, name: nextName + layer.name.slice(priorName.length) };
+
+          return layer;
+        }),
+      }));
+
+      return { ...file, pages };
+    }
+
+    case "demote":
+      if (node.componentId === undefined) return undefined;
+
+      return revise(file, ordinaryLayer(node));
     case "property": {
       const prop = command.property;
 
@@ -1705,6 +1771,8 @@ export const changeComponent = Effect.fn("components.change")(function* (
 
   if (!edited)
     return yield* new ComponentError({ reason: "Choose a compatible component and layer." });
+
+  if (edited === file) return file;
   const ids = new Set<LayerId>();
   const isLayer = Schema.is(Layer);
 

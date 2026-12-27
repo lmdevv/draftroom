@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Array as Arr, Effect, Schema } from "effect";
+import { validComponents } from "./components.ts";
 import {
   LayerId,
   ComponentLink,
@@ -12,6 +13,7 @@ import {
   withSheet,
   fromSheet,
   changeComponent,
+  isInstanceModified,
   readDesign,
   writeDesign,
   readSheet,
@@ -1091,5 +1093,245 @@ it.effect(
 
         assert.isTrue(yield* Effect.isFailure(readDesign(corrupted)));
       }
+    }),
+);
+
+it.effect(
+  "instantiate inserts before a sibling in a stack while preserving parent-before-child order",
+  () =>
+    Effect.gen(function* () {
+      const stack = {
+        ...newLayer(LayerId.make("stack"), "Frame", { x: 260, y: 0, width: 320, height: 120 }),
+        name: "Stack",
+        layout: {
+          direction: "row" as const,
+          gap: 12,
+          padding: 12,
+          align: "center" as const,
+          justify: "start" as const,
+        },
+      };
+
+      const firstChild = {
+        ...newLayer(
+          LayerId.make("first-child"),
+          "Rectangle",
+          { x: 0, y: 0, width: 40, height: 40 },
+          stack.id,
+        ),
+        name: "First",
+      };
+
+      const secondChild = {
+        ...newLayer(
+          LayerId.make("second-child"),
+          "Rectangle",
+          { x: 0, y: 0, width: 40, height: 40 },
+          stack.id,
+        ),
+        name: "Second",
+      };
+
+      const base = fromSheet({
+        version: 1,
+        name: "StackDrop",
+        layers: [card, title, stack, firstChild, secondChild],
+      });
+
+      const promoted = yield* changeComponent(base, { kind: "promote", id: card.id });
+      const placed = LayerId.make("placed");
+
+      const inserted = yield* changeComponent(promoted, {
+        kind: "instantiate",
+        id: placed,
+        source: card.id,
+        parent: stack.id,
+        x: 0,
+        y: 0,
+        before: secondChild.id,
+      });
+
+      const children = activePage(inserted)
+        .layers.filter((layer) => layer.parent === stack.id)
+        .map((layer) => layer.id);
+
+      assert.deepEqual(children, [firstChild.id, placed, secondChild.id]);
+      assert.isTrue(validComponents(inserted.pages));
+    }),
+);
+
+it.effect(
+  "rename updates matching instances across pages while leaving custom instance names untouched",
+  () =>
+    Effect.gen(function* () {
+      const secondPage = PageId.make("page-2");
+      let file = fromSheet({ version: 1, name: "Rename", layers: [card, title] });
+      file = yield* changeComponent(file, { kind: "promote", id: card.id });
+      const defaultInst = LayerId.make("inst-default");
+      const customInst = LayerId.make("inst-custom");
+      const exactInst = LayerId.make("inst-exact");
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: defaultInst,
+        source: card.id,
+        parent: null,
+        x: 240,
+        y: 0,
+      });
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: customInst,
+        source: card.id,
+        parent: null,
+        x: 480,
+        y: 0,
+      });
+
+      file = changePage(file, { kind: "add", id: secondPage, name: "Page 2" });
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: exactInst,
+        source: card.id,
+        parent: null,
+        x: 0,
+        y: 0,
+      });
+
+      // Give customInst a custom name and exactInst the bare component name.
+      file = {
+        ...file,
+        pages: Arr.map(file.pages, (page) => ({
+          ...page,
+          layers: page.layers.map((layer) =>
+            layer.id === customInst
+              ? { ...layer, name: "Hero CTA" }
+              : layer.id === exactInst
+                ? { ...layer, name: card.name }
+                : layer,
+          ),
+        })),
+      };
+
+      const renamed = yield* changeComponent(file, {
+        kind: "rename",
+        id: card.id,
+        name: "  Primary Card  ",
+      });
+
+      const allLayers = renamed.pages.flatMap((page) => page.layers);
+      assert.equal(allLayers.find((layer) => layer.id === card.id)?.name, "Primary Card");
+      assert.equal(
+        allLayers.find((layer) => layer.id === defaultInst)?.name,
+        "Primary Card instance",
+      );
+      assert.equal(allLayers.find((layer) => layer.id === customInst)?.name, "Hero CTA");
+      assert.equal(allLayers.find((layer) => layer.id === exactInst)?.name, "Primary Card");
+      assert.isTrue(validComponents(renamed.pages));
+
+      // Same name is an idempotent no-op.
+      const unchanged = yield* changeComponent(renamed, {
+        kind: "rename",
+        id: card.id,
+        name: "Primary Card",
+      });
+
+      assert.equal(unchanged, renamed);
+
+      // Blank name fails cleanly.
+      assert.isTrue(
+        yield* Effect.isFailure(
+          changeComponent(renamed, { kind: "rename", id: card.id, name: "   " }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "demote turns the main component into an ordinary frame and detaches instances and nested uses while keeping visuals",
+  () =>
+    Effect.gen(function* () {
+      const outer = {
+        ...newLayer(LayerId.make("outer"), "Frame", { x: 300, y: 0, width: 260, height: 140 }),
+        name: "Outer",
+        fill: "#223344",
+      };
+
+      let file = fromSheet({ version: 1, name: "Demote", layers: [card, title, outer] });
+      file = yield* changeComponent(file, { kind: "promote", id: card.id });
+      file = yield* changeComponent(file, { kind: "promote", id: outer.id });
+
+      const standalone = LayerId.make("standalone");
+      const nested = LayerId.make("nested");
+      const outerInst = LayerId.make("outer-inst");
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: standalone,
+        source: card.id,
+        parent: null,
+        x: 0,
+        y: 160,
+      });
+
+      const freshStandalone = activePage(file).layers.find((layer) => layer.id === standalone);
+      assert.isDefined(freshStandalone);
+      assert.isFalse(isInstanceModified(freshStandalone));
+
+      file = yield* changeComponent(file, {
+        kind: "override",
+        id: standalone,
+        slot: title.id,
+        value: { text: "Kept override" },
+      });
+
+      const editedStandalone = activePage(file).layers.find((layer) => layer.id === standalone);
+      assert.isDefined(editedStandalone);
+      assert.isTrue(isInstanceModified(editedStandalone));
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: nested,
+        source: card.id,
+        parent: outer.id,
+        x: 12,
+        y: 12,
+      });
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: outerInst,
+        source: outer.id,
+        parent: null,
+        x: 300,
+        y: 180,
+      });
+
+      const demoted = yield* changeComponent(file, { kind: "demote", id: card.id });
+      const layers = activePage(demoted).layers;
+
+      const mainFrame = layers.find((layer) => layer.id === card.id);
+      assert.isDefined(mainFrame);
+      assert.isUndefined(mainFrame.componentId);
+
+      const standaloneFrame = layers.find((layer) => layer.id === standalone);
+      assert.isDefined(standaloneFrame);
+      assert.isUndefined(standaloneFrame.instanceOf);
+      assert.isUndefined(standaloneFrame.overrides);
+
+      const standaloneText = layers.find(
+        (layer) => layer.parent === standalone && layer.kind === "Text",
+      );
+
+      assert.equal(standaloneText?.text, "Kept override");
+      assert.isUndefined(standaloneText?.sourceNodeId);
+
+      // Outer component remains a valid component and its instance stays linked and drawn.
+      const outerMain = layers.find((layer) => layer.id === outer.id);
+      const outerCopy = layers.find((layer) => layer.id === outerInst);
+      assert.isDefined(outerMain?.componentId);
+      assert.equal(outerCopy?.instanceOf, outerMain.componentId);
+      assert.isTrue(validComponents(demoted.pages));
     }),
 );
