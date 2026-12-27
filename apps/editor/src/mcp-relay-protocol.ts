@@ -90,6 +90,8 @@ export const McpAgentId = Schema.Literals([
   "codex",
   "vscode-copilot",
   "opencode",
+  "antigravity",
+  "fx",
 ]);
 
 export type McpAgentId = typeof McpAgentId.Type;

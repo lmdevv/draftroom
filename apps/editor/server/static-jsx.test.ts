@@ -208,3 +208,64 @@ it.each([
 ])("rejects a spread it cannot read whole: %s", (source) => {
   expect(reasonOf(source)).toBeTypeOf("string");
 });
+
+it("accepts the paths, links and borders of copied code", () => {
+  const source = `/**
+ * from Draftroom
+ */
+import { Badge as Badge2 } from "./ui/badge";
+export default function () {
+  return (
+    <div style={{ width: '200px' }}>
+      <svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg" overflow="visible" style={{ width: '10px' }}>
+        <foreignObject width={10} height={10}>
+          <div style={{ width: '100%' }} />
+        </foreignObject>
+        <path fillRule="evenodd" d="M0 0L10 10" fill="none" stroke="#FF0000" strokeWidth={2} strokeLinecap="round" />
+      </svg>
+      <div><a href="https://example.com/?a=1&amp;amp;b" rel="noopener noreferrer">Docs</a></div>
+      <span aria-hidden="true" style={{ position: 'absolute' }} />
+      <Badge2 />
+    </div>
+  );
+}`;
+
+  expect(Effect.runSync(staticJsx(source, { allowComponents: true }))).toBe(
+    '<!--copied-code--><div style="width:200px">' +
+      '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg" overflow="visible" style="width:10px">' +
+      '<foreignObject width="10" height="10"><div style="width:100%"></div></foreignObject>' +
+      '<path fill-rule="evenodd" d="M0 0L10 10" fill="none" stroke="#FF0000" stroke-width="2" stroke-linecap="round"></path></svg>' +
+      '<div><a href="https://example.com/?a=1&amp;amp;b" rel="noopener noreferrer">Docs</a></div>' +
+      '<span aria-hidden="true" style="position:absolute"></span>' +
+      '<x-draftroom-instance component-name="Badge"></x-draftroom-instance></div>',
+  );
+});
+
+it.each([
+  '<a href="javascript:alert(1)">x</a>',
+  '<a href="&#106;avascript:alert(1)">x</a>',
+  '<a href=" https://example.com">x</a>',
+  '<a href="data:text/html,x">x</a>',
+  "<a href={url}>x</a>",
+  '<a href="https://example.com" target="_blank">x</a>',
+  '<div href="https://example.com" />',
+  '<svg href="https://example.com" />',
+  '<svg onLoad="alert(1)" />',
+  "<svg><script>alert(1)</script></svg>",
+  '<svg><use href="#a" /></svg>',
+  '<svg><image href="https://example.com/a.png" /></svg>',
+  '<svg><animate attributeName="d" /></svg>',
+  '<path fill="url(https://example.com/a.svg#b)" />',
+  '<path stroke="URL (#b)" />',
+  '<path filter="blur(2px)" />',
+  '<iframe src="https://example.com" />',
+  '<img src="https://example.com/a.png" onError="alert(1)" />',
+])("still refuses what a drawing or link could run or load: %s", (source) => {
+  expect(Effect.runSync(Effect.isFailure(staticJsx(source, { allowComponents: true })))).toBe(true);
+});
+
+it("passes on the names of classes it cannot use", () => {
+  expect(Effect.runSync(staticJsx('<div className="w-20 mt-4" />'))).toBe(
+    '<div data-draftroom-ignored="mt-4" style="width:80px"></div>',
+  );
+});

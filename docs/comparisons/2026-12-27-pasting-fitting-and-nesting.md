@@ -34,10 +34,9 @@ This comparison covers pasted content, fit and fill commands, wrapping, temporar
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------- |
 | Paste a sentence, an address or lines | One text layer on the page in the middle of the view: Inter, 600, 16 px, black or white, named after itself | Nothing was pasted         |
 | Paste words copied from a page        | The same plain text layer, without the page's colors and sizes                                              | A frame with styled layers |
-
-| Drag a padding or gap handle by 11 px | The space changes by 22 px, so the handle stays under the pointer | It changed by 11 px |
-| The same drag with Shift | The value stops at multiples of 8 | Shift did nothing |
-| The same drag with Option and Shift | Both opposite sides, at multiples of 8 | All four sides |
+| Drag a padding or gap handle by 11 px | The space changes by 22 px, so the handle stays under the pointer                                           | It changed by 11 px        |
+| The same drag with Shift              | The value stops at multiples of 8                                                                           | Shift did nothing          |
+| The same drag with Option and Shift   | Both opposite sides, at multiples of 8                                                                      | All four sides             |
 
 The tests are in [paste.spec.ts](../../apps/editor/e2e/paste.spec.ts), [spacing-handles.test.ts](../../apps/editor/src/spacing-handles.test.ts) and [gap-padding-handles.spec.ts](../../apps/editor/e2e/gap-padding-handles.spec.ts).
 
@@ -51,4 +50,4 @@ The tests are in [paste.spec.ts](../../apps/editor/e2e/paste.spec.ts), [spacing-
 
 ## Not compared
 
-Pasted pictures, animated pictures, very large markup, and pasting while a dialog is open.
+Animated pictures, very large markup, and pasting while a dialog is open.

@@ -77,6 +77,7 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
@@ -89,9 +90,12 @@ import {
   readClipboardText,
   writeClipboardText,
   copyLayer,
+  type CopyCodeContext,
   type LayerSource,
   readPaste,
 } from "./copy-layer.ts";
+import { buildDeepLink, type DeepLinkContext } from "./deep-link.ts";
+import { linkedComponentIndex } from "./export-html.ts";
 import { exportLayer, exportOptionsFromRow, type ExportRequest } from "./export-layer.ts";
 import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
@@ -208,15 +212,49 @@ function formatDownloadSummary(
   return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 }
 
+function layerCodeContext(current: State, layerId: LayerId): CopyCodeContext {
+  let link: string | undefined;
+
+  if (
+    typeof window !== "undefined" &&
+    window.location.origin !== "" &&
+    window.location.origin !== "null"
+  ) {
+    const collabSnap = collab.getSnapshot();
+
+    const context: DeepLinkContext = desktopKey
+      ? { kind: "desktop" }
+      : collabSnap.roomId !== null && collabSnap.wsUrl !== null
+        ? { kind: "room", roomId: collabSnap.roomId, wsUrl: collabSnap.wsUrl }
+        : { kind: "local", fileId: current.directory.current.id };
+
+    link = buildDeepLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      context,
+      pageId: current.design.activePageId,
+      layerId,
+    }).url;
+  }
+
+  return {
+    ...(link !== undefined && { link }),
+    linkedComponents: linkedComponentIndex(current.design),
+  };
+}
+
 const sendLayer = Effect.fn("layer.send")(function* (
   scene: Scene,
   layer: Layer,
   request: ExportRequest,
   fileName?: string,
 ) {
-  if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
+  const current = yield* SubscriptionRef.get(state);
+  const context = layerCodeContext(current, layer.id);
 
-  const exported = yield* exportLayer(scene, layer, request, fileName);
+  if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request, context);
+
+  const exported = yield* exportLayer(scene, layer, request, fileName, context);
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
 
@@ -678,7 +716,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; fresh: () => LayerId }
+  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -701,7 +739,16 @@ const placeImages = Effect.fn("document.images")(function* (
 
       const fill = yield* readImage(file);
 
-      return { kind: "raster", width: fill.width, height: fill.height, fill, name } as const;
+      // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
+      const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+
+      return {
+        kind: "raster",
+        width: fill.width / density,
+        height: fill.height / density,
+        fill,
+        name,
+      } as const;
     }),
   );
 
@@ -851,7 +898,8 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
-  const images = yield* resolveHtmlRemoteImages(html);
+  const markup = jsxToHtml(html) ?? html;
+  const images = yield* resolveHtmlRemoteImages(markup);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -862,7 +910,7 @@ const paste = Effect.fn("document.paste")(function* (
         return yield* new StaleDocument();
 
       const { layers, root, skipped, failedImages } = yield* importHtml(
-        html,
+        markup,
         center,
         fresh,
         current.design,
@@ -1064,8 +1112,9 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const images = yield* resolveHtmlRemoteImages(input.text);
-  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design, { images });
+  const markup = jsxToHtml(input.text) ?? input.text;
+  const images = yield* resolveHtmlRemoteImages(markup);
+  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
@@ -1945,7 +1994,10 @@ export const session = {
           const options = exportOptionsFromRow(entry.row);
           const measured = scene.byId.get(entry.layer.id) ?? entry.layer;
 
-          const outcome = yield* exportLayer(scene, measured, options, targetName).pipe(
+          const current = yield* SubscriptionRef.get(state);
+          const context = layerCodeContext(current, measured.id);
+
+          const outcome = yield* exportLayer(scene, measured, options, targetName, context).pipe(
             Effect.flatMap((exported) =>
               (succeeded.length > 0 ? Effect.sleep(multiDownloadDelay) : Effect.void).pipe(
                 Effect.flatMap(() => download(exported.blob, exported.name)),

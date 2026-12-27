@@ -1921,7 +1921,7 @@ test("hover measurements stay outside MCP captures of the surrounding artboard",
     await page.locator('[data-id="DESIGN & SOUND"]').hover();
     await page.keyboard.down("Alt");
     const guides = page.getByRole("img", { name: "Layer measurements" });
-    await expect(guides.locator("text")).toHaveText(["9"]);
+    await expect(guides.locator("text")).toHaveText(["7", "213", "9"]);
     expect((await capture(client, "poster")).equals(original)).toBe(true);
     await expect(guides).toBeVisible();
     await page.keyboard.up("Alt");

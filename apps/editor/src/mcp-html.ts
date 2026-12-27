@@ -16,7 +16,7 @@ export const importMcpHtml = Effect.fn("mcp.importHtml")(function* (
   const images = yield* resolveHtmlRemoteImages(html, imageDeadlineMs);
   const imported = yield* importHtml(html, { x: 0, y: 0 }, fresh, file, { images });
 
-  if (imported.skipped) return yield* reject("Unsupported markup");
+  if (imported.skipped) return yield* reject(["Unsupported markup", ...imported.notes].join(". "));
 
   if (imported.failedImages.length > 0)
     return yield* reject(failedImagesText(imported.failedImages));

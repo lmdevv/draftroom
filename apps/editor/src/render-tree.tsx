@@ -2,7 +2,7 @@ import { RichText } from "./rich-text.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
   dropShadows,
@@ -13,7 +13,7 @@ import {
   type LayerId,
   isHollow,
 } from "@draftroom/core";
-import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -178,9 +178,9 @@ const LayerBranch = memo(function LayerBranch({
       {liveShader ? (
         <ShaderFillCanvas
           fill={liveShader}
-          width={node.width}
-          height={node.height}
+          {...paddingBox(node)}
           opacity={node.fillOpacity ?? 1}
+          radius={innerRadius(node)}
         />
       ) : null}
       {node.path ? <PathArt path={node.path} layer={node} /> : null}
@@ -204,6 +204,8 @@ const LayerBranch = memo(function LayerBranch({
             position: direction === undefined ? "absolute" : "relative",
             height:
               direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
+            minHeight: direction === undefined ? undefined : innerMinHeight(node),
+            borderRadius: innerRadius(node),
             ...frameStyle(node),
           }}
         >

@@ -50,6 +50,11 @@ const defaults = {
   visibility: "visible",
 };
 
+/** Whether a CSS property paints a drawing. Any other one places the drawing on the page. */
+export function isDrawingStyle(property: string): boolean {
+  return Object.hasOwn(defaults, property) || property === "vector-effect";
+}
+
 type Paint = typeof defaults;
 
 type VectorEffect = "none" | "non-scaling-stroke";

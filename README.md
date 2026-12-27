@@ -29,7 +29,7 @@ The hover outline shows what a click will select. A nested frame or group stays 
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
-Press Alt or Option with L to collapse every branch on the current page. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
+Press Alt or Option with L to collapse every branch on the current page except the one with the selected layer. Selecting a layer on the canvas opens its branch. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
 
 Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
 
@@ -81,7 +81,7 @@ Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a 
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
-Use **Fit content** in the inspector or double-click the resize handle. Text and flex frames switch to Hug on both axes. Freeform frames resize once to enclose their visible children. **Fill container** or Alt/Option-double-click fills both axes inside a parent. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
+Use **Fit content** in the inspector or double-click a corner handle to fit both directions. Double-click an edge handle to fit only that direction. Text and flex frames switch to Hug. Freeform frames resize once to enclose their visible children. **Fill container** fills both axes inside a parent. Alt/Option-double-click does the same for the directions of the handle. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
 
 From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** to fit content or **F** to fill the container. The command applies to eligible layers in the selection as one undo step.
 
@@ -89,13 +89,13 @@ In **Variables**, choose a property and **Create number variable** to name its c
 
 The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
 
-For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
+For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines. While you edit, undo goes back one burst of typing or one format at a time. After you leave the text, one undo reverses the whole edit.
 
 Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
+Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
@@ -105,7 +105,7 @@ In **Layers**, drag a selected row to move the whole selection (or an unselected
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
-Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Drag a page or a divider to move it. Right-click a divider to duplicate or delete it, or tab to its remove button. Click the **Pages** heading to fold the list. Each page remembers which layers were selected.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
@@ -119,7 +119,7 @@ Select one editable layer and choose **Copy styles** in the inspector or right-c
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
 
-Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes.
+Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
@@ -127,7 +127,7 @@ Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appea
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
-Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
 

@@ -171,7 +171,8 @@ import {
 import { collectVisibleSubtree } from "./export-html.ts";
 import { prepareAnimatedGifs } from "./gif-frames.ts";
 import { pastedText, pastedWords } from "./pasted-text.ts";
-import { readableColor } from "./text-defaults.ts";
+import { drawnLayer } from "./drawn-layer.ts";
+import { textDefaults } from "./text-defaults.ts";
 import { layerSource, type CopyOptions, type LayerSource, type Paste } from "./copy-layer.ts";
 import { sizeLabel } from "./export-size.ts";
 import { useExportSettings } from "./export-settings.ts";
@@ -217,6 +218,9 @@ import {
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 import { useDeepLink } from "./use-deep-link.ts";
+
+/** What a page looked like when it was left. */
+type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
 
 const initialFolds: FoldState = new Map();
 
@@ -490,7 +494,7 @@ function Editor() {
   const views = useRef({
     file: activeFile,
     page: design.activePageId,
-    cameras: new Map<PageId, Camera>(),
+    pages: new Map<PageId, PageView>(),
   });
 
   const restoredSelection = useRef<Set<LayerId> | null>(null);
@@ -499,16 +503,16 @@ function Editor() {
     const previous = views.current;
 
     if (previous.file !== activeFile) {
-      previous.cameras.clear();
+      previous.pages.clear();
       fold({ kind: "reset" });
-    } else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
-    views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
+    } else if (previous.page !== design.activePageId)
+      previous.pages.set(previous.page, { camera, selection });
+    views.current = { file: activeFile, page: design.activePageId, pages: previous.pages };
+    const saved = previous.pages.get(design.activePageId);
 
     if (followingId === null) {
-      const saved = previous.cameras.get(design.activePageId);
-
       if (saved === undefined) center("page");
-      else setCameraRaw(saved);
+      else setCameraRaw(saved.camera);
     }
 
     setBreakpointPreview(new Set());
@@ -516,6 +520,10 @@ function Editor() {
 
     // Undo can return to another page or file and brings its selection along.
     if (restoredSelection.current !== null) setSelection(restoredSelection.current);
+    else if (saved !== undefined) {
+      const present = new Set(sheet.layers.map((layer) => layer.id));
+      setSelection(new Set([...saved.selection].filter((id) => present.has(id))));
+    }
   });
 
   useLayoutEffect(() => {
@@ -767,9 +775,9 @@ function Editor() {
 
     if (dx === 0 && dy === 0) return;
     const shift = (view: Camera) => ({ ...view, x: view.x + dx, y: view.y + dy });
-    const saved = views.current.cameras;
+    const saved = views.current.pages;
 
-    for (const [id, view] of saved) saved.set(id, shift(view));
+    for (const [id, view] of saved) saved.set(id, { ...view, camera: shift(view.camera) });
     setCamera(shift);
   }
 
@@ -1001,11 +1009,32 @@ function Editor() {
   if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
     setRenamingId(null);
 
-  const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
+  // Collapsing keeps the branches of selected layers open.
+  const openFor = new Set(
+    [...selection].flatMap((id) =>
+      ancestry(tree, tree.byId.get(id)?.parent ?? null).map((layer) => layer.id),
+    ),
+  );
+
+  const allClosed =
+    folded.size > 0 &&
+    tree.children.keys().every((id) => id === null || folded.has(id) || openFor.has(id));
+
+  function openSelectedBranches() {
+    if (selection.size > 0) fold({ kind: "reveal", page, scene: tree, ids: selection });
+  }
+
+  const revealSelection = useEffectEvent(openSelectedBranches);
+
+  // The layer list opens to show what was just selected. It can still be closed by hand.
+  useEffect(() => {
+    revealSelection();
+  }, [selection]);
 
   function collapseTree() {
     if (hasActiveGesture()) return;
     fold({ kind: "collapse", page, scene: tree });
+    openSelectedBranches();
   }
 
   const members = editableRoots(sheet.layers, selection);
@@ -1595,7 +1624,14 @@ function Editor() {
 
     if (!stage || !files.length || hasActiveGesture() || sample !== null) return;
     const at = toWorld(camera, point ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-    const ids = await session.importImages(files, { kind: "add", at, fresh });
+
+    const ids = await session.importImages(files, {
+      kind: "add",
+      at,
+      density: devicePixelRatio,
+      fresh,
+    });
+
     selectPasted(ids);
   }
 
@@ -1730,8 +1766,17 @@ function Editor() {
   async function addWords(words: string, stage: HTMLElement) {
     const middle = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
     const { file, design: target } = session.get();
-    const fill = readableColor(indexScene(sheet, stage), null, activePage(target).fill);
-    const layer = await pastedText(fresh(), words, toWorld(camera, middle), fill);
+    const at = toWorld(camera, middle);
+    const scene = indexScene(sheet, stage);
+
+    const draft = textDefaults(
+      drawnLayer(fresh(), "Text", at, null, (point) => point),
+      lastText.current,
+      scene,
+      activePage(target).fill,
+    );
+
+    const layer = await pastedText(draft, words, at);
     const current = session.get();
 
     // Another page or file may have opened while the font loaded.

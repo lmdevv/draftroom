@@ -60,7 +60,8 @@ test("pages isolate layer trees, camera and selection and survive download, reop
   await expect(button(page, "Actual size")).toHaveText("125%");
   await expect(poster).toBeVisible();
   expect(await poster.boundingBox()).toEqual(original);
-  await expect(page.locator(".bounds")).toHaveCount(0);
+  // Coming back to a page brings its selection back too.
+  await expect(button(page, "FORMA")).toHaveAttribute("aria-pressed", "true");
   await tab(page, "Wayfinding").click();
   await expect(button(page, "Actual size")).toHaveText("80%");
   expect(await circle.boundingBox()).toEqual(second);
@@ -329,4 +330,36 @@ test("dragging a page moves it past pages and dividers in one undo step", async 
   expect(await names()).toEqual(["Page 3", "", "Page 2", "Canvas"]);
   await button(page, "Undo").click();
   expect(await names()).toEqual(["Page 3", "Canvas", "", "Page 2"]);
+});
+
+test("a divider can be dragged, duplicated and deleted, and the page list folds", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await addPage(page);
+  const region = page.locator(".pages-section");
+  const rows = region.getByRole("listitem");
+  const names = () => rows.evaluateAll((list) => list.map((row) => row.textContent));
+  await tab(page, "Page 2").click({ button: "right" });
+  await pick(page, "Add divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+  await rows.last().dragTo(rows.first(), { targetPosition: { x: 60, y: 3 } });
+  expect(await names()).toEqual(["", "Canvas", "Page 2"]);
+  await button(page, "Undo").click();
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+
+  await rows.last().click({ button: "right" });
+  await expectItems(page, "Divider menu", ["Duplicate divider", "Delete divider"]);
+  await pick(page, "Duplicate divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", "", ""]);
+  await rows.last().click({ button: "right" });
+  await pick(page, "Delete divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+
+  // The folded list still says which page is open.
+  await region.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(button(page, "Add page")).toHaveCount(0);
+  await region.getByRole("button", { name: "Page 2", exact: true }).click();
+  await expect(rows).toHaveCount(3);
 });
