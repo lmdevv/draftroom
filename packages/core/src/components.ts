@@ -29,6 +29,7 @@ import {
 import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
 import { visibleStroke } from "./paints.ts";
+import { nameFromText } from "./text-names.ts";
 import { typographyOf } from "./typography.ts";
 import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
 
@@ -44,6 +45,14 @@ export function variantValue(
   axis: Extract<ComponentProp, { kind: "variant" }>,
 ): string {
   return frame.variantProps?.[axis.id] ?? axis.defaultValue;
+}
+
+/** Whether an instance has stored overrides or a non-default variant selection. */
+export function isInstanceModified(layer: Layer): boolean {
+  return (
+    layer.instanceOf !== undefined &&
+    (layer.variantProps !== undefined || Object.keys(layer.overrides ?? {}).length > 0)
+  );
 }
 
 function matches(main: Layer, frame: Layer, values: Selection) {
@@ -1056,6 +1065,82 @@ function capture(
   return result;
 }
 
+/** An instance has these of its own. Everything else on it comes from its main and its overrides. */
+const placedFields = ["name", "x", "y", "rotation", "pins", "gridCell", "locked"] as const;
+
+/** Layer fields that overrides can set. */
+const heldFields = [
+  "text",
+  "runs",
+  "hidden",
+  "opacity",
+  ...paints,
+  ...typeFields,
+  "exports",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "shadowType",
+  "filters",
+  "layout",
+  "numberBindings",
+  "tokenBindings",
+] as const satisfies readonly (keyof Layer)[];
+
+const heldGroupFields = [
+  "hidden",
+  "opacity",
+  "exports",
+  "radius",
+  "numberBindings",
+  "tokenBindings",
+] as const satisfies readonly (keyof Layer)[];
+
+/** Links that no override can hold, such as the one of a width. */
+function otherLinks(layer: Layer) {
+  return [
+    Struct.omit({ ...layer.numberBindings }, slotNumbers),
+    Struct.omit({ ...layer.tokenBindings }, slotLinks),
+  ];
+}
+
+/**
+ * Add the changes made to an independent layer to the overrides it gets when it is linked again.
+ *
+ * @param shown - The layer when it lost its link.
+ * @param now - The same layer after the changes.
+ * @param root - Whether this layer is the instance itself, which has a place of its own.
+ * @returns The overrides, or undefined when an instance cannot hold every change.
+ */
+export function overridesForEdits(
+  shown: Layer,
+  now: Layer,
+  stored: SlotOverrides,
+  root: boolean,
+): SlotOverrides | undefined {
+  // Whoever changed a token did not change the layers that follow it.
+  const current = alignTokens(now, shown);
+
+  const own = [
+    ...(now.group === true ? heldGroupFields : heldFields),
+    ...(root ? placedFields : []),
+    // A text layer that nobody renamed takes its name from its words.
+    ...(now.kind === "Text" && now.name === nameFromText(now.text) ? (["name"] as const) : []),
+  ];
+
+  if (
+    !Equal.equals(
+      Struct.omit(ordinaryLayer(shown), own),
+      Struct.omit(ordinaryLayer(current), own),
+    ) ||
+    !Equal.equals(otherLinks(shown), otherLinks(now))
+  )
+    return undefined;
+
+  return capture(shown, now, undefined, stored);
+}
+
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
 
@@ -1190,14 +1275,8 @@ function cloneInstance(
         ...Struct.omit(ordinaryLayer(layer), ["pins", "gridCell"]),
         ...Struct.pick(instance, [
           "id",
-          "name",
           "parent",
-          "x",
-          "y",
-          "rotation",
-          "pins",
-          "gridCell",
-          "locked",
+          ...placedFields,
           "instanceOf",
           "variantProps",
           "slotId",
@@ -1267,13 +1346,85 @@ function settlePages(file: DesignFile, previous: DesignFile, shown: Shown): Desi
   return { ...file, pages };
 }
 
+/**
+ * Make a layer independent of its component.
+ *
+ * Instances of a variant store their overrides under the slots of the variant's layers, so a layer
+ * inside a variant keeps its slot.
+ */
+function freezeLayer(layer: Layer, inVariant: boolean): Layer {
+  const frozen = ordinaryLayer(layer);
+
+  return inVariant && layer.slotId !== undefined ? { ...frozen, slotId: layer.slotId } : frozen;
+}
+
+function isInsideVariant(file: DesignFile, id: LayerId): boolean {
+  const layers = file.pages.find((page) => page.layers.some((layer) => layer.id === id))?.layers;
+  const byId = new Map(layers?.map((layer) => [layer.id, layer]));
+  let parent = byId.get(id)?.parent ?? null;
+
+  while (parent !== null) {
+    const layer = byId.get(parent);
+
+    if (layer?.variantOf !== undefined) return true;
+    parent = layer?.parent ?? null;
+  }
+
+  return false;
+}
+
 /** Freeze a rendered branch in place, retaining every layer ID and resolved style. */
 export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
   const branch = indexBranches(file)(id);
 
   if (!branch?.[0]?.instanceOf) return file;
+  const inVariant = isInsideVariant(file, id);
 
-  return replaceBranches(file, new Map([[id, branch.map(ordinaryLayer)]]));
+  return replaceBranches(
+    file,
+    new Map([[id, branch.map((layer) => freezeLayer(layer, inVariant))]]),
+  );
+}
+
+/** What a layer passes on to the layers inside it while orphans are frozen. */
+type Enclosing = {
+  /** An instance without a main component surrounds the layer. */
+  readonly orphan: boolean;
+  /** Whether the surrounding variant still has a main component. */
+  readonly variant: "live" | "orphan" | undefined;
+};
+
+/** Make the instances and variants ordinary whose main component is gone. */
+function freezeOrphans(file: DesignFile, mains: ReadonlyMap<ComponentId, Layer>): DesignFile {
+  const pages = Arr.map(file.pages, (page) => {
+    const enclosing = new Map<LayerId, Enclosing>();
+
+    const layers = page.layers.map((layer) => {
+      const outer = layer.parent === null ? undefined : enclosing.get(layer.parent);
+
+      const orphan =
+        outer?.orphan === true || (layer.instanceOf !== undefined && !mains.has(layer.instanceOf));
+
+      const own =
+        layer.variantOf === undefined ? undefined : mains.has(layer.variantOf) ? "live" : "orphan";
+
+      const variant = outer?.variant === "live" ? "live" : (own ?? outer?.variant);
+
+      if (orphan || variant !== undefined) enclosing.set(layer.id, { orphan, variant });
+
+      if (orphan || own === "orphan") return freezeLayer(layer, outer?.variant === "live");
+
+      return outer?.variant === "orphan" && layer.slotId !== undefined
+        ? Struct.omit(layer, ["slotId"])
+        : layer;
+    });
+
+    return layers.every((layer, index) => layer === page.layers[index])
+      ? page
+      : { ...page, layers };
+  });
+
+  return pages.every((page, index) => page === file.pages[index]) ? file : { ...file, pages };
 }
 
 /**
@@ -1309,34 +1460,16 @@ export function propagateComponents(
 
   const taken = new Set(file.pages.flatMap((page) => page.layers.map((node) => node.id)));
   const instances = new Map<ComponentId, Layer[]>();
-  const orphans = new Map<LayerId, readonly Layer[]>();
-  const branch = indexBranches(file);
+  let next = freezeOrphans(file, index.mains);
 
-  for (const page of file.pages) {
+  for (const page of next.pages) {
     for (const node of page.layers) {
-      const target = node.instanceOf ?? node.variantOf;
-
-      if (!target) continue;
-
-      if (!index.mains.has(target)) {
-        const frozen = branch(node.id) ?? [];
-        orphans.set(
-          node.id,
-          node.instanceOf
-            ? frozen.map(ordinaryLayer)
-            : frozen.map((item) =>
-                item.id === node.id ? ordinaryLayer(item) : Struct.omit(item, ["slotId"]),
-              ),
-        );
-      } else if (node.instanceOf) {
-        const group = instances.get(target) ?? [];
-        group.push(node);
-        instances.set(target, group);
-      }
+      if (node.instanceOf === undefined) continue;
+      const group = instances.get(node.instanceOf) ?? [];
+      group.push(node);
+      instances.set(node.instanceOf, group);
     }
   }
-
-  let next = orphans.size === 0 ? file : replaceBranches(file, orphans);
 
   for (const id of index.ordered) {
     const group = instances.get(id);
@@ -1541,7 +1674,8 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
 
 /** Mutations address frames by layer ID. New frames are placed on the active page. */
 export type ComponentCommand =
-  | { kind: "promote" | "detach"; id: LayerId }
+  | { kind: "promote" | "detach" | "demote"; id: LayerId }
+  | { kind: "rename"; id: LayerId; name: string }
   | {
       kind: "instantiate";
       id: LayerId;
@@ -1549,6 +1683,7 @@ export type ComponentCommand =
       parent: LayerId | null;
       x: number;
       y: number;
+      before?: LayerId | null | undefined;
     }
   | {
       kind: "variant";
@@ -1588,12 +1723,26 @@ function revise(file: DesignFile, layer: Layer): DesignFile {
   };
 }
 
-function append(file: DesignFile, layers: readonly Layer[]): DesignFile {
+function append(file: DesignFile, layers: readonly Layer[], before?: LayerId | null): DesignFile {
   return {
     ...file,
-    pages: Arr.map(file.pages, (page) =>
-      page.id === file.activePageId ? { ...page, layers: [...page.layers, ...layers] } : page,
-    ),
+    pages: Arr.map(file.pages, (page) => {
+      if (page.id !== file.activePageId) return page;
+
+      const at =
+        before === undefined || before === null
+          ? -1
+          : page.layers.findIndex(
+              (item) => item.id === before && item.parent === layers[0]?.parent,
+            );
+
+      if (at < 0) return { ...page, layers: [...page.layers, ...layers] };
+
+      return {
+        ...page,
+        layers: [...page.layers.slice(0, at), ...layers, ...page.layers.slice(at)],
+      };
+    }),
   };
 }
 
@@ -1730,7 +1879,7 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
     if (!main) return undefined;
 
     if (command.kind === "instantiate") {
-      const { x, y, parent } = command;
+      const { x, y, parent, before } = command;
       const inherited = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
 
       const frame =
@@ -1738,18 +1887,22 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
           ? { ...inherited, ...freezeFill(inherited, shown().get(source.id) ?? source) }
           : inherited;
 
-      return append(file, [
-        {
-          ...frame,
-          id: command.id,
-          instanceOf: id,
-          parent,
-          x,
-          y,
-          variantProps: source.variantProps ?? {},
-          name: main.name + " instance",
-        },
-      ]);
+      return append(
+        file,
+        [
+          {
+            ...frame,
+            id: command.id,
+            instanceOf: id,
+            parent,
+            x,
+            y,
+            variantProps: source.variantProps ?? {},
+            name: main.name + " instance",
+          },
+        ],
+        before,
+      );
     }
 
     const name = command.axis.trim();
@@ -1800,6 +1953,44 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
       if (node.componentId || node.instanceOf || node.variantOf) return undefined;
 
       return revise(file, { ...node, componentId: ComponentId.make(node.id) });
+    case "rename": {
+      const componentId = node.componentId;
+      const nextName = command.name.trim();
+
+      if (componentId === undefined || nextName === "") return undefined;
+
+      if (nextName === node.name) return file;
+
+      const priorName = node.name;
+      const priorInstanceName = priorName + " instance";
+      const nextInstanceName = nextName + " instance";
+      const priorVariantPrefix = priorName + " · ";
+
+      const pages = Arr.map(file.pages, (page) => ({
+        ...page,
+        layers: page.layers.map((layer) => {
+          if (layer.id === node.id) return { ...layer, name: nextName };
+
+          if (layer.instanceOf === componentId) {
+            if (layer.name === priorName) return { ...layer, name: nextName };
+
+            if (layer.name === priorInstanceName) return { ...layer, name: nextInstanceName };
+          }
+
+          if (layer.variantOf === componentId && layer.name.startsWith(priorVariantPrefix))
+            return { ...layer, name: nextName + layer.name.slice(priorName.length) };
+
+          return layer;
+        }),
+      }));
+
+      return { ...file, pages };
+    }
+
+    case "demote":
+      if (node.componentId === undefined) return undefined;
+
+      return revise(file, freezeLayer(node, isInsideVariant(file, node.id)));
     case "property": {
       const prop = command.property;
 
@@ -1980,6 +2171,8 @@ export const changeComponent = Effect.fn("components.change")(function* (
 
   if (!edited)
     return yield* new ComponentError({ reason: "Choose a compatible component and layer." });
+
+  if (edited === file) return file;
   const ids = new Set<LayerId>();
   const isLayer = Schema.is(Layer);
 

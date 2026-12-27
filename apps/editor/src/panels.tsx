@@ -18,7 +18,7 @@ import {
   ChevronRight,
   Circle,
   Component,
-  Diamond,
+  Hexagon,
   CodeXml,
   Columns2,
   Copy,
@@ -68,7 +68,8 @@ import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
-import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { InstanceInspectorHeader } from "./component-controls.tsx";
+import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
@@ -205,7 +206,7 @@ const stackIcons = new Map<string | undefined, typeof Rows2>([
 function rowIcon(layer: Layer) {
   if (layer.componentId || layer.variantOf) return Component;
 
-  if (layer.instanceOf) return Diamond;
+  if (layer.instanceOf) return Hexagon;
 
   if (layer.group === true) return Group;
 
@@ -357,8 +358,11 @@ export const Layers = memo(function Layers({
       const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
 
-      const iconClass =
-        layer.componentId || layer.variantOf || layer.instanceOf ? "component-icon" : undefined;
+      const iconClass = layer.instanceOf
+        ? "instance-icon"
+        : layer.componentId || layer.variantOf
+          ? "component-icon"
+          : undefined;
 
       return (
         <div key={id}>
@@ -1150,9 +1154,11 @@ export function Inspector({
     const Icon =
       inspected === undefined
         ? undefined
-        : inspected.group === true
-          ? Group
-          : icons[inspected.kind];
+        : inspected.instanceOf !== undefined
+          ? Hexagon
+          : inspected.group === true
+            ? Group
+            : icons[inspected.kind];
 
     return (
       <aside className="right" data-viewer-inspector="true">
@@ -1497,8 +1503,23 @@ export function Inspector({
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
+  const instanceRoot =
+    layers.length === 1
+      ? ancestry(scene, first.id).find((node) => node.instanceOf !== undefined)
+      : undefined;
+
+  const instanceMain =
+    instanceRoot === undefined
+      ? undefined
+      : design.pages
+          .flatMap((page) => page.layers)
+          .find((node) => node.componentId === instanceRoot.instanceOf);
+
   return (
     <aside className="right" key={id}>
+      {instanceRoot !== undefined && instanceMain !== undefined ? (
+        <InstanceInspectorHeader main={instanceMain} root={instanceRoot} />
+      ) : null}
       <section>
         <h2>
           <Icon size={15} />

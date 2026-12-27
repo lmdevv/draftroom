@@ -1,5 +1,6 @@
 import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
+import { nameFromText } from "./text-names.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import {
   documentSchema,
@@ -52,6 +53,7 @@ export {
   dropLostOverrideTokens,
   changeComponent,
   detachInstance,
+  isInstanceModified,
   propagateComponents,
   variantValue,
   type ComponentCommand,
@@ -238,6 +240,8 @@ export {
 } from "./layer-style.ts";
 
 export { fontStack, typeCss, underlineCss } from "./type-style.ts";
+
+export { nameFromText } from "./text-names.ts";
 
 export { cssDeclaration, cssDeclarations } from "./css-declarations.ts";
 
@@ -1233,16 +1237,6 @@ function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungr
   }
 
   return { ...doc, layers };
-}
-
-/** Names a text layer after its first words, on one line. */
-export function nameFromText(text: string): string {
-  const line = text.replaceAll(/\s+/g, " ").trim();
-  const letters = Array.from(line);
-
-  if (letters.length === 0) return "Text";
-
-  return letters.length > 20 ? letters.slice(0, 20).join("") + "…" : line;
 }
 
 /** A text layer that nobody has renamed keeps the name of its words. */

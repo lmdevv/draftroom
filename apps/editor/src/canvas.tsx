@@ -71,6 +71,7 @@ import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
+import { stackDropLine, type ComponentDropTarget } from "./component-drop.ts";
 import { session } from "./session.ts";
 
 function isStackFrame(layer: Layer | undefined): boolean {
@@ -250,6 +251,7 @@ type View = {
   rightClickPan: boolean;
   openMenu: (kind: "layers" | "canvas", at: Point, under: readonly Layer[]) => void;
   commitCopies: (copy: CopyDrop, scene: Scene | undefined) => void;
+  componentDrop?: ComponentDropTarget | null;
   onCommentClick?: (input: {
     readonly world: Point;
     readonly screen: Point;
@@ -475,6 +477,7 @@ export function Canvas({
   rightClickPan,
   openMenu,
   commitCopies,
+  componentDrop = null,
   resizeSelection,
   onCommentClick,
 }: View) {
@@ -694,7 +697,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .fill-rows, .border-side-rows, dialog, [role=menu]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, dialog, [role=menu]",
         ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
@@ -1507,6 +1510,20 @@ export function Canvas({
   // Skip dots at small scales, where they would otherwise merge into a grey fill.
   const grid = 24 * camera.zoom * 2 ** Math.max(0, Math.ceil(-1 - Math.log2(camera.zoom)));
 
+  const componentDropMarker: Command | null =
+    pending === null && componentDrop?.parent !== undefined && componentDrop.parent !== null
+      ? { kind: "reparent", parent: componentDrop.parent, placements: new Map() }
+      : null;
+
+  const componentDropLine =
+    componentDrop?.insertion !== undefined
+      ? stackDropLine(
+          indexScene(previewDoc, stage.current ?? undefined),
+          componentDrop.insertion,
+          camera.zoom,
+        )
+      : undefined;
+
   return (
     <>
       <div
@@ -1646,8 +1663,25 @@ export function Canvas({
             active,
             null,
             editor,
-            pending?.kind === "copy" ? pending.marker : pending,
+            pending?.kind === "copy" ? pending.marker : (pending ?? componentDropMarker),
             visibleRoots,
+          )}
+          {componentDropLine === undefined ? null : (
+            <span
+              className="component-drop-indicator"
+              data-testid="component-drop-indicator"
+              style={{
+                left: componentDropLine.x,
+                top: componentDropLine.y,
+                width: componentDropLine.width,
+                height: componentDropLine.height,
+                transformOrigin: "0 0",
+                transform:
+                  componentDropLine.rotation === 0
+                    ? undefined
+                    : "rotate(" + String(componentDropLine.rotation) + "deg)",
+              }}
+            />
           )}
           {pen.overlay}
           {active.children
@@ -1872,6 +1906,18 @@ function SelectionOverlay({
       {group === undefined || scene === undefined ? null : (
         <div
           className="group-bounds"
+          data-instance={
+            [...outlines].every((selectedId) => {
+              const node = scene.byId.get(selectedId);
+
+              return (
+                node !== undefined &&
+                (node.instanceOf !== undefined || node.sourceNodeId !== undefined)
+              );
+            })
+              ? "true"
+              : undefined
+          }
           style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
         >
           {transforms ? <TransformHandles scene={scene} size={group} zoom={zoom} /> : null}
