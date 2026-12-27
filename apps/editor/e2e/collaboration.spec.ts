@@ -147,6 +147,14 @@ test.describe("multiplayer collaboration and live presence", () => {
         await field.fill("Typed");
         await toggle(layer, block);
         await expect(field).toHaveCount(0);
+        await expect(alice.locator("output.status")).toContainText(
+          "“" +
+            (layer === "board-1" ? "Frame" : "Card A") +
+            "” was " +
+            (block === "Lock" ? "locked" : "hidden") +
+            " by someone else. The name “Typed” was not saved.",
+        );
+        await expect(card).toBeFocused();
         await expect(loose).toHaveAttribute("draggable", "true");
         await toggle(layer, release);
         await expect(card).toHaveAttribute("draggable", "true");
@@ -160,14 +168,35 @@ test.describe("multiplayer collaboration and live presence", () => {
       await blockWhileRenaming("board-1", "Hide", "Show");
 
       await card.dblclick();
-      await expect(field).toBeFocused();
+      await field.fill("Hero");
       await bob.locator('[data-row="rect-a"]').click();
       await bob.keyboard.press("Delete");
       await expect(field).toHaveCount(0);
+      await expect(alice.locator("output.status")).toContainText(
+        "“Card A” was deleted by someone else. The name “Hero” was not saved.",
+      );
+      await expect(alice.locator('[data-row="rect-b"]')).toBeFocused();
       await expect(loose).toHaveAttribute("draggable", "true");
       await bob.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(card).toHaveAttribute("draggable", "true");
       await expect(field).toHaveCount(0);
+    });
+
+    test("says nothing when no name was typed, but gives the focus back", async () => {
+      const field = alice.getByLabel("Rename layer");
+      const card = alice.locator('[data-row="rect-a"]');
+      const status = alice.locator("output.status");
+      const before = await status.allInnerTexts();
+      await card.dblclick();
+      await expect(field).toBeFocused();
+      await bob
+        .locator(".row")
+        .filter({ has: bob.locator('[data-row="rect-a"]') })
+        .getByRole("button", { name: "Lock", exact: true })
+        .click();
+      await expect(field).toHaveCount(0);
+      await expect(card).toBeFocused();
+      expect(await status.allInnerTexts()).toEqual(before);
     });
 
     test("keeps the name someone else gave the layer when the field was not edited", async () => {

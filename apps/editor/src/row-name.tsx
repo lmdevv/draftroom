@@ -65,26 +65,31 @@ function fitBesideButtons(input: HTMLInputElement) {
  */
 export function RowName({
   layer,
+  onType,
   onStep,
   onFinish,
 }: {
   readonly layer: Layer;
+  /** The name when the field opened and the text in it, at the start and after every change. */
+  readonly onType: (id: LayerId, opened: string, typed: string) => void;
   readonly onStep: (step: 1 | -1) => void;
   readonly onFinish: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const handledRef = useRef(false);
   const [opened] = useState(layer.name);
+  const { id } = layer;
 
   useLayoutEffect(() => {
     const input = inputRef.current;
 
     if (input === null) return;
+    onType(id, opened, input.value);
     fitBesideButtons(input);
     input.scrollIntoView({ block: "nearest" });
     input.focus({ preventScroll: true });
     input.select();
-  }, []);
+  }, [id, onType, opened]);
 
   function commit(raw: string) {
     const name = raw.trim();
@@ -101,6 +106,7 @@ export function RowName({
       className="row-name-input"
       aria-label="Rename layer"
       defaultValue={opened}
+      onChange={(event) => onType(id, opened, event.currentTarget.value)}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {

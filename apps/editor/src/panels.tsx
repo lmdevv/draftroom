@@ -222,6 +222,7 @@ type LayerProps = {
   reparent: (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => void;
   renamingId: LayerId | null;
   startRename: (id: LayerId) => void;
+  typeName: (id: LayerId, opened: string, typed: string) => void;
   stopRename: () => void;
   /** Open the layer menu at a point after making the row part of the selection. */
   openMenu: (at: { readonly x: number; readonly y: number }) => void;
@@ -379,6 +380,7 @@ export const Layers = memo(function Layers({
   openFolds,
   renamingId,
   startRename,
+  typeName,
   stopRename,
   openMenu,
 }: LayerProps) {
@@ -854,6 +856,7 @@ export const Layers = memo(function Layers({
             <RowName
               key={id}
               layer={layer}
+              onType={typeName}
               onFinish={stopRename}
               onStep={(step) => {
                 const next = nextRenameTarget(scene, folded, id, step);

@@ -148,7 +148,7 @@ import {
 } from "./hierarchy.ts";
 import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
-import { visibleEditableRows } from "./row-name.tsx";
+import { useRowRename } from "./use-row-rename.ts";
 import {
   ancestry,
   axis,
@@ -491,7 +491,6 @@ function Editor() {
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
   const offline = useRef<GenerateHandle>(null);
-  const [renamingId, setRenamingId] = useState<LayerId | null>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
@@ -1113,12 +1112,12 @@ function Editor() {
     [page],
   );
 
-  const stopRename = useCallback(() => setRenamingId(null), []);
-
-  // Someone else can lock, hide or delete the layer. End the rename then, so that the field does not
-  // come back with the layer and rows can be dragged again.
-  if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
-    setRenamingId(null);
+  const { renamingId, startRename, typeName, stopRename } = useRowRename({
+    design,
+    tree,
+    folded,
+    viewer,
+  });
 
   // Collapsing keeps the branches of selected layers open.
   const openFor = new Set(
@@ -2116,7 +2115,7 @@ function Editor() {
     const parents = ancestry(tree, first.parent).map((layer) => layer.id);
 
     if (parents.some((id) => folded.has(id))) openFolds(parents);
-    setRenamingId(first.id);
+    startRename(first.id);
   }
 
   const desktopActionsRef = useRef<Pick<
@@ -3628,7 +3627,8 @@ function Editor() {
                 select={selectRow}
                 reparent={reparent}
                 renamingId={renamingId}
-                startRename={setRenamingId}
+                startRename={startRename}
+                typeName={typeName}
                 stopRename={stopRename}
                 openMenu={openTreeMenu}
               />
