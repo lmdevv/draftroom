@@ -1,15 +1,25 @@
-import { Array as Arr, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Equal, Option, Predicate, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
 import { propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
+  clearThemeTokenOverrides,
   layerModes,
+  mapThemeTokenMeta,
   numberProperties,
   numberValue,
+  opacityFromPercent,
   ordinaryLayer,
+  textTokenBindingProperties,
+  ThemeToken,
+  themeTokenValue,
+  tokenBindingKind,
+  tokenBindingProperties,
+  tokenBindingValue,
   tokenValue,
   validFillToken,
   validNumberBinding,
+  validTokenBinding,
   validTypographyToken,
   type Breakpoint,
   type BreakpointId,
@@ -25,10 +35,13 @@ import {
   type NumberVariableId,
   type ThemeMode,
   type ThemeModeId,
+  type ThemeTokenId,
+  type TokenBindingProperty,
   type TypographyToken,
   type TypographyTokenId,
   type VariantId,
 } from "./model.ts";
+import { Typography, typographyOf } from "./typography.ts";
 import {
   compareOrderKeys,
   initialOrderKeys,
@@ -56,6 +69,9 @@ import {
   type Replica,
   type SyncPatch,
   type ThemeModeRecord,
+  type ThemeTokenOverridesPayload,
+  type ThemeTokenRecord,
+  type ThemeTokenValuePayload,
 } from "./collab-schema.ts";
 
 function isJsonArray(value: Schema.Json): value is Schema.JsonArray {
@@ -206,6 +222,121 @@ const numberVariableOps: TokenFamilyOps<NumberVariableId, NumberVariable["value"
   overrides: (id, value) => ({ op: "numberVariable.overrides", id, value }),
   order: (id, value) => ({ op: "numberVariable.order", id, value }),
 };
+
+function themeTokenValuePayloadOf(token: ThemeToken): ThemeTokenValuePayload {
+  switch (token.kind) {
+    case "opacity":
+      return { kind: "opacity", value: token.value };
+    case "radius":
+      return { kind: "radius", value: token.value };
+    case "spacing":
+      return { kind: "spacing", value: token.value };
+    case "container":
+      return { kind: "container", value: token.value };
+    case "breakpoint":
+      return { kind: "breakpoint", value: token.value };
+    case "fontFamily":
+      return { kind: "fontFamily", value: token.value };
+    case "fontWeight":
+      return { kind: "fontWeight", value: token.value };
+    case "fontSize":
+      return { kind: "fontSize", value: token.value };
+    case "lineHeight":
+      return { kind: "lineHeight", value: token.value };
+    case "letterSpacing":
+      return { kind: "letterSpacing", value: token.value };
+  }
+
+  return token satisfies never;
+}
+
+function themeTokenOverridesPayloadOf(token: ThemeToken): ThemeTokenOverridesPayload | null {
+  if (token.overrides === undefined) return null;
+
+  switch (token.kind) {
+    case "opacity":
+      return { kind: "opacity", overrides: token.overrides };
+    case "radius":
+      return { kind: "radius", overrides: token.overrides };
+    case "spacing":
+      return { kind: "spacing", overrides: token.overrides };
+    case "container":
+      return { kind: "container", overrides: token.overrides };
+    case "breakpoint":
+      return { kind: "breakpoint", overrides: token.overrides };
+    case "fontFamily":
+      return { kind: "fontFamily", overrides: token.overrides };
+    case "fontWeight":
+      return { kind: "fontWeight", overrides: token.overrides };
+    case "fontSize":
+      return { kind: "fontSize", overrides: token.overrides };
+    case "lineHeight":
+      return { kind: "lineHeight", overrides: token.overrides };
+    case "letterSpacing":
+      return { kind: "letterSpacing", overrides: token.overrides };
+  }
+
+  return token satisfies never;
+}
+
+function diffThemeTokens(
+  before: Readonly<Record<ThemeTokenId, ThemeTokenRecord>> | undefined,
+  after: readonly ThemeToken[] | undefined,
+  ops: PatchOp[],
+): void {
+  const prevMap = before ?? {};
+  const nextList = after ?? [];
+  const existingOrders = new Map<ThemeTokenId, OrderKey>();
+
+  for (const record of Object.values(prevMap)) {
+    if (record.alive) existingOrders.set(record.id, record.order);
+  }
+
+  const planned = planOrderKeys(
+    nextList.map((item) => item.id),
+    existingOrders,
+  );
+
+  const seen = new Set<ThemeTokenId>();
+
+  for (const item of nextList) {
+    seen.add(item.id);
+    const order = planned.get(item.id);
+
+    if (order === undefined) continue;
+    const prev = prevMap[item.id];
+
+    if (prev === undefined || prev.token.kind !== item.kind) {
+      ops.push({ op: "themeToken.create", token: item, order });
+      continue;
+    }
+
+    if (!prev.alive) ops.push({ op: "themeToken.alive", id: item.id, value: true });
+
+    if (prev.token.name !== item.name)
+      ops.push({ op: "themeToken.name", id: item.id, value: item.name });
+
+    if ((prev.token.alias ?? null) !== (item.alias ?? null))
+      ops.push({ op: "themeToken.alias", id: item.id, value: item.alias ?? null });
+
+    if (prev.token.value !== item.value)
+      ops.push({ op: "themeToken.value", id: item.id, value: themeTokenValuePayloadOf(item) });
+
+    if (!Equal.equals(prev.token.overrides, item.overrides))
+      ops.push({
+        op: "themeToken.overrides",
+        id: item.id,
+        value: themeTokenOverridesPayloadOf(item),
+      });
+
+    if (prev.order !== order) ops.push({ op: "themeToken.order", id: item.id, value: order });
+  }
+
+  for (const prev of Object.values(prevMap)) {
+    if (prev.alive && !seen.has(prev.id))
+      ops.push({ op: "themeToken.alive", id: prev.id, value: false });
+  }
+}
 
 function populateTokenRecords<Id extends string, Value>(
   items: readonly Token<Id, Value>[] | undefined,
@@ -653,6 +784,17 @@ export function designToReplica(design: DesignFile): Replica {
   const numberVariables: Record<NumberVariableId, NumberVariableRecord> = {};
   populateTokenRecords(design.numberVariables, numberVariables);
 
+  const themeTokens: Record<ThemeTokenId, ThemeTokenRecord> = {};
+  const typedList = design.themeTokens ?? [];
+  const typedKeys = initialOrderKeys(typedList.length);
+
+  for (const [idx, item] of typedList.entries()) {
+    const order = typedKeys[idx];
+
+    if (order !== undefined)
+      themeTokens[item.id] = { id: item.id, alive: true, token: item, order };
+  }
+
   const base: Replica = {
     version: 1,
     name: design.name,
@@ -662,6 +804,7 @@ export function designToReplica(design: DesignFile): Replica {
     colorTokens,
     typographyTokens,
     numberVariables,
+    ...(typedList.length > 0 && { themeTokens }),
     layers,
   };
 
@@ -737,6 +880,8 @@ const layerFieldReaders: LayerFieldReaders = {
     f.numberBindings === undefined
       ? undefined
       : { field: "numberBindings", value: f.numberBindings },
+  tokenBindings: (f) =>
+    f.tokenBindings === undefined ? undefined : { field: "tokenBindings", value: f.tokenBindings },
   border: (f) => (f.border === undefined ? undefined : { field: "border", value: f.border }),
   textStroke: (f) =>
     f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
@@ -860,6 +1005,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, themeMode: set.value };
     case "numberBindings":
       return { ...fields, numberBindings: set.value };
+    case "tokenBindings":
+      return { ...fields, tokenBindings: set.value };
     case "border":
       return { ...fields, border: set.value };
     case "textStroke":
@@ -1056,10 +1203,11 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
       ops.push({ op: "themeMode.alive", id: prev.id, value: false });
   }
 
-  // Tokens (shared generic path across color tokens, typography tokens, and number variables)
+  // Tokens (shared generic path across color tokens, typography tokens, number variables, and theme tokens)
   diffTokenFamily(before.colorTokens, after.colorTokens, colorTokenOps, ops);
   diffTokenFamily(before.typographyTokens, after.typographyTokens, typographyTokenOps, ops);
   diffTokenFamily(before.numberVariables, after.numberVariables, numberVariableOps, ops);
+  diffThemeTokens(before.themeTokens, after.themeTokens, ops);
 
   // Layers (grouped by pageId and parent for minimal sibling order-key updates)
   const seenLayers = new Set<LayerId>();
@@ -1190,6 +1338,10 @@ export function applyPatch(
 
   const numberVariables: Record<NumberVariableId, NumberVariableRecord> = {
     ...replica.numberVariables,
+  };
+
+  const themeTokens: Record<ThemeTokenId, ThemeTokenRecord> = {
+    ...replica.themeTokens,
   };
 
   const layers: Record<LayerId, LayerRecord> = { ...replica.layers };
@@ -1332,6 +1484,89 @@ export function applyPatch(
         break;
       }
 
+      case "themeToken.create":
+        themeTokens[op.token.id] = {
+          id: op.token.id,
+          alive: true,
+          token: op.token,
+          order: op.order,
+        };
+        break;
+      case "themeToken.alive": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined) themeTokens[op.id] = { ...cur, alive: op.value };
+        break;
+      }
+
+      case "themeToken.name": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined)
+          themeTokens[op.id] = { ...cur, token: { ...cur.token, name: op.value } };
+        break;
+      }
+
+      case "themeToken.alias": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined) {
+          themeTokens[op.id] = {
+            ...cur,
+            token: mapThemeTokenMeta(cur.token, (base) =>
+              op.value === null ? Struct.omit(base, ["alias"]) : { ...base, alias: op.value },
+            ),
+          };
+        }
+
+        break;
+      }
+
+      case "themeToken.value": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined && cur.token.kind === op.value.kind) {
+          const decoded = Option.getOrUndefined(
+            Schema.decodeUnknownOption(ThemeToken)({
+              ...cur.token,
+              value: op.value.value,
+            }),
+          );
+
+          if (decoded !== undefined) themeTokens[op.id] = { ...cur, token: decoded };
+        }
+
+        break;
+      }
+
+      case "themeToken.overrides": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined) {
+          if (op.value === null) {
+            themeTokens[op.id] = { ...cur, token: clearThemeTokenOverrides(cur.token) };
+          } else if (cur.token.kind === op.value.kind) {
+            const decoded = Option.getOrUndefined(
+              Schema.decodeUnknownOption(ThemeToken)({
+                ...cur.token,
+                overrides: op.value.overrides,
+              }),
+            );
+
+            if (decoded !== undefined) themeTokens[op.id] = { ...cur, token: decoded };
+          }
+        }
+
+        break;
+      }
+
+      case "themeToken.order": {
+        const cur = themeTokens[op.id];
+
+        if (cur !== undefined) themeTokens[op.id] = { ...cur, order: op.value };
+        break;
+      }
+
       case "layer.create": {
         const prev = layers[op.id];
 
@@ -1422,6 +1657,8 @@ export function applyPatch(
     }
   }
 
+  const hasThemeTokens = Object.keys(themeTokens).length > 0;
+
   const next: Replica = {
     version: 1,
     name,
@@ -1431,6 +1668,7 @@ export function applyPatch(
     colorTokens,
     typographyTokens,
     numberVariables,
+    ...(hasThemeTokens && { themeTokens }),
     layers,
   };
 
@@ -1576,6 +1814,212 @@ function normalizeTokenFamily<Id extends string, Value>(
   }
 
   return resolved;
+}
+
+function normalizeThemeTokens(
+  records: readonly ThemeTokenRecord[],
+  validModeIds: ReadonlySet<ThemeModeId>,
+): ThemeToken[] {
+  const alive = records.filter((item) => item.alive).toSorted(compareByOrderThenId);
+  const takenNamesByKind = new Map<string, Set<string>>();
+  const cleaned: ThemeToken[] = [];
+
+  for (const rec of alive) {
+    const item = rec.token;
+    let takenNames = takenNamesByKind.get(item.kind);
+
+    if (takenNames === undefined) {
+      takenNames = new Set<string>();
+      takenNamesByKind.set(item.kind, takenNames);
+    }
+
+    const name = uniqueName(item.name, takenNames);
+    const seenModes = new Set<ThemeModeId>();
+
+    const nextOverrides: { readonly modeId: ThemeModeId; readonly value: ThemeToken["value"] }[] =
+      [];
+
+    if (item.overrides !== undefined) {
+      for (const entry of item.overrides) {
+        if (!validModeIds.has(entry.modeId) || seenModes.has(entry.modeId)) continue;
+        seenModes.add(entry.modeId);
+        nextOverrides.push(entry);
+      }
+    }
+
+    const decoded = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ThemeToken)({
+        id: item.id,
+        kind: item.kind,
+        name,
+        ...(item.alias !== undefined && { alias: item.alias }),
+        value: item.value,
+        ...(nextOverrides.length > 0 && { overrides: nextOverrides }),
+      }),
+    );
+
+    if (decoded !== undefined) cleaned.push(decoded);
+  }
+
+  const byId = new Map(cleaned.map((item) => [item.id, item]));
+
+  const linked: ThemeToken[] = cleaned.map((item) => {
+    if (item.alias === undefined) return item;
+    const target = byId.get(item.alias);
+
+    return target === undefined || target.kind !== item.kind
+      ? mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"]))
+      : item;
+  });
+
+  const mutable = new Map<ThemeTokenId, ThemeToken>(linked.map((item) => [item.id, item]));
+  const sortedIds = [...mutable.keys()].toSorted(stableCompare);
+
+  for (const startId of sortedIds) {
+    const path: ThemeTokenId[] = [];
+    const seen = new Map<ThemeTokenId, number>();
+    let cursor: ThemeTokenId | undefined = startId;
+
+    while (cursor !== undefined) {
+      const cycleAt = seen.get(cursor);
+
+      if (cycleAt !== undefined) {
+        const cycle = path.slice(cycleAt);
+        let victim = cycle[0];
+
+        for (const candidate of cycle) {
+          if (victim === undefined || stableCompare(candidate, victim) > 0) victim = candidate;
+        }
+
+        if (victim !== undefined) {
+          const item = mutable.get(victim);
+
+          if (item !== undefined)
+            mutable.set(
+              victim,
+              mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"])),
+            );
+        }
+
+        break;
+      }
+
+      seen.set(cursor, path.length);
+      path.push(cursor);
+      cursor = mutable.get(cursor)?.alias;
+    }
+  }
+
+  const acyclic = linked.map((item) => mutable.get(item.id) ?? item);
+  const roots = aliasRoots(acyclic);
+
+  if (roots === undefined)
+    return acyclic.map((item) => mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"])));
+
+  const resolved: ThemeToken[] = [];
+
+  for (const item of acyclic) {
+    const root = roots.get(item.id);
+
+    if (root === undefined || root === item) {
+      resolved.push(item);
+      continue;
+    }
+
+    const decoded = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ThemeToken)({
+        ...Struct.omit(item, ["overrides"]),
+        value: root.value,
+        ...(root.overrides !== undefined && { overrides: root.overrides }),
+      }),
+    );
+
+    resolved.push(decoded ?? mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"])));
+  }
+
+  return resolved;
+}
+
+const isFontFamily = Schema.is(Typography.fields.family);
+
+function assignThemeTokenProp(
+  layer: Layer,
+  property: TokenBindingProperty,
+  value: ThemeToken["value"],
+): Layer | undefined {
+  switch (property) {
+    case "opacity":
+      return Predicate.isNumber(value)
+        ? { ...layer, opacity: opacityFromPercent(value) }
+        : undefined;
+    case "fillOpacity":
+      return layer.group !== true && Predicate.isNumber(value)
+        ? { ...layer, fillOpacity: opacityFromPercent(value) }
+        : undefined;
+    case "radius":
+    case "topLeft":
+    case "topRight":
+    case "bottomRight":
+    case "bottomLeft":
+    case "padding":
+    case "gap":
+    case "lineGap":
+    case "width":
+      return Predicate.isNumber(value) ? assignNumberProp(layer, property, value) : undefined;
+    case "minWidth": {
+      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
+      const max = layer.widthSizing?.max ?? null;
+
+      if (max !== null && value > max) return undefined;
+
+      return {
+        ...layer,
+        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min: value, max },
+      };
+    }
+
+    case "maxWidth": {
+      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
+      const min = layer.widthSizing?.min ?? null;
+
+      if (min !== null && value < min) return undefined;
+
+      return {
+        ...layer,
+        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min, max: value },
+      };
+    }
+
+    case "fontFamily":
+      if (layer.kind !== "Text" || !isFontFamily(value)) return undefined;
+
+      return {
+        ...layer,
+        typography: { ...typographyOf(layer), family: value },
+      };
+    case "fontWeight":
+      if (layer.kind !== "Text" || !Predicate.isNumber(value)) return undefined;
+
+      return {
+        ...layer,
+        bold: value >= 700,
+        typography: { ...typographyOf(layer), weight: value },
+      };
+    case "fontSize":
+      if (layer.kind !== "Text" || !Predicate.isNumber(value)) return undefined;
+
+      return { ...layer, fontSize: value };
+    case "lineHeight":
+      if (layer.kind !== "Text" || !Predicate.isString(value)) return undefined;
+
+      return { ...layer, typography: { ...typographyOf(layer), lineHeight: value } };
+    case "letterSpacing":
+      if (layer.kind !== "Text" || !Predicate.isString(value)) return undefined;
+
+      return { ...layer, typography: { ...typographyOf(layer), letterSpacing: value } };
+  }
+
+  return property satisfies never;
 }
 
 function assignNumberProp(layer: Layer, property: NumberProperty, value: number): Layer {
@@ -1741,12 +2185,32 @@ function sanitizeLayerFields(
 
   if (layer.kind !== "Text") {
     layer = omitLayerKeys(layer, nonTextKeys);
+
+    if (layer.tokenBindings !== undefined) {
+      const cleaned = { ...layer.tokenBindings };
+
+      for (const prop of textTokenBindingProperties) delete cleaned[prop];
+
+      layer =
+        Object.keys(cleaned).length === 0
+          ? Struct.omit(layer, ["tokenBindings"])
+          : { ...layer, tokenBindings: cleaned };
+    }
   } else if (layer.runs !== undefined && !validTextRuns(layer.text, layer.runs)) {
     layer = Struct.omit(layer, ["runs"]);
   }
 
   if (layer.group === true) {
     layer = omitLayerKeys(layer, groupKeys);
+
+    if (layer.tokenBindings !== undefined) {
+      const opacityBinding = layer.tokenBindings.opacity;
+
+      layer =
+        opacityBinding === undefined
+          ? Struct.omit(layer, ["tokenBindings"])
+          : { ...layer, tokenBindings: { opacity: opacityBinding } };
+    }
 
     if (!Predicate.isString(layer.fill)) layer = { ...layer, fill: "#000000" };
 
@@ -2058,7 +2522,8 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
       (layer) =>
         layer.fillToken !== undefined ||
         layer.typographyToken !== undefined ||
-        layer.numberBindings !== undefined,
+        layer.numberBindings !== undefined ||
+        layer.tokenBindings !== undefined,
     ),
   );
 
@@ -2067,6 +2532,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
   const colors = new Map((file.colorTokens ?? []).map((t) => [t.id, t]));
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
+  const typed = new Map((file.themeTokens ?? []).map((t) => [t.id, t]));
   const validModes = new Set((file.themeModes ?? []).map((m) => m.id));
 
   const pages = Arr.map(file.pages, (page) => {
@@ -2149,6 +2615,39 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
         }
 
         next = hasAny ? { ...next, numberBindings: kept } : Struct.omit(next, ["numberBindings"]);
+      }
+
+      const tBindings = next.tokenBindings;
+
+      if (tBindings !== undefined) {
+        const kept: Partial<Record<TokenBindingProperty, ThemeTokenId>> = {};
+        let hasAny = false;
+
+        for (const prop of tokenBindingProperties) {
+          const id = tBindings[prop];
+
+          if (id === undefined) continue;
+          const token = typed.get(id);
+
+          if (token === undefined || token.kind !== tokenBindingKind[prop]) continue;
+          const resolved = themeTokenValue(token, mode);
+
+          if (tokenBindingValue(next, prop) !== resolved) {
+            const applied = assignThemeTokenProp(next, prop, resolved);
+
+            if (applied === undefined) continue;
+            next = applied;
+          }
+
+          const testLayer: Layer = { ...next, tokenBindings: { ...kept, [prop]: id } };
+
+          if (validTokenBinding(testLayer, prop, typed, mode)) {
+            kept[prop] = id;
+            hasAny = true;
+          }
+        }
+
+        next = hasAny ? { ...next, tokenBindings: kept } : Struct.omit(next, ["tokenBindings"]);
       }
 
       return next;
@@ -2308,6 +2807,11 @@ export function normalizeReplica(
     validModeIds,
   );
 
+  const themeTokens: ThemeToken[] = normalizeThemeTokens(
+    Object.values(replica.themeTokens ?? {}),
+    validModeIds,
+  );
+
   // 4. Layers: resolve pageId, nearest surviving ancestor, and break any residual cycles.
   const aliveLayers = new Map<LayerId, LayerRecord>();
 
@@ -2459,6 +2963,7 @@ export function normalizeReplica(
     ...(numberVariables.length > 0 && { numberVariables }),
     ...(colorTokens.length > 0 && { colorTokens }),
     ...(typographyTokens.length > 0 && { typographyTokens }),
+    ...(themeTokens.length > 0 && { themeTokens }),
   };
 
   return reconcileAllTokens(sanitizeComponents(baseFile));
@@ -2581,6 +3086,43 @@ export type RegisterDelta =
   | {
       readonly kind: "numberVariable";
       readonly delta: TokenRegisterDelta<NumberVariableId, NumberVariable["value"]>;
+    }
+  | {
+      readonly kind: "themeToken.alive";
+      readonly id: ThemeTokenId;
+      readonly expected: boolean;
+      readonly restore: boolean;
+      readonly snapshot?: ThemeTokenRecord;
+    }
+  | {
+      readonly kind: "themeToken.name";
+      readonly id: ThemeTokenId;
+      readonly expected: string;
+      readonly restore: string;
+    }
+  | {
+      readonly kind: "themeToken.alias";
+      readonly id: ThemeTokenId;
+      readonly expected: ThemeTokenId | null;
+      readonly restore: ThemeTokenId | null;
+    }
+  | {
+      readonly kind: "themeToken.value";
+      readonly id: ThemeTokenId;
+      readonly expected: ThemeTokenValuePayload;
+      readonly restore: ThemeTokenValuePayload;
+    }
+  | {
+      readonly kind: "themeToken.overrides";
+      readonly id: ThemeTokenId;
+      readonly expected: ThemeTokenOverridesPayload | null;
+      readonly restore: ThemeTokenOverridesPayload | null;
+    }
+  | {
+      readonly kind: "themeToken.order";
+      readonly id: ThemeTokenId;
+      readonly expected: OrderKey;
+      readonly restore: OrderKey;
     }
   | {
       readonly kind: "layer.alive";
@@ -2917,6 +3459,99 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
           if (delta !== undefined) deltas.push({ kind: "numberVariable", delta });
         }
 
+        break;
+      }
+
+      case "themeToken.create": {
+        const cur = before.themeTokens?.[op.token.id];
+        deltas.push({
+          kind: "themeToken.alive",
+          id: op.token.id,
+          expected: true,
+          restore: cur?.alive ?? false,
+          snapshot: cur ?? { id: op.token.id, alive: true, token: op.token, order: op.order },
+        });
+        break;
+      }
+
+      case "themeToken.alive": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined) {
+          deltas.push({
+            kind: "themeToken.alive",
+            id: op.id,
+            expected: op.value,
+            restore: cur.alive,
+            snapshot: cur,
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.name": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "themeToken.name",
+            id: op.id,
+            expected: op.value,
+            restore: cur.token.name,
+          });
+        break;
+      }
+
+      case "themeToken.alias": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "themeToken.alias",
+            id: op.id,
+            expected: op.value,
+            restore: cur.token.alias ?? null,
+          });
+        break;
+      }
+
+      case "themeToken.value": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "themeToken.value",
+            id: op.id,
+            expected: op.value,
+            restore: themeTokenValuePayloadOf(cur.token),
+          });
+        break;
+      }
+
+      case "themeToken.overrides": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "themeToken.overrides",
+            id: op.id,
+            expected: op.value,
+            restore: themeTokenOverridesPayloadOf(cur.token),
+          });
+        break;
+      }
+
+      case "themeToken.order": {
+        const cur = before.themeTokens?.[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "themeToken.order",
+            id: op.id,
+            expected: op.value,
+            restore: cur.order,
+          });
         break;
       }
 
@@ -3363,6 +3998,123 @@ export function buildUndoPatch(
         );
 
         if (inv !== undefined) inverse.push({ kind: "numberVariable", delta: inv });
+        break;
+      }
+
+      case "themeToken.alive": {
+        const cur = current.themeTokens?.[delta.id];
+        const curAlive = cur?.alive ?? false;
+
+        if (curAlive === delta.expected) {
+          if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
+            ops.push({
+              op: "themeToken.create",
+              token: delta.snapshot.token,
+              order: delta.snapshot.order,
+            });
+          } else {
+            ops.push({ op: "themeToken.alive", id: delta.id, value: delta.restore });
+          }
+
+          inverse.push({
+            kind: "themeToken.alive",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+            ...(cur !== undefined
+              ? { snapshot: cur }
+              : delta.snapshot !== undefined
+                ? { snapshot: delta.snapshot }
+                : {}),
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.name": {
+        const cur = current.themeTokens?.[delta.id];
+
+        if (cur !== undefined && cur.token.name === delta.expected) {
+          ops.push({ op: "themeToken.name", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "themeToken.name",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.alias": {
+        const cur = current.themeTokens?.[delta.id];
+
+        if (cur !== undefined && (cur.token.alias ?? null) === delta.expected) {
+          ops.push({ op: "themeToken.alias", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "themeToken.alias",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.value": {
+        const cur = current.themeTokens?.[delta.id];
+
+        if (
+          cur !== undefined &&
+          Equal.equals(themeTokenValuePayloadOf(cur.token), delta.expected)
+        ) {
+          ops.push({ op: "themeToken.value", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "themeToken.value",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.overrides": {
+        const cur = current.themeTokens?.[delta.id];
+
+        if (
+          cur !== undefined &&
+          Equal.equals(themeTokenOverridesPayloadOf(cur.token), delta.expected)
+        ) {
+          ops.push({ op: "themeToken.overrides", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "themeToken.overrides",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
+        break;
+      }
+
+      case "themeToken.order": {
+        const cur = current.themeTokens?.[delta.id];
+
+        if (cur !== undefined && cur.order === delta.expected) {
+          ops.push({ op: "themeToken.order", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "themeToken.order",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
         break;
       }
 

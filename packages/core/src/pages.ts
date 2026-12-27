@@ -6,10 +6,13 @@ import {
   ColorToken,
   ThemeModeId,
   ThemeMode,
+  ThemeToken,
   layerModes,
   NumberVariable,
   numberProperties,
+  tokenBindingProperties,
   validNumberBinding,
+  validTokenBinding,
   storedDocumentSchema,
   MigratedLayer,
   validTree,
@@ -87,6 +90,34 @@ function tokenIndex<T extends { id: string; name: string }>(items: readonly T[])
   return byId;
 }
 
+function themeTokenIndex(items: readonly ThemeToken[]) {
+  const byId = new Map<ThemeToken["id"], ThemeToken>();
+  const namesByKind = new Map<string, Set<string>>();
+
+  for (const item of items) {
+    const name = item.name.toLowerCase();
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    if (byId.has(item.id) || names.has(name)) return undefined;
+    byId.set(item.id, item);
+    names.add(name);
+  }
+
+  for (const item of items) {
+    if (item.alias === undefined) continue;
+    const target = byId.get(item.alias);
+
+    if (target === undefined || target.kind !== item.kind) return undefined;
+  }
+
+  return byId;
+}
+
 const designHeader = Schema.Struct({
   version: Schema.Literal(2),
   name: Schema.String,
@@ -98,6 +129,7 @@ const designHeader = Schema.Struct({
   numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
+  themeTokens: Schema.optionalKey(Schema.Array(ThemeToken)),
 });
 
 const isDesignHeader = Schema.is(designHeader);
@@ -111,6 +143,7 @@ function validDesignInvariants({
   colorTokens = [],
   typographyTokens = [],
   numberVariables = [],
+  themeTokens = [],
   themeModes = [],
   themeMode,
 }: {
@@ -120,6 +153,7 @@ function validDesignInvariants({
   readonly colorTokens?: readonly ColorToken[];
   readonly typographyTokens?: readonly TypographyToken[];
   readonly numberVariables?: readonly NumberVariable[];
+  readonly themeTokens?: readonly ThemeToken[];
   readonly themeModes?: readonly ThemeMode[];
   readonly themeMode?: ThemeModeId;
 }): boolean {
@@ -128,21 +162,24 @@ function validDesignInvariants({
   const colors = tokenIndex(colorTokens);
   const types = tokenIndex(typographyTokens);
   const numbers = tokenIndex(numberVariables);
+  const typed = themeTokenIndex(themeTokens);
   const themes = tokenIndex(themeModes);
 
   if (
     !numbers ||
     !colors ||
     !types ||
+    !typed ||
     !themes ||
     !validAliases(colorTokens) ||
     !validAliases(numberVariables) ||
     !validAliases(typographyTokens) ||
+    !validAliases(themeTokens) ||
     (themeMode !== undefined && !themes.has(themeMode))
   )
     return false;
 
-  for (const token of [...colorTokens, ...typographyTokens, ...numberVariables]) {
+  for (const token of [...colorTokens, ...typographyTokens, ...numberVariables, ...themeTokens]) {
     if (token.overrides === undefined) continue;
     const seen = new Set<ThemeModeId>();
 
@@ -169,6 +206,12 @@ function validDesignInvariants({
       if (
         layer.numberBindings &&
         !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode))
+      )
+        return false;
+
+      if (
+        layer.tokenBindings &&
+        !tokenBindingProperties.every((key) => validTokenBinding(layer, key, typed, mode))
       )
         return false;
 
@@ -201,6 +244,7 @@ export const design = Schema.Struct({
   numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
+  themeTokens: Schema.optionalKey(Schema.Array(ThemeToken)),
 }).check(Schema.makeFilter(validDesignInvariants));
 
 export type DesignFile = typeof design.Type;
@@ -248,6 +292,7 @@ function hasBinding(layer: Layer) {
   return (
     layer.themeMode !== undefined ||
     layer.numberBindings !== undefined ||
+    layer.tokenBindings !== undefined ||
     layer.fillToken !== undefined ||
     layer.typographyToken !== undefined
   );
@@ -260,7 +305,13 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? Struct.omit(layer, ["fillToken", "typographyToken", "numberBindings", "themeMode"])
+          ? Struct.omit(layer, [
+              "fillToken",
+              "typographyToken",
+              "numberBindings",
+              "tokenBindings",
+              "themeMode",
+            ])
           : layer,
       )
     : sheet.layers;
