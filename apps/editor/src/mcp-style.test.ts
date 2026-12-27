@@ -763,4 +763,58 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(rect, { boxShadow: "0 1em #000" }).property, "boxShadow");
     assert.equal(failStyle(rect, { filter: "drop-shadow(0 1px 2px 3px #000)" }).property, "filter");
   });
+
+  it("writes and validates CSS gradient fills including mixing, hints, and radial radii", () => {
+    const linearPatch = succeedPatch(rect, {
+      backgroundImage: "linear-gradient(180deg in oklab, #112233 0%, 28.91%, #445566 100%)",
+    });
+
+    assert.deepEqual(linearPatch.fill, {
+      kind: "linear",
+      angle: 180,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+        { position: 100, color: "#445566", opacity: 1 },
+      ],
+    });
+
+    // Pixel radial radii resolve against the updated width and height from the same payload.
+    const radialPatch = succeedPatch(rect, {
+      "background-image":
+        "radial-gradient(40px 40px at 60px 20px in oklch, #ff0000 0%, #0000ff 100%)",
+      width: "120px",
+      height: "80px",
+    });
+
+    assert.equal(radialPatch.width, 120);
+    assert.equal(radialPatch.height, 80);
+    assert.deepEqual(radialPatch.fill, {
+      kind: "radial",
+      radius: { x: (40 / 120) * 100, y: 50 },
+      x: 50,
+      y: 25,
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    });
+
+    assert.equal(
+      failStyle(rect, { backgroundImage: "linear-gradient(in lab, #ff0000, #0000ff)" }).property,
+      "backgroundImage",
+    );
+    assert.equal(
+      failStyle(group, { backgroundImage: "linear-gradient(in oklab, #ff0000, #0000ff)" }).property,
+      "backgroundImage",
+    );
+    assert.equal(
+      failStyle(rect, {
+        backgroundColor: "#112233",
+        backgroundImage: "linear-gradient(in oklab, #ff0000, #0000ff)",
+      }).property,
+      "backgroundImage",
+    );
+  });
 });

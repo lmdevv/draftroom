@@ -1,8 +1,10 @@
 import { Effect, Option, Predicate, Schema, Struct } from "effect";
+import { borderInsets } from "./borders.ts";
 import { Color } from "./color.ts";
 import { expandedCorners, parseRadius } from "./corners.ts";
 import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
+import { parseGradientCss } from "./gradient-css.ts";
 import type { Patch } from "./index.ts";
 import type { Layer } from "./model.ts";
 import {
@@ -153,6 +155,8 @@ const filterProperties: ReadonlyMap<string, FilterInput> = new Map([
 type ShadowProperty = "boxShadow" | "dropShadow";
 
 const boxShadowNames: ReadonlySet<string> = new Set(["boxShadow", "box-shadow"]);
+
+const backgroundImageNames: ReadonlySet<string> = new Set(["backgroundImage", "background-image"]);
 
 const wrapValues: ReadonlyMap<string, NonNullable<TextLayout["textWrap"]>> = new Map([
   ["wrap", "normal"],
@@ -688,9 +692,17 @@ export function stylePatch(
   const outlinePropsSeen = new Set<OutlineProperty>();
   const otherPropsSeen = new Set<string>();
   const shadowUpdate: ParsedShadows = {};
+  let backgroundImage: { readonly property: string; readonly value: string } | undefined;
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
+    if (backgroundImageNames.has(property)) {
+      if (layer.group === true || backgroundImage !== undefined || Predicate.isNumber(raw))
+        return Effect.fail(new InvalidStyle({ property }));
+      backgroundImage = { property, value: raw };
+      continue;
+    }
+
     const outlineProp = outlineProperties.get(property);
 
     if (outlineProp !== undefined) {
@@ -876,6 +888,25 @@ export function stylePatch(
     seen.add(key);
   }
 
+  if (backgroundImage !== undefined) {
+    if (seen.has("backgroundColor") || (layer.kind === "Text" && seen.has("color")))
+      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+    const effective = { ...layer, ...patch };
+    const inset = borderInsets(effective.border);
+
+    const parsed = parseGradientCss(backgroundImage.value, parseColor, {
+      width: Math.max(0, effective.width - inset.left - inset.right),
+      height: Math.max(0, effective.height - inset.top - inset.bottom),
+    });
+
+    if (parsed === undefined)
+      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+    Object.assign(
+      patch,
+      layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
+    );
+  }
+
   if (shadowUpdate.boxShadow !== undefined || shadowUpdate.dropShadow !== undefined) {
     const shadows = shadowPatch(layer, shadowUpdate);
 
@@ -886,6 +917,7 @@ export function stylePatch(
   if (
     seen.size === 0 &&
     corners.size === 0 &&
+    backgroundImage === undefined &&
     shadowUpdate.boxShadow === undefined &&
     filterTargetsSeen.size === 0 &&
     outlinePropsSeen.size === 0 &&
