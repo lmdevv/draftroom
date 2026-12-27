@@ -9,7 +9,9 @@ import { PDFDocument } from "pdf-lib";
 import { createE2eDb, demoteMembersToViewer, startStaticEditorServer } from "./collab-fixture.ts";
 import { readAdminToken, readSavedDesign, readSentInvites } from "./desktop-collab-fixture.ts";
 import { button, invoke } from "./mcp-client.ts";
+import { differentShare } from "./compare-pixels.ts";
 import { launchDesktop, spawnSecondaryDesktop } from "./electron-launch.ts";
+import { maskBoard, maskWords } from "./mask-board.ts";
 import { decodeMcpPdfResponse } from "./pdf-schema.ts";
 import {
   collectPageImages,
@@ -1029,6 +1031,47 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
     expect(extractPdfText(downloadedPdf).replaceAll(/\s+/g, " ")).toContain(
       "Rotated Backdrop Warning Copy",
     );
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test("Electron prints combined and image masks as the canvas shows them", async () => {
+  const info = test.info();
+  const profile = info.outputPath("mask-profile");
+  await mkdir(profile, { recursive: true });
+  const filePath = info.outputPath("Masks.draftroom");
+  await writeFile(filePath, JSON.stringify({ version: 1, name: "Masks", layers: maskBoard }));
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, filePath);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Masks");
+    await page.mouse.move(2, 2);
+
+    const canvas = await page
+      .locator('[data-id="masks"]')
+      .screenshot({ path: info.outputPath("electron-masks-canvas.png") });
+
+    await button(page, "Masks").click();
+    await page.getByLabel("Export format").selectOption("pdf");
+    await button(page, "Download PDF").click();
+    await expect(page.locator("output.status")).toContainText(
+      "Mask on “Intersect” exported as an image.",
+    );
+    const pdf = resolve(profile, "download-Masks.pdf");
+    await expect
+      .poll(async () => (await readFile(pdf).catch(() => null))?.length ?? 0)
+      .toBeGreaterThan(200);
+    const printed = await readFile(renderPdfPagePng(pdf, 1, info.outputPath("electron-masks"), 96));
+    // The window may place the artboard half a pixel off. One wrong mask alone changes over 2%.
+    expect(await differentShare(page, canvas, printed)).toBeLessThan(0.02);
+    const text = extractPdfText(pdf);
+
+    for (const word of maskWords) expect(text).toContain(word);
   } finally {
     await electronApp.close();
   }

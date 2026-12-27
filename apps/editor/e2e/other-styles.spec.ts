@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { comparePixels } from "./compare-pixels.ts";
-import { renderPdfPagePng } from "./pdf-verify.ts";
+import { comparePixels, differentShare } from "./compare-pixels.ts";
+import { drawnMasks, maskBoard, maskWords } from "./mask-board.ts";
+import { extractPdfText, renderPdfPagePng } from "./pdf-verify.ts";
 
 const snippet = `<article layer-name="Poster" style="display:flex;flex-direction:column;gap:12px;padding:24px;width:360px;height:200px;background:#1e293b;border-radius:16px;aspect-ratio:16 / 9;cursor:pointer;position:fixed;pointer-events:none;--accent:#ff0000">
   <p layer-name="Title" style="color:#f8fafc;font-size:28px;text-shadow:0px 2px 6px rgba(0, 0, 0, 0.45);word-spacing:6px;text-wrap:balance;font-variant-numeric:tabular-nums">Extra Styles 123</p>
@@ -236,8 +237,8 @@ test("keeps, draws and exports masks and clip shapes identically across canvas, 
 
   await format.selectOption("tailwind");
   const tw = await source(page, "Download TSX");
-  expect(tw).toContain("[clip-path:polygon(50%_0%,_100%_100%,_0%_100%)]");
-  expect(tw).toContain('"maskImage":"url(\\"data:image/png;base64,');
+  expect(tw).toContain("[clip-path:polygon(50%_0%,100%_100%,0%_100%)]");
+  expect(tw).toContain("maskImage: 'url(\"data:image/png;base64,");
 
   // Compare MaskBoard canvas pixels against 1x PNG export, SVG export, offline HTML, and PDF export.
   await button(page, "MaskBoard").click();
@@ -355,4 +356,40 @@ test("keeps, draws and exports masks and clip shapes identically across canvas, 
   await expect(page.locator('[data-name="Remote"]')).toBeVisible();
   await expect(page.getByRole("region", { name: "Other styles" })).toHaveCount(0);
   await expect(page.locator('[data-name="Remote"]')).toHaveCSS("mask-image", "none");
+});
+
+test("a PDF shows combined and image masks as the canvas does, and keeps their text selectable", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "masks.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Masks", layers: maskBoard })),
+  });
+  const board = page.locator('[data-id="masks"]');
+  await expect(board).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(2, 2);
+  const canvas = await board.screenshot({ path: info.outputPath("mask-board-canvas.png") });
+
+  await button(page, "Masks").click();
+  await field(page, "Export format").selectOption("pdf");
+  const pdf = info.outputPath("mask-board.pdf");
+  await (await download(page, "Download PDF")).saveAs(pdf);
+  const status = page.locator("output.status");
+  await expect(status).toContainText("exported as an image.");
+  const notes = await status.innerText();
+
+  for (const name of drawnMasks)
+    expect(notes).toContain("Mask on “" + name + "” exported as an image.");
+  expect(notes).not.toContain("Mask on “Added”");
+
+  const printed = await readFile(renderPdfPagePng(pdf, 1, info.outputPath("mask-board-pdf"), 96));
+  // The canvas shows the first layer's quarter only, so ignoring the operator changes over 2%.
+  expect(await differentShare(page, canvas, printed)).toBeLessThan(0.015);
+
+  const text = extractPdfText(pdf);
+
+  for (const word of maskWords) expect(text).toContain(word);
 });
