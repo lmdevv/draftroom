@@ -12,12 +12,14 @@ import {
   LayerId,
   newLayer,
   OperationSeq,
+  orderedFills,
   replicaToDesign,
   RoomId,
   ServerMessage,
   ServerSeq,
   withSheet,
   type DesignFile,
+  type Layer,
   type SyncPatch,
 } from "@draftroom/core";
 import {
@@ -53,6 +55,8 @@ function testRoomConfig(roomId = "room_test_1"): RoomConfig {
     color: "#6346ed",
   };
 }
+
+const paint = (fill: string) => ({ fill, fillEnabled: true, fillOpacity: 1 });
 
 function twoFrameDesign(): DesignFile {
   const frameA = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 300, height: 300 });
@@ -716,6 +720,65 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(10);
     expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(20);
     expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
+  });
+
+  it("undoes and redoes fill edits from before the document was shared", () => {
+    collab.reconfigure(null);
+
+    const rect = newLayer(LayerId.make("r1"), "Rectangle", { x: 0, y: 0, width: 80, height: 60 });
+    const red = { ...rect, fill: "#ff0000" };
+    const fills = () => orderedFills(session.get().sheet.layers[0] ?? rect).map((row) => row.fill);
+
+    const change = (patch: Partial<Layer>) =>
+      session.dispatch({ kind: "change", edits: new Map([[rect.id, patch]]) });
+
+    session.loadDesktop(fromSheet({ version: 1, name: "Fills", layers: [red] }));
+
+    // Add two fills, move the front one down, recolor it, and take the last edit back.
+    change({ fillStack: { above: [paint("#00ff00")], below: [] } });
+    change({ fillStack: { above: [paint("#0000ff"), paint("#00ff00")], below: [] } });
+    change({ fillStack: { above: [paint("#00ff00"), paint("#0000ff")], below: [] } });
+    change({ fillStack: { above: [paint("#00ff00"), paint("#abcdef")], below: [] } });
+    session.undo();
+    expect(fills()).toEqual(["#00ff00", "#0000ff", "#ff0000"]);
+
+    collab.reconfigure(testRoomConfig("room_fills"), {
+      storageBackend: createMemoryCollabStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    const shared = session.enterRoom();
+
+    const theirs = diffReplica(
+      shared,
+      withSheet(
+        session.get().design,
+        apply(session.get().sheet, {
+          kind: "change",
+          edits: new Map([
+            [rect.id, { fillStack: { above: [paint("#123456"), paint("#0000ff")], below: [] } }],
+          ]),
+        }),
+      ),
+      { clientId: ClientId.make("remote-fills"), seq: OperationSeq.make(1) },
+    );
+
+    session.applyRemoteReplica(applyPatch(shared, theirs, ServerSeq.make(1)));
+    expect(fills()).toEqual(["#123456", "#0000ff", "#ff0000"]);
+
+    session.redo();
+    expect(fills()).toEqual(["#123456", "#abcdef", "#ff0000"]);
+    session.undo();
+    session.undo();
+    expect(fills()).toEqual(["#0000ff", "#123456", "#ff0000"]);
+    session.undo();
+    expect(fills()).toEqual(["#123456", "#ff0000"]);
+    session.undo();
+    expect(fills()).toEqual(["#ff0000"]);
+
+    for (let count = 0; count < 4; count += 1) session.redo();
+
+    expect(fills()).toEqual(["#123456", "#abcdef", "#ff0000"]);
   });
 
   describe("when the server closes the connection", () => {

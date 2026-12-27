@@ -1,9 +1,21 @@
 import { Array as Arr, Predicate, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
+import {
+  applyFillOp,
+  captureFillDelta,
+  firstFill,
+  firstFillFields,
+  ownFillUnset,
+  ownFillWrite,
+  planFillOps,
+  primaryFill,
+  replaceFillStack,
+  undoFillDelta,
+  type FillDelta,
+} from "./collab-fills.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
-  Fill,
   layerModes,
   numberProperties,
   numberValue,
@@ -19,7 +31,6 @@ import {
   type ComponentId,
   type ComponentProp,
   type ComponentPropId,
-  type FillPaint,
   type Layer,
   type LayerId,
   type LayoutOverrides,
@@ -35,9 +46,11 @@ import {
   type VariantId,
 } from "./model.ts";
 import {
+  compareByOrderThenId,
   compareOrderKeys,
   initialOrderKeys,
-  orderKeysBetween,
+  planOrderKeys,
+  stableCompare,
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
@@ -46,7 +59,6 @@ import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
   allLayerOverrideFields,
-  FillSlotWrite,
   LayerFieldSet,
   LayerOverrideFieldSet,
   NumberVariableRecord,
@@ -55,7 +67,6 @@ import {
   TypographyTokenRecord,
   type ColorTokenRecord,
   type DividerRecord,
-  type FillSlotSection,
   type LayerFieldsRecord,
   type LayerOverrideFieldKey,
   type LayerRecord,
@@ -108,10 +119,6 @@ export function canonicalDesignJson(design: DesignFile): string {
 const equalLayerFieldSet = Schema.toEquivalence(LayerFieldSet);
 
 const equalLayerOverrideFieldSet = Schema.toEquivalence(LayerOverrideFieldSet);
-
-const equalFillSlotWrite = Schema.toEquivalence(FillSlotWrite);
-
-const equalFillValue = Schema.toEquivalence(Fill);
 
 const equalColorValue = (a: ColorToken["value"], b: ColorToken["value"]): boolean => a === b;
 
@@ -449,130 +456,6 @@ function extractTokenOp(op: TokenPatchOp): TokenOpDispatch {
   }
 
   return op satisfies never;
-}
-
-function stableCompare(a: string, b: string): number {
-  if (a < b) return -1;
-
-  if (a > b) return 1;
-
-  return 0;
-}
-
-function compareByOrderThenId<T extends { readonly order: OrderKey; readonly id: string }>(
-  a: T,
-  b: T,
-): number {
-  const ord = compareOrderKeys(a.order, b.order);
-
-  return ord !== 0 ? ord : stableCompare(a.id, b.id);
-}
-
-/** Longest strictly increasing subsequence indices by `OrderKey` comparison. */
-function lisIndices(keys: readonly OrderKey[]): ReadonlySet<number> {
-  const n = keys.length;
-
-  if (n === 0) return new Set();
-
-  const tails: number[] = [];
-  const prev = Array.from({ length: n }, () => -1);
-
-  for (let i = 0; i < n; i++) {
-    const key = keys[i];
-
-    if (key === undefined) continue;
-    let lo = 0;
-    let hi = tails.length;
-
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      const tailIndex = tails[mid];
-      const tailKey = tailIndex === undefined ? undefined : keys[tailIndex];
-
-      if (tailKey !== undefined && compareOrderKeys(tailKey, key) < 0) lo = mid + 1;
-      else hi = mid;
-    }
-
-    if (lo > 0) {
-      const predecessor = tails[lo - 1];
-
-      if (predecessor !== undefined) prev[i] = predecessor;
-    }
-
-    tails[lo] = i;
-  }
-
-  const kept = new Set<number>();
-  let cursor = tails.at(-1) ?? -1;
-
-  while (cursor !== -1) {
-    kept.add(cursor);
-    cursor = prev[cursor] ?? -1;
-  }
-
-  return kept;
-}
-
-/**
- * Assign fractional order keys to `desiredIds` while preserving as many existing order keys
- * from `existing` as possible (minimal order-key writes on reorder).
- */
-function planOrderKeys<Id extends string>(
-  desiredIds: readonly Id[],
-  existing: ReadonlyMap<Id, OrderKey>,
-): ReadonlyMap<Id, OrderKey> {
-  const presentPositions: number[] = [];
-  const presentKeys: OrderKey[] = [];
-
-  for (let i = 0; i < desiredIds.length; i++) {
-    const id = desiredIds[i];
-    const key = id === undefined ? undefined : existing.get(id);
-
-    if (key !== undefined) {
-      presentPositions.push(i);
-      presentKeys.push(key);
-    }
-  }
-
-  const keptPresent = lisIndices(presentKeys);
-  const assigned = Array.from<OrderKey | undefined>({ length: desiredIds.length });
-
-  for (const posIndex of keptPresent) {
-    const desiredIndex = presentPositions[posIndex];
-    const key = presentKeys[posIndex];
-
-    if (desiredIndex !== undefined && key !== undefined) assigned[desiredIndex] = key;
-  }
-
-  let i = 0;
-
-  while (i < desiredIds.length) {
-    if (assigned[i] !== undefined) {
-      i += 1;
-      continue;
-    }
-
-    const start = i;
-
-    while (i < desiredIds.length && assigned[i] === undefined) i += 1;
-    const end = i;
-    const before = start > 0 ? (assigned[start - 1] ?? null) : null;
-    const after = end < desiredIds.length ? (assigned[end] ?? null) : null;
-    const generated = orderKeysBetween(end - start, before, after);
-
-    for (let j = 0; j < generated.length; j++) assigned[start + j] = generated[j];
-  }
-
-  const result = new Map<Id, OrderKey>();
-
-  for (let idx = 0; idx < desiredIds.length; idx++) {
-    const id = desiredIds[idx];
-    const key = assigned[idx];
-
-    if (id !== undefined && key !== undefined) result.set(id, key);
-  }
-
-  return result;
 }
 
 type PageExtras = Pick<PageRecord, "icon" | "fill">;
@@ -938,95 +821,34 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
   return set satisfies never;
 }
 
-function readFillSlotField(row: FillPaint, field: FillSlotWrite["field"]): FillSlotWrite {
-  switch (field) {
-    case "fill":
-      return { field: "fill", value: row.fill };
-    case "fillEnabled":
-      return { field: "fillEnabled", value: row.fillEnabled };
-    case "fillOpacity":
-      return { field: "fillOpacity", value: row.fillOpacity };
-    case "fillBlendMode":
-      return { field: "fillBlendMode", value: row.fillBlendMode ?? null };
-  }
-
-  return field satisfies never;
-}
-
-function writeFillSlotField(row: FillPaint, write: FillSlotWrite): FillPaint {
-  switch (write.field) {
-    case "fill":
-      return { ...row, fill: write.value };
-    case "fillEnabled":
-      return { ...row, fillEnabled: write.value };
-    case "fillOpacity":
-      return { ...row, fillOpacity: write.value };
-    case "fillBlendMode":
-      return write.value === null
-        ? Struct.omit(row, ["fillBlendMode"])
-        : { ...row, fillBlendMode: write.value };
-  }
-
-  return write satisfies never;
-}
-
-function diffFillStackSection(
-  id: LayerId,
-  section: FillSlotSection,
-  prevRows: readonly FillPaint[],
-  nextRows: readonly FillPaint[],
-  ops: PatchOp[],
-): void {
-  for (let index = 0; index < nextRows.length; index++) {
-    const prevRow = prevRows[index];
-    const nextRow = nextRows[index];
-
-    if (prevRow === undefined || nextRow === undefined) continue;
-
-    if (!equalFillValue(prevRow.fill, nextRow.fill)) {
-      ops.push({
-        op: "layer.fillSlot",
-        id,
-        section,
-        index,
-        write: { field: "fill", value: nextRow.fill },
-      });
-    }
-
-    if (prevRow.fillEnabled !== nextRow.fillEnabled) {
-      ops.push({
-        op: "layer.fillSlot",
-        id,
-        section,
-        index,
-        write: { field: "fillEnabled", value: nextRow.fillEnabled },
-      });
-    }
-
-    if (prevRow.fillOpacity !== nextRow.fillOpacity) {
-      ops.push({
-        op: "layer.fillSlot",
-        id,
-        section,
-        index,
-        write: { field: "fillOpacity", value: nextRow.fillOpacity },
-      });
-    }
-
-    if ((prevRow.fillBlendMode ?? null) !== (nextRow.fillBlendMode ?? null)) {
-      ops.push({
-        op: "layer.fillSlot",
-        id,
-        section,
-        index,
-        write: { field: "fillBlendMode", value: nextRow.fillBlendMode ?? null },
-      });
-    }
-  }
-}
-
 function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): LayerFieldsRecord {
   return Struct.omit(fields, [field]);
+}
+
+/**
+ * Older versions write the whole fill stack at once. Turning that into changes to single paints
+ * keeps the identity of the paints that stay.
+ */
+function setLayerField(record: LayerRecord, set: LayerFieldSet, opId: OpId): LayerRecord {
+  if (set.field === "fillStack") return replaceFillStack(record, set.value, opId);
+  const write = primaryFill(record) === firstFill ? undefined : ownFillWrite(set);
+
+  return write === undefined
+    ? { ...record, fields: writeLayerField(record.fields, set) }
+    : applyFillOp(record, { op: "layer.fill.set", id: record.id, fill: firstFill, write });
+}
+
+function unsetLayerRecordField(
+  record: LayerRecord,
+  field: OptionalLayerField,
+  opId: OpId,
+): LayerRecord {
+  if (field === "fillStack") return replaceFillStack(record, undefined, opId);
+  const write = primaryFill(record) === firstFill ? undefined : ownFillUnset(field);
+
+  return write === undefined
+    ? { ...record, fields: unsetLayerField(record.fields, field) }
+    : applyFillOp(record, { op: "layer.fill.set", id: record.id, fill: firstFill, write });
 }
 
 const overrideLinks: Readonly<Record<OverrideLinkKey, SlotNumberProperty>> = {
@@ -1548,48 +1370,43 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
+        const fillOps = planFillOps(layer.id, prev, nextFields, opId);
+        ops.push(...fillOps);
+        // The own fill fields may hold another paint now, so compare them after the stack changes.
+        const filled = fillOps.reduce(applyFillOp, prev);
+        const ownFill = primaryFill(filled);
+
         for (const field of allLayerFields) {
+          if (field === "fillStack") continue;
+
           if (field === "overrides") {
             diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
             continue;
           }
 
-          const prevVal = readLayerField(prev.fields, field);
+          const prevVal = readLayerField(filled.fields, field);
           const nextVal = readLayerField(nextFields, field);
 
           if (prevVal === undefined && nextVal === undefined) continue;
 
           if (nextVal === undefined) {
-            if (isOptionalLayerField(field)) ops.push({ op: "layer.unset", id: layer.id, field });
+            const write = ownFill === firstFill ? undefined : ownFillUnset(field);
+
+            if (write !== undefined)
+              ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write });
+            else if (isOptionalLayerField(field))
+              ops.push({ op: "layer.unset", id: layer.id, field });
             continue;
           }
 
           if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
-            if (
-              field === "fillStack" &&
-              prev.fields.fillStack !== undefined &&
-              nextFields.fillStack !== undefined &&
-              prev.fields.fillStack.above.length === nextFields.fillStack.above.length &&
-              prev.fields.fillStack.below.length === nextFields.fillStack.below.length
-            ) {
-              diffFillStackSection(
-                layer.id,
-                "above",
-                prev.fields.fillStack.above,
-                nextFields.fillStack.above,
-                ops,
-              );
-              diffFillStackSection(
-                layer.id,
-                "below",
-                prev.fields.fillStack.below,
-                nextFields.fillStack.below,
-                ops,
-              );
-              continue;
-            }
+            const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
 
-            ops.push({ op: "layer.set", id: layer.id, set: nextVal });
+            ops.push(
+              write === undefined
+                ? { op: "layer.set", id: layer.id, set: nextVal }
+                : { op: "layer.fill.set", id: layer.id, fill: ownFill, write },
+            );
           }
         }
       }
@@ -1853,7 +1670,7 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) {
-          layers[op.id] = { ...cur, fields: writeLayerField(cur.fields, op.set) };
+          layers[op.id] = setLayerField(cur, op.set, patch.opId);
         }
 
         break;
@@ -1863,7 +1680,7 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) {
-          layers[op.id] = { ...cur, fields: unsetLayerField(cur.fields, op.field) };
+          layers[op.id] = unsetLayerRecordField(cur, op.field, patch.opId);
         }
 
         break;
@@ -1895,26 +1712,14 @@ export function applyPatch(
         break;
       }
 
-      case "layer.fillSlot": {
+      case "layer.fill.add":
+      case "layer.fill.remove":
+      case "layer.fill.restore":
+      case "layer.fill.order":
+      case "layer.fill.set": {
         const cur = layers[op.id];
-        const stack = cur?.fields.fillStack;
-        const rows = stack?.[op.section];
-        const row = rows?.[op.index];
 
-        if (cur !== undefined && stack !== undefined && rows !== undefined && row !== undefined) {
-          const updated = rows.map((entry, idx) =>
-            idx === op.index ? writeFillSlotField(entry, op.write) : entry,
-          );
-
-          layers[op.id] = {
-            ...cur,
-            fields: {
-              ...cur.fields,
-              fillStack: { ...stack, [op.section]: updated },
-            },
-          };
-        }
-
+        if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
         break;
       }
     }
@@ -3132,14 +2937,7 @@ export type RegisterDelta =
       readonly expected: LayerOverrideFieldSet | null;
       readonly restore: LayerOverrideFieldSet | null;
     }
-  | {
-      readonly kind: "layer.fillSlot";
-      readonly id: LayerId;
-      readonly section: FillSlotSection;
-      readonly index: number;
-      readonly expected: FillSlotWrite;
-      readonly restore: FillSlotWrite;
-    };
+  | FillDelta;
 
 function captureTokenUndoDelta<Id extends string, Value>(
   records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
@@ -3583,20 +3381,15 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
         break;
       }
 
-      case "layer.fillSlot": {
-        const prevRow = before.layers[op.id]?.fields.fillStack?.[op.section][op.index];
+      case "layer.fill.add":
+      case "layer.fill.remove":
+      case "layer.fill.restore":
+      case "layer.fill.order":
+      case "layer.fill.set": {
+        const cur = before.layers[op.id];
+        const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
 
-        if (prevRow !== undefined) {
-          deltas.push({
-            kind: "layer.fillSlot",
-            id: op.id,
-            section: op.section,
-            index: op.index,
-            expected: op.write,
-            restore: readFillSlotField(prevRow, op.write.field),
-          });
-        }
-
+        if (delta !== undefined) deltas.push(delta);
         break;
       }
     }
@@ -4044,7 +3837,7 @@ export function buildUndoPatch(
         const cur = current.layers[delta.id];
 
         if (cur === undefined) break;
-        const currentField = readLayerField(cur.fields, delta.field) ?? null;
+        const currentField = readLayerField(firstFillFields(cur), delta.field) ?? null;
 
         const matches =
           currentField === null && delta.expected === null
@@ -4114,29 +3907,15 @@ export function buildUndoPatch(
         break;
       }
 
-      case "layer.fillSlot": {
-        const curRow = current.layers[delta.id]?.fields.fillStack?.[delta.section][delta.index];
+      case "layer.fill.alive":
+      case "layer.fill.order":
+      case "layer.fill.write": {
+        const cur = current.layers[delta.id];
+        const undone = cur === undefined ? undefined : undoFillDelta(cur, delta);
 
-        if (curRow === undefined) break;
-        const currentWrite = readFillSlotField(curRow, delta.expected.field);
-
-        if (!equalFillSlotWrite(currentWrite, delta.expected)) break;
-
-        ops.push({
-          op: "layer.fillSlot",
-          id: delta.id,
-          section: delta.section,
-          index: delta.index,
-          write: delta.restore,
-        });
-        inverse.push({
-          kind: "layer.fillSlot",
-          id: delta.id,
-          section: delta.section,
-          index: delta.index,
-          expected: delta.restore,
-          restore: delta.expected,
-        });
+        if (undone === undefined) break;
+        ops.push(undone.op);
+        inverse.push(undone.inverse);
         break;
       }
     }

@@ -1822,8 +1822,12 @@ it("merges two collaborators editing different fills on the same layer and isola
   const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerBDesign, makeOpId("b", 1))));
   const undoDeltasA = captureUndoEntry(r0, patchA);
 
-  assert.isTrue(patchA.ops.some((op) => op.op === "layer.fillSlot" && op.section === "above"));
-  assert.isTrue(patchB.ops.some((op) => op.op === "layer.fillSlot" && op.section === "below"));
+  assert.isTrue(
+    patchA.ops.some((op) => op.op === "layer.fill.set" && op.write.field === "fillBlendMode"),
+  );
+  assert.isTrue(
+    patchB.ops.some((op) => op.op === "layer.fill.set" && op.write.field === "fillOpacity"),
+  );
 
   // Both delivery orders converge byte-for-byte with every fill edit and border visibility preserved.
   const mergedAB = applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchB, ServerSeq.make(2));

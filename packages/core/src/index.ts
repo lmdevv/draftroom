@@ -473,6 +473,7 @@ export {
   InvitationId,
   LayerFieldSet,
   LayerFieldsRecord,
+  FillId,
   LayerRecord,
   LinkAccess,
   MemberId,
