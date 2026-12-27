@@ -1,6 +1,15 @@
 import { Effect, Equal, Predicate, Schema } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
-import { ColorToken, NumberVariable, ThemeMode, ThemeModeId, TypographyToken } from "./model.ts";
+import {
+  ColorToken,
+  NumberVariable,
+  ThemeMode,
+  ThemeModeId,
+  ThemeToken,
+  themeTokenKinds,
+  TypographyToken,
+  type ThemeTokenKind,
+} from "./model.ts";
 import { isDesign, type DesignFile } from "./pages.ts";
 import {
   decodeColor,
@@ -28,19 +37,64 @@ const metadata = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   order: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  kind: Schema.optionalKey(Schema.Literals(themeTokenKinds)),
+  rawValue: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
   overrides: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   style: Schema.optionalKey(TypographyToken.fields.value),
 });
+
+const themeTokenGroupNames: Readonly<
+  Record<ThemeTokenKind, { readonly group: string; readonly dtcgType: string }>
+> = {
+  opacity: { group: "Opacity", dtcgType: "number" },
+  radius: { group: "Radius", dtcgType: "dimension" },
+  spacing: { group: "Spacing", dtcgType: "dimension" },
+  container: { group: "Container", dtcgType: "dimension" },
+  breakpoint: { group: "Breakpoint", dtcgType: "dimension" },
+  fontFamily: { group: "FontFamily", dtcgType: "fontFamily" },
+  fontWeight: { group: "FontWeight", dtcgType: "fontWeight" },
+  fontSize: { group: "FontSize", dtcgType: "dimension" },
+  lineHeight: { group: "LineHeight", dtcgType: "number" },
+  letterSpacing: { group: "LetterSpacing", dtcgType: "dimension" },
+};
+
+function encodeThemeTokenValue(token: ThemeToken): Schema.Json {
+  switch (token.kind) {
+    case "opacity":
+      return token.value / 100;
+    case "radius":
+    case "spacing":
+    case "container":
+    case "breakpoint":
+    case "fontSize":
+      return encodeDimension(token.value);
+    case "fontFamily":
+    case "fontWeight":
+      return token.value;
+    case "lineHeight":
+      return token.value === "auto" ? 1.2 : Number.parseFloat(token.value);
+    case "letterSpacing":
+      return encodeDimension(Number.parseFloat(token.value));
+  }
+
+  return token satisfies never;
+}
 
 function segment(name: string) {
   return name.trim().replace(/[%.$}{]/g, (char) => "%" + char.charCodeAt(0).toString(16)) || "%";
 }
 
+type GroupExtra = {
+  readonly kind: ThemeTokenKind;
+  readonly rawValue?: ThemeToken["value"];
+};
+
 function encodeGroup<Value>(
   items: readonly Token<string, Value>[],
   family: string,
   type: string,
-  encode: (value: Value) => object,
+  encode: (value: Value) => Schema.Json,
+  extra?: (item: Token<string, Value>) => GroupExtra,
 ) {
   const paths = new Map<string, string>();
   const root = new Map<string, unknown>();
@@ -89,6 +143,8 @@ function encodeGroup<Value>(
 
   for (const { item, order, parent, leaf } of entries) {
     const { id, name, alias, value, overrides } = item;
+    const extraMeta = extra?.(item);
+
     parent.set(leaf, {
       $type: type,
       $value: alias === undefined ? encode(value) : "{" + paths.get(alias) + "}",
@@ -97,6 +153,10 @@ function encodeGroup<Value>(
           id,
           name,
           order,
+          ...(extraMeta !== undefined && {
+            kind: extraMeta.kind,
+            ...(extraMeta.rawValue !== undefined && { rawValue: extraMeta.rawValue }),
+          }),
           ...(alias === undefined && {
             ...(overrides && { overrides }),
             ...(type === "typography" && { style: value }),
@@ -114,6 +174,43 @@ function encodeGroup<Value>(
 
 /** Standard values and aliases remain usable without the extension for modes and editor-only type settings. */
 export function exportTokens(file: DesignFile) {
+  const typedGroups: [string, ReturnType<typeof encodeGroup>][] = [];
+
+  for (const kind of themeTokenKinds) {
+    const items = file.themeTokens?.filter((token) => token.kind === kind) ?? [];
+
+    if (items.length === 0) continue;
+    const { group, dtcgType } = themeTokenGroupNames[kind];
+
+    const entries: Token<string, ThemeToken["value"]>[] = items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      value: item.value,
+      ...(item.alias !== undefined && { alias: item.alias }),
+      ...(item.overrides !== undefined && {
+        overrides: item.overrides.map((entry) => ({ modeId: entry.modeId, value: entry.value })),
+      }),
+    }));
+
+    typedGroups.push([
+      group,
+      encodeGroup(
+        entries,
+        group,
+        dtcgType,
+        (value) => {
+          const sample = items.find((item) => item.value === value);
+
+          return sample ? encodeThemeTokenValue(sample) : value;
+        },
+        (item) => ({
+          kind,
+          ...(item.alias === undefined && { rawValue: item.value }),
+        }),
+      ),
+    ]);
+  }
+
   return Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
     $extensions: {
       [namespace]: { version: 1, themeModes: file.themeModes, themeMode: file.themeMode },
@@ -127,6 +224,7 @@ export function exportTokens(file: DesignFile) {
     ...(file.typographyTokens && {
       Typography: encodeGroup(file.typographyTokens, "Typography", "typography", encodeTypography),
     }),
+    ...Object.fromEntries(typedGroups),
   });
 }
 
@@ -247,6 +345,49 @@ function merge<T extends { id: string; name: string }>(
   return Effect.succeed(additions.length ? [...before, ...additions] : before);
 }
 
+function mergeThemeTokenList(
+  before: readonly ThemeToken[] = [],
+  incoming: readonly ThemeToken[] = [],
+) {
+  const existing = new Map(before.map((item) => [item.id, item]));
+  const namesByKind = new Map<string, Set<string>>();
+
+  for (const item of before) {
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    names.add(item.name.toLowerCase());
+  }
+
+  const seen = new Set<string>();
+  const additions: ThemeToken[] = [];
+
+  for (const item of incoming) {
+    if (seen.has(item.id)) return Effect.fail("Duplicate token or mode ID.");
+    seen.add(item.id);
+    const old = existing.get(item.id);
+
+    if (old && Equal.equals(item, old)) continue;
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    if (old || names.has(item.name.toLowerCase()))
+      return Effect.fail("Token or mode already exists: " + item.name);
+    names.add(item.name.toLowerCase());
+    additions.push(item);
+  }
+
+  return Effect.succeed(additions.length ? [...before, ...additions] : before);
+}
+
 const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, source: string) {
   const tree = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject))(source).pipe(
     Effect.mapError(() => "Choose a design tokens JSON object."),
@@ -263,6 +404,7 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
   const colors: ColorToken[] = [];
   const numbers: NumberVariable[] = [];
   const styles: TypographyToken[] = [];
+  const typed: ThemeToken[] = [];
 
   for (const entry of entries) {
     const root = roots.get(entry.id);
@@ -282,6 +424,40 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
 
     if (style && (root.type !== "typography" || !Equal.equals(encodeTypography(style), root.value)))
       return yield* Effect.fail(invalid());
+
+    const typedKind = entry.meta?.kind ?? root.meta?.kind;
+
+    if (typedKind !== undefined) {
+      if (root.meta?.kind !== undefined && root.meta.kind !== typedKind)
+        return yield* Effect.fail("Alias type mismatch at " + entry.id + ".");
+
+      let value: unknown = root.meta?.rawValue;
+
+      if (value === undefined) {
+        if (
+          typedKind === "radius" ||
+          typedKind === "spacing" ||
+          typedKind === "container" ||
+          typedKind === "breakpoint" ||
+          typedKind === "fontSize"
+        ) {
+          value = yield* decodeDimension(root.value);
+        } else if (typedKind === "opacity" && Predicate.isNumber(root.value)) {
+          value = root.value * 100;
+        } else {
+          value = root.value;
+        }
+      }
+
+      typed.push(
+        yield* Schema.decodeUnknownEffect(ThemeToken, { onExcessProperty: "error" })({
+          ...fields,
+          kind: typedKind,
+          value,
+        }).pipe(Effect.mapError(invalid)),
+      );
+      continue;
+    }
 
     switch (root.type) {
       case "color": {
@@ -326,12 +502,14 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
   const colorTokens = yield* merge(file.colorTokens, colors);
   const numberVariables = yield* merge(file.numberVariables, numbers);
   const typographyTokens = yield* merge(file.typographyTokens, styles);
+  const themeTokens = yield* mergeThemeTokenList(file.themeTokens, typed);
 
   const empty = ![
     file.themeModes,
     file.colorTokens,
     file.numberVariables,
     file.typographyTokens,
+    file.themeTokens,
   ].some((items) => (items?.length ?? 0) > 0);
 
   const next = {
@@ -341,6 +519,7 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
     ...(colorTokens.length && { colorTokens }),
     ...(numberVariables.length && { numberVariables }),
     ...(typographyTokens.length && { typographyTokens }),
+    ...(themeTokens.length && { themeTokens }),
   };
 
   if (

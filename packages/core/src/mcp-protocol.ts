@@ -9,6 +9,8 @@ import {
   LayerId,
   NumberVariable,
   ThemeModeId,
+  ThemeTokenId,
+  themeTokenValueSchemas,
   TypographyToken,
 } from "./model.ts";
 import { DividerId, PageIcon, PageId, PageName, PageUpdate } from "./pages.ts";
@@ -187,7 +189,7 @@ export const tools = [
   ),
   tool(
     "get_tokens",
-    "List file color tokens, number variables and typography tokens, including unbound definitions, aliases, Base values and theme overrides. Use get_node_info for a layer’s resolved values.",
+    "List all file design tokens: colorTokens (--color-*), themeTokens covering opacity (--opacity-*), radius (--radius-*), spacing (--spacing-*), container (--container-*), breakpoint (--breakpoint-*), fontFamily (--font-*), fontWeight (--font-weight-*), fontSize (--text-*), lineHeight (--leading-*), and letterSpacing (--tracking-*), plus legacy numberVariables (--number-*) and composite typographyTokens (--type-*), including unbound definitions, aliases, Base values and theme overrides. Use get_node_info for a layer’s resolved values.",
     empty,
   ),
   tool(
@@ -290,7 +292,6 @@ function tokenSchemas<const Kind extends string, Id extends Schema.Top, Value ex
     create: Schema.Struct({ kind, name, value }),
     update: Schema.Union([
       Schema.Struct({ kind, id, delete: Schema.Literal(true) }),
-      Schema.Struct({ kind, id, name }),
       Schema.Struct({
         kind,
         id,
@@ -298,6 +299,7 @@ function tokenSchemas<const Kind extends string, Id extends Schema.Top, Value ex
         value,
         modeId: Schema.optionalKey(ThemeModeId),
       }),
+      Schema.Struct({ kind, id, name }),
     ]),
   };
 }
@@ -307,6 +309,98 @@ const color = tokenSchemas("color", ColorToken.fields);
 const number = tokenSchemas("number", NumberVariable.fields);
 
 const typography = tokenSchemas("typography", TypographyToken.fields);
+
+const opacityToken = tokenSchemas("opacity", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.opacity,
+});
+
+const radiusToken = tokenSchemas("radius", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.radius,
+});
+
+const spacingToken = tokenSchemas("spacing", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.spacing,
+});
+
+const containerToken = tokenSchemas("container", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.container,
+});
+
+const breakpointToken = tokenSchemas("breakpoint", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.breakpoint,
+});
+
+const fontFamilyToken = tokenSchemas("fontFamily", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.fontFamily,
+});
+
+const fontWeightToken = tokenSchemas("fontWeight", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.fontWeight,
+});
+
+const fontSizeToken = tokenSchemas("fontSize", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.fontSize,
+});
+
+const lineHeightToken = tokenSchemas("lineHeight", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.lineHeight,
+});
+
+const letterSpacingToken = tokenSchemas("letterSpacing", {
+  id: ThemeTokenId,
+  name: ColorToken.fields.name,
+  value: themeTokenValueSchemas.letterSpacing,
+});
+
+const createTokenSchemas = [
+  color.create,
+  opacityToken.create,
+  radiusToken.create,
+  spacingToken.create,
+  containerToken.create,
+  breakpointToken.create,
+  fontFamilyToken.create,
+  fontWeightToken.create,
+  fontSizeToken.create,
+  lineHeightToken.create,
+  letterSpacingToken.create,
+  number.create,
+  typography.create,
+] as const;
+
+const updateTokenSchemas = [
+  color.update,
+  opacityToken.update,
+  radiusToken.update,
+  spacingToken.update,
+  containerToken.update,
+  breakpointToken.update,
+  fontFamilyToken.update,
+  fontWeightToken.update,
+  fontSizeToken.update,
+  lineHeightToken.update,
+  letterSpacingToken.update,
+  number.update,
+  typography.update,
+] as const;
 
 const propLabel = Schema.NonEmptyString.check(Schema.makeFilter((value) => value === value.trim()));
 
@@ -459,16 +553,16 @@ export const editTools = [
   ),
   tool(
     "create_tokens",
-    "Create unbound color, number or typography tokens in a single undo step. Use unique names within each kind. Returns the file token lists with assigned IDs.",
+    "Create unbound design tokens in a single undo step across all 11 Tailwind v4 kinds (color, opacity [0-100], radius, spacing, container, breakpoint, fontFamily, fontWeight [1-1000], fontSize, lineHeight, letterSpacing) plus legacy number and composite typography tokens. Use unique names within each kind. Returns the file token lists with assigned IDs.",
     Schema.Struct({
-      tokens: Schema.NonEmptyArray(Schema.Union([color.create, number.create, typography.create])),
+      tokens: Schema.NonEmptyArray(Schema.Union(createTokenSchemas)),
     }),
   ),
   tool(
     "set_tokens",
-    "Update each token once by kind and id. Set name, value or both. Include modeId with a value for a theme override. Use delete:true alone to remove a token and preserve literal styles. Returns the file token lists.",
+    "Update each token once by kind and id across all 11 Tailwind v4 kinds (color, opacity, radius, spacing, container, breakpoint, fontFamily, fontWeight, fontSize, lineHeight, letterSpacing) plus legacy number and composite typography tokens. Set name, value or both. Include modeId with a value for a theme override. Use delete:true alone to remove a token and preserve literal styles. Returns the file token lists.",
     Schema.Struct({
-      updates: Schema.NonEmptyArray(Schema.Union([color.update, number.update, typography.update])),
+      updates: Schema.NonEmptyArray(Schema.Union(updateTokenSchemas)),
     }),
   ),
   tool(

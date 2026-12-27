@@ -4,11 +4,12 @@ import {
   NumberVariableId,
   PageId,
   ThemeModeId,
+  ThemeTokenId,
   TypographyTokenId,
   type DesignFile,
   type TypographyToken,
 } from "@draftroom/core";
-import { themeCss } from "./theme-css.ts";
+import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 
 const darkMode = ThemeModeId.make("dark");
 
@@ -383,4 +384,61 @@ it("keeps each alias linked by property in every CSS scope", () => {
     expect(block.get("--type-caption-font-size")).toBe("var(--type-label-font-size)");
     expect(block.get("--type-caption-line-clamp")).toBe("var(--type-label-line-clamp)");
   }
+});
+
+it("emits all 11 Tailwind v4 token prefixes in themeCss and tailwindThemeCss", () => {
+  const file = makeDesign({
+    themeModes: [{ id: darkMode, name: "Dark" }],
+    colorTokens: [{ id: ColorTokenId.make("accent"), name: "Accent", value: "#1f7a5a" }],
+    themeTokens: [
+      {
+        id: ThemeTokenId.make("muted"),
+        kind: "opacity",
+        name: "muted",
+        value: 50,
+        overrides: [{ modeId: darkMode, value: 70 }],
+      },
+      { id: ThemeTokenId.make("md-rad"), kind: "radius", name: "md", value: 8 },
+      { id: ThemeTokenId.make("md-sp"), kind: "spacing", name: "md", value: 16 },
+      { id: ThemeTokenId.make("md-ctr"), kind: "container", name: "md", value: 448 },
+      { id: ThemeTokenId.make("md-bp"), kind: "breakpoint", name: "md", value: 768 },
+      { id: ThemeTokenId.make("sans"), kind: "fontFamily", name: "sans", value: "Inter Variable" },
+      { id: ThemeTokenId.make("bold"), kind: "fontWeight", name: "bold", value: 700 },
+      { id: ThemeTokenId.make("lg-text"), kind: "fontSize", name: "lg", value: 18 },
+      { id: ThemeTokenId.make("relaxed"), kind: "lineHeight", name: "relaxed", value: "1.625" },
+      { id: ThemeTokenId.make("tight"), kind: "letterSpacing", name: "tight", value: "-2.5%" },
+    ],
+  });
+
+  const blocks = parseBlocks(themeCss(file));
+  expect(blocks.get(":root")).toEqual(
+    new Map([
+      ["--color-accent", "#1f7a5a"],
+      ["--opacity-muted", "50%"],
+      ["--radius-md-rad", "8px"],
+      ["--spacing-md-sp", "16px"],
+      ["--container-md-ctr", "448px"],
+      ["--breakpoint-md-bp", "768px"],
+      ["--font-sans", "Inter Variable"],
+      ["--font-weight-bold", "700"],
+      ["--text-lg-text", "18px"],
+      ["--leading-relaxed", "1.625"],
+      ["--tracking-tight", "-0.025em"],
+    ]),
+  );
+  expect(blocks.get('[data-theme="dark"]')?.get("--opacity-muted")).toBe("70%");
+
+  const tw = tailwindThemeCss(file);
+  expect(tw).toContain("@theme {");
+  expect(tw).toContain("--color-accent: #1f7a5a;");
+  expect(tw).toContain("--opacity-muted: 50%;");
+  expect(tw).toContain("--radius-md-rad: 8px;");
+  expect(tw).toContain("--spacing-md-sp: 16px;");
+  expect(tw).toContain("--container-md-ctr: 448px;");
+  expect(tw).toContain("--breakpoint-md-bp: 768px;");
+  expect(tw).toContain("--font-sans: Inter Variable;");
+  expect(tw).toContain("--font-weight-bold: 700;");
+  expect(tw).toContain("--text-lg-text: 18px;");
+  expect(tw).toContain("--leading-relaxed: 1.625;");
+  expect(tw).toContain("--tracking-tight: -0.025em;");
 });

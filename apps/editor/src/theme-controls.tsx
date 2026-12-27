@@ -47,9 +47,12 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
     ...modes.map(({ id, name }) => ({ value: id, label: name })),
   ];
 
-  const hasTokens = [design.colorTokens, design.typographyTokens, design.numberVariables].some(
-    (items) => (items?.length ?? 0) > 0,
-  );
+  const hasTokens = [
+    design.colorTokens,
+    design.themeTokens,
+    design.typographyTokens,
+    design.numberVariables,
+  ].some((items) => (items?.length ?? 0) > 0);
 
   const hasTheme = hasTokens || modes.length > 0;
 

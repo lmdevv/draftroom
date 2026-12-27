@@ -45,7 +45,9 @@ import {
   changeBreakpoint,
   changeColorToken,
   changeTheme,
+  changeThemeToken,
   changeNumberVariable,
+  convertNumberVariableKind,
   designToReplica,
   diffReplica,
   normalizeReplica,
@@ -62,6 +64,8 @@ import {
   exportTokens,
   type BreakpointCommand,
   type DesignFile,
+  type NumberVariableId,
+  type NumericThemeTokenKind,
   type PageCommand,
   type RegisterDelta,
   type Replica,
@@ -73,6 +77,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
+import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
@@ -1188,6 +1193,11 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
             (summary.typographyTokens === 1 ? " type token" : " type tokens"),
         );
 
+      if (summary.themeTokens > 0)
+        parts.push(
+          String(summary.themeTokens) + (summary.themeTokens === 1 ? " token" : " tokens"),
+        );
+
       if (summary.modesAdded > 0)
         parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
 
@@ -1603,6 +1613,36 @@ export const session = {
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
   typographyToken: designAction(changeTypographyToken),
+  themeToken: designAction(changeThemeToken),
+  convertNumberVariableKind: designAction(
+    (
+      design,
+      command: {
+        readonly kind: "convert";
+        readonly id: NumberVariableId;
+        readonly targetKind: NumericThemeTokenKind;
+      },
+    ) => convertNumberVariableKind(design, command.id, command.targetKind),
+  ),
+  applyStarterTheme: (): number =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const { design, added } = applyStarterTheme(current.design);
+
+          if (design === current.design) {
+            return [0, { ...current, message: "Starter theme tokens already exist." }] as const;
+          }
+
+          const next = yield* record(current, design);
+
+          return [
+            added,
+            next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
+          ] as const;
+        }),
+      ),
+    ),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(

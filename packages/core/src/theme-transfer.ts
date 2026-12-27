@@ -1,4 +1,4 @@
-import { Effect, Equal, Schema, Struct } from "effect";
+import { Effect, Equal, Option, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
 import {
   ColorToken,
@@ -7,6 +7,8 @@ import {
   NumberVariableId,
   ThemeMode,
   ThemeModeId,
+  ThemeToken,
+  ThemeTokenId,
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
@@ -34,6 +36,7 @@ const themePayload = Schema.Struct({
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
+  themeTokens: Schema.optionalKey(Schema.Array(ThemeToken)),
 });
 
 type ThemePayload = typeof themePayload.Type;
@@ -84,13 +87,70 @@ function validFamily<Id extends string, Value>(
   return true;
 }
 
+function validThemeTokens(
+  items: readonly ThemeToken[] | undefined,
+  modeIds: ReadonlySet<ThemeModeId>,
+): boolean {
+  if (items === undefined) return true;
+
+  if (items.length > maxTokensPerFamily) return false;
+  const byId = new Map<ThemeTokenId, ThemeToken>();
+  const namesByKind = new Map<string, Set<string>>();
+
+  for (const item of items) {
+    const key = item.name.toLowerCase();
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    if (byId.has(item.id) || names.has(key)) return false;
+    byId.set(item.id, item);
+    names.add(key);
+
+    if (item.overrides !== undefined) {
+      const seenModes = new Set<ThemeModeId>();
+
+      for (const entry of item.overrides) {
+        if (!modeIds.has(entry.modeId) || seenModes.has(entry.modeId)) return false;
+        seenModes.add(entry.modeId);
+      }
+    }
+  }
+
+  for (const item of items) {
+    if (item.alias !== undefined && byId.get(item.alias)?.kind !== item.kind) return false;
+  }
+
+  const roots = aliasRoots(items);
+
+  if (roots === undefined) return false;
+
+  for (const item of items) {
+    if (item.alias === undefined) continue;
+    const root = roots.get(item.id);
+
+    if (
+      root === undefined ||
+      !Equal.equals(item.value, root.value) ||
+      !Equal.equals(item.overrides, root.overrides)
+    )
+      return false;
+  }
+
+  return true;
+}
+
 function validThemePayload(payload: ThemePayload): boolean {
   const modeCount = payload.themeModes?.length ?? 0;
   const colorCount = payload.colorTokens?.length ?? 0;
   const numberCount = payload.numberVariables?.length ?? 0;
   const typeCount = payload.typographyTokens?.length ?? 0;
+  const themeTokenCount = payload.themeTokens?.length ?? 0;
 
-  if (modeCount + colorCount + numberCount + typeCount === 0) return false;
+  if (modeCount + colorCount + numberCount + typeCount + themeTokenCount === 0) return false;
 
   if (modeCount > maxThemeModes) return false;
 
@@ -110,7 +170,8 @@ function validThemePayload(payload: ThemePayload): boolean {
   return (
     validFamily(payload.colorTokens, modeIds) &&
     validFamily(payload.numberVariables, modeIds) &&
-    validFamily(payload.typographyTokens, modeIds)
+    validFamily(payload.typographyTokens, modeIds) &&
+    validThemeTokens(payload.themeTokens, modeIds)
   );
 }
 
@@ -235,6 +296,106 @@ function mergeTokenFamily<Id extends string, Value>(
   return { items: resolved, added: additions.length, renamed };
 }
 
+function mergeThemeTokens(
+  existing: readonly ThemeToken[] | undefined,
+  incoming: readonly ThemeToken[] | undefined,
+  modeMap: ReadonlyMap<ThemeModeId, ThemeModeId>,
+) {
+  const base = existing ?? [];
+
+  if (incoming === undefined || incoming.length === 0) return { items: base, added: 0, renamed: 0 };
+
+  const usedIds = new Set<string>(base.map((item) => item.id));
+  const usedNamesByKind = new Map<string, Set<string>>();
+
+  for (const item of base) {
+    let names = usedNamesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      usedNamesByKind.set(item.kind, names);
+    }
+
+    names.add(item.name.toLowerCase());
+  }
+
+  const idMap = new Map<ThemeTokenId, ThemeTokenId>();
+  const allocatedNames = new Map<ThemeTokenId, string>();
+  let renamed = 0;
+
+  for (const item of incoming) {
+    const nextId = allocateId(item.id, usedIds, (raw) => ThemeTokenId.make(raw));
+    idMap.set(item.id, nextId);
+    let names = usedNamesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      usedNamesByKind.set(item.kind, names);
+    }
+
+    const placed = allocateName(item.name, names);
+    allocatedNames.set(item.id, placed.name);
+
+    if (placed.renamed) renamed += 1;
+  }
+
+  const additions: ThemeToken[] = [];
+
+  for (const item of incoming) {
+    const id = idMap.get(item.id) ?? item.id;
+    const name = allocatedNames.get(item.id) ?? item.name;
+    const alias = item.alias === undefined ? undefined : idMap.get(item.alias);
+
+    const overrides = item.overrides?.map((entry) => ({
+      modeId: modeMap.get(entry.modeId) ?? entry.modeId,
+      value: entry.value,
+    }));
+
+    const decoded = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ThemeToken)({
+        id,
+        kind: item.kind,
+        name,
+        value: item.value,
+        ...(alias !== undefined && { alias }),
+        ...(overrides !== undefined && overrides.length > 0 && { overrides }),
+      }),
+    );
+
+    if (decoded !== undefined) additions.push(decoded);
+  }
+
+  const combined = [...base, ...additions];
+  const roots = aliasRoots(combined);
+
+  if (roots === undefined) return { items: combined, added: additions.length, renamed };
+
+  const resolved: ThemeToken[] = [];
+
+  for (const item of combined) {
+    const root = roots.get(item.id);
+
+    if (root === undefined || root === item) {
+      resolved.push(item);
+      continue;
+    }
+
+    const baseItem = Struct.omit(item, ["overrides"]);
+
+    const decoded = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ThemeToken)(
+        root.overrides === undefined
+          ? { ...baseItem, value: root.value }
+          : { ...baseItem, value: root.value, overrides: root.overrides },
+      ),
+    );
+
+    resolved.push(decoded ?? item);
+  }
+
+  return { items: resolved, added: additions.length, renamed };
+}
+
 /** Summary of tokens and modes merged by {@link pasteTheme}. */
 export type ThemePasteSummary = {
   readonly modesAdded: number;
@@ -242,6 +403,7 @@ export type ThemePasteSummary = {
   readonly colorTokens: number;
   readonly numberVariables: number;
   readonly typographyTokens: number;
+  readonly themeTokens: number;
   readonly renamed: number;
 };
 
@@ -271,13 +433,18 @@ export const encodeTheme = Effect.fn("theme.encodeClipboard")(function* (file: D
       file.typographyTokens.length > 0 && {
         typographyTokens: file.typographyTokens,
       }),
+    ...(file.themeTokens !== undefined &&
+      file.themeTokens.length > 0 && {
+        themeTokens: file.themeTokens,
+      }),
   };
 
   if (
     payload.themeModes === undefined &&
     payload.colorTokens === undefined &&
     payload.numberVariables === undefined &&
-    payload.typographyTokens === undefined
+    payload.typographyTokens === undefined &&
+    payload.themeTokens === undefined
   )
     return yield* new ThemeTransferError({ reason: "No theme modes or tokens to copy." });
 
@@ -351,6 +518,8 @@ export const pasteTheme = Effect.fn("theme.pasteClipboard")(function* (
     (raw) => TypographyTokenId.make(raw),
   );
 
+  const typed = mergeThemeTokens(file.themeTokens, payload.themeTokens, modeMap);
+
   const adoptedMode =
     existingModes.length === 0 && file.themeMode === undefined && payload.themeMode !== undefined
       ? modeMap.get(payload.themeMode)
@@ -363,12 +532,14 @@ export const pasteTheme = Effect.fn("theme.pasteClipboard")(function* (
       "colorTokens",
       "numberVariables",
       "typographyTokens",
+      "themeTokens",
     ]),
     ...(nextModes.length > 0 && { themeModes: nextModes }),
     ...(adoptedMode !== undefined && { themeMode: adoptedMode }),
     ...(colors.items.length > 0 && { colorTokens: colors.items }),
     ...(numbers.items.length > 0 && { numberVariables: numbers.items }),
     ...(typography.items.length > 0 && { typographyTokens: typography.items }),
+    ...(typed.items.length > 0 && { themeTokens: typed.items }),
   };
 
   if (!isDesign(next))
@@ -382,7 +553,8 @@ export const pasteTheme = Effect.fn("theme.pasteClipboard")(function* (
       colorTokens: colors.added,
       numberVariables: numbers.added,
       typographyTokens: typography.added,
-      renamed: colors.renamed + numbers.renamed + typography.renamed,
+      themeTokens: typed.added,
+      renamed: colors.renamed + numbers.renamed + typography.renamed + typed.renamed,
     },
   };
 

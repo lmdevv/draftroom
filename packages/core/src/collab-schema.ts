@@ -8,6 +8,10 @@ import {
   NumberVariableId,
   ThemeMode,
   ThemeModeId,
+  ThemeToken,
+  ThemeTokenId,
+  themeTokenKinds,
+  themeTokenValueSchemas,
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
@@ -148,6 +152,30 @@ const numberOverrides = Schema.Array(
   Schema.Struct({ modeId: ThemeModeId, value: NumberVariable.fields.value }),
 );
 
+const themeTokenValue = Schema.Union(
+  themeTokenKinds.map((kind) =>
+    Schema.Struct({
+      kind: Schema.Literal(kind),
+      value: themeTokenValueSchemas[kind],
+    }),
+  ),
+);
+
+const themeTokenOverrides = Schema.Union(
+  themeTokenKinds.map((kind) =>
+    Schema.Struct({
+      kind: Schema.Literal(kind),
+      overrides: Schema.Array(
+        Schema.Struct({ modeId: ThemeModeId, value: themeTokenValueSchemas[kind] }),
+      ),
+    }),
+  ),
+);
+
+export type ThemeTokenValuePayload = typeof themeTokenValue.Type;
+
+export type ThemeTokenOverridesPayload = typeof themeTokenOverrides.Type;
+
 /** Optional top-level Layer fields that can be explicitly unset (omitted). */
 export const optionalLayerFields = [
   "componentId",
@@ -168,6 +196,7 @@ export const optionalLayerFields = [
   "fillToken",
   "themeMode",
   "numberBindings",
+  "tokenBindings",
   "border",
   "rectangleCorners",
   "textStroke",
@@ -295,6 +324,10 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({
     field: Schema.Literal("numberBindings"),
     value: layerBodyFields.numberBindings.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("tokenBindings"),
+    value: layerBodyFields.tokenBindings.schema,
   }),
   Schema.Struct({ field: Schema.Literal("border"), value: layerBodyFields.border.schema }),
   Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
@@ -561,6 +594,43 @@ export const PatchOp = Schema.Union([
     value: OrderKey,
   }),
 
+  // ThemeToken registers
+  Schema.Struct({
+    op: Schema.Literal("themeToken.create"),
+    token: ThemeToken,
+    order: OrderKey,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.alive"),
+    id: ThemeTokenId,
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.name"),
+    id: ThemeTokenId,
+    value: ColorToken.fields.name,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.alias"),
+    id: ThemeTokenId,
+    value: Schema.NullOr(ThemeTokenId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.value"),
+    id: ThemeTokenId,
+    value: themeTokenValue,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.overrides"),
+    id: ThemeTokenId,
+    value: Schema.NullOr(themeTokenOverrides),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.order"),
+    id: ThemeTokenId,
+    value: OrderKey,
+  }),
+
   // Layer registers
   Schema.Struct({
     op: Schema.Literal("layer.create"),
@@ -678,6 +748,15 @@ export const NumberVariableRecord = Schema.Struct({
 
 export type NumberVariableRecord = typeof NumberVariableRecord.Type;
 
+export const ThemeTokenRecord = Schema.Struct({
+  id: ThemeTokenId,
+  alive: Schema.Boolean,
+  token: ThemeToken,
+  order: OrderKey,
+});
+
+export type ThemeTokenRecord = typeof ThemeTokenRecord.Type;
+
 export const LayerRecord = Schema.Struct({
   id: LayerId,
   alive: Schema.Boolean,
@@ -701,6 +780,7 @@ export const Replica = Schema.Struct({
   colorTokens: Schema.Record(ColorTokenId, ColorTokenRecord),
   typographyTokens: Schema.Record(TypographyTokenId, TypographyTokenRecord),
   numberVariables: Schema.Record(NumberVariableId, NumberVariableRecord),
+  themeTokens: Schema.optionalKey(Schema.Record(ThemeTokenId, ThemeTokenRecord)),
   layers: Schema.Record(LayerId, LayerRecord),
 });
 

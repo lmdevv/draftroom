@@ -2887,6 +2887,7 @@ function Editor() {
             scene={tree}
             target={inspected}
             editable={first !== undefined}
+            googleFontsEnabled={googleFonts.enabled}
           />
         }
         design={
