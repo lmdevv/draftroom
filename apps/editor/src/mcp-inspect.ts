@@ -9,8 +9,6 @@ import {
   type ComponentId,
   type DesignFile,
   type Layer,
-  type OtherStyles,
-  type OtherStylesDisabled,
   toWorld,
   typographyOf,
   variantValue,
@@ -65,12 +63,10 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(
-  element: HTMLElement | undefined,
-  otherStyles?: OtherStyles,
-  disabledOtherStyles?: OtherStylesDisabled,
-) {
+function renderedStyles(element: HTMLElement | undefined, layer: Layer | undefined) {
   if (element === undefined) return null;
+  const otherStyles = activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled);
+  const disabledOtherStyles = layer?.otherStylesDisabled;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
   const stroke = overlay ? getComputedStyle(overlay) : box;
@@ -608,11 +604,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       nodes.push({
         id,
         pageId: source.id,
-        styles: renderedStyles(
-          tree.elements.get(id),
-          activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled),
-          layer?.otherStylesDisabled,
-        ),
+        styles: renderedStyles(tree.elements.get(id), layer),
       });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));

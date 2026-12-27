@@ -1,14 +1,16 @@
 import { isCssMath } from "./css-math.ts";
 import { isZeroCssLength, pixels, resolveCssPixels, tidyPixels } from "./css-length.ts";
-import { layerItemStyles, omitOtherStyles } from "./item-styles.ts";
+import { layerItemStyles, marginProperties, omitOtherStyles } from "./item-styles.ts";
 import type { Layer } from "./model.ts";
 import {
   activeOtherStyles,
   isValidOtherStyle,
   isValidTranslationTransform,
   splitTopLevel,
+  type OtherStyles,
 } from "./other-styles.ts";
 import { parentContentBox } from "./resize.ts";
+import { axisFields, stretchShares, stretchSpan, withShares, type PinAxis } from "./stretch.ts";
 import {
   applyMatrix,
   layerMatrix,
@@ -200,61 +202,229 @@ export function translateShift(layer: Layer): Point {
   };
 }
 
-const marginSides: ReadonlyMap<string, "x" | "y"> = new Map([
-  ["margin-left", "x"],
-  ["margin-inline-start", "x"],
-  ["margin-top", "y"],
-  ["margin-block-start", "y"],
+type Margins = Record<"left" | "right" | "top" | "bottom", number>;
+
+const marginSides: ReadonlyMap<string, keyof Margins> = new Map([
+  ["margin-left", "left"],
+  ["margin-inline-start", "left"],
+  ["margin-right", "right"],
+  ["margin-inline-end", "right"],
+  ["margin-top", "top"],
+  ["margin-block-start", "top"],
+  ["margin-bottom", "bottom"],
+  ["margin-block-end", "bottom"],
 ]);
 
-/**
- * How far a free layer is drawn from its saved place, because of its margins, `translate` and
- * `transform`. This is the only place that knows it, so the canvas, the pointer and every command
- * agree. A layer in a flow has no saved place.
- */
-export function placementShift(layer: Layer, parent: Layer | undefined): Point {
-  if (layer.otherStyles === undefined) return { x: 0, y: 0 };
+/** The margins of a free layer in pixels. An automatic one is zero. */
+function marginsOf(layer: Layer, parent: Layer | undefined): Margins {
+  const margins = { left: 0, right: 0, top: 0, bottom: 0 };
   const active = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {};
-  const moved = translateShift(layer);
-  const margin = { x: 0, y: 0 };
 
-  // Percentages of a margin follow the width of the parent on both axes. The last side wins.
+  // Percentages of a margin follow the width of the parent on both axes.
   const percentBasis = parent === undefined ? 0 : parentContentBox(parent, false).width;
 
   for (const [property, value] of Object.entries(active)) {
     const side = marginSides.get(property);
 
-    if (side !== undefined) margin[side] = resolveCssPixels(value, { percentBasis }) ?? 0;
+    if (side !== undefined) margins[side] = resolveCssPixels(value, { percentBasis }) ?? 0;
   }
 
-  return { x: tidyPixels(margin.x + moved.x), y: tidyPixels(margin.y + moved.y) };
+  return margins;
 }
 
-/** The place to save for a free layer that should be drawn at its `x` and `y`. */
-export function savedPlace(layer: Layer, parent: Layer | undefined): Point {
-  const shift = placementShift(layer, parent);
+/**
+ * How far the margins, `translate` and `transform` of a free layer draw it from the `left` and `top`
+ * that CSS would give it. The `x` and `y` of the layer already include this.
+ */
+export function placementShift(layer: Layer, parent: Layer | undefined): Point {
+  if (layer.otherStyles === undefined) return { x: 0, y: 0 };
+  const moved = translateShift(layer);
+  const margins = marginsOf(layer, parent);
 
-  return { x: layer.x - shift.x, y: layer.y - shift.y };
+  return { x: tidyPixels(margins.left + moved.x), y: tidyPixels(margins.top + moved.y) };
+}
+
+/** How far towards the viewer the translations bring a layer, which `perspective` makes visible. */
+function depthOf(active: OtherStyles): string {
+  return addLengths(
+    translatePropertyOf(active["translate"] ?? "none").z,
+    trailingTranslation(active["transform"] ?? "").z,
+  );
+}
+
+function transformText(translate: string): string {
+  const parts = splitTopLevel(translate, " ") ?? [];
+
+  return (parts.length === 3 ? "translate3d(" : "translate(") + parts.join(", ") + ")";
+}
+
+/** A translation of a layer in pixels, or undefined when it does not move the layer. */
+function translationText(
+  value: string | undefined,
+  read: (value: string) => Translation,
+  layer: Layer,
+): string | undefined {
+  const translation = value === undefined ? undefined : read(value);
+  const moved = translation === undefined ? undefined : inPixels(translation, layer);
+
+  return translation === undefined || moved === undefined
+    ? undefined
+    : translationCss({ x: pixelText(moved.x), y: pixelText(moved.y), z: translation.z });
+}
+
+/** Styles that say where a layer goes in the flow of its parent, or how far it is from there. */
+export const placingProperties: ReadonlySet<string> = new Set([
+  ...marginProperties,
+  "translate",
+  "transform",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "align-self",
+  "justify-self",
+  "order",
+]);
+
+const percentLimit = (property: string, value: string): boolean =>
+  /^(?:min|max)-(?:width|height)$/.test(property) && value.includes("%");
+
+/** What a free layer writes to CSS, so that a browser draws it at the layer's `x` and `y`. */
+type FreePlacement = {
+  /** The active extra styles, without those that would move the layer again. */
+  readonly styles: OtherStyles | undefined;
+  /** What to subtract from `x` and `y` for the `left` and `top` that go with these styles. */
+  readonly shift: Point;
+};
+
+/**
+ * The `x` and `y` of a free layer say where it is drawn. Its margins and translations are already
+ * in them. The canvas leaves those styles out. Code keeps them in pixels, next to a `left` and `top`
+ * without them, because a percentage could be of a size that the file does not know.
+ */
+export function freePlacement(
+  layer: Layer,
+  parent: Layer | undefined,
+  target: "canvas" | "code",
+): FreePlacement {
+  const still = { x: 0, y: 0 };
+  const active = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled);
+
+  if (active === undefined) return { styles: undefined, shift: still };
+
+  const kept = Object.entries(active).filter(
+    ([property, value]) =>
+      !placingProperties.has(property) &&
+      // Nothing around a top-level layer has a size for a percentage.
+      !(parent === undefined && percentLimit(property, value)),
+  );
+
+  const stretched = layer.pins?.horizontal === "scale" || layer.pins?.vertical === "scale";
+
+  // Nothing moves a top-level layer in code, which starts at the corner of the page.
+  if (target === "canvas" || stretched || parent === undefined) {
+    const depth = parent === undefined ? "0px" : depthOf(active);
+
+    if (!isZeroCssLength(depth)) kept.push(["translate", "0px 0px " + depth]);
+
+    return { styles: Object.fromEntries(kept), shift: still };
+  }
+
+  const percentBasis = parentContentBox(parent, false).width;
+
+  const margins = Object.entries(active).flatMap(([property, value]) => {
+    if (!marginProperties.has(property)) return [];
+    const size = resolveCssPixels(value, { percentBasis });
+
+    return size === undefined || size === 0 ? [] : [[property, pixelText(size)] as const];
+  });
+
+  const translate = translationText(active["translate"], translatePropertyOf, layer);
+  const transform = translationText(active["transform"], trailingTranslation, layer);
+
+  return {
+    styles: Object.fromEntries([
+      ...kept,
+      ...margins,
+      ...(translate === undefined ? [] : [["translate", translate] as const]),
+      ...(transform === undefined ? [] : [["transform", transformText(transform)] as const]),
+    ]),
+    shift: placementShift(layer, parent),
+  };
 }
 
 const foldable = (value: Translation): boolean =>
   isZeroCssLength(value.z) && inPixels(value) !== undefined;
 
-/** A free layer with its translations in pixels made part of its place. */
-export function foldTranslate(layer: Layer): Layer {
-  const { translate, transform } = layerItemStyles(layer);
+/** The Stretch pins of a layer with its margins and translations made part of their shares. */
+function placeStretched(layer: Layer, parent: Layer): Layer {
+  const margins = marginsOf(layer, parent);
+  const inner = parentContentBox(parent, false);
+  let next = layer;
 
+  // A margin takes room from the box, and a translation moves the box that is left.
+  const place = (axis: PinAxis, start: number, end: number) => {
+    const { origin, length, sizing } = axisFields[axis];
+    const room = inner[length];
+
+    if (next.pins?.[axis] !== "scale") {
+      next = { ...next, [origin]: next[origin] + start };
+
+      return;
+    }
+
+    const shares = stretchShares(next, axis, room);
+
+    if (shares === undefined || room <= 0) return;
+
+    const moved = {
+      start: shares.start + (start / room) * 100,
+      end: shares.end + (end / room) * 100,
+    };
+
+    const span = stretchSpan(moved, room, next[sizing]);
+    next = {
+      ...next,
+      pins: withShares(next.pins, axis, moved),
+      [origin]: span.origin,
+      [length]: span.length,
+    };
+  };
+
+  place("horizontal", margins.left, margins.right);
+  place("vertical", margins.top, margins.bottom);
+  const shift = translateShift(next);
+  place("horizontal", shift.x, -shift.x);
+  place("vertical", shift.y, -shift.y);
+
+  return {
+    ...next,
+    ...omitOtherStyles(next, new Set([...marginProperties, "translate", "transform"])),
+  };
+}
+
+/**
+ * Give a free layer from CSS the place where a browser draws it. Translations in pixels become a
+ * part of that place. A margin or a percentage stays on the layer, where the panel lists it.
+ */
+export function placeFree(layer: Layer, parent: Layer | undefined): Layer {
+  if (
+    parent !== undefined &&
+    (layer.pins?.horizontal === "scale" || layer.pins?.vertical === "scale")
+  )
+    return placeStretched(layer, parent);
+
+  const { translate, transform } = layerItemStyles(layer);
+  const shift = placementShift(layer, parent);
   const drop = new Set<string>();
 
   if (translate !== undefined && foldable(translatePropertyOf(translate))) drop.add("translate");
 
   if (transform !== undefined && foldable(trailingTranslation(transform))) drop.add("transform");
-  const kept = omitOtherStyles(layer, drop);
 
-  if (kept === undefined) return layer;
-  const folded = { ...layer, ...kept };
-  const before = translateShift(layer);
-  const after = translateShift(folded);
-
-  return { ...folded, x: layer.x + before.x - after.x, y: layer.y + before.y - after.y };
+  return {
+    ...layer,
+    ...omitOtherStyles(layer, drop),
+    x: layer.x + shift.x,
+    y: layer.y + shift.y,
+  };
 }

@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import { freePlacement, placementShift } from "./css-translate.ts";
+import { movedLayer, wrapperStyles } from "./flow-styles.ts";
+import { apply, newLayer } from "./index.ts";
+import { paintOrder } from "./layer-style.ts";
+import { LayerId, type Layer, type Sheet } from "./model.ts";
+
+const rowId = LayerId.make("row");
+
+const box = { x: 20, y: 10, width: 80, height: 50 };
+
+const item = (
+  name: string,
+  otherStyles?: Layer["otherStyles"],
+  patch: Partial<Layer> = {},
+): Layer => ({
+  ...newLayer(LayerId.make(name), "Rectangle", box, rowId),
+  ...(otherStyles !== undefined && { otherStyles }),
+  ...patch,
+});
+
+const free: Layer = newLayer(rowId, "Frame", { x: 0, y: 0, width: 400, height: 200 });
+
+const row: Layer = {
+  ...free,
+  layout: { direction: "row", gap: 0, padding: 0, align: "start", justify: "start" },
+};
+
+const sheetOf = (...layers: readonly Layer[]): Sheet => ({ version: 1, name: "", layers });
+
+const layerIn = (sheet: Sheet, id: string) => sheet.layers.find((layer) => layer.id === id);
+
+const names = (layers: readonly Layer[]) => layers.map(({ id }) => id).join("");
+
+const grown = { "margin-left": "20px", "flex-grow": "1", "max-width": "90%", cursor: "pointer" };
+
+describe("a layer that changes its place", () => {
+  const shown = { width: 300, height: 50 };
+
+  it("loses its placement and keeps its drawn size when it leaves a flow", () => {
+    const moved = movedLayer(
+      item("a", grown),
+      { from: "row", to: undefined, sameParent: false },
+      shown,
+    );
+
+    expect(moved.otherStyles).toEqual({ cursor: "pointer" });
+    expect(moved.width).toBe(300);
+  });
+
+  it("keeps its margins in another flow, where its order and share mean something else", () => {
+    const moved = movedLayer(
+      item("a", { ...grown, order: "2" }),
+      { from: "row", to: "column", sameParent: false },
+      shown,
+    );
+
+    expect(moved.otherStyles).toEqual({ "margin-left": "20px", cursor: "pointer" });
+    expect(moved.width).toBe(300);
+  });
+
+  it("stays as it is within its own flow", () => {
+    const layer = item("a", grown);
+    const move = { from: "row", to: "row", sameParent: true } as const;
+    expect(movedLayer(layer, move, shown)).toBe(layer);
+  });
+});
+
+describe("the styles of a wrapper", () => {
+  it("are those of the only layer in it, switched off ones included", () => {
+    const layer = item("a", { ...grown, "z-index": "3" }, { otherStylesDisabled: ["z-index"] });
+
+    expect(wrapperStyles([layer], "row")).toEqual({
+      otherStyles: { "margin-left": "20px", "flex-grow": "1", "z-index": "3" },
+      otherStylesDisabled: ["z-index"],
+    });
+  });
+
+  it("are the outer margins of several layers", () => {
+    const first = item("a", { "margin-left": "5px", "margin-right": "6px", "margin-top": "7px" });
+    const last = item("b", { "margin-left": "8px", "margin-right": "9px" }, { x: 120, y: 30 });
+
+    expect(wrapperStyles([first, last], "row")).toEqual({
+      otherStyles: { "margin-left": "5px", "margin-right": "9px", "margin-top": "7px" },
+    });
+  });
+});
+
+describe("commands", () => {
+  it("move a free layer by the difference when a style that shifts it is switched off", () => {
+    const layer = item("a", { "margin-left": "10%", translate: "0px 50%" }, { x: 60, y: 35 });
+
+    const next = apply(sheetOf(free, layer), {
+      kind: "change",
+      edits: new Map([[layer.id, { otherStylesDisabled: ["margin-left"] }]]),
+    });
+
+    expect(layerIn(next, "a")).toMatchObject({ x: 20, y: 35 });
+  });
+
+  it("give the styles of a layer to the frame around it, and back when that is ungrouped", () => {
+    const layer = item("a", { "margin-left": "20px", order: "-1" });
+    const frame = newLayer(LayerId.make("wrap"), "Frame", box, rowId);
+
+    const wrapped = apply(sheetOf(row, layer), {
+      kind: "wrap",
+      frame: { ...frame, ...wrapperStyles([layer], "row") },
+      members: new Map([[layer.id, { x: 0, y: 0 }]]),
+    });
+
+    expect(layerIn(wrapped, "wrap")?.otherStyles).toEqual({ "margin-left": "20px", order: "-1" });
+    expect(layerIn(wrapped, "a")?.otherStyles).toBeUndefined();
+  });
+});
+
+describe("a free layer", () => {
+  const layer = item("a", { "margin-left": "10%", translate: "50% 4px", "min-width": "25%" });
+
+  it("counts its margins and translations in its place", () => {
+    expect(placementShift(layer, free)).toEqual({ x: 80, y: 4 });
+  });
+
+  it("is drawn on the canvas without them and written to code in pixels", () => {
+    expect(freePlacement(layer, free, "canvas")).toEqual({
+      styles: { "min-width": "25%" },
+      shift: { x: 0, y: 0 },
+    });
+
+    expect(freePlacement(layer, free, "code")).toEqual({
+      styles: { "min-width": "25%", "margin-left": "40px", translate: "40px 4px" },
+      shift: { x: 80, y: 4 },
+    });
+  });
+
+  it("has nothing to take a percentage of at the top level", () => {
+    expect(freePlacement(layer, undefined, "code").styles).toEqual({});
+  });
+});
+
+describe("the paint order", () => {
+  it("follows z-index, then order, then the list", () => {
+    const layers = [item("a", { "z-index": "1" }), item("b", { order: "1" }), item("c"), item("d")];
+    expect(names(paintOrder(row, layers))).toBe("cdba");
+  });
+
+  it("ignores order outside a flow", () => {
+    expect(names(paintOrder(free, [item("a", { order: "1" }), item("b")]))).toBe("ab");
+  });
+});

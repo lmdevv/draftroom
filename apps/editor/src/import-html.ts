@@ -56,15 +56,18 @@ import {
   newLayer,
   OtherStyles,
   parentContentBox,
+  hasSizingOtherStyle,
+  marginProperties,
   parseAspectRatioValue,
   parseFilterCss,
   relativeSizing,
   sharedPins,
   sizingWithMode,
   addTranslateCss,
-  marginProperties,
-  foldTranslate,
+  placeFree,
+  layerItemStyles,
   omitOtherStyles,
+  placingProperties,
   pixels,
   resolveCssPixels,
   settleCssLengths,
@@ -97,6 +100,7 @@ import {
   type ResolvedRemoteImage,
 } from "./import-remote-images.ts";
 import { parseRadius } from "./corners.ts";
+import { measureSheet } from "./measure-sheet.tsx";
 import { importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
@@ -622,11 +626,13 @@ function origin(
   height: number,
   ctx: CssLengthContext = {},
 ) {
+  const inner = parent === undefined ? { width: 0, height: 0 } : parentContentBox(parent, false);
+
   return parent === undefined
     ? { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) }
     : {
-        x: resolveCssPixels(style.left, ctx) ?? 0,
-        y: resolveCssPixels(style.top, ctx) ?? 0,
+        x: resolveCssPixels(style.left, { ...ctx, percentBasis: inner.width }) ?? 0,
+        y: resolveCssPixels(style.top, { ...ctx, percentBasis: inner.height }) ?? 0,
       };
 }
 
@@ -863,10 +869,11 @@ function parse(
   const layers: Layer[] = [];
   const stacks = new Map<LayerId, ReadonlySet<LayerId>>();
   const blockParents = new Map<LayerId, BlockParent>();
+  const unplaced = new Map<LayerId, UnplacedLayer>();
 
   const first = roots[0];
 
-  if (first === undefined) return { layers, skipped, failedImages, notes };
+  if (first === undefined) return { layers, skipped, failedImages, notes, unplaced };
   const root = roots.length === 1 ? first : template.content.ownerDocument.createElement("div");
 
   if (root !== first) root.append(...roots);
@@ -1664,26 +1671,34 @@ function parse(
       verticalShares === undefined ? heightResult.sizing : fixedSizing(heightResult.sizing);
 
     if (aspectRatio !== undefined) {
-      const hasAuthoredW =
-        givenW !== undefined ||
-        widthSizing.mode === "fill" ||
-        widthSizing.mode === "relative" ||
-        horizontalShares !== undefined ||
-        (parent?.layout?.direction === "row" &&
-          importedOther.otherStyles?.["flex-basis"] !== undefined);
+      // A side that only flex sizing gives still starts from the ratio when the other side is set.
+      const flexed = (main: "row" | "column", { mode }: Sizing, given: number | undefined) =>
+        given === undefined &&
+        parent?.layout?.direction === main &&
+        mode !== "relative" &&
+        importedOther.otherStyles?.["flex-basis"] !== undefined;
 
-      const hasAuthoredH =
-        givenH !== undefined ||
-        heightSizing.mode === "fill" ||
-        heightSizing.mode === "relative" ||
-        verticalShares !== undefined ||
-        (parent?.layout?.direction === "column" &&
-          importedOther.otherStyles?.["flex-basis"] !== undefined);
+      const flexW = !widthResult.usedStandardFlexFill && flexed("row", widthSizing, givenW);
+      const flexH = !heightResult.usedStandardFlexFill && flexed("column", heightSizing, givenH);
 
-      if (hasAuthoredW && !hasAuthoredH) {
+      const hasOwnW =
+        !flexW &&
+        (givenW !== undefined ||
+          widthSizing.mode === "fill" ||
+          widthSizing.mode === "relative" ||
+          horizontalShares !== undefined);
+
+      const hasOwnH =
+        !flexH &&
+        (givenH !== undefined ||
+          heightSizing.mode === "fill" ||
+          heightSizing.mode === "relative" ||
+          verticalShares !== undefined);
+
+      if ((hasOwnW || flexW) && !hasOwnH && !(flexH && !hasOwnW)) {
         heightSizing = { mode: "hug", min: heightSizing.min, max: heightSizing.max };
         h = Math.max(1, Math.round((w / aspectRatio) * 100) / 100);
-      } else if (hasAuthoredH && !hasAuthoredW) {
+      } else if ((hasOwnH || flexH) && !hasOwnW) {
         widthSizing = { mode: "hug", min: widthSizing.min, max: widthSizing.max };
         w = Math.max(1, Math.round(h * aspectRatio * 100) / 100);
       }
@@ -1771,6 +1786,10 @@ function parse(
 
         if (still) delete mergedOther["z-index"];
       }
+
+      // Copied code holds back the `z-index` of children, which every layer on the canvas does.
+      if (code && children.some((child) => child.style.zIndex !== ""))
+        delete mergedOther["isolation"];
 
       if (Object.keys(mergedOther).length === 0) mergedOther = undefined;
     }
@@ -1883,10 +1902,17 @@ function parse(
     if (parent === undefined)
       common = {
         ...common,
-        ...omitOtherStyles(common, new Set([...marginProperties, "translate", "transform"])),
+        ...omitOtherStyles(common, placingProperties),
       };
-    else if (free && horizontalShares === undefined && verticalShares === undefined)
-      common = foldTranslate(common);
+    else if (free) {
+      if (followsOwnSize(common) || (!hasStatedSize(parent) && followsParent(common, style)))
+        unplaced.set(common.id, {
+          layer: common,
+          parent,
+          corner: (box) => origin(style, center, box, w, h, lengthCtx),
+        });
+      common = placeFree(common, parent);
+    }
 
     if (
       layerFilters === undefined ||
@@ -2083,7 +2109,7 @@ function parse(
 
   const merged = mergeBlockMargins(layers, blockParents);
 
-  return { layers: shrinkPercents(merged, stacks), skipped, failedImages, notes };
+  return { layers: shrinkPercents(merged, stacks), skipped, failedImages, notes, unplaced };
 }
 
 const canvasStyles: ReadonlyMap<string, string> = new Map([
@@ -2343,6 +2369,78 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   };
 }
 
+/** A free layer before its styles moved it, with the frame around it. */
+type UnplacedLayer = {
+  readonly layer: Layer;
+  readonly parent: Layer;
+  /** The `left` and `top` from CSS in a parent of this size. */
+  readonly corner: (parent: Layer) => Point;
+};
+
+/** Whether a frame is as large as its layer says, so that a percentage of it is known. */
+function hasStatedSize(layer: Layer): boolean {
+  return (
+    !hasSizingOtherStyle(layer) &&
+    [layer.widthSizing, layer.heightSizing].every(
+      (rule) =>
+        rule === undefined || (rule.mode === "fixed" && rule.min == null && rule.max == null),
+    )
+  );
+}
+
+/** Whether a free layer sits at a percentage of its parent. */
+function followsParent(layer: Layer, { left, top }: CSSStyleDeclaration): boolean {
+  return (
+    left.includes("%") ||
+    top.includes("%") ||
+    Object.entries(layer.otherStyles ?? {}).some(
+      ([property, value]) => marginProperties.has(property) && value.includes("%"),
+    )
+  );
+}
+
+/** Whether a layer moves by a part of its own size, such as a popup in the middle of a page. */
+function followsOwnSize(layer: Layer): boolean {
+  const { translate = "", transform = "" } = layerItemStyles(layer);
+
+  return translate.includes("%") || transform.includes("%");
+}
+
+/** Only a drawing knows the size of text or of a flexible frame, and so what a percentage of it is. */
+const placeMeasured = Effect.fn("html.placeMeasured")(function* (
+  layers: readonly Layer[],
+  unplaced: ReadonlyMap<LayerId, UnplacedLayer>,
+) {
+  const [root, ...rest] = layers;
+
+  if (root === undefined) return layers;
+
+  const { scene } = yield* Effect.scoped(
+    measureSheet({ version: 1, name: "", layers: [{ ...root, parent: null }, ...rest] }, undefined),
+  );
+
+  return layers.map((layer) => {
+    const before = unplaced.get(layer.id);
+    const shown = scene.byId.get(layer.id);
+
+    if (before === undefined || shown === undefined) return layer;
+    const { width, height } = scene.byId.get(before.parent.id) ?? before.parent;
+    const parent = { ...before.parent, width, height };
+
+    const placed = placeFree(
+      {
+        ...before.layer,
+        ...before.corner(parent),
+        width: shown.width,
+        height: shown.height,
+      },
+      parent,
+    );
+
+    return { ...layer, ...Struct.pick(placed, ["x", "y", "width", "height", "pins"]) };
+  });
+});
+
 export const importHtml = Effect.fn("html.import")(function* (
   source: string,
   center: Point,
@@ -2368,7 +2466,10 @@ export const importHtml = Effect.fn("html.import")(function* (
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const { layers, skipped, failedImages, notes } = parsed;
+  const { skipped, failedImages, notes, unplaced } = parsed;
+
+  const layers =
+    unplaced.size === 0 ? parsed.layers : yield* placeMeasured(parsed.layers, unplaced);
 
   if (!Arr.isReadonlyArrayNonEmpty(layers))
     return yield* new HtmlImportError({

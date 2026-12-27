@@ -1,6 +1,7 @@
 import {
   copyLayers,
   descendants,
+  movedLayer,
   type Box,
   type Layer,
   type LayerId,
@@ -8,7 +9,7 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { axis, contentOffset, type Scene } from "./geometry.ts";
+import { axis, contentOffset, flowAxis, type Scene } from "./geometry.ts";
 import { freezeFill } from "./sizing.ts";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 
@@ -40,6 +41,31 @@ export function detachBranches(
   }
 
   return layers;
+}
+
+/**
+ * A copied root with the placement styles that make sense in its new place. The clipboard can come
+ * from another file, which no longer says how the layer lay there. A row is the best guess then.
+ */
+function arriving(
+  scene: Scene,
+  root: Layer,
+  placed: Pick<Layer, "parent" | "pins"> & Layer,
+): Layer {
+  const original = scene.byId.get(root.id);
+  const container = original?.parent == null ? undefined : scene.byId.get(original.parent);
+  const parent = placed.parent === null ? undefined : scene.byId.get(placed.parent);
+
+  return movedLayer(
+    root,
+    {
+      from: original === undefined ? "row" : flowAxis(container, original),
+      to: flowAxis(parent, placed),
+      fromGrid: container?.layout?.direction === "grid",
+      sameParent: original !== undefined && original.parent === placed.parent,
+    },
+    root,
+  );
 }
 
 /** Paper leaves this much room between a frame and its copy on the page. */
@@ -182,16 +208,23 @@ export function placeBranches(
 ) {
   const roots = layers.filter((layer) => layer.parent === null);
   const { parent, before, delta } = placement(scene, selection, roots, view);
+  const pinsOf = (root: Layer) => (parent === null ? null : (root.pins ?? null));
+
+  const settled = layers.map((layer) =>
+    layer.parent === null
+      ? arriving(scene, layer, { ...layer, parent, pins: pinsOf(layer) })
+      : layer,
+  );
 
   // The new parent resolves fill and percentages against another box, except beside a sibling.
   const beside = selection.at(-1)?.parent === parent;
 
-  const copied = copyLayers(layers, fresh, (root) => ({
+  const copied = copyLayers(settled, fresh, (root) => ({
     ...((parent === null || !beside) && freezeFill(root)),
     x: root.x + delta.x,
     y: root.y + delta.y,
     parent,
-    pins: parent === null ? null : (root.pins ?? null),
+    pins: pinsOf(root),
   }));
 
   return { ...copied, before };
@@ -226,12 +259,22 @@ export function targetedCopies(
     const parent = target.parent === null ? undefined : scene.byId.get(target.parent);
     const overlayInStack = mode === "overlay" && axis(parent) !== undefined;
 
-    return copyLayers(source, fresh, (root) => ({
+    const pins =
+      target.pins ??
+      (overlayInStack ? ({ horizontal: "start", vertical: "start" } as const) : null);
+
+    const settled = source.map((layer) =>
+      layer.parent === null
+        ? arriving(scene, layer, { ...layer, parent: target.parent, pins })
+        : layer,
+    );
+
+    return copyLayers(settled, fresh, (root) => ({
       ...freezeFill(root),
       x: root.x + measured.x - left,
       y: root.y + measured.y - top,
       parent: target.parent,
-      pins: target.pins ?? (overlayInStack ? { horizontal: "start", vertical: "start" } : null),
+      pins,
     }));
   };
 }

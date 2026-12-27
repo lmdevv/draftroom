@@ -80,7 +80,6 @@ import {
   relativeSizing,
   shaderDefinition,
   sizingWithMode,
-  stripFlowItemStyles,
   swapPaints,
   classifyCssTokenPaste,
   themeClipboardMarker,
@@ -104,7 +103,6 @@ import {
   type ShaderKind,
   canDissolve,
   type Box,
-  translateShift,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { shaderSampleImage } from "./shader-sample.ts";
@@ -1019,18 +1017,14 @@ function Editor() {
       if ((layer.pins == null) === (mode === "flow")) continue;
       const measured = scene.byId.get(layer.id) ?? layer;
 
-      const shift = mode === "absolute" ? translateShift(measured) : { x: 0, y: 0 };
-      const stripped = mode === "absolute" ? stripFlowItemStyles(layer) : undefined;
-
       const patch: Patch =
         mode === "flow"
           ? { ...freezeFill(measured), pins: null }
           : {
-              ...stripped,
               ...freezeFill(measured),
               pins: { horizontal: "start", vertical: "start" },
-              x: measured.x - shift.x,
-              y: measured.y - shift.y,
+              x: measured.x,
+              y: measured.y,
             };
 
       edits.set(layer.id, patch);

@@ -759,7 +759,7 @@ textarea.inline:focus-visible {
   content: "";
   position: absolute;
   pointer-events: none;
-  z-index: 2;
+  z-index: 20000;
   background: var(--accent);
   border-radius: 3px;
 }

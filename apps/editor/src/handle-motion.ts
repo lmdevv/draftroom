@@ -20,7 +20,7 @@ import { relativePose } from "./hierarchy.ts";
 import { selectionBounds } from "./viewport.ts";
 import type { pixelSnapping } from "./pixel-snapping.ts";
 import { wrapDegrees } from "./number-entry.ts";
-import { fixedDimensions } from "./sizing.ts";
+import { fixedDimensions, sizedByHand } from "./sizing.ts";
 
 const directions = {
   nw: [-1, -1],
@@ -170,10 +170,14 @@ function resizeOne(
       };
     }
 
-    patch = fixedDimensions(
+    patch = sizedByHand(
       item,
-      options.pixels.length(item.width * Math.abs(scale.x), scale.x * u),
-      options.pixels.length(item.height * Math.abs(scale.y), scale.y * v),
+      parent,
+      fixedDimensions(
+        item,
+        options.pixels.length(item.width * Math.abs(scale.x), scale.x * u),
+        options.pixels.length(item.height * Math.abs(scale.y), scale.y * v),
+      ),
     );
   } else {
     const grown = {
@@ -345,10 +349,10 @@ export function transformSelection(
       down.length === item.height ? undefined : down.length,
     );
 
-    if (
-      flowAxis(item.parent === null ? undefined : scene.byId.get(item.parent), item) !== undefined
-    )
-      edits.set(item.id, dimensions);
+    const parent = item.parent === null ? undefined : scene.byId.get(item.parent);
+
+    if (flowAxis(parent, item) !== undefined)
+      edits.set(item.id, sizedByHand(item, parent, dimensions));
     else edits.set(item.id, { ...dimensions, x: across.start, y: down.start });
   }
 

@@ -4,9 +4,8 @@ import type { ReactNode } from "react";
 import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
 import {
   layerFlipCss,
-  layerItemStyles,
   layerTransformCss,
-  mergeLayerTransformCss,
+  stackLevel,
   type Layer,
   type LayerId,
 } from "@draftroom/core";
@@ -122,7 +121,6 @@ function renderBranch(
     if (node === undefined || node.hidden) continue;
 
     const pinned = node.pins != null || axis(container) === undefined;
-    const item = layerItemStyles(node);
 
     if (
       isSelected &&
@@ -142,22 +140,8 @@ function renderBranch(
           top: node.y - offsetY,
           width: node.width,
           height: node.height,
-          ...(pinned && {
-            marginTop: item.marginTop,
-            marginRight: item.marginRight,
-            marginBottom: item.marginBottom,
-            marginLeft: item.marginLeft,
-            marginInlineStart: item.marginInlineStart,
-            marginInlineEnd: item.marginInlineEnd,
-            marginBlockStart: item.marginBlockStart,
-            marginBlockEnd: item.marginBlockEnd,
-            translate: item.translate,
-          }),
-          zIndex:
-            item.zIndex ?? (node.pins != null && axis(container) !== undefined ? 1 : undefined),
-          transform: pinned
-            ? mergeLayerTransformCss(node, item.transform)
-            : layerTransformCss(node),
+          zIndex: stackLevel(node, container),
+          transform: layerTransformCss(node),
           ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}

@@ -9,7 +9,6 @@ import {
   outlineOutset,
   setLayoutAlign,
   setLayoutDirection,
-  stripFlowItemStyles,
   visibleStroke,
   relativePercent,
   relativeSizing,
@@ -22,7 +21,7 @@ import {
   type Patch,
   type ReparentPlacement,
   type Sheet,
-  translateShift,
+  wrapperStyles,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
@@ -454,24 +453,23 @@ export function wrapLayers(
     ...newLayer(id, "Frame", box, parent),
     overflow: "visible",
     pins: pinned ? (first?.pins ?? null) : null,
+    // The frame takes the place of its contents in the flow.
+    ...(direction !== undefined &&
+      !pinned &&
+      wrapperStyles(
+        along(
+          measured.filter((item) => item.pins == null),
+          direction,
+        ),
+        direction,
+      )),
   };
 
   const members = new Map(
-    measured.map((item) => {
-      const fromFlow = mode !== "flex" && direction !== undefined && item.pins == null;
-      const shift = fromFlow ? translateShift(item) : { x: 0, y: 0 };
-      const stripped = fromFlow ? stripFlowItemStyles(item) : undefined;
-
-      return [
-        item.id,
-        {
-          ...stripped,
-          ...freezeFill(item),
-          x: item.x - box.x - shift.x,
-          y: item.y - box.y - shift.y,
-        },
-      ];
-    }),
+    measured.map((item) => [
+      item.id,
+      { ...freezeFill(item), x: item.x - box.x, y: item.y - box.y },
+    ]),
   );
 
   if (mode === "group")
@@ -530,15 +528,7 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
         ...(child.pins.vertical !== "scale" && { y: item.y, height: item.height }),
       });
     } else if (!child.hidden) {
-      const shift = translateShift(child);
-      const stripped = stripFlowItemStyles(child);
-
-      edits.set(child.id, {
-        ...stripped,
-        x: child.x - shift.x,
-        y: child.y - shift.y,
-        ...freezeFill(child),
-      });
+      edits.set(child.id, { x: child.x, y: child.y, ...freezeFill(child) });
     }
   }
 

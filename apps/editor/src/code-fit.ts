@@ -7,6 +7,9 @@ import {
   dropShadows,
   flowAxis,
   isShaderFill,
+  itemOrder,
+  layerItemStyles,
+  placingProperties,
   typographyOf,
   visibleStroke,
   type Layer,
@@ -238,6 +241,33 @@ export function needsFittedWidth({ scene, parent, node }: Placed): boolean {
 const layered =
   /^(?:isolation|perspective|clip-path|mask|will-change|contain|backface|z-index|translate|transform)/;
 
+function hasLayeredStyle(layer: Layer): boolean {
+  return Object.entries(activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {}).some(
+    ([property, value]) => layered.test(property) && !/^(?:auto|none)$/i.test(value),
+  );
+}
+
+/**
+ * Whether a frame must hold back the `z-index` of its children. Every layer on the canvas stacks by
+ * itself. In code, a child could otherwise go behind its parent or over what lies above the parent.
+ */
+export function needsIsolation(scene: Scene, node: Layer): boolean {
+  const contained =
+    node.opacity < 1 ||
+    Math.abs(node.rotation) > 1e-6 ||
+    node.flipX === true ||
+    node.flipY === true ||
+    (node.filters ?? []).length > 0 ||
+    dropShadows(node).length > 0 ||
+    (node.blendMode !== undefined && node.blendMode !== "normal") ||
+    hasLayeredStyle(node);
+
+  return (
+    !contained &&
+    childrenOf(scene, node).some((child) => Predicate.isNumber(layerItemStyles(child).zIndex))
+  );
+}
+
 /** Whether CSS paints a flow child above its siblings that have no position. */
 function isRaised(layer: Layer): boolean {
   const { border } = layer;
@@ -253,9 +283,7 @@ function isRaised(layer: Layer): boolean {
     (layer.blendMode !== undefined && layer.blendMode !== "normal") ||
     stroke?.placement === "center" ||
     stroke?.placement === "outside" ||
-    Object.keys(activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {}).some(
-      (property) => layered.test(property),
-    )
+    hasLayeredStyle(layer)
   );
 }
 
@@ -309,6 +337,16 @@ function paintsOutside(scene: Scene, node: Layer): boolean {
   });
 }
 
+/** Whether two siblings overlap. A negative margin or a translation can do that in a flow. */
+function meets(a: Layer, b: Layer): boolean {
+  return (
+    a.x + slack < b.x + b.width &&
+    b.x + slack < a.x + a.width &&
+    a.y + slack < b.y + b.height &&
+    b.y + slack < a.y + a.height
+  );
+}
+
 /**
  * Whether a flow child needs a position to stay above an earlier sibling. The canvas positions every
  * layer, so later siblings always win there.
@@ -318,7 +356,7 @@ export function needsStacking({ scene, parent, node }: Placed): boolean {
 
   // An inset outline paints over children without a position.
   if (parent.outline !== undefined && (parent.outline.offset ?? 0) < 0) return true;
-  const siblings = flowChildren(scene, parent);
+  const siblings = flowChildren(scene, parent).toSorted((a, b) => itemOrder(a) - itemOrder(b));
 
   const before = siblings.slice(
     0,
@@ -329,9 +367,17 @@ export function needsStacking({ scene, parent, node }: Placed): boolean {
   const overlaps =
     parent.layout?.direction === "grid" && siblings.some((child) => child.gridCell !== undefined);
 
+  // Only these move children over each other. The saved places of a flow can be old.
+  const shifted = siblings.some((child) =>
+    Object.keys(child.otherStyles ?? {}).some((property) => placingProperties.has(property)),
+  );
+
   return before.some(
     (child) =>
       holdsRaised(scene, child) &&
-      (overlaps || paintsOutside(scene, child) || paintsOutside(scene, node)),
+      (overlaps ||
+        (shifted && meets(measured(scene, child), measured(scene, node))) ||
+        paintsOutside(scene, child) ||
+        paintsOutside(scene, node)),
   );
 }

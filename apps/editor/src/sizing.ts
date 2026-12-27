@@ -1,4 +1,5 @@
 import {
+  clearAxisItemStyles,
   constrained,
   fixedDimensions,
   flowAxis,
@@ -9,6 +10,19 @@ import {
 } from "@draftroom/core";
 
 export { fixedDimensions, freezeFill } from "@draftroom/core";
+
+/**
+ * The styles of a layer that got a size by hand. `flex-grow` and the like would overrule a size
+ * along the stack, so that side gives them up.
+ */
+export function sizedByHand(layer: Layer, parent: Layer | undefined, patch: Patch): Patch {
+  const direction = layer.pins == null ? parent?.layout?.direction : undefined;
+  const side = direction === "row" ? "width" : "height";
+
+  if ((direction !== "row" && direction !== "column") || patch[side] === undefined) return patch;
+
+  return { ...clearAxisItemStyles(layer, direction, side, "fixed"), ...patch };
+}
 
 /** Keep the local top left in place as the center of a rotated layer moves. */
 export function resizeFromCorner(
@@ -30,7 +44,7 @@ export function resizeFromCorner(
     height === layer.height ? undefined : height,
   );
 
-  if (flowAxis(parent, layer) !== undefined) return dimensions;
+  if (flowAxis(parent, layer) !== undefined) return sizedByHand(layer, parent, dimensions);
   const angle = (layer.rotation * Math.PI) / 180;
   const dw = (width - layer.width) / 2;
   const dh = (height - layer.height) / 2;

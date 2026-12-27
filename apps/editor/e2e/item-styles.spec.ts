@@ -219,6 +219,7 @@ test("editing keeps working: Remove flex, Wrap in flex, pins, Hug/Fill, and drop
   const markup = `<div layer-name="Row" style="display:flex;width:360px;height:120px;padding:10px;background:#f1f5f9">
     <div layer-name="A" style="width:80px;height:40px;margin:12px 0 0 20px;align-self:center;translate:6px -4px;background:#ef4444"></div>
     <div layer-name="B" style="flex-grow:2;height:50px;background:#3b82f6"></div>
+    <div layer-name="C" style="width:40px;flex-grow:1;height:50px;background:#10b981"></div>
   </div>`;
 
   await page.goto("/");
@@ -233,6 +234,7 @@ test("editing keeps working: Remove flex, Wrap in flex, pins, Hug/Fill, and drop
 
   const beforeA = await requireBox(page, '.camera [data-name="A"]');
   const beforeB = await requireBox(page, '.camera [data-name="B"]');
+  const beforeC = await requireBox(page, '.camera [data-name="C"]');
 
   // Remove flex freezes A and B in their exact painted spots (no double margin or translate jump!).
   await button(page, "Row").click();
@@ -242,7 +244,13 @@ test("editing keeps working: Remove flex, Wrap in flex, pins, Hug/Fill, and drop
   const afterB = await requireBox(page, '.camera [data-name="B"]');
   expect(Math.abs(afterA.x - beforeA.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(afterA.y - beforeA.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(afterB.width - beforeB.width)).toBeLessThanOrEqual(1);
+  expect(afterA.width).toBeCloseTo(beforeA.width, 0);
+  const afterC = await requireBox(page, '.camera [data-name="C"]');
+  expect(beforeC.width).toBeGreaterThan(80);
+  expect(afterC.width).toBeCloseTo(beforeC.width, 0);
+  expect(afterC.x).toBeCloseTo(beforeC.x, 0);
+  expect(afterB.width).toBeCloseTo(beforeB.width, 0);
+  expect(afterB.x).toBeCloseTo(beforeB.x, 0);
 
   // Undo restores flex + margins + flex-grow in one step.
   await button(page, "Undo").click();
@@ -255,6 +263,8 @@ test("editing keeps working: Remove flex, Wrap in flex, pins, Hug/Fill, and drop
   const pinnedAfter = await requireBox(page, '.camera [data-name="A"]');
   expect(Math.abs(pinnedAfter.x - pinnedBefore.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(pinnedAfter.y - pinnedBefore.y)).toBeLessThanOrEqual(1);
+  expect(pinnedAfter.width).toBeCloseTo(pinnedBefore.width, 0);
+  expect(pinnedAfter.height).toBeCloseTo(pinnedBefore.height, 0);
 
   await button(page, "Undo").click();
 
@@ -264,11 +274,17 @@ test("editing keeps working: Remove flex, Wrap in flex, pins, Hug/Fill, and drop
   await page.getByLabel("Width sizing", { exact: true }).selectOption("fixed");
   await expect(page.getByRole("region", { name: "Other styles" })).toHaveCount(0);
 
-  // Wrap in flex (Shift+A) keeps a child's placement styles intact inside the new flex frame.
+  // Wrap in flex (Shift+A) hands the placement styles to the new frame, which takes A's place.
+  const wrappedBefore = await requireBox(page, '.camera [data-name="A"]');
   await button(page, "A").click();
   await page.keyboard.press("Shift+KeyA");
-  await button(page, "A").click();
+  await expect(page.locator(".left .row.chosen")).not.toHaveText("A");
   await expect(page.getByRole("region", { name: "Other styles" })).toContainText("margin-left");
+  await button(page, "A").click();
+  await expect(page.getByRole("region", { name: "Other styles" })).toHaveCount(0);
+  const wrappedAfter = await requireBox(page, '.camera [data-name="A"]');
+  expect(Math.abs(wrappedAfter.x - wrappedBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(wrappedAfter.y - wrappedBefore.y)).toBeLessThanOrEqual(1);
 
   // Dragging a free child with a margin moves it cleanly by the drag delta without jumping.
   await button(page, "New document").click();

@@ -9,6 +9,7 @@ import { Effect, Predicate, Schema } from "effect";
 import {
   colorSpaceOf,
   cssDeclarations,
+  freePlacement,
   googleFamilyName,
   isBreakpointArtboard,
   isGoogleFamily,
@@ -39,7 +40,7 @@ import {
   type GoogleExportFace,
 } from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
-import { frameStyle, layerStyle } from "./layer-style.ts";
+import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
 
 import { webFontFor, type WebFamily } from "./web-fonts.ts";
@@ -193,6 +194,14 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
     }
   }
 
+  // The styles in the page hold one margin and translation for every width.
+  const leftOf = (layer: Layer, id: LayerId) => {
+    const base = baseById.get(id) ?? layer;
+    const parent = base.parent === null ? undefined : baseById.get(base.parent);
+
+    return "left: " + formatPx(layer.x - freePlacement(base, parent, "code").shift.x) + ";";
+  };
+
   const lines: string[] = [
     ".draftroom-artboard {",
     "  width: " + formatPx(baseWidth) + ";",
@@ -206,7 +215,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
     if (base === undefined) continue;
     const decls: string[] = [];
 
-    if (target.varyX) decls.push("  left: " + formatPx(base.x) + ";");
+    if (target.varyX) decls.push("  " + leftOf(base, id));
 
     if (target.varyWidth) decls.push("  width: " + formatPx(base.width) + ";");
     lines.push('[data-bp-target="' + target.token + '"] {', ...decls, "}");
@@ -228,7 +237,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
       if (next === undefined) continue;
       const decls: string[] = [];
 
-      if (target.varyX) decls.push("    left: " + formatPx(next.x) + ";");
+      if (target.varyX) decls.push("    " + leftOf(next, id));
 
       if (target.varyWidth) decls.push("    width: " + formatPx(next.width) + ";");
 
@@ -769,6 +778,7 @@ function render(
           borderRadius: innerRadius(node),
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
           minHeight: innerMinHeight(node),
+          ...contentPerspective(node),
         });
         element.append(content);
       }

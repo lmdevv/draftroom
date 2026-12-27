@@ -3,11 +3,13 @@ import {
   activeOtherStyles,
   axis,
   borderInsets,
+  contentPerspective,
   edgeVisible,
   expandedCorners,
   fillBlendCss,
   flowAxis,
   formatFilterCss,
+  freePlacement,
   formatPercent,
   formatSignedPercent,
   hasFlexItemSizing,
@@ -16,13 +18,15 @@ import {
   isGradient,
   isHollow,
   isShaderFill,
-  layerItemStyles,
   managedItemStyleProperties,
   orderedFills,
   otherStyleReactKey,
   parentContentBox,
+  paddedItemStyles,
+  parseItemPlacementStyles,
   primaryIndex,
   radiusStyle,
+  ratioSides,
   stretchShares,
   textWrapCss,
   typographyOf,
@@ -35,6 +39,7 @@ import {
   type BorderEdge,
   type FillPaint,
   type Layer,
+  type OtherStyles,
   type ShaderSurface,
   type TextRun,
   type Typography,
@@ -67,6 +72,7 @@ import {
   clipsBaseline,
   fillMinimum,
   needsFittedWidth,
+  needsIsolation,
   needsStacking,
   showsClampedLines,
 } from "./code-fit.ts";
@@ -353,7 +359,12 @@ function needsExplicitAlignStart(scene: Scene, node: Layer): boolean {
   return children.some((child) => {
     const mode = child[crossSizing]?.mode ?? "fixed";
 
-    return mode === "hug" && (child.kind === "Text" || axis(child) !== undefined);
+    return (
+      mode === "hug" &&
+      (child.kind === "Text" ||
+        axis(child) !== undefined ||
+        ratioSides(child)[direction === "row" ? "height" : "width"])
+    );
   });
 }
 
@@ -718,16 +729,16 @@ function addGap(
   }
 }
 
+const noShift = { x: 0, y: 0 };
+
 function addOtherStyles(
-  node: Layer,
+  styles: OtherStyles | undefined,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
   twStyle: Map<string, string | number>,
   classes: string[],
 ) {
-  const styles = activeOtherStyles(node.otherStyles, node.otherStylesDisabled) ?? {};
-
-  for (const [property, value] of Object.entries(styles)) {
+  for (const [property, value] of Object.entries(styles ?? {})) {
     // The canvas wraps text by its own field, which wins over this one.
     if (property === "text-wrap" && value === "nowrap") continue;
 
@@ -847,8 +858,19 @@ export function buildLayerPresentation(
   }
 
   // Placement & sizing
-  const item = layerItemStyles(node);
   const flow = isRoot ? undefined : flowAxis(parent, node);
+
+  const { styles, shift } =
+    flow === undefined
+      ? freePlacement(node, isRoot ? undefined : parent, "code")
+      : { styles: activeOtherStyles(node.otherStyles, node.otherStylesDisabled), shift: noShift };
+
+  const listed = parseItemPlacementStyles(styles);
+
+  // A border on an overlay moves the padding to a box inside.
+  const item =
+    edge === undefined ? listed : paddedItemStyles(node, isRoot ? undefined : parent, listed);
+
   const isFreeChild = !isRoot && flow === undefined;
   const isGridChild = flow !== undefined && parent?.layout?.direction === "grid";
   const isStackChild = flow !== undefined && !isGridChild;
@@ -880,13 +902,13 @@ export function buildLayerPresentation(
   if (isFreeChild) {
     const insets = [
       ...(sharesX === undefined
-        ? [["left", node.x] as const]
+        ? [["left", node.x - shift.x] as const]
         : [
             ["left", formatSignedPercent(sharesX.start)] as const,
             ["right", formatSignedPercent(sharesX.end)] as const,
           ]),
       ...(sharesY === undefined
-        ? [["top", node.y] as const]
+        ? [["top", node.y - shift.y] as const]
         : [
             ["top", formatSignedPercent(sharesY.start)] as const,
             ["bottom", formatSignedPercent(sharesY.end)] as const,
@@ -932,13 +954,7 @@ export function buildLayerPresentation(
   const grow = isStackChild && (flow === "row" ? fillX : fillY);
   const stretch = isStackChild && (flow === "row" ? fillY : fillX);
   const flexManaged = isStackChild && hasFlexItemSizing(item);
-  const hasAspect = item.aspectRatio !== undefined && item.aspectRatio.toLowerCase() !== "auto";
-
-  const autoWidth =
-    hasAspect && node.widthSizing?.mode === "hug" && node.heightSizing?.mode !== "hug";
-
-  const autoHeight =
-    hasAspect && node.heightSizing?.mode === "hug" && node.widthSizing?.mode !== "hug";
+  const { width: autoWidth, height: autoHeight } = ratioSides(node, item);
 
   let widthVal: number | string | undefined;
   let heightVal: number | string | undefined;
@@ -1169,6 +1185,20 @@ export function buildLayerPresentation(
         if (node.heightSizing?.mode !== "hug") contentReact.set("height", "100%");
       }
 
+      const depth = contentPerspective(node);
+
+      if (depth !== undefined) {
+        if (styleMode === "tailwind")
+          contentClasses.push(
+            twArbitrary("perspective", depth.perspective),
+            twArbitrary("perspective-origin", depth.perspectiveOrigin),
+          );
+        else {
+          contentReact.set("perspective", depth.perspective);
+          contentReact.set("perspectiveOrigin", depth.perspectiveOrigin);
+        }
+      }
+
       const innerMin = innerMinHeight(node);
 
       if (innerMin !== undefined) {
@@ -1276,7 +1306,12 @@ export function buildLayerPresentation(
   }
 
   // Other styles (user-authored extra CSS properties)
-  addOtherStyles(node, styleMode, react, twStyle, classes);
+  addOtherStyles(styles, styleMode, react, twStyle, classes);
+
+  if (item.isolation !== "isolate" && needsIsolation(scene, node)) {
+    if (styleMode === "tailwind") classes.push("isolate");
+    else react.set("isolation", "isolate");
+  }
 
   // Path stops here (no box fills, borders, shadows, radius, or text styles)
   if (isPath) {

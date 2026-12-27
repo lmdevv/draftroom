@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { LayerId, newLayer, resolveCssPixels, translateShift, type Layer } from "@draftroom/core";
+import {
+  apply,
+  LayerId,
+  newLayer,
+  resolveCssPixels,
+  translateShift,
+  type Layer,
+  type Sheet,
+} from "@draftroom/core";
 import { formatCopiedCode } from "./code-export.ts";
 import { readTailwindClasses } from "./code-tailwind.ts";
-import { flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, drawnPlace, flowInsertion } from "./flow-insertion.ts";
 import { indexScene } from "./geometry.ts";
 import { removeAutoLayout } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
@@ -147,28 +155,60 @@ describe("CSS, React, and Tailwind exports for item styles", () => {
   });
 });
 
+function rowItem(name: string, x: number, order?: string): Layer {
+  const parent = LayerId.make("row");
+
+  return {
+    ...newLayer(LayerId.make(name), "Rectangle", { x, y: 0, width: 80, height: 40 }, parent),
+    ...(order !== undefined && { otherStyles: { order } }),
+  };
+}
+
+/** The list says A, B, C, D and the canvas draws B, C, D, A. */
+const orderedRow = [
+  rowItem("a", 300, "1"),
+  rowItem("b", 0),
+  rowItem("c", 100),
+  rowItem("d", 200),
+] as const;
+
 describe("editing actions with item styles", () => {
-  it("keeps visual order coherent in flowInsertion when CSS order rearranges items", () => {
-    const first: Layer = {
-      ...newLayer(LayerId.make("a"), "Rectangle", { x: 120, y: 0, width: 80, height: 40 }),
-      otherStyles: { order: "2" },
-    };
+  it("drops a layer where the marker shows it when a sibling has an order", () => {
+    const [a, b, , d] = orderedRow;
+    const drag = flowInsertion(orderedRow, "row", b.id);
 
-    const second: Layer = {
-      ...newLayer(LayerId.make("b"), "Rectangle", { x: 0, y: 0, width: 80, height: 40 }),
-      otherStyles: { order: "1" },
-    };
-
-    const insert = flowInsertion([first, second], "row", first.id);
-    // Pointer to the left of `second` (visual index 0) moves `first` before `second`.
-    expect(insert({ x: 10, y: 20 }, false)).toEqual({
-      kind: "insert",
-      id: first.id,
-      before: second.id,
-    });
+    expect(drag({ x: 270, y: 20 }, false)).toEqual({ kind: "insert", id: b.id, before: null });
+    expect(drag({ x: 170, y: 20 }, false)).toEqual({ kind: "insert", id: b.id, before: d.id });
+    // Nothing goes behind A, which has a higher order.
+    expect(drag({ x: 390, y: 20 }, false)).toBeNull();
+    expect(flowInsertion(orderedRow, "row", a.id)({ x: 10, y: 20 }, false)).toBeNull();
   });
 
-  it("strips flow margins and adjusts translate offset on removeAutoLayout so layers do not jump", () => {
+  it("puts a new layer beside the drop point, or at the nearest place that its order allows", () => {
+    const [a, , c] = orderedRow;
+
+    expect(drawnBefore(orderedRow, "row", { x: 110, y: 20 })).toBe(c.id);
+    expect(drawnBefore(orderedRow, "row", { x: 390, y: 20 })).toBeNull();
+    expect(drawnPlace(orderedRow, null)).toEqual({ id: a.id, side: "before" });
+    expect(drawnPlace(orderedRow, c.id)).toEqual({ id: c.id, side: "before" });
+  });
+
+  it("steps a layer only among the siblings with the same order", () => {
+    const parent = newLayer(LayerId.make("row"), "Frame", { x: 0, y: 0, width: 400, height: 40 });
+    const sheet: Sheet = { version: 1, name: "Steps", layers: [parent, ...orderedRow] };
+
+    const step = (id: LayerId, direction: "forward" | "backward") =>
+      apply(sheet, { kind: "order", ids: new Set([id]), direction, flow: true })
+        .layers.slice(1)
+        .map((layer) => layer.id)
+        .join("");
+
+    expect(step(LayerId.make("b"), "forward")).toBe("acbd");
+    expect(step(LayerId.make("a"), "forward")).toBe("abcd");
+    expect(step(LayerId.make("b"), "backward")).toBe("abcd");
+  });
+
+  it("keeps the drawn place of a child when Remove flex takes its margins", () => {
     const stack: Layer = {
       ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 300, height: 100 }),
       layout: { direction: "row", padding: 0, gap: 0, align: "start", justify: "start" },
@@ -191,19 +231,15 @@ describe("editing actions with item styles", () => {
       },
     };
 
-    const scene = indexScene({ version: 1, name: "RemoveFlex", layers: [stack, child] });
+    const sheet: Sheet = { version: 1, name: "RemoveFlex", layers: [stack, child] };
+    const scene = indexScene(sheet);
     const command = removeAutoLayout(scene, stack);
-    expect(command?.kind).toBe("change");
 
-    if (command?.kind !== "change") return;
+    if (command === null) throw new Error("Expected a command");
+    const shown = new Map(scene.byId).set(child.id, { ...child, width: 254 });
+    const [, free] = apply(sheet, command, () => shown).layers;
 
-    const edit = command.edits.get(child.id);
-    // Measured visual (46, 18) minus translate (6, -2) => (40, 20) so visual stays (46, 18).
-    expect(edit?.x).toBe(40);
-    expect(edit?.y).toBe(20);
-    expect(edit?.otherStyles).toEqual({
-      translate: "6px -2px",
-      "clip-path": "circle(50%)",
-    });
+    expect(free).toMatchObject({ x: 46, y: 18, width: 254 });
+    expect(free?.otherStyles).toEqual({ "clip-path": "circle(50%)" });
   });
 });

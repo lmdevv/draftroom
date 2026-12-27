@@ -1,7 +1,42 @@
 import { expect, type Page } from "@playwright/test";
 
 /** Left, top, width and height of a layer, relative to the sheet it is on. */
-type Box = readonly [left: number, top: number, width: number, height: number];
+export type Box = readonly [left: number, top: number, width: number, height: number];
+
+/** Open HTML as a file in an empty document, at 100% zoom. */
+export async function openHtml(page: Page, html: string, root: string) {
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await page.getByLabel("Open file", { exact: true }).setInputFiles({
+    name: "case.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(html),
+  });
+  await expect(page.locator(`.camera [data-name="${root}"]`)).toBeVisible();
+  await page.keyboard.press("Digit0");
+  await expect(page.locator(".zoom")).toContainText("100%");
+}
+
+/** Where the canvas draws a layer on the screen. */
+export async function shownBox(page: Page, name: string): Promise<Box> {
+  const box = await page.locator(`.camera [data-name="${name}"]`).boundingBox();
+
+  if (box === null) throw new Error("Missing layer " + name);
+
+  return [box.x, box.y, box.width, box.height];
+}
+
+/** Check that a layer is drawn in this place, or that it did not move from there. */
+export async function expectShown(page: Page, name: string, want: Box) {
+  await expect
+    .poll(async () => {
+      const box = await shownBox(page, name);
+
+      return box.every((value, side) => Math.abs(value - (want[side] ?? Number.NaN)) <= 1)
+        ? "in place"
+        : `${name}: want ${describeBox(want)}, got ${describeBox(box)}`;
+    })
+    .toBe("in place");
+}
 
 type Boxes = ReadonlyMap<string, Box>;
 
@@ -73,13 +108,7 @@ async function measureRaw(page: Page, body: string): Promise<Boxes> {
 
 /** Open HTML as a file and measure what the canvas draws. */
 async function measureCanvas(page: Page, body: string): Promise<Boxes> {
-  await page.getByRole("button", { name: "New document", exact: true }).click();
-  await page.getByLabel("Open file", { exact: true }).setInputFiles({
-    name: "sheet.html",
-    mimeType: "text/html",
-    buffer: Buffer.from(body),
-  });
-  await expect(page.locator('.camera [data-name="Sheet"]')).toBeVisible();
+  await openHtml(page, body, "Sheet");
 
   return readBoxes(page, ".camera", "data-name");
 }
@@ -99,13 +128,37 @@ function differences(want: Boxes, got: Boxes): readonly string[] {
   });
 }
 
+/** Chromium may close an empty box completely. The editor keeps every layer at least 1 px large. */
+async function withoutClosedBoxes(
+  reference: Page,
+  cases: readonly PlacementCase[],
+): Promise<readonly PlacementCase[]> {
+  await measureRaw(reference, sheetOf(cases));
+
+  const closed = await reference.evaluate(() =>
+    [...document.querySelectorAll("[layer-name]")].flatMap((element) => {
+      const { width, height } = getComputedStyle(element);
+
+      return Math.min(Number.parseFloat(width), Number.parseFloat(height)) < 1
+        ? [element.getAttribute("layer-name")]
+        : [];
+    }),
+  );
+
+  return cases.filter(
+    ({ html }) => !closed.some((name) => html.includes(`layer-name="${String(name)}"`)),
+  );
+}
+
 /** Say where the canvas draws a layer of these cases elsewhere than the browser does. */
 export async function placementDifferences(
   page: Page,
   reference: Page,
   cases: readonly PlacementCase[],
 ): Promise<readonly string[]> {
-  const sheet = sheetOf(cases);
+  const drawn = await withoutClosedBoxes(reference, cases);
+  expect(drawn.length, "cases without an empty box").toBeGreaterThan(cases.length / 2);
+  const sheet = sheetOf(drawn);
   const want = await measureRaw(reference, sheet);
   const got = await measureCanvas(page, sheet);
 

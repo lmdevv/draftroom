@@ -15,7 +15,8 @@ import {
   isHollow,
 } from "@draftroom/core";
 import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
-import { frameStyle, layerStyle } from "./layer-style.ts";
+import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
+import { drawnPlace } from "./flow-insertion.ts";
 import { StillPixelRatio } from "./still-pictures.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -217,6 +218,7 @@ const LayerBranch = memo(function LayerBranch({
             minHeight: direction === undefined ? undefined : innerMinHeight(node),
             borderRadius: innerRadius(node),
             ...frameStyle(node),
+            ...contentPerspective(node),
           }}
         >
           {renderChildren(scene, node.id, editor, pending, ancestors)}
@@ -251,10 +253,7 @@ function renderChildren(
   const reparentBefore =
     pending?.kind === "reparent" && pending.parent === parent ? pending.before : undefined;
 
-  const lastFlowId =
-    reparentBefore === null
-      ? siblings.findLast((item) => !item.hidden && item.pins == null)?.id
-      : undefined;
+  const place = reparentBefore === undefined ? undefined : drawnPlace(siblings, reparentBefore);
 
   const items: ReactNode[] = [];
 
@@ -272,13 +271,9 @@ function renderChildren(
 
     if (pending?.kind === "insert" && pending.id === node.id) {
       insertion = flowAxis(container, node);
-    } else if (reparentBefore !== undefined) {
-      if (reparentBefore !== null && reparentBefore === node.id) {
-        insertion = flowAxis(container, node);
-      } else if (reparentBefore === null && lastFlowId === node.id) {
-        const flow = flowAxis(container, node);
-        insertion = flow === undefined ? undefined : endInsertion[flow];
-      }
+    } else if (place?.id === node.id) {
+      const flow = flowAxis(container, node);
+      insertion = flow !== undefined && place.side === "after" ? endInsertion[flow] : flow;
     }
 
     const subtreePending = ancestors.pending.has(node.id) ? pending : null;

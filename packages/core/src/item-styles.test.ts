@@ -27,9 +27,8 @@ import {
   placementShift,
   propagateComponents,
   readDesign,
-  savedPlace,
+  placeFree,
   splitTransformCss,
-  stripFlowItemStyles,
   stylePatch,
   writeDesign,
   type Layer,
@@ -231,7 +230,7 @@ describe("CSS transforms keep the order of their functions", () => {
     );
   });
 
-  it("knows where a free layer is drawn, and saves the place that draws it there", () => {
+  it("knows how far margins and translations draw a free layer from its CSS place", () => {
     const parent = newLayer(LayerId.make("p"), "Frame", { x: 0, y: 0, width: 200, height: 100 });
 
     const layer: Layer = {
@@ -251,7 +250,8 @@ describe("CSS transforms keep the order of their functions", () => {
     };
 
     assert.deepEqual(placementShift(layer, parent), { x: 40, y: 8 });
-    assert.deepEqual(savedPlace(layer, parent), { x: -30, y: 12 });
+    const placed = placeFree(layer, parent);
+    assert.deepEqual([placed.x, placed.y], [50, 28]);
   });
 });
 
@@ -366,7 +366,7 @@ describe("layerStyle integration with typed item styles", () => {
     assert.isUndefined(css.marginLeft);
   });
 
-  it("strips flow-only item styles while preserving visual styles and clears axis conflicts", () => {
+  it("clears the styles that overrule a size on one axis", () => {
     const styled: Layer = {
       ...newLayer(
         LayerId.make("s"),
@@ -384,13 +384,6 @@ describe("layerStyle integration with typed item styles", () => {
         translate: "8px 4px",
       },
     };
-
-    const stripped = stripFlowItemStyles(styled);
-    assert.deepEqual(stripped?.otherStyles, {
-      "z-index": "3",
-      "clip-path": "circle(40%)",
-      translate: "8px 4px",
-    });
 
     const clearedMain = clearAxisItemStyles(styled, "row", "width", "fixed");
     assert.isUndefined(clearedMain?.otherStyles?.["flex-grow"]);
@@ -487,17 +480,36 @@ describe("stylePatch, transfer, component overrides, and shared rooms for item s
         assert.deepEqual(decoded.pages[0].layers[0]?.otherStyles, styled.otherStyles);
         assert.deepEqual(decoded.pages[0].layers[0]?.otherStylesDisabled, ["order"]);
 
-        // Copy & paste styles carries item styles and disabled switches.
-        const copied = yield* encodeStyles(styled);
+        // A copied look leaves out where the layer stands, and the target keeps its own place.
+        const copied = yield* encodeStyles({
+          ...styled,
+          otherStyles: { ...styled.otherStyles, "clip-path": "circle(40%)", cursor: "pointer" },
+          otherStylesDisabled: ["cursor", "order"],
+        });
 
         const pasted = yield* pasteStyles(
-          { version: 1, name: "ItemStyles", layers: [styled, target] },
+          {
+            version: 1,
+            name: "ItemStyles",
+            layers: [
+              styled,
+              {
+                ...target,
+                otherStyles: { "margin-top": "4px", quotes: "none" },
+                otherStylesDisabled: ["margin-top"],
+              },
+            ],
+          },
           new Set([target.id]),
           copied,
         );
 
-        assert.deepEqual(pasted.layers[1]?.otherStyles, styled.otherStyles);
-        assert.deepEqual(pasted.layers[1]?.otherStylesDisabled, ["order"]);
+        assert.deepEqual(pasted.layers[1]?.otherStyles, {
+          "margin-top": "4px",
+          "clip-path": "circle(40%)",
+          cursor: "pointer",
+        });
+        assert.deepEqual(pasted.layers[1]?.otherStylesDisabled, ["cursor", "margin-top"]);
 
         // Component instance overrides preserve per-slot item styles.
         const compId = ComponentId.make("comp-1");

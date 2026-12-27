@@ -36,7 +36,7 @@ import {
   settleCssLengths,
   type CssLengthContext,
 } from "./css-length.ts";
-import { addTranslateCss, splitTransformCss } from "./css-translate.ts";
+import { addTranslateCss, placementShift, splitTransformCss } from "./css-translate.ts";
 import {
   itemStyleProperties,
   normalizeOtherStyleProperty,
@@ -45,6 +45,7 @@ import {
   parseOtherStyleDeclaration,
   splitTopLevel,
 } from "./other-styles.ts";
+import { flowAxis } from "./layer-style.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { strokeOf } from "./paints.ts";
 import {
@@ -2212,6 +2213,18 @@ export function stylePatch(
       !setOtherStyleEntry(layer, patch, "translate", sum)
     )
       return Effect.fail(new InvalidStyle({ property: "transform" }));
+  }
+
+  if (layer.parent === null || (parent !== undefined && flowAxis(parent, layer) === undefined)) {
+    // `left` and `top` place the box before its margins and translations. The layer keeps the result.
+    const before = placementShift(layer, parent);
+    const after = placementShift({ ...layer, ...patch }, parent);
+
+    if (seen.has("left") && patch.x !== undefined) Object.assign(patch, { x: patch.x + after.x });
+    else if (after.x !== before.x) Object.assign(patch, { x: layer.x + after.x - before.x });
+
+    if (seen.has("top") && patch.y !== undefined) Object.assign(patch, { y: patch.y + after.y });
+    else if (after.y !== before.y) Object.assign(patch, { y: layer.y + after.y - before.y });
   }
 
   const badHorizontal = applyScaleInsetAxis(

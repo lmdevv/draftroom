@@ -21,13 +21,64 @@ function flowSides(direction: "row" | "column") {
     : ({ main: "y", cross: "x", length: "height", breadth: "width" } as const);
 }
 
+/** The children in the flow, in the order in which CSS draws them. */
+export function drawnFlow(items: readonly Layer[]): readonly Layer[] {
+  return items
+    .filter((item) => !item.hidden && item.pins == null)
+    .toSorted((a, b) => itemOrder(a) - itemOrder(b));
+}
+
+type ListPlace = { readonly before: LayerId | null; readonly exact: boolean };
+
+/**
+ * The list place that draws a layer at a slot between these children. CSS `order` comes before the
+ * place in the list, so a layer can only go between the siblings with the same order.
+ *
+ * @param slot - An index in the drawn order of `items`.
+ * @returns The sibling to go before, or null for the end, and whether that draws it at the slot.
+ */
+function listPlace(items: readonly Layer[], slot: number, order: number): ListPlace {
+  const flow = drawnFlow(items);
+  const first = flow.filter((item) => itemOrder(item) < order).length;
+  const end = flow.filter((item) => itemOrder(item) <= order).length;
+  const exact = slot >= first && slot <= end;
+  const next = slot < end ? flow[Math.max(slot, first)] : undefined;
+
+  if (next !== undefined) return { before: next.id, exact };
+  const last = end > first ? flow[end - 1] : undefined;
+  const at = last === undefined ? items.length : items.indexOf(last) + 1;
+
+  return { before: items[at]?.id ?? null, exact };
+}
+
+/** The drawn neighbor of a new layer in a flow, and the side of it on which the layer lands. */
+export type DrawnPlace = { readonly id: LayerId; readonly side: "before" | "after" };
+
+/** Where a layer without an `order` of its own shows up when it goes before a sibling in the list. */
+export function drawnPlace(
+  items: readonly Layer[],
+  before: LayerId | null,
+): DrawnPlace | undefined {
+  const flow = drawnFlow(items);
+  const at = before === null ? items.length : items.findIndex((item) => item.id === before);
+  const ahead = new Set(items.slice(0, at < 0 ? items.length : at));
+
+  const next = flow.find((item) => {
+    const order = itemOrder(item);
+
+    return order > 0 || (order === 0 && !ahead.has(item));
+  });
+
+  if (next !== undefined) return { id: next.id, side: "before" };
+  const last = flow.at(-1);
+
+  return last === undefined ? undefined : { id: last.id, side: "after" };
+}
+
 /** Find the place in a stack that a point falls in. */
 function flowSlots(items: readonly Layer[], direction: "row" | "column") {
   const { main, cross, length, breadth } = flowSides(direction);
-
-  const flow = items
-    .filter((item) => !item.hidden && item.pins == null)
-    .toSorted((a, b) => itemOrder(a) - itemOrder(b));
+  const flow = drawnFlow(items);
 
   const lines: Line[] = [];
   let previousEnd = 0;
@@ -85,7 +136,7 @@ export function drawnBefore(
 ): LayerId | null {
   const { flow, slotAt } = flowSlots(items, direction);
 
-  return flow[slotAt(pointer) ?? flow.length]?.id ?? null;
+  return listPlace(items, slotAt(pointer) ?? flow.length, 0).before;
 }
 
 /**
@@ -93,13 +144,8 @@ export function drawnBefore(
  * insert before the next cell on the same line, or else the nearest one on a later line. Past the
  * end of a line, insert after its last cell.
  */
-function gridBefore(
-  items: readonly Layer[],
-  direction: "row" | "column",
-  pointer: Point,
-): LayerId | null {
+function gridSlot(flow: readonly Layer[], direction: "row" | "column", pointer: Point): number {
   const { main, cross, length, breadth } = flowSides(direction);
-  const flow = items.filter((item) => !item.hidden && item.pins == null);
   const reaches = (item: Layer) => pointer[main] <= item[main] + item[length];
 
   const onLine = flow.filter(
@@ -108,19 +154,19 @@ function gridBefore(
 
   const under = onLine.findLast((item) => reaches(item) && pointer[main] >= item[main]);
 
-  if (under !== undefined) return under.id;
+  if (under !== undefined) return flow.indexOf(under);
 
   const [beside] = onLine.filter(reaches).toSorted((a, b) => a[main] - b[main]);
 
-  if (beside !== undefined) return beside.id;
+  if (beside !== undefined) return flow.indexOf(beside);
 
   const [below] = flow
     .filter((item) => item[cross] > pointer[cross] && reaches(item))
     .toSorted((a, b) => a[cross] - b[cross] || a[main] - b[main]);
 
-  if (below !== undefined) return below.id;
+  if (below !== undefined) return flow.indexOf(below);
 
-  return flow[flow.findLastIndex((item) => item[cross] <= pointer[cross]) + 1]?.id ?? null;
+  return flow.findLastIndex((item) => item[cross] <= pointer[cross]) + 1;
 }
 
 /** The sibling a layer dropped into a stack or grid goes before, or null for the end. */
@@ -138,7 +184,7 @@ export function stackDropBefore(
   if (direction === undefined) return null;
 
   return frame.layout?.direction === "grid"
-    ? gridBefore(candidates, direction, pointer)
+    ? listPlace(candidates, gridSlot(drawnFlow(candidates), direction, pointer), 0).before
     : drawnBefore(candidates, direction, pointer);
 }
 
@@ -146,15 +192,20 @@ export function stackDropBefore(
 export function flowInsertion(items: readonly Layer[], direction: "row" | "column", id: LayerId) {
   const { flow, slotAt } = flowSlots(items, direction);
   const original = flow.findIndex((item) => item.id === id);
+  const moved = flow[original];
 
   return (pointer: Point, copying: boolean): Insert | null => {
     const slot = slotAt(pointer);
 
-    if (slot === undefined || original < 0) return null;
+    if (slot === undefined || moved === undefined) return null;
 
     // Both slots beside the source keep its order. A copy can occupy either one.
     if (!copying && (slot === original || slot === original + 1)) return null;
 
-    return { kind: "insert", id, before: flow[slot]?.id ?? null };
+    const others = copying ? items : items.filter((item) => item !== moved);
+    const at = !copying && slot > original ? slot - 1 : slot;
+    const { before, exact } = listPlace(others, at, itemOrder(moved));
+
+    return exact ? { kind: "insert", id, before } : null;
   };
 }

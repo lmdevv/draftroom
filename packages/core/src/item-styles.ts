@@ -82,16 +82,6 @@ export const marginProperties: ReadonlySet<string> = new Set([
   "margin-block-end",
 ]);
 
-const flowOnlyProperties: ReadonlySet<string> = new Set([
-  ...marginProperties,
-  "flex-grow",
-  "flex-shrink",
-  "flex-basis",
-  "align-self",
-  "justify-self",
-  "order",
-]);
-
 const flexSizingProperties: ReadonlySet<string> = new Set([
   "flex-grow",
   "flex-shrink",
@@ -290,6 +280,20 @@ export function parseAspectRatioValue(value: string | undefined): number | undef
   }
 
   return undefined;
+}
+
+type RatioSides = { readonly width: boolean; readonly height: boolean };
+
+/** The sides of a layer that follow the other one through its `aspect-ratio`. */
+export function ratioSides(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled" | "widthSizing" | "heightSizing">,
+  { aspectRatio }: ItemPlacementStyles = layerItemStyles(layer),
+): RatioSides {
+  const active = aspectRatio !== undefined && aspectRatio.toLowerCase() !== "auto";
+  const width = active && layer.widthSizing?.mode === "hug";
+  const height = active && layer.heightSizing?.mode === "hug";
+
+  return { width: width && !height, height: height && !width };
 }
 
 /** Combine a layer's rotation/flip CSS transform with an optional translation-only transform. */
@@ -547,11 +551,6 @@ export function omitOtherStyles(
       otherStylesDisabled: disabled ?? [],
     }),
   };
-}
-
-/** Remove flow-only item placement styles (`margin-*`, `flex-*`, `align-self`, `justify-self`, `order`). */
-export function stripFlowItemStyles(layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">) {
-  return omitOtherStyles(layer, flowOnlyProperties);
 }
 
 /**
