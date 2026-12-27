@@ -1,0 +1,61 @@
+.reorder-row {
+  position: relative;
+}
+
+.reorder-row[data-dragging="true"] {
+  opacity: 0.45;
+}
+
+.reorder-row[data-drop-edge="above"]::before,
+.reorder-row[data-drop-edge="below"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.reorder-row[data-drop-edge="above"]::before {
+  top: var(--reorder-line-offset, -4px);
+}
+
+.reorder-row[data-drop-edge="below"]::after {
+  bottom: var(--reorder-line-offset, -4px);
+}
+
+.reorder-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  border-radius: 4px;
+}
+
+.reorder-handle:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--soft);
+}
+
+.reorder-handle:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.reorder-handle:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.reorder-handle svg {
+  width: 13px;
+  height: 13px;
+}
