@@ -385,22 +385,29 @@ describe("a room on an older server", () => {
     client.stop();
   });
 
-  it("holds back a linked shader color without sending it, and says so", async () => {
+  const linked = withShaderColorToken(
+    defaultShaderFill("mesh-gradient"),
+    "colors.0",
+    ColorTokenId.make("ink"),
+  );
+
+  it.each<{ name: string; set: Extract<PatchOp, { op: "layer.set" }>["set"]; warning: RegExp }>([
+    {
+      name: "a linked shader color",
+      set: { field: "fill", value: linked },
+      warning: /older version.*linked shader colors/i,
+    },
+    {
+      name: "a component slot",
+      set: { field: "contentSlot", value: "children" },
+      warning: /older version.*component slots/i,
+    },
+  ])("holds back $name without sending it, and says so", async ({ set, warning }) => {
     const { client, start, edit } = openSession();
     await start();
 
-    const linked = withShaderColorToken(
-      defaultShaderFill("mesh-gradient"),
-      "colors.0",
-      ColorTokenId.make("ink"),
-    );
-
     edit({ op: "doc.name", value: "Readable" });
-    edit({
-      op: "layer.set",
-      id: LayerId.make("card"),
-      set: { field: "fill", value: linked },
-    });
+    edit({ op: "layer.set", id: LayerId.make("card"), set });
     edit({ op: "doc.name", value: "Written after it" });
     await vi.advanceTimersByTimeAsync(5_000);
 
@@ -408,7 +415,7 @@ describe("a room on an older server", () => {
     expect(server.addresses).toHaveLength(1);
     expect(client.getSnapshot().status).toBe("held");
     expect(client.getSnapshot().pendingCount).toBe(2);
-    expect(client.getSnapshot().heldWarning).toMatch(/older version.*linked shader colors/i);
+    expect(client.getSnapshot().heldWarning).toMatch(warning);
 
     // A new connection to the same server waits as well.
     server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));

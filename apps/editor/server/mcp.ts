@@ -157,7 +157,7 @@ export const prepareMcpCall = Effect.fn("mcp.prepare")(function* (call: typeof B
     const source = call.arguments.jsx ?? call.arguments.html;
 
     if (source === undefined) return call;
-    const html = yield* staticJsx(source);
+    const html = yield* staticJsx(source, { allowComponents: true, allowComponentSlots: true });
     const { jsx: _jsx, format: _format, ...rest } = call.arguments;
 
     return {

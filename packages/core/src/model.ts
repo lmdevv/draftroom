@@ -975,6 +975,29 @@ function hasControlChar(value: string) {
   return false;
 }
 
+/** React keeps these props for itself, so a component never receives them. */
+const reactProps = new Set(["key", "ref", "dangerouslysetinnerhtml"]);
+
+/** Every object has these, so code could not tell a filled slot from an empty one. */
+const objectMembers = new Set(
+  ["prototype", ...Object.getOwnPropertyNames(Object.prototype)].map((name) => name.toLowerCase()),
+);
+
+/** Whether a component in code can take a prop with this name. */
+export function isUsablePropName(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return !reactProps.has(lower) && !objectMembers.has(lower);
+}
+
+/** Non-empty trimmed name of a content slot inside a component (e.g. "children", "header"). */
+export const ContentSlotName = tokenName.check(
+  Schema.makeFilter((value) => !hasControlChar(value) && isUsablePropName(value)),
+);
+
+/** Validated content slot name. */
+export type ContentSlotName = typeof ContentSlotName.Type;
+
 /** Validated code export association attached to a main component frame. */
 export const ComponentLink = Schema.Struct({
   importPath: Schema.NonEmptyString.check(
@@ -1090,6 +1113,8 @@ const layerFields = {
   variantId: Schema.optionalKey(VariantId),
   variantProps: Schema.optionalKey(Schema.Record(ComponentPropId, tokenName)),
   slotId: Schema.optionalKey(LayerId),
+  contentSlot: Schema.optionalKey(ContentSlotName),
+  contentSlotCleared: Schema.optionalKey(Schema.Literal(true)),
   instanceOf: Schema.optionalKey(ComponentId),
   sourceNodeId: Schema.optionalKey(LayerId),
   overrides: Schema.optionalKey(Schema.Record(LayerId, SlotOverridesSchema)),
@@ -1206,6 +1231,8 @@ const links = [
   "variantOf",
   "variantProps",
   "slotId",
+  "contentSlot",
+  "contentSlotCleared",
 ] as const;
 
 /** Strip component ownership while preserving all resolved visual fields. */
@@ -1522,7 +1549,14 @@ export function validTree(doc: Pick<Sheet, "layers">) {
         layer.instanceOf === undefined) ||
       (layer.overrides !== undefined && layer.instanceOf === undefined) ||
       (layer.componentProps !== undefined && layer.componentId === undefined) ||
-      (layer.componentLink !== undefined && layer.componentId === undefined)
+      (layer.componentLink !== undefined && layer.componentId === undefined) ||
+      (layer.contentSlot !== undefined &&
+        (layer.kind !== "Frame" ||
+          layer.group === true ||
+          layer.parent === null ||
+          roles.length > 0)) ||
+      (layer.contentSlotCleared !== undefined &&
+        (layer.contentSlot === undefined || layer.sourceNodeId === undefined))
     )
       return false;
 

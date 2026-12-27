@@ -12,10 +12,16 @@ export type RoomVersion = typeof RoomVersion.Type;
 export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
 
 /**
+ * First version that understands component content slots (`contentSlot` / `contentSlotCleared`).
+ * Version 5 is reserved for a parallel branch.
+ */
+export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
+
+/**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(4);
+export const ROOM_VERSION = RoomVersion.make(6);
 
 /**
  * First version that reads shader colors with a token link and shader values beyond their former

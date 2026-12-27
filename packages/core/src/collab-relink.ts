@@ -17,7 +17,12 @@ export type Relink = {
   readonly id: LayerId;
   readonly link:
     | { readonly kind: "instance"; readonly component: ComponentId }
-    | { readonly kind: "slot"; readonly slot: LayerId };
+    | {
+        readonly kind: "slot";
+        readonly slot: LayerId;
+        /** Whether the undo makes this layer a content slot again. */
+        readonly holdsContent: boolean;
+      };
   /** The layer when it lost the link. Differences from it are changes made since. */
   readonly shown: LayerRecord;
 };
@@ -30,7 +35,11 @@ export type RelinkPlan = {
   readonly overrides: ReadonlyMap<LayerId, Overrides>;
 };
 
-type Slot = { readonly slot: LayerId; readonly shown: LayerRecord };
+type Slot = {
+  readonly slot: LayerId;
+  readonly holdsContent: boolean;
+  readonly shown: LayerRecord;
+};
 
 function group<Value>(entries: Iterable<readonly [LayerId | null, Value]>) {
   const groups = new Map<LayerId | null, Value[]>();
@@ -82,7 +91,8 @@ export function planRelinks(
   const slots = new Map<LayerId, Slot>();
 
   for (const { id, link, shown } of relinks) {
-    if (link.kind === "slot") slots.set(id, { slot: link.slot, shown });
+    if (link.kind === "slot")
+      slots.set(id, { slot: link.slot, holdsContent: link.holdsContent, shown });
   }
 
   const before = group([...slots].map(([id, { shown }]) => [shown.parent, id] as const));
@@ -127,12 +137,48 @@ export function planRelinks(
     if (root.link.kind !== "instance" || current.layers[root.id]?.alive !== true) continue;
     const parts = descendants(root.id, before);
     const present = descendants(root.id, now);
+    const slotFrames = new Set<LayerId>();
+    const slotFramesFilled = new Set<LayerId>();
+
+    for (const id of parts) {
+      if (slots.get(id)?.holdsContent === true) slotFrames.add(id);
+    }
+
+    // Custom layers placed inside content slots are not part of the instance's structural links.
+    const slotContent = new Set<LayerId>();
+
+    for (const id of present) {
+      if (parts.has(id)) continue;
+      const record = current.layers[id];
+
+      if (
+        record?.parent != null &&
+        (slotFrames.has(record.parent) || slotContent.has(record.parent))
+      ) {
+        slotContent.add(id);
+
+        if (slotFrames.has(record.parent)) slotFramesFilled.add(record.parent);
+      }
+    }
+
+    // Someone filled a slot while the instance was independent. That replaced what the main component
+    // shows there, so the undo does not need those layers.
+    for (const frame of slotFramesFilled) {
+      for (const id of descendants(frame, before)) {
+        if (!present.has(id)) parts.delete(id);
+      }
+    }
+
+    const structuralPresent = new Set([...present].filter((id) => !slotContent.has(id)));
     const main = mainOf(root.link.component);
-    const complete = present.size === parts.size && [...present].every((id) => parts.has(id));
+
+    const complete =
+      structuralPresent.size === parts.size && [...structuralPresent].every((id) => parts.has(id));
+
     const result = main !== undefined && complete ? takeOver(root, main, parts) : undefined;
 
     if (result === undefined) {
-      for (const id of [root.id, ...parts, ...present]) independent.add(id);
+      for (const id of [root.id, ...parts, ...structuralPresent]) independent.add(id);
     } else if (result !== null) overrides.set(root.id, result);
   }
 

@@ -343,6 +343,7 @@ function location(e: DragPointer) {
 
 function destination(
   e: DragPointer,
+  scene: Scene,
   moving: ReadonlyMap<LayerId, Layer>,
   copies: ReadonlySet<LayerId> | undefined,
 ) {
@@ -366,7 +367,26 @@ function destination(
       ancestor = ancestor.parentElement;
     }
 
-    if (frame?.dataset.id !== undefined) return LayerId.make(frame.dataset.id);
+    if (frame?.dataset.id !== undefined) {
+      const id = LayerId.make(frame.dataset.id);
+      const layer = scene.byId.get(id);
+
+      // If dropping over an inherited default frame inside an untouched content slot, target the slot itself.
+      if (layer?.sourceNodeId !== undefined && layer.contentSlot === undefined) {
+        let cursor = layer.parent;
+
+        while (cursor !== null) {
+          const parent = scene.byId.get(cursor);
+
+          if (parent === undefined || parent.sourceNodeId === undefined) break;
+
+          if (parent.contentSlot !== undefined) return parent.id;
+          cursor = parent.parent;
+        }
+      }
+
+      return id;
+    }
   }
 
   return undefined;
@@ -1232,7 +1252,7 @@ export function Canvas({
       !e.shiftKey &&
       !keepParent.current
     ) {
-      const parent = destination(e, current.moving, copies.current?.rootIds);
+      const parent = destination(e, current.scene, current.moving, copies.current?.rootIds);
 
       if (
         parent !== undefined &&

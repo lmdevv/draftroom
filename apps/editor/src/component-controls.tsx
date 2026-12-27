@@ -1,18 +1,32 @@
 import { Predicate } from "effect";
 import { useState, type ReactNode } from "react";
-import { Component, Hexagon, ArrowUpRight, Unlink, RotateCcw, Plus } from "lucide-react";
 import {
+  Component,
+  Hexagon,
+  ArrowUpRight,
+  Unlink,
+  RotateCcw,
+  Plus,
+  SquareDashed,
+} from "lucide-react";
+import {
+  canBeContentSlot,
+  canResetContentSlots,
   ComponentPropId,
+  enclosingInstanceOf,
   LayerId,
   indexBranches,
+  instanceStructure,
+  isInstanceContentSlot,
   isInstanceModified,
+  nextContentSlotName,
   variantValue,
   type Layer,
   type ComponentCommand,
   type DesignFile,
   type SlotOverrides,
 } from "@draftroom/core";
-import { ancestry, type Scene } from "./geometry.ts";
+import type { Scene } from "./geometry.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { SelectField } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -243,6 +257,7 @@ const resetLabels: Partial<Record<keyof SlotOverrides, string>> = {
 };
 
 function Instance({
+  design,
   main,
   root,
   layer,
@@ -251,6 +266,7 @@ function Instance({
   run,
   focusLayer,
 }: {
+  design: DesignFile;
   main: Layer;
   root: Layer;
   layer: Layer;
@@ -263,6 +279,10 @@ function Instance({
   const props = main.componentProps ?? [];
   const axes = props.filter((prop) => prop.kind === "variant");
   const controls: ReactNode[] = [];
+  const structural = instanceStructure(branch);
+  const slotTarget = layer === root ? undefined : isInstanceContentSlot(layer) ? layer.id : null;
+
+  const showResetSlots = slotTarget !== null && canResetContentSlots(design, root.id, slotTarget);
 
   if (layer === root)
     for (const prop of props) {
@@ -296,7 +316,7 @@ function Instance({
         continue;
       }
 
-      const target = branch.find((node) => node.sourceNodeId === prop.slot);
+      const target = structural.find((node) => node.sourceNodeId === prop.slot);
 
       if (!target) continue;
       const slot = prop.slot;
@@ -333,7 +353,7 @@ function Instance({
         Go to main component
       </button>
       {controls}
-      {(layer === root ? branch : [layer]).map((node) => {
+      {(layer === root ? structural : [layer]).map((node) => {
         const slot = node.sourceNodeId ?? main.id;
         const edits = root.overrides?.[slot];
 
@@ -351,6 +371,20 @@ function Instance({
           ),
         );
       })}
+      {showResetSlots ? (
+        <button
+          onClick={() =>
+            run({
+              kind: "resetContentSlots",
+              id,
+              ...(slotTarget !== undefined && { slotLayerId: slotTarget }),
+            })
+          }
+        >
+          <RotateCcw />
+          Reset slots
+        </button>
+      ) : null}
       <button disabled={!isInstanceModified(root)} onClick={() => run({ kind: "reset", id })}>
         Reset all overrides
       </button>
@@ -409,7 +443,8 @@ export function ComponentControls({ design, scene, layer, focusLayer }: Controls
   if (layer.kind !== "Frame" && !layer.sourceNodeId) return null;
   const all = design.pages.flatMap((page) => page.layers);
   const mains = all.filter((node) => node.componentId !== undefined);
-  const root = ancestry(scene, layer.id).find((node) => node.instanceOf !== undefined);
+  const root = enclosingInstanceOf(scene.byId, layer);
+  const slotOwner = canBeContentSlot(scene.byId, layer);
   const component = root?.instanceOf ?? layer.componentId ?? layer.variantOf;
   const main = mains.find((node) => node.componentId === component);
 
@@ -441,6 +476,7 @@ export function ComponentControls({ design, scene, layer, focusLayer }: Controls
     <section className="component-controls components-selection" aria-label="Selected component">
       {root && main ? (
         <Instance
+          design={design}
           main={main}
           root={root}
           layer={layer}
@@ -468,13 +504,46 @@ export function ComponentControls({ design, scene, layer, focusLayer }: Controls
           <Definitions main={main} frame={layer} branch={lookup(main.id) ?? []} run={run} />
         </>
       ) : (
-        <button
-          className="component-primary"
-          onClick={() => run({ kind: "promote", id: layer.id })}
-        >
-          <Component />
-          Create component
-        </button>
+        <>
+          {slotOwner !== undefined ? (
+            layer.contentSlot !== undefined ? (
+              <>
+                <h2>
+                  <SquareDashed />
+                  Content slot
+                </h2>
+                <Field
+                  label="Slot name"
+                  value={layer.contentSlot}
+                  save={(name) => run({ kind: "setContentSlot", id: layer.id, name: name.trim() })}
+                />
+                <button onClick={() => run({ kind: "setContentSlot", id: layer.id, name: null })}>
+                  Stop using as slot
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() =>
+                  run({
+                    kind: "setContentSlot",
+                    id: layer.id,
+                    name: nextContentSlotName(design, slotOwner, layer.name),
+                  })
+                }
+              >
+                <SquareDashed />
+                Use as slot
+              </button>
+            )
+          ) : null}
+          <button
+            className="component-primary"
+            onClick={() => run({ kind: "promote", id: layer.id })}
+          >
+            <Component />
+            Create component
+          </button>
+        </>
       )}
       {error !== undefined ? <p role="alert">{error}</p> : null}
     </section>

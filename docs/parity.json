@@ -1590,6 +1590,25 @@
       "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27. In a shared room, undoing Detach or Delete links the instance again and keeps what other people changed meanwhile. An instance stays independent when overrides cannot hold the change."
     },
     {
+      "id": "components.content-slots",
+      "area": "components",
+      "title": "Component content slots",
+      "status": "implemented",
+      "scenario": "Marking a frame inside a main component as a named slot lets each instance fill it with its own layers while changes to the main component go on around them.",
+      "acceptanceCriteria": [
+        "Editing the main component updates each instance around its slot content and leaves that content alone.",
+        "Layers dims the rows of an instance that belong to the main component and shows a drop row in an empty slot. Reset slots appears only when it would change something.",
+        "An emptied slot stays empty after main edits, a reload and edits by two people. Renaming, stopping or deleting a slot and switching a variant never lose its layers.",
+        "A component cannot contain itself through a slot, also not in several steps or in a shared room.",
+        "Exported code, HTML and the MCP tools read and write children and named slots."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/component-slots.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Slot content is ordinary layers inside the slot frame of an instance. When a slot, its component or its frame goes, the content lands right after the instance at the same place, turn and size, and stays hidden if it was hidden. packages/core/src/content-slot-rescue.test.ts, content-slots.test.ts and content-slots-random.test.ts cover files and rooms, and apps/editor/e2e/component-slot-loss.spec.ts covers the browser. Slots need room version 6. In rooms, wrapped stacks and grids get an approximate place. A direct Paper comparison is pending."
+    },
+    {
       "id": "collaboration.live-presence",
       "area": "collaboration",
       "title": "Live collaborator cursors and selection presence",

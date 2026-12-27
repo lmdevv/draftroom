@@ -28,12 +28,19 @@ export function isInstanceTag(tag: string) {
   return tag === instanceTag;
 }
 
+const slotTags = new Set(["X-DRAFTROOM-SLOT", "X-PAPER-SLOT"]);
+
+export function isSlotTag(tag: string) {
+  return slotTags.has(tag);
+}
+
 /** Matches elements that stand for other layers, which plain text can never hold. */
-export const referenceSelector = [...cloneTags, instanceTag].join(",").toLowerCase();
+export const referenceSelector = [...cloneTags, instanceTag, ...slotTags].join(",").toLowerCase();
 
 const blocks = new Set([
   ...cloneTags,
   instanceTag,
+  ...slotTags,
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
