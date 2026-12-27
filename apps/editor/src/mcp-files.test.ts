@@ -242,3 +242,33 @@ it("rejects invalid resource batches and archived/missing open_file without part
 
   expect(openMissing.code).toBe("FileNotFound");
 });
+
+it("stamps creation and rename times on files without disturbing archive or move", () => {
+  const { secondaryId, currentDesign, directory } = fixture();
+
+  const created = Effect.runSync(
+    planLibrary(
+      { name: "create_file", arguments: { name: "Fresh" } },
+      directory,
+      currentDesign,
+      10_000,
+    ),
+  );
+
+  const createdEntry = created.directory.files.find((file) => file.design.name === "Fresh");
+  expect(createdEntry?.createdAt).toBe(10_000);
+  expect(createdEntry?.updatedAt).toBe(10_000);
+
+  const renamed = Effect.runSync(
+    planLibrary(
+      { name: "rename_file", arguments: { fileId: secondaryId, name: "Renamed" } },
+      created.directory,
+      created.design,
+      20_000,
+    ),
+  );
+
+  const renamedEntry = renamed.directory.files.find((file) => file.id === secondaryId);
+  expect(renamedEntry?.createdAt).toBeUndefined();
+  expect(renamedEntry?.updatedAt).toBe(20_000);
+});

@@ -2050,7 +2050,7 @@ function Editor() {
     "enterRoom"
   > | null>(null);
 
-  const desktop = useDesktop(design, {
+  const desktop = useDesktop(design, directory, {
     moved: (from, to) => exportMemory.copy(desktopFileKey(from), desktopFileKey(to)),
     step,
     stepZoom,

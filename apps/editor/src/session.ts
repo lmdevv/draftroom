@@ -117,7 +117,7 @@ import type { FileCall } from "./mcp-protocol.ts";
 import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
-import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
+import { StorageFailure, loadFiles, saveFiles, type FilesChanged } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
 
@@ -195,7 +195,8 @@ type State = {
   readonly replica: Replica | null;
   readonly sheet: Sheet;
   readonly message: string;
-  readonly autosave: "ready" | "paused" | "failed";
+  /** `outdated` means another tab changed the stored files. */
+  readonly autosave: "ready" | "paused" | "failed" | "outdated";
   readonly past: readonly HistoryEntry[];
   readonly future: readonly HistoryEntry[];
 };
@@ -321,26 +322,43 @@ const state = Effect.runSync(
   }),
 );
 
-const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
+function saveProblem(error: StorageFailure | FilesChanged | Schema.SchemaError): string {
+  if (Predicate.isTagged(error, "StorageFailure")) return error.reason;
+
+  return Predicate.isTagged(error, "FilesChanged")
+    ? "Files changed in another tab"
+    : "Could not encode document";
+}
+
+function saveRefused({ autosave }: State): boolean {
+  return autosave === "failed" || autosave === "outdated";
+}
+
+/** Why a change to the files was not stored, or undefined when it was. */
+function libraryProblem({ autosave }: State): LibraryFailure | undefined {
+  if (autosave === "ready") return undefined;
+
+  return new LibraryFailure({ code: autosave === "outdated" ? "FilesChanged" : "SaveFailed" });
+}
+
+const persist = Effect.fn("document.persist")(function* (
+  next: State,
+  before?: State,
+  saveDirectory: boolean = before !== undefined && before.directory !== next.directory,
+) {
   if (desktopKey || collab.isCollaborative()) return { ...next, message: "" };
 
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
-  const update =
-    before && before.directory !== next.directory
-      ? { directory: next.directory, previous: before.directory.current.id }
-      : undefined;
+  const previous = saveDirectory ? before?.directory.current.id : undefined;
 
-  return yield* saveFiles(next.design, update).pipe(
+  return yield* saveFiles(next.design, next.directory, previous).pipe(
     Effect.match({
       onSuccess: (): State => ({ ...next, autosave: "ready", message: "Saved locally" }),
       onFailure: (error): State => ({
-        ...(update && before ? before : next),
-        autosave: "failed",
-        message:
-          (Predicate.isTagged(error, "StorageFailure")
-            ? error.reason
-            : "Could not encode document") + ". Download a copy.",
+        ...(previous !== undefined && before ? before : next),
+        autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
+        message: saveProblem(error) + ". Download a copy.",
       }),
     }),
   );
@@ -376,10 +394,18 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const now = Date.now();
+
     return persist(
       {
         ...current,
-        ...switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design }),
+        ...switchTo(current, {
+          id: FileId.make(crypto.randomUUID()),
+          folder: null,
+          design,
+          createdAt: now,
+          updatedAt: now,
+        }),
         past: [...current.past.slice(-99), entry],
         future: [],
       },
@@ -399,9 +425,15 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const directory: Directory = {
+      ...current.directory,
+      current: { ...current.directory.current, updatedAt: Date.now() },
+    };
+
     return persist(
       {
         ...current,
+        directory,
         design,
         replica: null,
         sheet: project(design),
@@ -415,6 +447,7 @@ function record(
         future: [],
       },
       current,
+      false,
     );
   }
 
@@ -767,7 +800,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
         return { ...current, message: "Tokens already imported" + left };
       const next = yield* record(current, design);
 
-      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" + left };
+      return saveRefused(next) ? next : { ...next, message: "Imported tokens" + left };
     }),
   );
 });
@@ -1320,9 +1353,7 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
       const detail = parts.length > 0 ? " (" + parts.join(", ") + ")" : "";
       const renamed = summary.renamed > 0 ? " · " + String(summary.renamed) + " renamed" : "";
 
-      return next.autosave === "failed"
-        ? next
-        : { ...next, message: "Pasted theme" + detail + renamed };
+      return saveRefused(next) ? next : { ...next, message: "Pasted theme" + detail + renamed };
     }),
   );
 });
@@ -1387,7 +1418,9 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
           current,
         );
 
-        if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+        const problem = libraryProblem(next);
+
+        if (problem !== undefined) return yield* problem;
 
         return [plan.data, next] as const;
       }
@@ -1403,7 +1436,9 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
               current,
             );
 
-      if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+      const problem = libraryProblem(next);
+
+      if (problem !== undefined) return yield* problem;
 
       return [plan.data, next] as const;
     }),
@@ -1521,6 +1556,9 @@ export const session = {
         future: [],
       })),
     ),
+  /** Bring back the dashboard of a desktop tab. The open document is loaded on its own. */
+  restoreDirectory: (directory: Directory) =>
+    Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(
@@ -1778,7 +1816,7 @@ export const session = {
 
           return [
             added,
-            next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
+            saveRefused(next) ? next : { ...next, message: "Added the starter theme." },
           ] as const;
         }),
       ),
@@ -1924,12 +1962,15 @@ export const session = {
           return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
 
         if (current.autosave !== "ready") return Effect.succeed(current);
+        const now = Date.now();
         const name = current.design.name + " copy";
 
         const copy: FileEntry = {
           ...current.directory.current,
           id: FileId.make(crypto.randomUUID()),
           design: { ...current.design, name },
+          createdAt: now,
+          updatedAt: now,
         };
 
         const directory = { ...current.directory, files: [copy, ...current.directory.files] };

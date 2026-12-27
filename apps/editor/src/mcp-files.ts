@@ -18,6 +18,7 @@ export class LibraryFailure extends Schema.TaggedError<
     "Archived",
     "CurrentFile",
     "SaveFailed",
+    "FilesChanged",
     "LibraryUnavailable",
   ]),
 }) {}
@@ -214,10 +215,12 @@ export const planLibrary: (
   call: FileCall,
   directory: Directory,
   design: DesignFile,
+  now?: number,
 ) => Effect.Effect<Plan, LibraryFailure> = Effect.fn("files.plan")(function* (
   call: FileCall,
   directory: Directory,
   design: DesignFile,
+  now = Date.now(),
 ) {
   const { current, files, folders } = directory;
   const hidden = archivedFolders(folders);
@@ -285,6 +288,7 @@ export const planLibrary: (
             { name: "rename_file", arguments: { fileId: resolved.id, name: call.arguments.name } },
             directory,
             design,
+            now,
           )
         : yield* planLibrary(
             {
@@ -293,6 +297,7 @@ export const planLibrary: (
             },
             directory,
             design,
+            now,
           );
 
     return {
@@ -329,11 +334,13 @@ export const planLibrary: (
               { name: "move_file", arguments: { fileId: resolved.id, folderId: destination } },
               nextDir,
               nextDesign,
+              now,
             )
           : yield* planLibrary(
               { name: "move_folder", arguments: { folderId: resolved.id, parentId: destination } },
               nextDir,
               nextDesign,
+              now,
             );
 
       nextDir = planned.directory;
@@ -376,11 +383,13 @@ export const planLibrary: (
               { name: "archive_file", arguments: { fileId: item.id } },
               nextDir,
               nextDesign,
+              now,
             )
           : yield* planLibrary(
               { name: "archive_folder", arguments: { folderId: item.id } },
               nextDir,
               nextDesign,
+              now,
             );
 
       nextDir = planned.directory;
@@ -426,11 +435,13 @@ export const planLibrary: (
               { name: "restore_file", arguments: { fileId: item.id } },
               nextDir,
               nextDesign,
+              now,
             )
           : yield* planLibrary(
               { name: "restore_folder", arguments: { folderId: item.id } },
               nextDir,
               nextDesign,
+              now,
             );
 
       nextDir = planned.directory;
@@ -505,7 +516,10 @@ export const planLibrary: (
 
       return result(
         { fileId },
-        { ...directory, files: [{ id: fileId, folder, design: blank }, ...files] },
+        {
+          ...directory,
+          files: [{ id: fileId, folder, design: blank, createdAt: now, updatedAt: now }, ...files],
+        },
       );
     }
   }
@@ -547,7 +561,7 @@ export const planLibrary: (
     Match.discriminatorsExhaustive("name")({
       move_file: ({ arguments: args }) => replace({ ...file, folder: args.folderId }),
       rename_file: ({ arguments: args }) =>
-        replace({ ...file, design: { ...file.design, name: args.name } }),
+        replace({ ...file, updatedAt: now, design: { ...file.design, name: args.name } }),
       archive_file: () => replace({ ...file, archived: true }),
       restore_file: () => replace(Struct.omit(file, ["archived"])),
     }),

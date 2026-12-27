@@ -758,6 +758,12 @@ Click a component, press Enter or drag it to add an instance. Shift+Enter adds i
 
 Deleting or detaching a component inside a variant keeps the text typed on instances. Undo in a shared room restores the link and keeps other people's edits. An instance stays independent when overrides cannot hold such an edit, for example an added layer. The [placing tests](../apps/editor/e2e/component-placing.spec.ts), [picture tests](../apps/editor/e2e/component-pictures.spec.ts) and [removal tests](../packages/core/src/component-removal.test.ts) cover this. Dashboard cards still draw live shaders, and repairing a damaged file whose components contain each other still drops slots.
 
+## File dashboard
+
+Files have a menu, a name field in place and a list view with created and edited times. Commands on a selection change only visible files, focus moves to the next file after one is removed, and a failed change names its reason. `dashboard.spec.ts` covers it.
+
+In the desktop app, a file keeps its own place on disk, so saving a copy no longer writes over the original. The recovery file of a tab holds all files of its dashboard. They stay protected while the tab joins, reloads in or leaves a room, and the content of a room is never written to it. `desktop.spec.ts` covers a reload, a page crash, an app crash and a room. Changes from about the last 120 ms before a crash can be lost, and unread marks on comments in desktop files are lost on reload.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

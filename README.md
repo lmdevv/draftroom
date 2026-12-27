@@ -226,6 +226,10 @@ Rooms keep working when the app and the server are different versions. If the se
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
 
+Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser.
+
+In the desktop app, each file has its own place on disk. A new file or a copy asks where to save it. If other files in a tab are not saved yet, the tab stays open and tells you. Every file in a tab, with its place on disk, unsaved edits and comments, comes back after a reload, a crash or a restart, also while the tab is in a shared room.
+
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
 All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
