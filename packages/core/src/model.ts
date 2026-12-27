@@ -250,11 +250,36 @@ export function isShaderFill(fill: Fill): fill is ShaderFill {
   return !Predicate.isString(fill) && isShaderKind(fill.kind);
 }
 
+/** Supported layer and fill compositing blend modes, in inspector menu order. */
+export const blendModes = [
+  "normal",
+  "darken",
+  "multiply",
+  "color-burn",
+  "lighten",
+  "screen",
+  "plus-lighter",
+  "color-dodge",
+  "overlay",
+  "soft-light",
+  "hard-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+] as const;
+
+/** Compositing blend mode shared by layer `mix-blend-mode` and per-fill `background-blend-mode`. */
+export type BlendMode = (typeof blendModes)[number];
+
 /** One independently visible paint in a front-to-back fill stack. */
 export const FillPaint = Schema.Struct({
   fill: Fill,
   fillEnabled: Schema.Boolean,
   fillOpacity: opacity,
+  fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
 });
 
 /** A paint with explicit visibility and opacity, including the resolved defaults of older layers. */
@@ -743,27 +768,6 @@ const layoutGuide = Schema.Union([
 /** Visual grid, column, or row layout guide attached to a frame layer. */
 export type LayoutGuide = typeof layoutGuide.Type;
 
-/** Supported layer compositing blend modes. */
-export const blendModes = [
-  "normal",
-  "multiply",
-  "screen",
-  "overlay",
-  "darken",
-  "lighten",
-  "color-dodge",
-  "color-burn",
-  "hard-light",
-  "soft-light",
-  "difference",
-  "exclusion",
-  "hue",
-  "saturation",
-  "color",
-  "luminosity",
-  "plus-lighter",
-] as const;
-
 const stroke = Schema.Struct({
   width: spacing,
   color: Color,
@@ -778,6 +782,7 @@ const edge = Schema.Struct({
   color: Color,
   opacity: Schema.optionalKey(opacity),
   style: Schema.optionalKey(Schema.Literals(borderStyles)),
+  visible: Schema.optionalKey(Schema.Boolean),
 });
 
 export type BorderEdge = typeof edge.Type;
@@ -994,6 +999,7 @@ export const SlotOverridesSchema = Schema.Struct({
       fill: Fill,
       fillEnabled: Schema.optionalKey(Schema.Boolean),
       fillOpacity: Schema.optionalKey(opacity),
+      fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
       fillStack: Schema.optionalKey(fillStack),
       fillToken: Schema.optionalKey(ColorTokenId),
     }),
@@ -1046,6 +1052,7 @@ const layerFields = {
   fillStack: Schema.optionalKey(fillStack),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
+  fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   fillToken: Schema.optionalKey(ColorTokenId),
   themeMode: Schema.optionalKey(Schema.NullOr(ThemeModeId)),
   numberBindings: Schema.optionalKey(numberBindings),
@@ -1446,6 +1453,7 @@ export function validTree(doc: Pick<Sheet, "layers">) {
       layer.group === true &&
       (!Predicate.isString(layer.fill) ||
         layer.fillToken !== undefined ||
+        layer.fillBlendMode !== undefined ||
         layer.fillStack !== undefined ||
         tokenBindingProperties.some(
           (prop) => prop !== "opacity" && layer.tokenBindings?.[prop] !== undefined,

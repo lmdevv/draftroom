@@ -1,5 +1,18 @@
 import { Array as Arr, Equal, Option, Predicate, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
+import {
+  applyFillOp,
+  captureFillDelta,
+  firstFill,
+  firstFillFields,
+  ownFillUnset,
+  ownFillWrite,
+  planFillOps,
+  primaryFill,
+  replaceFillStack,
+  undoFillDelta,
+  type FillDelta,
+} from "./collab-fills.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
@@ -40,9 +53,11 @@ import {
 } from "./model.ts";
 import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
 import {
+  compareByOrderThenId,
   compareOrderKeys,
   initialOrderKeys,
-  orderKeysBetween,
+  planOrderKeys,
+  stableCompare,
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
@@ -569,130 +584,6 @@ function extractTokenOp(op: TokenPatchOp): TokenOpDispatch {
   return op satisfies never;
 }
 
-function stableCompare(a: string, b: string): number {
-  if (a < b) return -1;
-
-  if (a > b) return 1;
-
-  return 0;
-}
-
-function compareByOrderThenId<T extends { readonly order: OrderKey; readonly id: string }>(
-  a: T,
-  b: T,
-): number {
-  const ord = compareOrderKeys(a.order, b.order);
-
-  return ord !== 0 ? ord : stableCompare(a.id, b.id);
-}
-
-/** Longest strictly increasing subsequence indices by `OrderKey` comparison. */
-function lisIndices(keys: readonly OrderKey[]): ReadonlySet<number> {
-  const n = keys.length;
-
-  if (n === 0) return new Set();
-
-  const tails: number[] = [];
-  const prev = Array.from({ length: n }, () => -1);
-
-  for (let i = 0; i < n; i++) {
-    const key = keys[i];
-
-    if (key === undefined) continue;
-    let lo = 0;
-    let hi = tails.length;
-
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      const tailIndex = tails[mid];
-      const tailKey = tailIndex === undefined ? undefined : keys[tailIndex];
-
-      if (tailKey !== undefined && compareOrderKeys(tailKey, key) < 0) lo = mid + 1;
-      else hi = mid;
-    }
-
-    if (lo > 0) {
-      const predecessor = tails[lo - 1];
-
-      if (predecessor !== undefined) prev[i] = predecessor;
-    }
-
-    tails[lo] = i;
-  }
-
-  const kept = new Set<number>();
-  let cursor = tails.at(-1) ?? -1;
-
-  while (cursor !== -1) {
-    kept.add(cursor);
-    cursor = prev[cursor] ?? -1;
-  }
-
-  return kept;
-}
-
-/**
- * Assign fractional order keys to `desiredIds` while preserving as many existing order keys
- * from `existing` as possible (minimal order-key writes on reorder).
- */
-function planOrderKeys<Id extends string>(
-  desiredIds: readonly Id[],
-  existing: ReadonlyMap<Id, OrderKey>,
-): ReadonlyMap<Id, OrderKey> {
-  const presentPositions: number[] = [];
-  const presentKeys: OrderKey[] = [];
-
-  for (let i = 0; i < desiredIds.length; i++) {
-    const id = desiredIds[i];
-    const key = id === undefined ? undefined : existing.get(id);
-
-    if (key !== undefined) {
-      presentPositions.push(i);
-      presentKeys.push(key);
-    }
-  }
-
-  const keptPresent = lisIndices(presentKeys);
-  const assigned = Array.from<OrderKey | undefined>({ length: desiredIds.length });
-
-  for (const posIndex of keptPresent) {
-    const desiredIndex = presentPositions[posIndex];
-    const key = presentKeys[posIndex];
-
-    if (desiredIndex !== undefined && key !== undefined) assigned[desiredIndex] = key;
-  }
-
-  let i = 0;
-
-  while (i < desiredIds.length) {
-    if (assigned[i] !== undefined) {
-      i += 1;
-      continue;
-    }
-
-    const start = i;
-
-    while (i < desiredIds.length && assigned[i] === undefined) i += 1;
-    const end = i;
-    const before = start > 0 ? (assigned[start - 1] ?? null) : null;
-    const after = end < desiredIds.length ? (assigned[end] ?? null) : null;
-    const generated = orderKeysBetween(end - start, before, after);
-
-    for (let j = 0; j < generated.length; j++) assigned[start + j] = generated[j];
-  }
-
-  const result = new Map<Id, OrderKey>();
-
-  for (let idx = 0; idx < desiredIds.length; idx++) {
-    const id = desiredIds[idx];
-    const key = assigned[idx];
-
-    if (id !== undefined && key !== undefined) result.set(id, key);
-  }
-
-  return result;
-}
-
 type PageExtras = Pick<PageRecord, "icon" | "fill">;
 
 /** Copy only the optional page fields that are set. */
@@ -876,6 +767,8 @@ const layerFieldReaders: LayerFieldReaders = {
     f.fillEnabled === undefined ? undefined : { field: "fillEnabled", value: f.fillEnabled },
   fillOpacity: (f) =>
     f.fillOpacity === undefined ? undefined : { field: "fillOpacity", value: f.fillOpacity },
+  fillBlendMode: (f) =>
+    f.fillBlendMode === undefined ? undefined : { field: "fillBlendMode", value: f.fillBlendMode },
   fillToken: (f) =>
     f.fillToken === undefined ? undefined : { field: "fillToken", value: f.fillToken },
   themeMode: (f) =>
@@ -1003,6 +896,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, fillEnabled: set.value };
     case "fillOpacity":
       return { ...fields, fillOpacity: set.value };
+    case "fillBlendMode":
+      return { ...fields, fillBlendMode: set.value };
     case "fillToken":
       return { ...fields, fillToken: set.value };
     case "themeMode":
@@ -1070,6 +965,32 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
 
 function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): LayerFieldsRecord {
   return Struct.omit(fields, [field]);
+}
+
+/**
+ * Older versions write the whole fill stack at once. Turning that into changes to single paints
+ * keeps the identity of the paints that stay.
+ */
+function setLayerField(record: LayerRecord, set: LayerFieldSet, opId: OpId): LayerRecord {
+  if (set.field === "fillStack") return replaceFillStack(record, set.value, opId);
+  const write = primaryFill(record) === firstFill ? undefined : ownFillWrite(set);
+
+  return write === undefined
+    ? { ...record, fields: writeLayerField(record.fields, set) }
+    : applyFillOp(record, { op: "layer.fill.set", id: record.id, fill: firstFill, write });
+}
+
+function unsetLayerRecordField(
+  record: LayerRecord,
+  field: OptionalLayerField,
+  opId: OpId,
+): LayerRecord {
+  if (field === "fillStack") return replaceFillStack(record, undefined, opId);
+  const write = primaryFill(record) === firstFill ? undefined : ownFillUnset(field);
+
+  return write === undefined
+    ? { ...record, fields: unsetLayerField(record.fields, field) }
+    : applyFillOp(record, { op: "layer.fill.set", id: record.id, fill: firstFill, write });
 }
 
 const overrideLinks: Readonly<Record<OverrideLinkKey, SlotNumberProperty>> = {
@@ -1673,24 +1594,43 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
+        const fillOps = planFillOps(layer.id, prev, nextFields, opId);
+        ops.push(...fillOps);
+        // The own fill fields may hold another paint now, so compare them after the stack changes.
+        const filled = fillOps.reduce(applyFillOp, prev);
+        const ownFill = primaryFill(filled);
+
         for (const field of allLayerFields) {
+          if (field === "fillStack") continue;
+
           if (field === "overrides") {
             diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
             continue;
           }
 
-          const prevVal = readLayerField(prev.fields, field);
+          const prevVal = readLayerField(filled.fields, field);
           const nextVal = readLayerField(nextFields, field);
 
           if (prevVal === undefined && nextVal === undefined) continue;
 
           if (nextVal === undefined) {
-            if (isOptionalLayerField(field)) ops.push({ op: "layer.unset", id: layer.id, field });
+            const write = ownFill === firstFill ? undefined : ownFillUnset(field);
+
+            if (write !== undefined)
+              ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write });
+            else if (isOptionalLayerField(field))
+              ops.push({ op: "layer.unset", id: layer.id, field });
             continue;
           }
 
           if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
-            ops.push({ op: "layer.set", id: layer.id, set: nextVal });
+            const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
+
+            ops.push(
+              write === undefined
+                ? { op: "layer.set", id: layer.id, set: nextVal }
+                : { op: "layer.fill.set", id: layer.id, fill: ownFill, write },
+            );
           }
         }
       }
@@ -2041,7 +1981,7 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) {
-          layers[op.id] = { ...cur, fields: writeLayerField(cur.fields, op.set) };
+          layers[op.id] = setLayerField(cur, op.set, patch.opId);
         }
 
         break;
@@ -2051,7 +1991,7 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) {
-          layers[op.id] = { ...cur, fields: unsetLayerField(cur.fields, op.field) };
+          layers[op.id] = unsetLayerRecordField(cur, op.field, patch.opId);
         }
 
         break;
@@ -2080,6 +2020,17 @@ export function applyPatch(
           };
         }
 
+        break;
+      }
+
+      case "layer.fill.add":
+      case "layer.fill.remove":
+      case "layer.fill.restore":
+      case "layer.fill.order":
+      case "layer.fill.set": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
         break;
       }
     }
@@ -2448,6 +2399,7 @@ const nonTextKeys = [
 
 const groupKeys = [
   "fillToken",
+  "fillBlendMode",
   "fillStack",
   "shadows",
   "shadowType",
@@ -3448,7 +3400,8 @@ export type RegisterDelta =
       readonly field: LayerOverrideFieldKey;
       readonly expected: LayerOverrideFieldSet | null;
       readonly restore: LayerOverrideFieldSet | null;
-    };
+    }
+  | FillDelta;
 
 function captureTokenUndoDelta<Id extends string, Value>(
   records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
@@ -3982,6 +3935,18 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
           });
         }
 
+        break;
+      }
+
+      case "layer.fill.add":
+      case "layer.fill.remove":
+      case "layer.fill.restore":
+      case "layer.fill.order":
+      case "layer.fill.set": {
+        const cur = before.layers[op.id];
+        const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
+
+        if (delta !== undefined) deltas.push(delta);
         break;
       }
     }
@@ -4546,7 +4511,7 @@ export function buildUndoPatch(
         const cur = current.layers[delta.id];
 
         if (cur === undefined) break;
-        const currentField = readLayerField(cur.fields, delta.field) ?? null;
+        const currentField = readLayerField(firstFillFields(cur), delta.field) ?? null;
 
         const matches =
           currentField === null && delta.expected === null
@@ -4612,6 +4577,19 @@ export function buildUndoPatch(
           expected: delta.restore,
           restore: delta.expected,
         });
+
+        break;
+      }
+
+      case "layer.fill.alive":
+      case "layer.fill.order":
+      case "layer.fill.write": {
+        const cur = current.layers[delta.id];
+        const undone = cur === undefined ? undefined : undoFillDelta(cur, delta);
+
+        if (undone === undefined) break;
+        ops.push(undone.op);
+        inverse.push(undone.inverse);
         break;
       }
     }

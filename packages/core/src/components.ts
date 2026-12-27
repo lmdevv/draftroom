@@ -276,7 +276,14 @@ function withOverrides(file: DesignFile, repaired: ReadonlyMap<LayerId, Override
   return { ...file, pages };
 }
 
-const paints = ["fill", "fillToken", "fillStack", "fillEnabled", "fillOpacity"] as const;
+const paints = [
+  "fill",
+  "fillToken",
+  "fillStack",
+  "fillEnabled",
+  "fillOpacity",
+  "fillBlendMode",
+] as const;
 
 const typeFields = [
   "typography",
@@ -377,6 +384,7 @@ function sameFill(a: Layer, b: Layer): boolean {
     Equal.equals(a.fill, b.fill) &&
     (a.fillEnabled ?? true) === (b.fillEnabled ?? true) &&
     (a.fillOpacity ?? 1) === (b.fillOpacity ?? 1) &&
+    (a.fillBlendMode ?? "normal") === (b.fillBlendMode ?? "normal") &&
     a.fillToken === b.fillToken &&
     Equal.equals(normalizedStack(a.fillStack), normalizedStack(b.fillStack))
   );
@@ -400,6 +408,7 @@ function normalizedEdge(edge: BorderEdge) {
     color: edge.color.toLowerCase(),
     opacity: edge.opacity ?? 1,
     style: edge.style ?? "solid",
+    visible: edge.visible ?? true,
   };
 }
 

@@ -605,7 +605,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, dialog, [role=menu]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .fill-rows, .border-side-rows, dialog, [role=menu]",
         ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||

@@ -200,6 +200,7 @@ export const optionalLayerFields = [
   "fillStack",
   "fillEnabled",
   "fillOpacity",
+  "fillBlendMode",
   "fillToken",
   "themeMode",
   "numberBindings",
@@ -325,6 +326,10 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({
     field: Schema.Literal("fillOpacity"),
     value: layerBodyFields.fillOpacity.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: layerBodyFields.fillBlendMode.schema,
   }),
   Schema.Struct({ field: Schema.Literal("fillToken"), value: layerBodyFields.fillToken.schema }),
   Schema.Struct({ field: Schema.Literal("themeMode"), value: layerBodyFields.themeMode.schema }),
@@ -586,6 +591,73 @@ export const allLayerOverrideFields = verifiedOverrideKeys(
   layerOverrideFieldKeys,
 );
 
+/** Stable name of one paint on a layer. It exists only in the shared room, not in the document. */
+export const FillId = Schema.NonEmptyString.check(Schema.isMaxLength(192)).pipe(
+  Schema.brand("FillId"),
+);
+
+export type FillId = typeof FillId.Type;
+
+const {
+  fill: fillField,
+  fillEnabled: fillEnabledField,
+  fillOpacity: fillOpacityField,
+  fillBlendMode: fillBlendModeField,
+  fillToken: fillTokenField,
+} = layerBodyFields;
+
+/** One paint as a layer's own fill fields hold it. Only that paint can follow a color token. */
+export const StoredFill = Schema.Struct({
+  fill: fillField,
+  fillEnabled: fillEnabledField,
+  fillOpacity: fillOpacityField,
+  fillBlendMode: fillBlendModeField,
+  fillToken: fillTokenField,
+});
+
+export type StoredFill = typeof StoredFill.Type;
+
+/** Single-field write to one paint. Null clears the field. */
+export const FillWrite = Schema.Union([
+  Schema.Struct({ field: Schema.Literal("fill"), value: fillField }),
+  Schema.Struct({
+    field: Schema.Literal("fillEnabled"),
+    value: Schema.NullOr(fillEnabledField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillOpacity"),
+    value: Schema.NullOr(fillOpacityField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: Schema.NullOr(fillBlendModeField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillToken"),
+    value: Schema.NullOr(fillTokenField.schema),
+  }),
+]);
+
+export type FillWrite = typeof FillWrite.Type;
+
+const fillTarget = { id: LayerId, fill: FillId };
+
+/** Changes to one paint of a layer, addressed by its identity instead of its position. */
+export const FillOp = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("layer.fill.add"),
+    ...fillTarget,
+    order: OrderKey,
+    paint: StoredFill,
+  }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.remove"), ...fillTarget }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.restore"), ...fillTarget }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.order"), ...fillTarget, value: OrderKey }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.set"), ...fillTarget, write: FillWrite }),
+]);
+
+export type FillOp = typeof FillOp.Type;
+
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
   // Document metadata registers
@@ -814,6 +886,7 @@ export const PatchOp = Schema.Union([
     slot: LayerId,
     field: LayerOverrideFieldKeySchema,
   }),
+  ...FillOp.members,
 ]);
 
 export type PatchOp = typeof PatchOp.Type;
@@ -921,6 +994,18 @@ export const ThemeTokenRecord = Schema.Struct({
 
 export type ThemeTokenRecord = typeof ThemeTokenRecord.Type;
 
+const fillPlace = { id: FillId, order: OrderKey };
+
+/** A removed paint. It keeps taking edits, so an undo brings back the newest version. */
+export const RemovedFill = Schema.Struct({
+  ...fillPlace,
+  paint: StoredFill,
+  /** The paint was the layer's own fill, which an undo makes it again. */
+  primary: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export type RemovedFill = typeof RemovedFill.Type;
+
 export const LayerRecord = Schema.Struct({
   id: LayerId,
   alive: Schema.Boolean,
@@ -929,6 +1014,15 @@ export const LayerRecord = Schema.Struct({
   order: OrderKey,
   parentSeq: ServerSeq,
   fields: LayerFieldsRecord,
+  /** Names and order of the paints in `fields`. Absent until someone edits the fill stack. */
+  fills: Schema.optionalKey(
+    Schema.Struct({
+      above: Schema.Array(Schema.Struct(fillPlace)),
+      primary: Schema.Struct(fillPlace),
+      below: Schema.Array(Schema.Struct(fillPlace)),
+      removed: Schema.Array(RemovedFill),
+    }),
+  ),
 });
 
 export type LayerRecord = typeof LayerRecord.Type;

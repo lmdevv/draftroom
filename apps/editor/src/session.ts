@@ -71,6 +71,7 @@ import {
   type NumberVariableId,
   type NumberConversionEdit,
   type NumericThemeTokenKind,
+  type OpId,
   type PageCommand,
   type RegisterDelta,
   type Replica,
@@ -1382,74 +1383,58 @@ type ConvertedRoomHistory = {
   readonly future: readonly HistoryEntry[];
 };
 
-function convertHistoryForRoom(current: State): ConvertedRoomHistory {
+/**
+ * Turn snapshots into register deltas, starting at the room's own state. Each step continues from
+ * the replica before it, so list items that have no ID in the document keep the same name.
+ */
+function convertSnapshots(
+  current: State,
+  replica: Replica,
+  entries: readonly HistoryEntry[],
+  nextOpId: () => OpId,
+): readonly HistoryEntry[] {
   const fileId = current.directory.current.id;
+  const converted: HistoryEntry[] = [];
+  let from = replica;
+  let page = current.design.activePageId;
+
+  for (const entry of entries.toReversed()) {
+    if (entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      converted.push(entry);
+      continue;
+    }
+
+    const patch = diffReplica(from, entry.design, nextOpId());
+    const target = applyPatch(from, patch);
+    const { inverse } = buildUndoPatch(target, captureUndoEntry(from, patch), nextOpId());
+
+    converted.push({
+      selection: entry.selection,
+      kind: "patch",
+      fileId,
+      returnPage: page,
+      beforePage: entry.design.activePageId,
+      deltas: inverse,
+    });
+
+    from = target;
+    page = entry.design.activePageId;
+  }
+
+  return converted.toReversed();
+}
+
+function convertHistoryForRoom(current: State, replica: Replica): ConvertedRoomHistory {
   const syntheticClient = ClientId.make("local-pre-share");
   let seq = 1;
 
   const nextOpId = () => ({ clientId: syntheticClient, seq: OperationSeq.make(seq++) });
 
-  const convertedPastReversed: HistoryEntry[] = [];
-  let afterDesign = current.design;
-
-  for (let i = current.past.length - 1; i >= 0; i -= 1) {
-    const entry = current.past[i];
-
-    if (entry === undefined || entry.fileId !== fileId) break;
-
-    if (entry.kind === "patch") {
-      convertedPastReversed.push(entry);
-      continue;
-    }
-
-    const rBefore = designToReplica(entry.design);
-    const patch = diffReplica(rBefore, afterDesign, nextOpId());
-    const deltas = captureUndoEntry(rBefore, patch);
-
-    convertedPastReversed.push({
-      selection: entry.selection,
-      kind: "patch",
-      fileId,
-      returnPage: afterDesign.activePageId,
-      beforePage: entry.design.activePageId,
-      deltas,
-    });
-
-    afterDesign = entry.design;
-  }
-
-  const convertedFutureReversed: HistoryEntry[] = [];
-  let prevDesign = current.design;
-
-  for (let i = current.future.length - 1; i >= 0; i -= 1) {
-    const entry = current.future[i];
-
-    if (entry === undefined || entry.fileId !== fileId) break;
-
-    if (entry.kind === "patch") {
-      convertedFutureReversed.push(entry);
-      continue;
-    }
-
-    const rTarget = designToReplica(entry.design);
-    const reversePatch = diffReplica(rTarget, prevDesign, nextOpId());
-    const deltas = captureUndoEntry(rTarget, reversePatch);
-
-    convertedFutureReversed.push({
-      selection: entry.selection,
-      kind: "patch",
-      fileId,
-      returnPage: prevDesign.activePageId,
-      beforePage: entry.design.activePageId,
-      deltas,
-    });
-
-    prevDesign = entry.design;
-  }
-
   return {
-    past: convertedPastReversed.toReversed(),
-    future: convertedFutureReversed.toReversed(),
+    past: convertSnapshots(current, replica, current.past, nextOpId),
+    future: convertSnapshots(current, replica, current.future, nextOpId),
   };
 }
 
@@ -1480,7 +1465,7 @@ export const session = {
     Effect.runSync(
       SubscriptionRef.modify(state, (current) => {
         const replica = current.replica ?? designToReplica(current.design);
-        const converted = convertHistoryForRoom(current);
+        const converted = convertHistoryForRoom(current, replica);
 
         return [
           replica,

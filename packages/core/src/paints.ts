@@ -1,16 +1,26 @@
 import { Predicate, Struct } from "effect";
 import type { Patch } from "./index.ts";
-import type { Layer, LayerId } from "./model.ts";
+import type { BorderEdge, Layer, LayerId } from "./model.ts";
 import { outlineOf, visibleOutline } from "./outline.ts";
 
 const defaultStroke: NonNullable<Layer["border"]> = { color: "#000000", width: 0 };
 
-/** Returns the stroke only when it is enabled and has a positive width. */
+/** Whether a single border edge is visible and has a positive width. */
+export function edgeVisible(edge: Pick<BorderEdge, "width" | "visible">): boolean {
+  return edge.visible !== false && edge.width > 0;
+}
+
+/** Returns the stroke only when it is enabled and at least one side is visible with positive width. */
 export function visibleStroke(stroke: Layer["border"]): Layer["border"] {
+  if (stroke === undefined || stroke.enabled === false) return undefined;
+
+  if (!stroke.sides) return edgeVisible(stroke) ? stroke : undefined;
+
   if (
-    stroke === undefined ||
-    stroke.enabled === false ||
-    (stroke.width <= 0 && !Object.values(stroke.sides ?? {}).some((side) => side.width > 0))
+    !edgeVisible(stroke) &&
+    !edgeVisible(stroke.sides.right) &&
+    !edgeVisible(stroke.sides.bottom) &&
+    !edgeVisible(stroke.sides.left)
   )
     return undefined;
 
@@ -25,7 +35,7 @@ export function strokeOf(layer: Layer): NonNullable<Layer["border"]> {
 /** Builds a sparse patch targeting the layer's stroke field without touching text box borders. */
 export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>): Patch {
   return layer.kind === "Text"
-    ? { textStroke: Struct.omit(stroke, ["placement", "style", "sides"]) }
+    ? { textStroke: Struct.omit(stroke, ["placement", "style", "sides", "visible"]) }
     : { border: stroke };
 }
 
@@ -168,13 +178,17 @@ export function paintEdits(
       if (
         side.color.toLowerCase() !== color.toLowerCase() ||
         side.width === 0 ||
+        side.visible === false ||
         border.enabled === false
       )
         edits.set(layer.id, {
           border: {
             ...border,
             enabled: true,
-            sides: { ...border.sides, [channel]: { ...side, color, width: side.width || 1 } },
+            sides: {
+              ...border.sides,
+              [channel]: { ...Struct.omit(side, ["visible"]), color, width: side.width || 1 },
+            },
           },
         });
     } else {
@@ -182,11 +196,12 @@ export function paintEdits(
 
       if (
         visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase() ||
-        stroke.width === 0
+        stroke.width === 0 ||
+        stroke.visible === false
       ) {
         const width = stroke.width || 1;
 
-        const nextStroke = { ...Struct.omit(stroke, ["enabled"]), width, color };
+        const nextStroke = { ...Struct.omit(stroke, ["enabled", "visible"]), width, color };
 
         edits.set(layer.id, strokePatch(layer, nextStroke));
       }

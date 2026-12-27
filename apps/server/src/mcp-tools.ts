@@ -1341,7 +1341,9 @@ function serverStylePatch(tool: string, layer: Layer, styles: Parameters<typeof 
     Effect.mapError(({ property }) => {
       const value = styles[property];
 
-      return (/^outline(?:-?color)?$/i.test(property) || /^background-?image$/i.test(property)) &&
+      return (/^outline(?:-?color)?$/i.test(property) ||
+        /^border(?:-?(?:top|right|bottom|left))?$/i.test(property) ||
+        /^background-?image$/i.test(property)) &&
         Predicate.isString(value) &&
         needsColorEngine(value)
         ? new BrowserRequired({

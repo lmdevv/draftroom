@@ -396,3 +396,35 @@ it("emits Tailwind v4 CSS variable prefixes for all bindable typed tokens", () =
     "opacity-[var(--opacity-half,_50%)]",
   );
 });
+
+it("emits background-blend-mode for stacked fills and omits hidden border sides in CSS and Tailwind", () => {
+  const rule = css({
+    ...frame,
+    fill: "#ff8080",
+    fillBlendMode: "multiply",
+    fillStack: {
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    },
+    border: {
+      width: 6,
+      color: "#112233",
+      style: "solid",
+      visible: false,
+      sides: {
+        right: { width: 0, color: "#000000" },
+        bottom: { width: 4, color: "#445566", style: "dashed" },
+        left: { width: 2, color: "#778899", style: "dotted" },
+      },
+    },
+  });
+
+  expect(rule).toContain("background-blend-mode: multiply, normal;");
+  expect(rule).not.toContain("border-top:");
+  expect(rule).not.toContain("border-right:");
+  expect(rule).toContain("border-bottom: 4px dashed #445566;");
+  expect(rule).toContain("border-left: 2px dotted #778899;");
+  expect(tailwindClass("background-blend-mode", "multiply, normal")).toBe(
+    "[background-blend-mode:multiply,_normal]",
+  );
+});
