@@ -1,17 +1,21 @@
 import { useMemo, type CSSProperties, type ReactElement } from "react";
-import { Eye, EyeOff, MessageCircle, X } from "lucide-react";
+import { CheckCircle2, Ellipsis, Eye, EyeOff, MessageCircle, RotateCcw, X } from "lucide-react";
 import {
   filterAndSortCommentThreads,
   isCommentThreadUnread,
+  type AccessRole,
   type CommentAuthorId,
   type CommentSortMode,
+  type CommentStatus,
   type CommentThread,
   type CommentThreadId,
+  type CommentThreadReadState,
   type DesignFile,
   type PageId,
 } from "@draftroom/core";
 import { sceneOverrideForPage } from "./comment-geometry.ts";
 import type { Scene } from "./geometry.ts";
+import type { MenuAnchor } from "./menu.tsx";
 
 /** Filter and sort state shared between the comments panel and canvas pin overlay. */
 export interface CommentPanelFilters {
@@ -29,12 +33,16 @@ type CommentPanelProps = {
   readonly filters: CommentPanelFilters;
   readonly commentsHidden: boolean;
   readonly activeThreadId: CommentThreadId | null;
+  readonly openMenuThreadId: CommentThreadId | null;
   readonly selfAuthorId: CommentAuthorId;
+  readonly role: AccessRole;
   readonly canComment?: boolean;
-  readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
+  readonly readState: ReadonlyMap<CommentThreadId, CommentThreadReadState>;
   readonly onChangeFilters: (next: CommentPanelFilters) => void;
   readonly onToggleHidden: () => void;
   readonly onSelectThread: (threadId: CommentThreadId) => void;
+  readonly onSetThreadStatus: (threadId: CommentThreadId, status: CommentStatus) => void;
+  readonly onOpenThreadMenu: (threadId: CommentThreadId, anchor: MenuAnchor) => void;
   readonly onClose: () => void;
 };
 
@@ -59,14 +67,20 @@ export function CommentPanel({
   filters,
   commentsHidden,
   activeThreadId,
+  openMenuThreadId,
   selfAuthorId,
+  role,
   canComment = true,
-  readTimestamps,
+  readState,
   onChangeFilters,
   onToggleHidden,
   onSelectThread,
+  onSetThreadStatus,
+  onOpenThreadMenu,
   onClose,
 }: CommentPanelProps): ReactElement {
+  const canChangeStatus = canComment && (role === "editor" || role === "admin");
+
   const authors = useMemo(() => {
     const names = new Set<string>();
 
@@ -240,11 +254,7 @@ export function CommentPanel({
           {resolvedItems.map(({ thread, resolved }) => {
             const root = thread.messages[0];
 
-            const unread = isCommentThreadUnread(
-              thread,
-              readTimestamps.get(thread.id),
-              selfAuthorId,
-            );
+            const unread = isCommentThreadUnread(thread, readState.get(thread.id), selfAuthorId);
 
             const active = thread.id === activeThreadId;
             const replyCount = Math.max(0, thread.messages.length - 1);
@@ -261,14 +271,17 @@ export function CommentPanel({
                     : "";
 
             return (
-              <li key={thread.id}>
+              <li
+                key={thread.id}
+                className="comments-panel-item"
+                data-comment-list-item={thread.id}
+                data-comment-status={thread.status}
+                data-comment-unread={unread ? "true" : "false"}
+                data-comment-active={active ? "true" : undefined}
+              >
                 <button
                   type="button"
-                  className="comments-panel-item"
-                  data-comment-list-item={thread.id}
-                  data-comment-status={thread.status}
-                  data-comment-unread={unread ? "true" : "false"}
-                  data-comment-active={active ? "true" : undefined}
+                  className="comments-panel-item-open"
                   onClick={() => onSelectThread(thread.id)}
                 >
                   <div className="comments-panel-item-top">
@@ -277,7 +290,10 @@ export function CommentPanel({
                     </span>
                     <span className="comment-author">{root.author.name}</span>
                     {unread ? (
-                      <span className="comments-pill comments-pill-unread">Unread</span>
+                      <span className="comments-pill comments-pill-unread">
+                        <span className="comments-row-unread-dot" aria-hidden="true" />
+                        Unread
+                      </span>
                     ) : null}
                     {thread.status === "resolved" ? (
                       <span className="comments-pill comments-pill-resolved">Resolved</span>
@@ -296,6 +312,53 @@ export function CommentPanel({
                     ) : null}
                   </div>
                 </button>
+                <div className="comments-panel-item-actions">
+                  {thread.status === "open" ? (
+                    <button
+                      type="button"
+                      className="comment-icon-btn"
+                      aria-label="Resolve comment"
+                      title={
+                        canChangeStatus ? "Resolve comment" : "Only editors can resolve comments"
+                      }
+                      disabled={!canChangeStatus}
+                      onClick={() => onSetThreadStatus(thread.id, "resolved")}
+                    >
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="comment-icon-btn"
+                      aria-label="Reopen comment"
+                      title={
+                        canChangeStatus ? "Reopen comment" : "Only editors can reopen comments"
+                      }
+                      disabled={!canChangeStatus}
+                      onClick={() => onSetThreadStatus(thread.id, "open")}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="comment-icon-btn"
+                    aria-label="Comment thread actions"
+                    aria-haspopup="menu"
+                    aria-expanded={openMenuThreadId === thread.id}
+                    title="Comment thread actions"
+                    onClick={(event) => {
+                      const box = event.currentTarget.getBoundingClientRect();
+                      onOpenThreadMenu(thread.id, {
+                        x: box.right,
+                        y: box.bottom + 4,
+                        align: "end",
+                      });
+                    }}
+                  >
+                    <Ellipsis size={14} aria-hidden="true" />
+                  </button>
+                </div>
               </li>
             );
           })}

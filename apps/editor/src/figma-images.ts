@@ -2,6 +2,7 @@ import { Effect, Redacted, Schema, Struct } from "effect";
 import {
   activePage,
   withSheet,
+  type BlendMode,
   type DesignFile,
   type FillPaint,
   type ImageFill,
@@ -92,6 +93,7 @@ type ResolvedFigmaImage = {
   readonly fill: ImageFill;
   readonly opacity: number;
   readonly visible: boolean;
+  readonly blendMode?: BlendMode;
 };
 
 /** Remap missing-image layer IDs 1-to-1 after `placeBranches` or `targetedCopies` assigns fresh IDs. */
@@ -352,6 +354,7 @@ export const fetchFigmaImages = Effect.fn("figma.fetchImages")(function* (
       fill: { ...baseFill, fit: item.fit },
       opacity: item.opacity,
       visible: item.visible,
+      ...(item.blendMode !== undefined && { blendMode: item.blendMode }),
     });
   }
 
@@ -382,12 +385,13 @@ export function applyResolvedFigmaImages(
     appliedCount += 1;
 
     if (layer.fillEnabled === false) {
-      const cleaned = Struct.omit(layer, ["fillToken"]);
+      const cleaned = Struct.omit(layer, ["fillToken", "fillBlendMode"]);
       nextLayers.push({
         ...cleaned,
         fill: entry.fill,
         fillEnabled: entry.visible,
         fillOpacity: entry.opacity,
+        ...(entry.blendMode !== undefined && { fillBlendMode: entry.blendMode }),
       });
       continue;
     }
@@ -396,6 +400,7 @@ export function applyResolvedFigmaImages(
       fill: entry.fill,
       fillEnabled: entry.visible,
       fillOpacity: entry.opacity,
+      ...(entry.blendMode !== undefined && { fillBlendMode: entry.blendMode }),
     };
 
     const existingStack = layer.fillStack;

@@ -585,6 +585,17 @@ test("MCP edits an artboard, reports rendered bounds and undoes each batch in on
     });
 
     expect(relocated).toMatchObject({ nodes: [{ parent: artboard }] });
+
+    const rejoined = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, parentId: stack.id, index: 0 }],
+    });
+
+    expect(rejoined).toMatchObject({
+      measured: true,
+      nodes: [{ id: badge.id, parent: stack.id, geometry: { x: 20, width: 64 } }],
+    });
+    await expect(flag).toHaveCSS("position", "relative");
+    await page.keyboard.press("Control+z");
     await page.keyboard.press("Control+z");
 
     const replacement = await invoke(client, "write_html", {
@@ -2599,6 +2610,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const expected = {
       colorTokens: [{ id: leaf, name: "Grove / Leaf", value: "#3e6953" }],
+      themeTokens: [],
       numberVariables: [{ id: gap, name: "Grove / Gap", value: 16 }],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2650,6 +2662,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const edited = {
       colorTokens: [{ id: leaf, name: "Grove / Fern", value: "#238966" }],
+      themeTokens: [],
       numberVariables: [],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2939,6 +2952,62 @@ test("MCP reads, searches, updates and exports first and last baseline alignment
     });
 
     expect(rejected.isError).toBe(true);
+
+    // Per-fill blend modes and per-side border visibility through write_html, update_styles, get_computed_styles, and get_jsx.
+    const blended = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<div layer-name="BlendedCard" style="width:180px;height:100px;background-image:linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff);background-blend-mode:multiply, normal;border-top:6px solid #112233;border-bottom:4px dashed #445566;border-left:2px dotted #778899"></div>',
+    });
+
+    const cardId = changedIds(blended).nodes[0]?.id;
+
+    if (cardId === undefined) throw new Error("Missing blended card");
+
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [cardId] })).toMatchObject({
+      nodes: [
+        {
+          id: cardId,
+          styles: {
+            backgroundBlendMode: "multiply, normal",
+            borderTop: "6px solid rgb(17, 34, 51)",
+            borderBottom: "4px dashed rgb(68, 85, 102)",
+          },
+        },
+      ],
+    });
+
+    await invoke(client, "update_styles", {
+      updates: [
+        {
+          nodeIds: [cardId],
+          styles: { backgroundBlendMode: "screen, normal", borderTop: "none" },
+        },
+      ],
+    });
+
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [cardId] })).toMatchObject({
+      nodes: [
+        {
+          id: cardId,
+          styles: {
+            backgroundBlendMode: "screen, normal",
+            borderTop: expect.stringMatching(/^0px none /),
+            borderBottom: "4px dashed rgb(68, 85, 102)",
+          },
+        },
+      ],
+    });
+
+    const cardJsxInline = await invoke(client, "get_jsx", { nodeId: cardId, styles: "inline" });
+    expect(JSON.stringify(cardJsxInline)).toContain(
+      '\\"backgroundBlendMode\\":\\"screen, normal\\"',
+    );
+    expect(JSON.stringify(cardJsxInline)).not.toContain("borderTop");
+    expect(JSON.stringify(cardJsxInline)).toContain("borderBottom");
+
+    const cardJsxTailwind = await invoke(client, "get_jsx", { nodeId: cardId, styles: "tailwind" });
+    expect(JSON.stringify(cardJsxTailwind)).toContain("[background-blend-mode:screen,_normal]");
   } finally {
     await client.close();
   }

@@ -1,6 +1,17 @@
 import { assert, describe, it } from "vitest";
 import { Redacted } from "effect";
-import { LayerId, PageId, RoomId, fromSheet, newLayer, type DesignFile } from "@draftroom/core";
+import {
+  CommentAuthorId,
+  CommentMessageId,
+  CommentThreadId,
+  LayerId,
+  PageId,
+  RoomId,
+  fromSheet,
+  newLayer,
+  type CommentThread,
+  type DesignFile,
+} from "@draftroom/core";
 import {
   buildDeepLink,
   parseDesktopKey,
@@ -191,5 +202,110 @@ describe("resolveLinkInDesign", () => {
     assert.deepEqual(resolveLinkInDesign(doc, { pageId: PageId.make("gone") }), {
       kind: "missing-page",
     });
+  });
+
+  it("builds, parses, and resolves comment thread deep links without secrets and reports deleted threads", () => {
+    const threadId = CommentThreadId.make("thread-review-1");
+
+    const localComment = buildDeepLink({
+      origin: "http://127.0.0.1:4175",
+      pathname: "/",
+      context: { kind: "local", fileId: FileId.make("file-1") },
+      pageId: page2Id,
+      commentThreadId: threadId,
+    });
+
+    assert.equal(
+      localComment.url,
+      "http://127.0.0.1:4175/#file=file-1&page=page-2&comment=thread-review-1",
+    );
+    assert.match(localComment.notice, /this browser only/i);
+    assert.notInclude(localComment.url, "token=");
+    assert.deepEqual(parseUrlFragment(new URL(localComment.url).hash).target, {
+      fileId: FileId.make("file-1"),
+      pageId: page2Id,
+      commentThreadId: threadId,
+    });
+
+    const roomComment = buildDeepLink({
+      origin: "https://draftroom.example.test",
+      pathname: "/app",
+      context: {
+        kind: "room",
+        roomId: RoomId.make("room_42"),
+        wsUrl: "wss://rooms.example.test/ws",
+      },
+      pageId: page2Id,
+      commentThreadId: threadId,
+    });
+
+    assert.notInclude(roomComment.url, "token");
+    assert.notInclude(roomComment.url, sampleUuid);
+    assert.match(roomComment.notice, /access to this file/i);
+    const parsedRoom = parseUrlFragment(new URL(roomComment.url).hash);
+    assert.equal(parsedRoom.room?.roomId, RoomId.make("room_42"));
+    assert.isUndefined(parsedRoom.room?.token);
+    assert.deepEqual(parsedRoom.target, {
+      roomId: RoomId.make("room_42"),
+      pageId: page2Id,
+      commentThreadId: threadId,
+    });
+
+    const desktopComment = buildDeepLink({
+      origin: "http://127.0.0.1:4176",
+      pathname: "/",
+      context: { kind: "desktop" },
+      pageId: page2Id,
+      commentThreadId: threadId,
+    });
+
+    assert.equal(desktopComment.url, "http://127.0.0.1:4176/#page=page-2&comment=thread-review-1");
+    assert.notInclude(desktopComment.url, sampleUuid);
+    assert.match(desktopComment.notice, /desktop document/i);
+
+    const movedLayerThread: CommentThread = {
+      id: threadId,
+      anchor: {
+        kind: "layer",
+        layerId: layerB.id,
+        offsetX: 0.5,
+        offsetY: 0.5,
+        fallbackPageId: page1.id,
+        fallbackX: 10,
+        fallbackY: 10,
+      },
+      status: "open",
+      createdAt: 1000,
+      updatedAt: 1000,
+      messages: [
+        {
+          id: CommentMessageId.make("m1"),
+          threadId,
+          author: { id: CommentAuthorId.make("alice"), name: "Alice", color: "#6346ed" },
+          body: "Check spacing",
+          attachments: [],
+          reactions: [],
+          createdAt: 1000,
+        },
+      ],
+    };
+
+    // Follows a layer-anchored comment whose layer moved to page 2 even if the URL had page 1.
+    assert.deepEqual(
+      resolveLinkInDesign(doc, { pageId: page1.id, commentThreadId: threadId }, [movedLayerThread]),
+      { kind: "comment", pageId: page2Id, threadId },
+    );
+
+    // Deleted comment on an existing page opens the page and reports missing-comment.
+    assert.deepEqual(resolveLinkInDesign(doc, { pageId: page2Id, commentThreadId: threadId }, []), {
+      kind: "missing-comment",
+      pageId: page2Id,
+    });
+
+    // Deleted page still reports missing-page.
+    assert.deepEqual(
+      resolveLinkInDesign(doc, { pageId: PageId.make("gone"), commentThreadId: threadId }, []),
+      { kind: "missing-page" },
+    );
   });
 });

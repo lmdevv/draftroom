@@ -1315,6 +1315,49 @@ test("pasted code brings its remote images, and names what it leaves out", async
   await expect(page.locator("output.status")).toContainText("Some HTML omitted");
 });
 
+test("a pasted drawing cannot run scripts or load pictures by itself", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const direct: string[] = [];
+  // The importer fetches a picture as data. Anything else was started by the pasted element.
+  await context.route("https://example.test/**", (route) => {
+    if (route.request().resourceType() !== "fetch") direct.push(route.request().url());
+
+    return route.abort();
+  });
+  await page.goto("/");
+
+  const media =
+    '<img src="https://example.test/a.png" srcset="https://example.test/b.png 2x" onerror="document.title=1">' +
+    '<video src="https://example.test/c.mp4" onerror="document.title=1"></video>';
+
+  const drawing = (style: string) =>
+    `<svg style="${style}" width="10" height="10"><foreignObject>${media}</foreignObject><path d="M0 0L5 5"/></svg>`;
+
+  const title = await page.title();
+
+  await openDesign(page, blankFile);
+  await pasteText(page, "<div>" + drawing("") + "</div>");
+  await expect.poll(async () => (await savedLayers(page)).length).toBeGreaterThan(0);
+  const before = (await savedLayers(page)).length;
+  await pasteText(page, drawing("left: 1px"));
+  await expect.poll(async () => (await savedLayers(page)).length).toBeGreaterThan(before);
+  // A picture that fails reports it in a later task.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const image = new Image();
+        image.addEventListener("error", resolve);
+        image.src = "data:image/png,";
+      }),
+  );
+
+  expect(direct).toEqual([]);
+  expect(await page.title()).toBe(title);
+});
+
 test("prose and ordinary source files paste as words, not as the layers they mention", async ({
   page,
   context,

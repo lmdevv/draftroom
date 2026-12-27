@@ -47,7 +47,15 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
     ...modes.map(({ id, name }) => ({ value: id, label: name })),
   ];
 
-  const hasTokens = [design.colorTokens, design.typographyTokens, design.numberVariables].some(
+  const hasTokens = [
+    design.colorTokens,
+    design.themeTokens,
+    design.typographyTokens,
+    design.numberVariables,
+  ].some((items) => (items?.length ?? 0) > 0);
+
+  // Tailwind has no theme names for number variables and type styles.
+  const hasTailwindTokens = [design.colorTokens, design.themeTokens].some(
     (items) => (items?.length ?? 0) > 0,
   );
 
@@ -245,6 +253,15 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
           <button type="button" onClick={() => void session.pasteTheme()}>
             Paste theme
           </button>
+          {hasTailwindTokens ? (
+            <button
+              type="button"
+              className="theme-tailwind"
+              onClick={session.downloadTailwindTheme}
+            >
+              Download Tailwind theme CSS
+            </button>
+          ) : null}
         </div>
       ) : null}
       {error !== undefined ? <p role="alert">{error}</p> : null}

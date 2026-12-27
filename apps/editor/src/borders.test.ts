@@ -1,7 +1,7 @@
 import { LayerId, newLayer, type Border, type Layer } from "@draftroom/core";
 import { expect, it } from "vitest";
 import { arrangementEdits } from "./arrange.ts";
-import { innerRadius } from "./borders.ts";
+import { borderOverlay, innerRadius } from "./borders.ts";
 import { fitFrame } from "./fit-frame.ts";
 import { contentOffset, indexScene, paddingBox } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
@@ -91,4 +91,34 @@ it("gives the inside of a centered border its own corners", () => {
   expect(innerRadius(plain)).toBe("11px");
   expect(innerRadius({ ...plain, border: { ...line, placement: "outside" } })).toBe("inherit");
   expect(innerRadius({ ...plain, radius: 0 })).toBe("inherit");
+});
+
+it("treats a hidden border side as zero width in content box, layout, alignment, fitting, overlay and export bounds", () => {
+  const topHidden: Border = { ...border, visible: false };
+  const hiddenTopFrame: Layer = { ...frame, border: topHidden };
+  const scene = indexScene({ version: 1, name: "TopHidden", layers: [hiddenTopFrame, child] });
+
+  // Top is hidden (width 0), right is 4, bottom is 6, left is 8.
+  expect(contentOffset(scene, hiddenTopFrame)).toEqual({ x: -8, y: 0 });
+  expect(paddingBox(hiddenTopFrame)).toEqual({ width: 328, height: 162 });
+  expect(arrangementEdits(scene, [child], { axis: "y", mode: "end" }).get(child.id)).toMatchObject({
+    y: 130,
+  });
+  expect(fitFrame(scene, hiddenTopFrame).get(hiddenTopFrame.id)).toMatchObject({
+    width: 52,
+    height: 38,
+  });
+
+  const outsideHiddenTop: Layer = {
+    ...frame,
+    border: { ...topHidden, placement: "outside" },
+  };
+
+  expect(exportBounds(outsideHiddenTop)).toEqual({ x: -8, y: 0, width: 352, height: 174 });
+  const overlay = borderOverlay(outsideHiddenTop);
+  expect(overlay).toBeDefined();
+  expect(overlay?.top).toBe(0);
+  expect(overlay?.borderTop).toBeUndefined();
+  expect(overlay?.borderBottom).toBe("6px solid #643223");
+  expect(overlay?.borderLeft).toBe("8px solid #643223");
 });

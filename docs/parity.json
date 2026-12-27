@@ -1217,7 +1217,7 @@
         "productTest": "apps/editor/e2e/compositing.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference. Partly compared with Paper on 2026-12-27."
+      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference. Each fill has its own blend mode (apps/editor/e2e/fill-stack.spec.ts) and each border side can be hidden (apps/editor/e2e/borders.spec.ts). Plus Lighter works only for a whole layer. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.vector-and-svg",
@@ -1353,7 +1353,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Paper's React code is shorter."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Copied React and Tailwind match the canvas on 8 boards and paste back as the same layers, except live shaders (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.copy-tailwind",
@@ -1369,7 +1369,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared on 2026-12-27: Paper's code is shorter and uses the default Tailwind scale."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared with Paper on 2026-12-27. Copied code now uses the default Tailwind scale and leaves out default styles, as Paper does (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.svg-export",
@@ -1466,9 +1466,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. Comparison remains pending."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "styles.spacing-and-radius-variables",
@@ -1553,7 +1553,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility and typography across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "components.variants-and-props",
@@ -1622,7 +1622,7 @@
         "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. Direct Paper comparison remains pending."
+      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. apps/editor/src/fill-room.test.ts covers concurrent edits of one fill list. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.canvas-comments",
@@ -1639,7 +1639,7 @@
         "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. Direct Paper comparison remains pending."
+      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. apps/editor/e2e/comment-actions.spec.ts covers deleting, marking as unread and links to a thread. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.share-and-permissions",
