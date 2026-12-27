@@ -200,6 +200,23 @@ function rebasePendingComments(
   return current;
 }
 
+/** Copy threads with the images that they do not hold themselves, where `images` has them. */
+function withImages(
+  threads: readonly CommentThread[],
+  images: ReadonlyMap<CommentAttachment["id"], string | null>,
+): readonly CommentThread[] {
+  const change = (message: CommentMessage): CommentMessage => ({
+    ...message,
+    attachments: message.attachments.map((attachment) => {
+      const dataUrl = attachment.dataUrl ?? images.get(attachment.id) ?? null;
+
+      return dataUrl === null ? attachment : { ...attachment, dataUrl };
+    }),
+  });
+
+  return threads.map((thread) => mapThreadMessages(thread, change));
+}
+
 /**
  * Reactive comment store supporting both collaborative rooms (with IndexedDB offline queueing,
  * idempotent `OpId`s, optimistic rebasing, and reconnect catch-up) and standalone local files
@@ -307,17 +324,8 @@ export class CommentStore {
 
     const images = new Map(loaded);
 
-    const withImages = (message: CommentMessage): CommentMessage => ({
-      ...message,
-      attachments: message.attachments.map((attachment) => {
-        const dataUrl = attachment.dataUrl ?? images.get(attachment.id) ?? null;
-
-        return dataUrl === null ? attachment : { ...attachment, dataUrl };
-      }),
-    });
-
     return {
-      threads: threads.map((thread) => mapThreadMessages(thread, withImages)),
+      threads: withImages(threads, images),
       missingImages: loaded.filter(([, dataUrl]) => dataUrl === null).length,
     };
   }
@@ -573,6 +581,36 @@ export class CommentStore {
     }
 
     this.pendingWaiters.clear();
+  }
+
+  /**
+   * Prepare the comments of a room for the local file that takes over its content.
+   *
+   * @param complete - The room had sent all its comments. Otherwise it cannot remove one from the file.
+   */
+  leaveRoomFor(fileId: FileId, complete: boolean): void {
+    const stored = this.loadStoredThreads(fileId);
+    const images = new Map<CommentAttachment["id"], string | null>();
+
+    for (const { messages } of stored) {
+      for (const { attachments } of messages) {
+        for (const { id, dataUrl } of attachments) images.set(id, dataUrl ?? null);
+      }
+    }
+
+    const threads = withImages(this.threads, images);
+    const known = new Set(threads.map((thread) => thread.id));
+
+    this.threads = complete
+      ? threads
+      : [...threads, ...stored.filter((thread) => !known.has(thread.id))];
+  }
+
+  /** Leave the comments of a room behind, because none of its content stays here. */
+  dropRoomComments(): void {
+    this.roomId = null;
+    this.activeFileId = null;
+    this.threads = [];
   }
 
   /** Bind local-file storage to `fileId` when running standalone (outside a collaborative room). */

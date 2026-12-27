@@ -75,6 +75,7 @@ import {
   importTokens,
   exportTokens,
   type BreakpointCommand,
+  type CommentThread,
   type DesignFile,
   type NumberVariableId,
   type NumberConversionEdit,
@@ -134,6 +135,14 @@ import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
 import { StorageFailure, loadFiles, saveFiles, type FilesChanged } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import {
+  accessEnded,
+  contentToKeep,
+  freeFileName,
+  rememberRoomOrigin,
+  roomOriginFile,
+  type RoomAddress,
+} from "./left-room.ts";
 import { commentStore } from "./comment-store.ts";
 
 const ROOM_FILE_SWITCH_NOTICE =
@@ -219,6 +228,8 @@ type State = {
   readonly message: string;
   /** `outdated` means another tab changed the stored files. */
   readonly autosave: "ready" | "paused" | "failed" | "outdated";
+  /** The file that `design` belongs to, or null for the design of a room. Only this file is saved. */
+  readonly designFile: FileId | null;
   /** The open design is the stored file that `directory` names. A design from a room is not. */
   readonly localFileOpen: boolean;
   readonly past: readonly HistoryEntry[];
@@ -341,6 +352,7 @@ const state = Effect.runSync(
     sheet: project(initial.design),
     message: initial.message,
     autosave: initial.readable ? "ready" : "paused",
+    designFile: collab.isCollaborative() ? null : initial.directory.current.id,
     localFileOpen: desktopKey === undefined && !collab.isCollaborative() && initial.readable,
     past: [],
     future: [],
@@ -375,20 +387,23 @@ const persist = Effect.fn("document.persist")(function* (
 
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
-  const previous = saveDirectory ? before?.directory.current.id : undefined;
+  // Saving a design into another file would replace that file.
+  if (next.designFile !== next.directory.current.id) {
+    const message = "This design is not saved in My files. Download a copy.";
 
-  return yield* saveFiles(next.design, next.directory, previous).pipe(
+    return { ...next, autosave: "failed" as const, message };
+  }
+
+  return yield* saveFiles(next.design, next.directory, saveDirectory).pipe(
     Effect.match({
       onSuccess: (): State => ({
         ...next,
         autosave: "ready",
-        // A change to the file list alone does not store the open design.
-        localFileOpen:
-          next.localFileOpen || previous === undefined || previous !== next.directory.current.id,
+        localFileOpen: true,
         message: "Saved locally",
       }),
       onFailure: (error): State => ({
-        ...(previous !== undefined && before ? before : next),
+        ...(saveDirectory && before ? before : next),
         autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
         message: saveProblem(error) + ". Download a copy.",
       }),
@@ -401,6 +416,7 @@ function switchTo(current: State, target: FileEntry) {
     file: Symbol(),
     directory: changeFile(current.directory, current.design, target),
     design: target.design,
+    designFile: target.id,
     replica: null,
     sheet: project(target.design),
   };
@@ -1594,6 +1610,155 @@ const pasteTokens = Effect.fn("session.pasteTokens")(function* (text: string) {
   );
 });
 
+/** Save what a room left behind, and tell where it is and how to get back to the file before it. */
+const keepRoomContent = Effect.fn("session.keepRoomContent")(function* (
+  current: State,
+  stored: Effect.Success<ReturnType<typeof loadFiles>>,
+  content: DesignFile,
+  own: FileEntry | undefined,
+) {
+  const { directory, design } = stored;
+  const now = Date.now();
+  const before = { ...directory.current, design };
+
+  const target: FileEntry =
+    own === undefined
+      ? {
+          id: FileId.make(crypto.randomUUID()),
+          folder: null,
+          createdAt: now,
+          updatedAt: now,
+          design: {
+            ...content,
+            name: freeFileName(
+              content.name,
+              [before, ...directory.files].map((file) => file.design.name),
+            ),
+          },
+        }
+      : { ...own, updatedAt: now, design: content };
+
+  const name = "“" + target.design.name + "”";
+
+  const next: State = {
+    ...current,
+    file: content === current.design ? current.file : Symbol(),
+    directory:
+      target.id === directory.current.id
+        ? { ...directory, current: { ...directory.current, updatedAt: now } }
+        : changeFile(directory, design, target),
+    design: target.design,
+    designFile: target.id,
+    sheet: project(target.design),
+    localFileOpen: false,
+  };
+
+  const others =
+    before.id === target.id ? "" : " “" + design.name + "” is unchanged. Open it from My files.";
+
+  return yield* saveFiles(next.design, next.directory, target.id !== before.id).pipe(
+    Effect.match({
+      onSuccess: (): State => ({
+        ...next,
+        autosave: "ready",
+        localFileOpen: true,
+        message:
+          (own === undefined
+            ? name + " is now a file in My files."
+            : name + " has the last content of the room.") + others,
+      }),
+      onFailure: (error): State => ({
+        ...next,
+        autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
+        message: name + " is not saved. " + saveProblem(error) + ". Download a copy." + others,
+      }),
+    }),
+  );
+});
+
+/** Go back to the files of this browser, with the comments of the room only next to its content. */
+const closeRoom = Effect.fn("session.closeRoom")(function* () {
+  yield* Effect.sync(saveOpenEdit);
+  const room = collab.getSnapshot();
+  const { complete: commentsComplete } = commentStore.getSnapshot();
+  collab.leaveRoom();
+
+  const kept = yield* SubscriptionRef.modifyEffect(state, (shown) =>
+    Effect.gen(function* () {
+      const current: State = { ...shown, replica: null, past: [], future: [] };
+
+      const address: RoomAddress | undefined =
+        room.roomId === null || room.wsUrl === null
+          ? undefined
+          : { roomId: room.roomId, wsUrl: room.wsUrl };
+
+      const stored = yield* Effect.option(loadFiles());
+
+      if (Option.isNone(stored) || !stored.value.readable) {
+        const content = contentToKeep(room, current.design, false);
+        const files = Option.getOrUndefined(stored);
+        const design = content ?? files?.design ?? fromSheet(sample);
+
+        return [
+          content !== undefined,
+          {
+            ...current,
+            file: Symbol(),
+            directory: firstFile(),
+            design,
+            designFile: null,
+            sheet: project(design),
+            autosave: "paused" as const,
+            localFileOpen: false,
+            message: "Could not load files. Autosave paused. Download a copy.",
+          },
+        ] as const;
+      }
+
+      const files = stored.value;
+
+      // Only a room that was open here can say what its file contains now.
+      const own =
+        address !== undefined && room.documentLoaded
+          ? roomOriginFile(address, files.design, files.directory)
+          : undefined;
+
+      const content = contentToKeep(room, current.design, own !== undefined);
+
+      if (content === undefined) {
+        const reason = accessEnded(room)
+          ? "Your access to the shared file ended, so no copy of it was kept."
+          : "The shared file never opened here.";
+
+        return [
+          false,
+          {
+            ...current,
+            file: Symbol(),
+            directory: files.directory,
+            design: files.design,
+            designFile: files.directory.current.id,
+            sheet: project(files.design),
+            autosave: "ready" as const,
+            localFileOpen: true,
+            message: reason + " “" + files.design.name + "” is open instead.",
+          },
+        ] as const;
+      }
+
+      const next = yield* keepRoomContent(current, files, content, own);
+      commentStore.leaveRoomFor(next.directory.current.id, commentsComplete);
+
+      if (address !== undefined && own !== undefined && next.autosave === "ready")
+        rememberRoomOrigin(address, own.id, next.design, commentStore.getThreadsForExport());
+
+      return [true, next] as const;
+    }),
+  );
+
+  if (!kept) commentStore.dropRoomComments();
+});
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
@@ -1601,10 +1766,19 @@ export const session = {
    * Transition the current local document into a collaborative room without losing the
    * document state or undo safety: same-file snapshot history entries become operation-based
    * register deltas so post-share undo never reverts another collaborator's edits.
+   *
+   * @param uploaded - The state and the comments that the room was made from.
    */
-  enterRoom: (): Replica =>
+  enterRoom: (
+    room: RoomAddress,
+    uploaded: { readonly state: State; readonly comments: readonly CommentThread[] },
+  ): Replica =>
     Effect.runSync(
       SubscriptionRef.modify(state, (current) => {
+        const { state: source, comments } = uploaded;
+
+        if (current.file === source.file && source.localFileOpen && current.localFileOpen)
+          rememberRoomOrigin(room, source.directory.current.id, source.design, comments);
         const replica = current.replica ?? designToReplica(current.design);
         const converted = convertHistoryForRoom(current, replica);
 
@@ -1613,6 +1787,8 @@ export const session = {
           {
             ...current,
             replica,
+            designFile: null,
+            localFileOpen: false,
             past: converted.past,
             future: converted.future,
             message: "",
@@ -1620,12 +1796,16 @@ export const session = {
         ] as const;
       }),
     ),
-  /** Exit collaborative room mode cleanly while keeping the current document visible locally. */
-  leaveRoom: () =>
+  /**
+   * Leave the room in a browser tab. Its content goes into the local file that the room started
+   * from, or into a new one.
+   */
+  closeRoom: (): void => Effect.runSync(closeRoom()),
+  /** Keep the document of a room in a desktop tab, as a file without a place on disk. */
+  leaveRoomInDesktop: () =>
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
-        localFileOpen: false,
         replica: null,
         past: [],
         future: [],
@@ -1705,6 +1885,8 @@ export const session = {
         return {
           ...current,
           design,
+          designFile: null,
+          localFileOpen: false,
           replica,
           sheet: project(design),
           ...(notice !== undefined && { message: notice }),

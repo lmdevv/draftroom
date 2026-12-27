@@ -429,10 +429,12 @@ function LocalShareContent({
           ? params.ownerName.trim()
           : (existingSession?.displayName ?? "Owner");
 
+      const uploaded = session.get();
+
       const created = await createSharedRoom({
         httpUrl: params.httpUrl,
-        design: session.get().design,
-        teamName: session.get().design.name.trim() || "Draftroom Team",
+        design: uploaded.design,
+        teamName: uploaded.design.name.trim() || "Draftroom Team",
         ownerName: effectiveOwnerName,
         ...(existingSession === null && {
           ownerEmail: params.ownerEmail.trim() || "owner@example.test",
@@ -465,7 +467,10 @@ function LocalShareContent({
               authorColor: color,
             });
 
-      const initialReplica = session.enterRoom();
+      const initialReplica = session.enterRoom(
+        { roomId: created.data.roomId, wsUrl: params.wsUrl },
+        { state: uploaded, comments: localComments },
+      );
 
       const roomConfig: RoomConfig = {
         roomId: created.data.roomId,

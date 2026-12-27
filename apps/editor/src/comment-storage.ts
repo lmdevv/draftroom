@@ -204,6 +204,11 @@ export function loadLocalFileComments(fileId: FileId): readonly CommentThread[] 
 
 const encodeThread = Schema.encodeSync(Schema.fromJsonString(CommentThread));
 
+/** Comment threads as text, the same for the same threads before and after saving. */
+export function commentsText(threads: readonly CommentThread[]): string {
+  return threads.map((thread) => encodeThread(thread)).join("\n");
+}
+
 /** One file's threads after taking over what other tabs changed. */
 type MergedLocalComments = {
   /** The threads in storage. */

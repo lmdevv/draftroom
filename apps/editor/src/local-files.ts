@@ -49,6 +49,9 @@ function read() {
 
 let saved: ReturnType<typeof read>;
 
+/** The file whose design is in the working slot, as this tab last read or wrote it. */
+let slotFile: FileId | undefined;
+
 /** Every edit writes the open document again, so this one keeps the text of unchanged layers. */
 const writeOpenDesign = designWriter();
 
@@ -99,6 +102,7 @@ export const loadFiles = Effect.fn("files.load")(function* () {
       }),
       onSuccess: (files) => {
         savedEditTime = files.current.updatedAt;
+        slotFile = files.current.id;
 
         return { design, directory: files, readable: true, message: "Local file" };
       },
@@ -120,15 +124,21 @@ function editTimeIsOld(edited: number | undefined) {
 }
 
 /**
- * Update the working document alone for edits, and now and then the time of the last one. A change
- * to the files names the one that was open before. Stage both designs before switching files.
+ * Save the design of the file that `files` has open. The working slot belongs to one file at a time,
+ * so the design of another one first moves the stored file to the list, with both designs staged.
+ * Edits update the slot alone, and now and then the time of the last one. `list` saves a change to
+ * the other files.
  */
 export const saveFiles = Effect.fn("files.save")(function* (
   design: DesignFile,
   files: Directory,
-  previous?: FileId,
+  list: boolean,
 ) {
-  const update = previous !== undefined;
+  const previous = slotFile;
+
+  if (previous === undefined) return yield* new StorageFailure({ reason: "Files not loaded" });
+  const moves = previous !== files.current.id;
+  const update = list || moves;
   const document = yield* writeOpenDesign(design);
 
   const next =
@@ -136,10 +146,9 @@ export const saveFiles = Effect.fn("files.save")(function* (
       ? yield* encode({ directory: files })
       : saved.archive;
 
-  const switching =
-    previous !== undefined && previous !== files.current.id
-      ? yield* encode({ directory: files, switching: { previous, target: design } })
-      : null;
+  const switching = moves
+    ? yield* encode({ directory: files, switching: { previous, target: design } })
+    : null;
 
   if (!(yield* storage(unchanged, "Storage unavailable"))) return yield* new FilesChanged();
 
@@ -174,5 +183,6 @@ export const saveFiles = Effect.fn("files.save")(function* (
     }
 
     saved = { document: update && switching === null ? saved.document : document, archive: next };
+    slotFile = files.current.id;
   }, "Save failed");
 });

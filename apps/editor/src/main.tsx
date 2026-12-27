@@ -2393,8 +2393,7 @@ function Editor() {
       return;
     }
 
-    collab.leaveRoom();
-    session.leaveRoom();
+    session.closeRoom();
 
     if (desktopKey === undefined) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);

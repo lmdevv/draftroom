@@ -1208,7 +1208,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     const current = session.get().design;
     const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
     collab.leaveRoom();
-    session.leaveRoom();
+    session.leaveRoomInDesktop();
     setDiskCopy({ path: "", saved: localDirty ? null : current, conflict: false });
 
     desktopPreload?.reportRoomState({

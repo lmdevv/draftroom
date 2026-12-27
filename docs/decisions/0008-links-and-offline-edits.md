@@ -58,6 +58,22 @@ In a browser, the address names the open file or room, its page and a single sel
 
 A browser reads the address of a reload before the page can change it once more. The tab therefore keeps its document, page and layer in `sessionStorage` when it is left, without tokens. A reload of an address that the editor wrote opens the document in the browser's storage, and that page and layer if they belong to the document. A room ID counts together with its server here too, so a token never moves to another server.
 
+### 10. Leaving a room never replaces a local file
+
+A browser saves a design only into the file it belongs to. The session keeps the ID of that file next to the design, and it is empty while a room is open. The saving code refuses any other file.
+
+When a browser tab leaves a room, `left-room.ts` decides where the content goes:
+
+- **The room started from a file of this browser**: the file gets the last content of the room. Sharing writes a note for the server and the room, with the file's ID and a fingerprint of its content and comments. A reload and a later visit still find it. If the file was edited, renamed, commented or archived since then, or if the note is missing, the file is not the room's anymore.
+- **Any other room**: the content becomes a new file with a free name. The message names the file that was open before and says how to get back to it.
+- **A person who can only view**: the same as above, because they can already download the room.
+- **Access ended** (removed, revoked, expired or a refused link): no copy of another person's room stays. Unsent edits do, because the room offers the same copy as a download. A file that the room started from keeps the last content.
+- **A room that is gone from its server**: the content stays, because this can be the last copy.
+- **A room that never opened**: the last used file opens, and nothing is written.
+- **Storage is full**: the content stays on the canvas without a file. Every later edit tries to make the file again.
+
+The comments of a room go with its content. A room that did not send all its comments cannot remove any from the file.
+
 ## Consequences
 
 - An old edit in a browser is sent only after a person confirms its server.
