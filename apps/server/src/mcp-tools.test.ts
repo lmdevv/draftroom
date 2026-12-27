@@ -130,11 +130,19 @@ const failure = <Success, Failure>(effect: Effect.Effect<Success, Failure>) =>
 const attempt = (name: string, args: Schema.Json) =>
   failure(Effect.flatMap(fixture, (design) => edit(design, name, args)));
 
-const read = Effect.fnUntraced(function* (name: string, args: Schema.Json) {
+const readFrom = Effect.fnUntraced(function* (design: DesignFile, name: string, args: Schema.Json) {
   const call = yield* decodeRead({ name, arguments: args });
-  assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+  assert(
+    call.name !== "list_comment_threads" &&
+      call.name !== "get_comment_thread" &&
+      call.name !== "list_comment_thread_authors",
+  );
 
-  return yield* executeServerReadTool(call, yield* fixture);
+  return yield* executeServerReadTool(call, design);
+});
+
+const read = Effect.fnUntraced(function* (name: string, args: Schema.Json) {
+  return yield* readFrom(yield* fixture, name, args);
 });
 
 const search = (filter: Schema.JsonObject) => read("find_nodes", { filters: [filter] });
@@ -222,13 +230,7 @@ describe("remote edits after the room normalizes them", () => {
           updates: [{ nodeIds: ["copy"], exports: instanceRows }],
         });
 
-        const readCall = yield* decodeRead({
-          name: "get_node_info",
-          arguments: { nodeIds: ["pill", "copy"] },
-        });
-
-        assert(readCall.name !== "list_comment_threads" && readCall.name !== "get_comment_thread");
-        const nodeInfo = yield* executeServerReadTool(readCall, current);
+        const nodeInfo = yield* readFrom(current, "get_node_info", { nodeIds: ["pill", "copy"] });
 
         return { design: current, info: nodeInfo };
       }),
@@ -334,14 +336,7 @@ describe("remote calls that need a browser", () => {
       ],
     });
 
-    const info = await Effect.runPromise(
-      Effect.gen(function* () {
-        const call = yield* decodeRead({ name: "get_node_info", arguments: { nodeIds: ["pill"] } });
-        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
-
-        return yield* executeServerReadTool(call, updated);
-      }),
-    );
+    const info = await Effect.runPromise(readFrom(updated, "get_node_info", { nodeIds: ["pill"] }));
 
     const infoNodes = Schema.decodeUnknownSync(
       Schema.Array(Schema.Struct({ fill: Schema.Unknown })),
@@ -350,20 +345,11 @@ describe("remote calls that need a browser", () => {
     assert.deepStrictEqual(infoNodes[0]?.fill, pill.fill);
 
     const found = await Effect.runPromise(
-      Effect.gen(function* () {
-        const call = yield* decodeRead({
-          name: "find_nodes",
-          arguments: {
-            nodeId: "pill",
-            filters: [
-              { styleName: "backgroundImage", styleValue: "*25% 50% at 50% 25% in oklab*28.91%*" },
-            ],
-          },
-        });
-
-        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
-
-        return yield* executeServerReadTool(call, updated);
+      readFrom(updated, "find_nodes", {
+        nodeId: "pill",
+        filters: [
+          { styleName: "backgroundImage", styleValue: "*25% 50% at 50% 25% in oklab*28.91%*" },
+        ],
       }),
     );
 
@@ -384,17 +370,6 @@ describe("remote calls that need a browser", () => {
   });
 
   it("updates, inspects and searches baseline alignment on flex rows identically to the editor", async () => {
-    const readFrom = Effect.fnUntraced(function* (
-      design: DesignFile,
-      name: string,
-      args: Schema.Json,
-    ) {
-      const call = yield* decodeRead({ name, arguments: args });
-      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
-
-      return yield* executeServerReadTool(call, design);
-    });
-
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const base = yield* fixture;

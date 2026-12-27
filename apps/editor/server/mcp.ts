@@ -47,7 +47,10 @@ function connection(socket: WebSocket, mode: SessionMode) {
   socket.send(JSON.stringify({ token: Redacted.value(token) }));
 
   function request(call: typeof BridgeCall.Type) {
-    const deadline = call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds";
+    let deadline: "60 seconds" | "45 seconds" | "10 seconds" = "10 seconds";
+
+    if (call.name === "export") deadline = "60 seconds";
+    else if (call.name === "export_combined_pdf") deadline = "45 seconds";
 
     return Effect.callback<Reply, Offline>((resume) => {
       if (socket.readyState !== WebSocket.OPEN) {
@@ -98,10 +101,23 @@ type Tab = ReturnType<typeof connection>;
 /** Compile static JSX payloads into HTML before forwarding calls to an editor tab. */
 export const prepareMcpCall = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
   if (call.name === "write_html" && call.arguments.format === "jsx") {
-    const { targetNodeId, mode } = call.arguments;
+    const { targetNodeId, mode, slot } = call.arguments;
     const html = yield* staticJsx(call.arguments.html);
 
-    return { name: call.name, arguments: { targetNodeId, mode, html } } as const;
+    return {
+      name: call.name,
+      arguments: { targetNodeId, mode, html, ...(slot !== undefined && { slot }) },
+    } as const;
+  }
+
+  if (call.name === "write_jsx") {
+    const { targetNodeId, mode, slot } = call.arguments;
+    const html = yield* staticJsx(call.arguments.jsx, { allowComponents: true });
+
+    return {
+      name: "write_html" as const,
+      arguments: { targetNodeId, mode, html, ...(slot !== undefined && { slot }) },
+    } as const;
   }
 
   if (
@@ -163,7 +179,8 @@ async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
 
               return toolResult(true, { code: "EditorUnavailable" });
             },
-            onSuccess: (reply) => toolResult(reply.isError, reply.data, reply.attachment),
+            onSuccess: (reply) =>
+              toolResult(reply.isError, reply.data, reply.attachment, reply.attachments),
           }),
         ),
       { signal },
