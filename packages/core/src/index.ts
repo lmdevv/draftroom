@@ -124,7 +124,25 @@ export {
 
 export { expandedCorners, parseRadius, radiusStyle } from "./corners.ts";
 
-export { gradientCss, isGradient, paintColor, type Gradient } from "./paint-css.ts";
+export {
+  gradientCss,
+  isGradient,
+  isSizedRadial,
+  paintColor,
+  type Gradient,
+  type SizedRadialGradient,
+} from "./paint-css.ts";
+
+export { parseGradientCss, type GradientBox } from "./gradient-css.ts";
+
+export {
+  hintFactor,
+  interpolateStops,
+  sampleGradientAt,
+  sampleGradientStopsForSvg,
+  type SampledStop,
+  type SvgGradientStop,
+} from "./gradient-sample.ts";
 
 export {
   boxShadowCss,
@@ -281,6 +299,10 @@ export {
   type BorderEdge,
   type Border,
   blendModes,
+  gradientMixes,
+  type GradientMix,
+  type GradientStop,
+  type RadialRadius,
   Fill,
   isShaderFill,
   ImageFill,
