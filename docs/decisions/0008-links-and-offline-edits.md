@@ -52,6 +52,12 @@ The main process keeps the links to a tab's room until the editor asks for them,
 
 With **Open links in desktop app** on, a browser tab remembers the rooms that it opened in `sessionStorage`. This covers **Continue here**, a shared file and an accepted invitation. A reload or a step back stays in the browser. Other tabs and other rooms still go to the desktop app.
 
+### 9. The address follows the open document, and a link stays a link
+
+In a browser, the address names the open file or room, its page and a single selected layer. The editor writes it with a mark in the history state and counts every change toward the browser's limit. An address without that mark is a link from a person. It stays until its document is open or another document is opened, and an open tab asks for a reload instead of following a link to another room.
+
+A browser reads the address of a reload before the page can change it once more. The tab therefore keeps its document, page and layer in `sessionStorage` when it is left, without tokens. A reload of an address that the editor wrote opens the document in the browser's storage, and that page and layer if they belong to the document. A room ID counts together with its server here too, so a token never moves to another server.
+
 ## Consequences
 
 - An old edit in a browser is sent only after a person confirms its server.
