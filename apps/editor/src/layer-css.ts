@@ -15,6 +15,7 @@ import {
   textWrapCss,
   typeStyleOf,
   type Layer,
+  isHollow,
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
@@ -132,10 +133,10 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
   return blocks;
 }
 
-function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties {
+function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolean): CSSProperties {
   const base: CSSProperties = {
     boxSizing: "border-box",
-    ...layerStyle(layer, parent),
+    ...layerStyle(layer, parent, { hollow }),
   };
 
   if (
@@ -279,7 +280,7 @@ export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
   const edge = borderOverlay(layer);
-  const properties = layerProperties(layer, parent);
+  const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
 
   const hasBreakpoints =
     isBreakpointArtboard(layer) && layer.breakpoints !== undefined && layer.breakpoints.length > 0;

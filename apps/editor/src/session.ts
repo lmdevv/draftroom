@@ -81,7 +81,8 @@ import {
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
-import type { Scene } from "./geometry.ts";
+import { indexScene, type Scene } from "./geometry.ts";
+import { keepEmptiedStacks } from "./stack-size.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
 import type { FileCall } from "./mcp-protocol.ts";
@@ -122,6 +123,9 @@ type HistoryEntry = HistoryMark &
   );
 
 let selected: readonly LayerId[] = [];
+
+/** The view measures the sizes that only a browser layout knows. */
+let measure: (sheet: Sheet) => Scene = indexScene;
 
 function mark(merge: string | undefined): HistoryMark {
   return merge === undefined
@@ -1650,11 +1654,23 @@ export const session = {
   select: (ids: ReadonlySet<LayerId>) => {
     selected = [...ids];
   },
+  measureWith: (measured: (sheet: Sheet) => Scene) => {
+    measure = measured;
+
+    return () => {
+      measure = indexScene;
+    };
+  },
   /** Edits that share a merge key within a second become one undo step. */
   dispatch: (command: Command, merge?: string) =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
         commit(current.sheet, command).pipe(
+          Effect.map((sheet) =>
+            sheet === current.sheet
+              ? sheet
+              : keepEmptiedStacks(current.sheet, sheet, () => measure(current.sheet)),
+          ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
             onSuccess: (sheet) =>

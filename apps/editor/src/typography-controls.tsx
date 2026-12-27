@@ -62,7 +62,7 @@ const textDecorationOptions: readonly Choice<Typography["decoration"]>[] = [
 function automaticHeight(fontSizes: readonly number[]): string {
   const size = shared(fontSizes, (item) => item);
 
-  return size === undefined ? "Auto" : String(Number((size * automaticLineHeight).toFixed(2)));
+  return size === undefined ? "Auto" : String(automaticLineHeight(size));
 }
 
 function TypeMetricInput({

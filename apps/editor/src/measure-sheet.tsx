@@ -1,9 +1,10 @@
 import { Effect, Schema } from "effect";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { LayerId, Sheet } from "@draftroom/core";
+import type { Sheet } from "@draftroom/core";
 import { indexScene, type Scene } from "./geometry.ts";
 import { renderTree } from "./render-tree.tsx";
+import { emptiedStacks, keepEmptiedStacks } from "./stack-size.ts";
 
 /** CSS and geometry from one canvas render. DOM references live only inside the request scope. */
 export type MeasuredSheet = {
@@ -15,8 +16,6 @@ class MeasurementFailed extends Schema.TaggedError<
   MeasurementFailed,
   { readonly brand: unique symbol }
 >()("MeasurementFailed", {}) {}
-
-const emptySelection: ReadonlySet<LayerId> = new Set();
 
 const mount = Effect.try({
   try: () => {
@@ -55,7 +54,7 @@ const offscreen = Effect.fn("sheet.offscreen")(function* (sheet: Sheet) {
       flushSync(() => {
         root.render(
           <div className="camera" style={{ transform: "scale(1)" }}>
-            {renderTree(scene, null, emptySelection, 1, null, null)}
+            {renderTree(scene, null, null, null)}
           </div>,
         );
       });
@@ -90,4 +89,16 @@ export const measureSheet = Effect.fn("sheet.measure")(function* (
     },
     catch: () => new MeasurementFailed(),
   });
+});
+
+/** Measure the page only when an edit empties a fitted stack. */
+export const keepMeasuredStacks = Effect.fn("sheet.keepMeasuredStacks")(function* (
+  before: Sheet,
+  after: Sheet,
+  stage: HTMLElement | undefined,
+) {
+  if (emptiedStacks(before, after).length === 0) return after;
+  const { scene } = yield* Effect.scoped(measureSheet(before, stage));
+
+  return keepEmptiedStacks(before, after, () => scene);
 });

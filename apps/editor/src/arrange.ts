@@ -16,25 +16,29 @@ type Span = {
 // Ignore projection noise when moving between rotated frames.
 const epsilon = 1e-9;
 
+/** Equal gaps between the layers that reach furthest each way. Overlap makes the gaps negative. */
 function distribute(spans: readonly Span[], shift: (span: Span, delta: number) => void) {
-  if (spans.length < 3) return;
+  // Layers that start together keep their order, as in Paper.
   const sorted = spans.toSorted((a, b) => a.start - b.start);
   const first = sorted[0];
-  const last = sorted.at(-1);
 
-  if (first === undefined || last === undefined) return;
-  const extent = last.start - first.start;
-  const preceding = sorted.slice(0, -1);
-  const occupied = preceding.reduce((sum, span) => sum + span.size, 0);
-  const gap = (extent - occupied) / preceding.length;
-  // Equal gaps can reverse the order of tightly overlapping layers. In that
-  // case distribute the leading edges instead, keeping both endpoints fixed.
-  const evenStarts = preceding.some((span) => span.size + gap <= epsilon);
-  let next = first.start;
+  if (first === undefined) return;
 
-  for (const span of preceding) {
-    shift(span, next - span.start);
-    next += evenStarts ? extent / preceding.length : span.size + gap;
+  const last = sorted.reduce((far, span) =>
+    span.start + span.size > far.start + far.size + epsilon ? span : far,
+  );
+
+  const middle = sorted.filter((span) => span !== first && span !== last);
+
+  // One layer can span the whole selection, which leaves no gaps to share out.
+  if (first === last || middle.length === 0) return;
+  let next = first.start + first.size;
+  const occupied = middle.reduce((sum, span) => sum + span.size, 0);
+  const gap = (last.start - next - occupied) / (middle.length + 1);
+
+  for (const span of middle) {
+    shift(span, next + gap - span.start);
+    next += gap + span.size;
   }
 }
 

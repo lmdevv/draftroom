@@ -74,6 +74,8 @@ const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroo
 
 const status = (page: Page) => page.locator("output.status");
 
+const outlines = (page: Page) => page.locator(".bounds");
+
 async function layers(page: Page) {
   const raw = await saved(page);
 
@@ -118,12 +120,15 @@ test("paste on top repeats above the selection without disturbing sibling order"
   const placed = stamps(page);
   await expect(placed).toHaveCount(1);
   expect(await center(placed)).toEqual(await center(node(page, "slot")));
-  await expect(placed.locator(":scope > .bounds")).toBeVisible();
+  await expect(outlines(page)).toHaveCount(1);
   await expect(node(page, "core")).toHaveCount(1);
   const first = await placed.getAttribute("data-id");
   await page.keyboard.press("Meta+Shift+v");
   await expect(placed).toHaveCount(2);
-  await expect(placed.last().locator(":scope > .bounds")).toBeVisible();
+  await expect(outlines(page)).toHaveAttribute(
+    "data-bounds",
+    (await placed.last().getAttribute("data-id")) ?? "",
+  );
   expect(await center(placed.last())).toEqual(await center(node(page, "slot")));
   const twice = await layers(page);
   const siblings = twice.filter((layer) => layer.parent === board.id);
@@ -160,7 +165,7 @@ test("paste to replace honors each slot, ignores selected descendants and remove
   await expect(node(page, "slot")).toHaveCount(0);
   await expect(node(page, "other")).toHaveCount(0);
   await expect(node(page, "core")).toHaveCount(0);
-  await expect(placed.locator(":scope > .bounds")).toHaveCount(2);
+  await expect(outlines(page)).toHaveCount(2);
   const after = await layers(page);
   const siblings = after.filter((item) => item.parent === board.id);
   expect(siblings.map((item) => item.name)).toEqual(["Stamp", "Stamp", "Stripe"]);
@@ -398,9 +403,7 @@ test("two copied roots keep their relative positions around a new center", async
   expect(roots.map((item) => item.name)).toEqual(["Window", "Square", "Postcard"]);
   expect(roots[0]).toMatchObject({ x: -98.5, y: 47 });
   expect(roots[1]).toMatchObject({ x: 62.5, y: 47 });
-  await expect(
-    page.locator('[data-name="Window"] > .bounds, [data-name="Square"] > .bounds'),
-  ).toHaveCount(2);
+  await expect(outlines(page)).toHaveCount(2);
 });
 
 test("protected content blocks the entire replacement but allows a sibling overlay", async ({

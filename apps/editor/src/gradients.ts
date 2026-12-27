@@ -3,6 +3,7 @@ import {
   colorSpaceOf,
   defaultShaderFill,
   displayP3,
+  fitSrgb,
   isGradient,
   isShaderFill,
   isShaderKind,
@@ -22,6 +23,17 @@ export { gradientCss, isGradient, type Gradient } from "@draftroom/core";
 
 export type ColorStop = Gradient["stops"][number];
 
+/** Paper starts a gradient with a darker shade of a light color or a lighter shade of a dark one. */
+function shade(color: string): string {
+  const [l, c, h] = parseColor(toOklch(color)).components;
+  const next = oklch([l < 0.5 ? Math.max(0.4, l * 1.25) : l * 0.8, c, h]);
+  const space = colorSpaceOf(color);
+
+  if (space === "srgb") return fitSrgb(next);
+
+  return space === "display-p3" ? toDisplayP3(next) : next;
+}
+
 function isLightColor(color: string): boolean {
   const parsed = parseColor(color);
 
@@ -31,11 +43,9 @@ function isLightColor(color: string): boolean {
 }
 
 function initialStops(color: string): Gradient["stops"] {
-  const light = isLightColor(color);
-
   return [
     { position: 0, color, opacity: 1 },
-    { position: 100, color: light ? "#000000" : "#ffffff", opacity: 1 },
+    { position: 100, color: shade(color), opacity: 1 },
   ];
 }
 
@@ -93,10 +103,10 @@ export function changeFill(
     if (kind === "solid") return colors[0] ?? "#9d9bff";
     const stops = stopsFromColors(colors);
 
-    if (kind === "linear") return { kind, angle: 90, stops };
+    if (kind === "linear") return { kind, angle: 180, stops };
 
     return kind === "conic"
-      ? { kind, x: 50, y: 50, angle: 90, stops }
+      ? { kind, x: 50, y: 50, angle: 180, stops }
       : { kind, x: 50, y: 50, contour: "ellipse", stops };
   }
 
@@ -105,7 +115,7 @@ export function changeFill(
 
   if (kind === "solid") return solid ? fill : (fill.stops[0]?.color ?? "#000000");
   const stops = solid ? initialStops(fill) : fill.stops;
-  const angle = solid || fill.kind === "radial" ? 90 : fill.angle;
+  const angle = solid || fill.kind === "radial" ? 180 : fill.angle;
 
   if (kind === "linear") return { kind, angle, stops };
   const x = solid || fill.kind === "linear" ? 50 : fill.x;

@@ -893,6 +893,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 
       for (const page of targetPages) {
         const byId = new Map(page.layers.map((item) => [item.id, item]));
+        const children = Map.groupBy(page.layers, (item) => item.parent);
         const branch = new Set<LayerId>();
 
         for (const item of page.layers) {
@@ -972,6 +973,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
             const candidates = savedStyles(
               item,
               item.parent === null ? undefined : byId.get(item.parent),
+              children.get(item.id),
               savedStyleHost,
             );
 

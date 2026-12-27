@@ -12,6 +12,7 @@ import {
   type Layer,
   type LayerId,
   type Sheet,
+  isHollow,
 } from "@draftroom/core";
 import { borderOverlay } from "./borders.ts";
 import { axis, indexScene, type Scene } from "./geometry.ts";
@@ -328,7 +329,11 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
   const type = text ? typographyOf(node) : undefined;
   const frame = node.kind === "Frame";
   const direction = axis(node);
-  const baseStyle = layerStyle(node, parent);
+
+  const baseStyle = layerStyle(node, parent, {
+    hollow: isHollow(node, scene.children.get(node.id)),
+  });
+
   const edge = borderOverlay(node);
 
   const rootStyle =

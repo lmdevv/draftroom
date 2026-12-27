@@ -268,7 +268,7 @@ test("removing flex on a rotated, zoomed and scrolled stack preserves its visibl
 
 // Gap, padding, size and alignment were read from Paper on 2026-12-26 for a 300 by 200 frame.
 const flows = [
-  { name: "no children", boxes: [], direction: "row", gap: 16, size: [32, 32], at: [] },
+  { name: "no children", boxes: [], direction: "row", gap: 16, size: [300, 200], at: [] },
   {
     name: "a row in reverse order",
     boxes: [

@@ -3,7 +3,7 @@ import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
 import type { GuideFrame } from "./smart-guides.ts";
 import { distances, type Measurement } from "./distances.ts";
 import { canvasLayer, indexScene, type Scene } from "./geometry.ts";
-import { pointerTarget } from "./selection.ts";
+import { isArtboardBody, pointerTarget } from "./selection.ts";
 import { selectionBounds } from "./viewport.ts";
 
 function distanceLabel({ start, end, axis }: Measurement) {
@@ -85,7 +85,13 @@ export function HoverFeedback({
         ? undefined
         : pointerTarget(scene, LayerId.make(id), selection, deep ? "deep" : "shallow");
 
-    if (layer === undefined || outlines.has(layer.id)) {
+    const body =
+      layer !== undefined &&
+      !measuring &&
+      element?.closest("[data-artboard]") === null &&
+      isArtboardBody(scene, layer, selection);
+
+    if (layer === undefined || body || outlines.has(layer.id)) {
       clear();
 
       return;

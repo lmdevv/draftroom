@@ -295,6 +295,42 @@ export function toSrgbHex(color: Color): Color {
   );
 }
 
+/** Find the sRGB color of the same hue that is nearest in OKLCH lightness and chroma. */
+export function fitSrgb(color: Color): Color {
+  const wide = toOklch(color);
+
+  if (!isOutOfSrgbGamut(wide)) return toSrgbHex(wide);
+  const [lightness, chroma, hue] = parseColor(wide).components;
+
+  // The most colorful in-gamut paint at this lightness, and its distance from the wanted one.
+  const nearest = (l: number) => {
+    let low = 0;
+    let high = chroma;
+
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+
+      if (isOutOfSrgbGamut(oklch([l, middle, hue]))) high = middle;
+      else low = middle;
+    }
+
+    return { color: oklch([l, low, hue]), distance: Math.hypot(l - lightness, low - chroma) };
+  };
+
+  let start = 0;
+  let end = 1;
+
+  // The gamut narrows on both sides of its most colorful point, so there is a single minimum.
+  for (let step = 0; step < 24; step++) {
+    const third = (end - start) / 3;
+
+    if (nearest(start + third).distance < nearest(end - third).distance) end -= third;
+    else start += third;
+  }
+
+  return toSrgbHex(nearest((start + end) / 2).color);
+}
+
 /** Test before clipping, allowing for six-place rounding along the sRGB boundary. */
 export function isOutOfSrgbGamut(color: Color): boolean {
   const space = colorSpaceOf(color);

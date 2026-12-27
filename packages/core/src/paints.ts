@@ -3,7 +3,7 @@ import type { Patch } from "./index.ts";
 import type { Layer, LayerId } from "./model.ts";
 import { outlineOf, visibleOutline } from "./outline.ts";
 
-const defaultStroke: NonNullable<Layer["border"]> = { color: "#202124", width: 0 };
+const defaultStroke: NonNullable<Layer["border"]> = { color: "#000000", width: 0 };
 
 /** Returns the stroke only when it is enabled and has a positive width. */
 export function visibleStroke(stroke: Layer["border"]): Layer["border"] {
@@ -29,6 +29,50 @@ export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>):
     : { border: stroke };
 }
 
+/** The fields that borders and outlines share. */
+function linePaint({
+  width,
+  color,
+  opacity,
+  enabled,
+}: NonNullable<Layer["border"]>): NonNullable<Layer["border"]> {
+  return {
+    width,
+    color,
+    ...(opacity !== undefined && { opacity }),
+    ...(enabled !== undefined && { enabled }),
+  };
+}
+
+/**
+ * Paper strokes with an outline, which keeps the layout still, unless the layer has a border. A
+ * border that an earlier swap turned off still counts, so that the next swap restores it. A path
+ * always strokes its border.
+ */
+function swapTarget(layer: Layer) {
+  const { border, outline } = layer;
+  const drawn = border && visibleStroke(Struct.omit(border, ["enabled"]));
+
+  const outlined =
+    layer.kind !== "Text" &&
+    layer.path === undefined &&
+    drawn === undefined &&
+    (border === undefined || visibleOutline(outline) !== undefined);
+
+  if (!outlined)
+    return {
+      stroke: strokeOf(layer),
+      patch: (stroke: NonNullable<Layer["border"]>) => strokePatch(layer, stroke),
+    };
+
+  return {
+    stroke: linePaint(layer.outline ?? defaultStroke),
+    patch: (stroke: NonNullable<Layer["border"]>): Patch => ({
+      outline: { ...Struct.omit(outlineOf(layer.outline), ["opacity"]), ...linePaint(stroke) },
+    }),
+  };
+}
+
 /**
  * Computes sparse paint-swap patches for already-filtered editable roots, exchanging solid fill
  * and stroke colors, opacities and visibility while preserving positive stroke widths.
@@ -41,7 +85,7 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
     if (layer.group === true || layer.locked || layer.hidden || !Predicate.isString(layer.fill))
       continue;
 
-    const stroke = strokeOf(layer);
+    const { stroke, patch: writeStroke } = swapTarget(layer);
     const fillVisible = layer.fillEnabled !== false;
     const strokeVisible = visibleStroke(stroke) !== undefined;
 
@@ -71,7 +115,7 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
     const patch = {
       fill: stroke.color,
       fillEnabled: strokeVisible,
-      ...strokePatch(layer, nextStroke),
+      ...writeStroke(nextStroke),
     };
 
     const nextFillOpacity = stroke.opacity ?? (layer.fillOpacity === undefined ? undefined : 1);

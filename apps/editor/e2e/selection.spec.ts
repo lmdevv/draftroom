@@ -187,12 +187,12 @@ test("locked or hidden branches cannot be nudged, resized or deleted", async ({ 
   await page.keyboard.press("Control+Shift+l");
   await expect(paletteRow.getByRole("button", { name: "Unlock", exact: true })).toBeVisible();
   await item(page, "Mint").click();
-  await expect(palette.locator("[data-resize]")).toHaveCount(0);
+  await expect(page.locator("[data-resize]")).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Delete");
   expect(await bounds(mint)).toEqual(before);
   await paletteRow.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(mint.locator("[data-resize]")).toHaveCount(8);
+  await expect(page.locator('[data-resize="mint"]')).toHaveCount(8);
   await item(page, "Palette").click();
   await page.keyboard.press("Control+Shift+h");
   await expect(palette).toHaveCount(0);
@@ -620,6 +620,8 @@ test("deep preference changes point selection without turning a frame drag into 
   await deepSelection(page).check();
   const board = layer(page, "board");
   const before = await bounds(board);
+  // An unselected frame with content leaves its empty area to the marquee.
+  await page.getByTestId("canvas").getByText("Board", { exact: true }).click();
   await page.mouse.move(before.x + 15, before.y + 20);
   await page.mouse.down();
   await page.mouse.move(before.x + 45, before.y + 60, { steps: 4 });

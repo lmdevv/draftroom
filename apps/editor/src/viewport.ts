@@ -37,16 +37,20 @@ function pageBounds(scene: Scene) {
 /** "page" is the opening view and never enlarges artwork. "all" fills the window with it. */
 export type FitTarget = "page" | "all" | ReadonlySet<LayerId>;
 
-/** Next power of two in a direction, so 412% steps to 800% or 400%. */
-export function nextZoom(zoom: number, direction: "in" | "out"): number {
-  const power = Math.log2(zoom);
+// Doubling steps as whole percentages, which are also the numbers the zoom menu can show.
+const zoomSteps = [0.02, 0.03, 0.06, 0.13, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256];
 
-  return clampZoom(
-    2 ** (direction === "in" ? Math.floor(power + 1e-6) + 1 : Math.ceil(power - 1e-6) - 1),
-  );
+/** Next step in a direction, so 412% goes to 800% or 400%. */
+export function nextZoom(zoom: number, direction: "in" | "out"): number {
+  const next =
+    direction === "in"
+      ? zoomSteps.find((step) => step > zoom * 1.0001)
+      : zoomSteps.findLast((step) => step < zoom * 0.9999);
+
+  return next ?? clampZoom(zoom);
 }
 
-/** Fit rotated bounds in the measured scene. An empty selection leaves the camera alone. */
+/** Fit rotated bounds in the measured scene. With nothing to fit, only opening a page moves the camera. */
 export function fit(
   scene: Scene,
   width: number,
@@ -56,15 +60,16 @@ export function fit(
   const whole = target === "page" || target === "all";
   const box = whole ? pageBounds(scene) : selectionBounds(scene, target);
 
-  if (box === undefined) return whole ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
+  if (box === undefined)
+    return target === "page" ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
 
-  // Leave room for the canvas controls above and the taller drawing toolbar below.
-  const scale = Math.min((width - 110) / box.width, (height - 145) / box.height);
+  // Paper leaves 48 px at the sides and 50 px above and below.
+  const scale = Math.min((width - 96) / box.width, (height - 100) / box.height);
   const zoom = clampZoom(target === "page" ? Math.min(1, scale) : scale);
 
   return {
     x: width / 2 - (box.x + box.width / 2) * zoom,
-    y: height / 2 - 18 - (box.y + box.height / 2) * zoom,
+    y: height / 2 - (box.y + box.height / 2) * zoom,
     zoom,
   };
 }

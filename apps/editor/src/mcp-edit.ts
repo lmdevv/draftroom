@@ -36,7 +36,7 @@ import {
 } from "./generate-image.ts";
 import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
-import { measureSheet } from "./measure-sheet.tsx";
+import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
 import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
@@ -551,6 +551,9 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
           layers: Array.from(involved).flatMap((page) => page.layers),
         };
 
+  const source = sheet;
+  const visible = involved.size === 1 && first.id === file.activePageId ? stage : undefined;
+
   const batch = yield* planLayers(
     call,
     sheet,
@@ -559,6 +562,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   );
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);
+  sheet = yield* keepMeasuredStacks(source, sheet, visible);
   const { changed, removed } = batch;
 
   if (involved.size === 1)

@@ -201,3 +201,20 @@ it("stacks children in the given order with their branches and leaves other laye
   const locked = sheet([frame("board", null, { locked: true })]);
   assert.strictEqual(apply(locked, command), locked);
 });
+
+it("steps only past the siblings that flow in a stack", () => {
+  const stack = newLayer(LayerId.make("steps"), "Frame", { x: 0, y: 0, width: 90, height: 30 });
+  const child = (name: string) => newLayer(LayerId.make(name), "Rectangle", stack, stack.id);
+  const [a, b, c] = [child("a"), child("b"), child("c")];
+  const pins = { horizontal: "start", vertical: "start" } as const;
+  const doc = { version: 1, name: "Steps", layers: [stack, a, { ...b, pins }, c] } as const;
+
+  const step = (moved: LayerId, direction: "forward" | "backward") =>
+    apply(doc, { kind: "order", ids: new Set([moved]), direction, flow: true });
+
+  assert.strictEqual(step(c.id, "forward"), doc);
+  assert.deepEqual(
+    step(a.id, "forward").layers.map((layer) => layer.id),
+    [stack.id, c.id, b.id, a.id],
+  );
+});

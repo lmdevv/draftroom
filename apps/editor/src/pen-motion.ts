@@ -68,6 +68,20 @@ export function drawPath(
   return { ...newLayer(id, "Path", box, parent), ...box, fillEnabled: first.closed };
 }
 
+/** The pen draws a thin line without a fill, even when the path is closed. */
+export function penPath(id: LayerId, parent: LayerId | null, contour: Contour, color: string) {
+  const layer = drawPath(id, parent, contour);
+
+  if (layer.path === undefined) return layer;
+
+  return {
+    ...layer,
+    fillEnabled: false,
+    border: { color, width: 1, placement: "center" as const },
+    path: { ...layer.path, lineCap: "butt" as const, lineJoin: "miter" as const },
+  };
+}
+
 /** Recenter around edited bounds without moving intact points in rotated layers. */
 export function refitPath(layer: Layer, contour: Contour, index: number) {
   const path = layer.path;

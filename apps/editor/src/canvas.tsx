@@ -15,6 +15,7 @@ import {
   type Dispatch,
   type SetStateAction,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import {
   apply,
@@ -22,7 +23,6 @@ import {
   editableRoots,
   toWorld,
   zoomAt,
-  layerFilterCss,
   type Camera,
   type Command,
   type Layer,
@@ -41,11 +41,13 @@ import {
   insideParent,
   type Scene,
 } from "./geometry.ts";
-import { flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { nextZoom, selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
 import { drawnLayer } from "./drawn-layer.ts";
+import { textDefaults } from "./text-defaults.ts";
+import { isMac } from "./editor-menus.tsx";
 import { gradientDrag } from "./gradient-handles.tsx";
 import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
 import { spacingDrag } from "./spacing-handles.tsx";
@@ -55,10 +57,12 @@ import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
 import { HoverFeedback, SnapFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
-import { relativePose, relocate } from "./hierarchy.ts";
+import { adoptEnclosed, relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
-import { pointerTarget, marqueeSelection } from "./selection.ts";
+import { doubleClickTarget, isArtboardBody, marqueeSelection, pointerTarget } from "./selection.ts";
+import type { Side } from "./fit-frame.ts";
 import type { ResizeAction } from "./resize-selection.ts";
+import { keepEmptiedStacks } from "./stack-size.ts";
 import { LayerPicker, layersAt, menuSelection, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
@@ -87,6 +91,7 @@ type Gesture =
       kind: "marquee";
       start: Point;
       end: Point;
+      /** Select the layers themselves, not the frames around them. */
       deep: boolean;
       additive: boolean;
       scene: Scene;
@@ -95,17 +100,24 @@ type Gesture =
   | ({ scene: Scene; pixels: ReturnType<typeof pixelSnapping> } & (
       | {
           kind: "reorder";
-          alone: LayerId | undefined;
+          click: ReadonlySet<LayerId> | undefined;
           start: Point;
           id: LayerId;
           moving: ReadonlyMap<LayerId, Layer>;
           parent: LayerId;
           insert: ReturnType<typeof flowInsertion>;
         }
-      | { kind: "draw"; start: Point; draft: Layer; zoom: number }
+      | {
+          kind: "draw";
+          start: Point;
+          draft: Layer;
+          zoom: number;
+          /** The sibling a new stack child goes before. */
+          before: LayerId | null;
+        }
       | {
           kind: "move" | "title";
-          alone: LayerId | undefined;
+          click: ReadonlySet<LayerId> | undefined;
           snap: ReturnType<typeof guideSession>;
           start: Point;
           id: LayerId;
@@ -115,6 +127,8 @@ type Gesture =
         }
       | {
           kind: "transform";
+          /** The rotation ring lies outside the layer, so a click there selects what is under it. */
+          click: ReadonlySet<LayerId> | undefined;
           snap: ReturnType<typeof guideSession>;
           start: Point;
           handle: TransformHandle;
@@ -124,6 +138,10 @@ type Gesture =
 
 type View = {
   readOnly?: boolean;
+  /** The text layer that was selected last. New text copies its style. */
+  lastText: RefObject<Layer | null>;
+  /** Shows what a marquee would select while it is dragged. */
+  previewSelection: (ids: ReadonlySet<LayerId> | null) => void;
   pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
@@ -144,7 +162,7 @@ type View = {
   choose: (tool: Tool) => void;
   setCamera: Dispatch<SetStateAction<Camera>>;
   setSelection: (selection: Set<LayerId>) => void;
-  resizeSelection: (action: ResizeAction) => void;
+  resizeSelection: (action: ResizeAction, side?: Side) => void;
   rightClickPan: boolean;
   openMenu: (kind: "layers" | "canvas", at: Point) => void;
   commitCopies: (copy: CopyDrop) => void;
@@ -171,17 +189,18 @@ function movement(
   }
 
   if (gesture.kind === "draw") {
-    const { draft, start } = gesture;
+    const { draft, start, before } = gesture;
     const at = insideParent(scene, draft.parent, end);
     // Keep the click tolerance in screen pixels so small shapes can be drawn at high zoom.
     const travel = Math.max(Math.abs(at.x - start.x), Math.abs(at.y - start.y)) * gesture.zoom;
 
-    if (travel < 3) return { kind: "add", layers: [draft] };
+    if (travel < 3) return { kind: "add", layers: [draft], before };
 
-    const drawn = { ...draft, ...pixels.draw(start, at, shift) };
+    const drawn = { ...draft, ...pixels.draw(start, at, shift, alt) };
 
     return {
       kind: "add",
+      before,
       // Dragging sets the text box. A click lets it grow with the words.
       layers: [draft.kind === "Text" ? Struct.omit(drawn, ["widthSizing", "heightSizing"]) : drawn],
     };
@@ -264,6 +283,8 @@ function destination(
 }
 
 /** Read the browser units before the deltas. One line defaults to an em for normal line height. */
+const onMac = /mac/i.test(navigator.platform);
+
 function wheelInput(event: WheelEvent, stage: HTMLElement, box: DOMRect): WheelInput {
   let unitX = 1;
   let unitY = 1;
@@ -286,7 +307,8 @@ function wheelInput(event: WheelEvent, stage: HTMLElement, box: DOMRect): WheelI
     at: { x: event.clientX - box.left, y: event.clientY - box.top },
     deltaX: event.deltaX * unitX,
     deltaY: event.deltaY * unitY,
-    pinch: event.ctrlKey || event.metaKey,
+    // Chrome reports a pinch as Ctrl and wheel. Only on a Mac is that never a real wheel.
+    zoom: event.metaKey ? "wheel" : event.ctrlKey ? (onMac ? "pinch" : "wheel") : null,
     horizontal: event.shiftKey,
   };
 }
@@ -323,7 +345,7 @@ function marqueeResult(
 ) {
   const base = new Set(current.additive ? selection : []);
 
-  if (current.start.x === end.x && current.start.y === end.y) {
+  if (Math.hypot(end.x - current.start.x, end.y - current.start.y) < 3) {
     if (current.click !== undefined) {
       if (base.has(current.click)) base.delete(current.click);
       else base.add(current.click);
@@ -343,6 +365,8 @@ function marqueeResult(
 
 export function Canvas({
   readOnly = false,
+  lastText,
+  previewSelection,
   pageFill,
   working,
   dropImages,
@@ -405,6 +429,7 @@ export function Canvas({
 
   const pen = usePen({
     doc,
+    pageFill,
     stage,
     tool,
     zoom: camera.zoom,
@@ -418,15 +443,22 @@ export function Canvas({
   const [editing, setEditing] = useState<
     | { kind: "title" | "text"; id: LayerId }
     // New text stays out of the document and its history until it has content.
-    | { kind: "text"; id: LayerId; draft: Layer; previous: ReadonlySet<LayerId> }
+    | {
+        kind: "text";
+        id: LayerId;
+        draft: Layer;
+        before: LayerId | null;
+        previous: ReadonlySet<LayerId>;
+      }
     | null
   >(null);
 
-  const typed = editing !== null && "draft" in editing ? editing.draft : null;
-
   const typing = useMemo(
-    () => (typed === null ? null : ({ kind: "add", layers: [typed] } as const)),
-    [typed],
+    () =>
+      editing !== null && "draft" in editing
+        ? ({ kind: "add", layers: [editing.draft], before: editing.before } as const)
+        : null,
+    [editing],
   );
 
   const pending = drop?.motion ?? pen.preview ?? typing;
@@ -446,7 +478,11 @@ export function Canvas({
 
                     if (text !== "") {
                       session.select(editing.previous);
-                      session.dispatch({ kind: "add", layers: [{ ...editing.draft, ...patch }] });
+                      session.dispatch({
+                        kind: "add",
+                        layers: [{ ...editing.draft, ...patch }],
+                        before: editing.before,
+                      });
                       setSelection(new Set([layer.id]));
                     }
                   } else if (patch)
@@ -459,11 +495,14 @@ export function Canvas({
     [editing, setSelection],
   );
 
-  const previewDoc = useMemo(
-    () =>
-      pending === null ? doc : apply(doc, pending.kind === "copy" ? pending.command : pending),
-    [doc, pending],
-  );
+  const held = gesture !== null && "scene" in gesture ? gesture.scene : undefined;
+
+  const previewDoc = useMemo(() => {
+    if (pending === null) return doc;
+    const next = apply(doc, pending.kind === "copy" ? pending.command : pending);
+
+    return held === undefined ? next : keepEmptiedStacks(doc, next, () => held);
+  }, [doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
 
@@ -481,6 +520,9 @@ export function Canvas({
         : marqueeResult(marqueeGesture, marqueeGesture.end, selection, camera),
     [marqueeGesture, camera, selection],
   );
+
+  const marking = marqueeGesture !== null;
+  useEffect(() => previewSelection(marking ? marked : null), [marked, marking, previewSelection]);
 
   const outlines = useMemo(() => {
     if (pen.active) return new Set<LayerId>();
@@ -523,29 +565,19 @@ export function Canvas({
       ? singleOutlineId
       : undefined;
 
-  const projected = useMemo(() => {
-    const result = new Set<LayerId>();
+  function clickThrough(element: HTMLElement, scene: Scene, point: Point) {
+    const [id] = menuSelection(
+      element,
+      scene,
+      point,
+      new Set(),
+      deepSelection ? "deep" : "shallow",
+    );
 
-    for (const id of outlines) {
-      if (
-        editingPaint ||
-        ancestry(active, id).some(
-          (layer) =>
-            layer.opacity < 1 ||
-            layerFilterCss(layer) !== undefined ||
-            (layer.blendMode ?? "normal") !== "normal",
-        )
-      )
-        result.add(id);
-    }
+    const layer = id === undefined ? undefined : scene.byId.get(id);
 
-    return result;
-  }, [active, editingPaint, outlines]);
-
-  const treeSelection = useMemo(
-    () => (projected.size === 0 ? outlines : outlines.difference(projected)),
-    [outlines, projected],
-  );
+    return new Set(layer === undefined || isArtboardBody(scene, layer, none) ? [] : [layer.id]);
+  }
 
   function edit(id?: LayerId) {
     if (
@@ -920,6 +952,10 @@ export function Canvas({
     if (handle !== undefined && tool === "Select" && outlines.size > 0) {
       start({
         kind: "transform",
+        click:
+          handle === "rotate" && !e.shiftKey
+            ? clickThrough(e.currentTarget, scene, { x: e.clientX, y: e.clientY })
+            : undefined,
         handle,
         ids: outlines,
         start: at,
@@ -957,20 +993,31 @@ export function Canvas({
     if (!title && tool !== "Select") {
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
       const origin = insideParent(scene, parent, at);
-      const draft = drawnLayer(fresh(), tool, origin, parent, pixels.point);
+      const drawn = drawnLayer(fresh(), tool, origin, parent, pixels.point);
 
-      start({ kind: "draw", draft, start: origin, scene, pixels, zoom: camera.zoom });
+      const draft =
+        tool === "Text" ? textDefaults(drawn, lastText.current, scene, pageFill) : drawn;
+
+      const direction = parent === null ? undefined : flowAxis(scene.byId.get(parent), draft);
+
+      const before =
+        direction === undefined
+          ? null
+          : drawnBefore(
+              (scene.children.get(parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
+              direction,
+              origin,
+            );
+
+      start({ kind: "draw", draft, start: origin, scene, pixels, zoom: camera.zoom, before });
 
       return;
     }
 
-    if (
-      hit === undefined ||
-      (deep &&
-        hit.kind === "Frame" &&
-        target instanceof Element &&
-        target.classList.contains("contents"))
-    ) {
+    const body = hit !== undefined && !title && isArtboardBody(scene, hit, selection);
+
+    // Command, or Ctrl outside a Mac, selects through frames. A drag with it is always a marquee.
+    if (hit === undefined || body || (!title && (e.metaKey || (e.ctrlKey && !isMac)))) {
       start({
         kind: "marquee",
         start: point,
@@ -978,25 +1025,23 @@ export function Canvas({
         scene,
         deep,
         additive: e.shiftKey,
-        click: hit?.id,
+        click: body ? undefined : hit?.id,
       });
 
       return;
     }
 
-    const next = new Set(selection);
+    const chosen = selection.has(hit.id);
+    const next = new Set(chosen || e.shiftKey ? selection : []);
+    next.add(hit.id);
 
-    if (e.shiftKey && next.has(hit.id)) next.delete(hit.id);
-    else {
-      if (!e.shiftKey && !next.has(hit.id)) next.clear();
-      next.add(hit.id);
-    }
+    if (!chosen) setSelection(next);
+    // Pressing a selected layer may start a drag of them all. A plain click keeps only that layer,
+    // and a Shift click removes it.
+    let click: ReadonlySet<LayerId> | undefined;
 
-    if (e.shiftKey || !selection.has(hit.id)) setSelection(next);
-
-    if (!next.has(hit.id)) return;
-    // Pressing one of several selected layers may start a drag of them all. A plain click keeps only that layer.
-    const alone = !e.shiftKey && selection.size > 1 && selection.has(hit.id) ? hit.id : undefined;
+    if (chosen && e.shiftKey) click = new Set([...selection].filter((item) => item !== hit.id));
+    else if (chosen && selection.size > 1) click = new Set([hit.id]);
 
     if (hit.parent !== null) {
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
@@ -1004,7 +1049,7 @@ export function Canvas({
       if (direction !== undefined) {
         start({
           kind: "reorder",
-          alone,
+          click,
           start: at,
           scene,
           pixels,
@@ -1041,7 +1086,7 @@ export function Canvas({
     const moving = new Map(layers.map((item) => [item.id, item]));
     start({
       kind: title ? "title" : "move",
-      alone,
+      click,
       id: grabbed.id,
       moving,
       snap: guideSession(scene, new Set(moving.keys()), camera.zoom, showGuides),
@@ -1214,7 +1259,13 @@ export function Canvas({
 
         if (draft !== undefined) {
           setSelection(new Set());
-          setEditing({ kind: "text", id: draft.id, draft, previous: selection });
+          setEditing({
+            kind: "text",
+            id: draft.id,
+            draft,
+            before: gesture.before,
+            previous: selection,
+          });
           choose("Select");
         }
 
@@ -1224,14 +1275,19 @@ export function Canvas({
       }
 
       if (command?.kind === "copy") commitCopies(command);
-      else if (command !== null) session.dispatch(command);
+      else if (command !== null)
+        session.dispatch(
+          gesture.kind === "draw" && command.kind === "add"
+            ? adoptEnclosed(gesture.scene, session.get().sheet, command)
+            : command,
+        );
 
       if (gesture.kind === "draw") {
         setSelection(new Set([gesture.draft.id]));
         choose("Select");
       }
-    } else if ("alone" in gesture && gesture.alone !== undefined)
-      setSelection(new Set([gesture.alone]));
+    } else if ("click" in gesture && gesture.click !== undefined)
+      setSelection(new Set(gesture.click));
 
     cancel();
   }
@@ -1421,7 +1477,15 @@ export function Canvas({
 
             if (selection.size === 1 && selected && active.byId.get(selected)?.path && !e.altKey)
               edit(selected);
-            else resizeSelection(e.altKey ? "fill" : "fit");
+            else
+              resizeSelection(
+                e.altKey ? "fill" : "fit",
+                handle === "e" || handle === "w"
+                  ? "width"
+                  : handle === "n" || handle === "s"
+                    ? "height"
+                    : undefined,
+              );
 
             return;
           }
@@ -1429,11 +1493,15 @@ export function Canvas({
           const element = canvasLayer(target);
 
           if (element?.dataset.id === undefined) return;
-          const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, "deep");
+          const opened = doubleClickTarget(active, LayerId.make(element.dataset.id), selection);
 
-          if (hit === undefined) return;
+          if (opened === undefined) return;
+          const hit = opened.layer;
+          const title = target.closest("[data-artboard]") !== null;
 
-          if (isVisibleArtboard(hit) && target.closest("[data-artboard]") !== null) {
+          if (!title && isArtboardBody(active, hit, selection)) return;
+
+          if (isVisibleArtboard(hit) && title) {
             e.preventDefault();
             setSelection(new Set([hit.id]));
             setEditing({ kind: "title", id: hit.id });
@@ -1441,13 +1509,15 @@ export function Canvas({
             return;
           }
 
+          // Both clicks have already added and removed a layer that a single click can reach.
+          if (e.shiftKey && pointerTarget(active, hit.id, selection, "shallow") === hit) return;
           const next = new Set(e.shiftKey ? selection : []);
 
           for (const parent of ancestry(active, hit.parent)) next.delete(parent.id);
           next.add(hit.id);
           setSelection(next);
 
-          if ((hit.kind === "Text" || hit.path) && !e.shiftKey) edit(hit.id);
+          if ((hit.kind === "Text" || hit.path) && opened.edit && !e.shiftKey) edit(hit.id);
         }}
         onPointerDown={begin}
         onPointerMove={move}
@@ -1462,11 +1532,8 @@ export function Canvas({
           {renderTree(
             active,
             null,
-            treeSelection,
-            camera.zoom,
             editor,
             pending?.kind === "copy" ? pending.marker : pending,
-            !readOnly && outlines.size === 1,
             visibleRoots,
           )}
           {pen.overlay}
@@ -1511,18 +1578,14 @@ export function Canvas({
                   : [],
               )
             : null}
-          {guided.size > 0 ||
-          projected.size > 0 ||
-          outlines.size > 0 ||
-          spacingTarget !== undefined ? (
+          {guided.size > 0 || outlines.size > 0 || spacingTarget !== undefined ? (
             <SelectionOverlay
               showSize={editing === null}
-              readOnly={readOnly}
+              transforms={!readOnly && tool === "Select" && editing === null && !pen.active}
               gradientIndex={editingPaint ? fillIndex : undefined}
               spacingTarget={spacingTarget}
               spacingActive={drop?.spacing?.kind}
               doc={previewDoc}
-              selected={projected}
               guided={guided}
               outlines={outlines}
               zoom={camera.zoom}
@@ -1609,23 +1672,24 @@ function LiveCss({
   );
 }
 
-/** Keep selection controls outside opacity groups while tracking layout and scrolling. */
+const none: ReadonlySet<LayerId> = new Set();
+
+/** Keep selection controls outside the layers while tracking layout and scrolling. */
 function SelectionOverlay({
   showSize,
-  readOnly,
+  transforms,
   gradientIndex,
   spacingTarget,
   spacingActive,
   guided,
   doc,
   outlines,
-  selected,
   zoom,
 }: {
   showSize: boolean;
-  readOnly: boolean;
+  /** Whether the pointer can resize and rotate, which only the Select tool does. */
+  transforms: boolean;
   doc: Sheet;
-  selected: ReadonlySet<LayerId>;
   gradientIndex: number | undefined;
   spacingTarget: LayerId | undefined;
   spacingActive: SpacingHandleKind | undefined;
@@ -1661,25 +1725,33 @@ function SelectionOverlay({
 
   return (
     <div ref={overlay} className="selection-overlay" style={{ ...pixels, pointerEvents: "none" }}>
-      {scene === undefined ||
-      (selected.size === 0 && guided.size === 0 && spacingTarget === undefined) ? null : (
-        <SelectionProjection
-          scene={scene}
-          selected={selected}
-          guided={guided}
-          spacingTarget={spacingTarget}
-          spacingActive={spacingActive}
-          zoom={zoom}
-          handles={
-            readOnly
-              ? "none"
-              : gradientIndex !== undefined
+      {scene === undefined ? null : (
+        <>
+          <SelectionProjection
+            scene={scene}
+            selected={outlines}
+            guided={none}
+            zoom={zoom}
+            handles={
+              gradientIndex !== undefined
                 ? { gradientIndex }
-                : outlines.size === 1
+                : transforms && outlines.size === 1
                   ? "transform"
                   : "none"
-          }
-        />
+            }
+            clipped={false}
+          />
+          <SelectionProjection
+            scene={scene}
+            selected={none}
+            guided={guided}
+            spacingTarget={spacingTarget}
+            spacingActive={spacingActive}
+            zoom={zoom}
+            handles="none"
+            clipped
+          />
+        </>
       )}
       {showSize && scene !== undefined ? (
         <SelectionSize scene={scene} outlines={outlines} group={group} zoom={zoom} />
@@ -1689,7 +1761,7 @@ function SelectionOverlay({
           className="group-bounds"
           style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
         >
-          {readOnly ? null : <TransformHandles scene={scene} zoom={zoom} />}
+          {transforms ? <TransformHandles scene={scene} size={group} zoom={zoom} /> : null}
         </div>
       )}
     </div>

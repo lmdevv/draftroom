@@ -45,6 +45,10 @@ See [components and overrides](comparisons/2026-12-27-components-and-overrides.m
 - **Paper MCP tools (`mcp.*`):** Paper exposes 49 live tools (35 shared names with Draftroom's 47). Missing in Draftroom: `write_jsx`, `duplicate_nodes`, `export`, `export_jsx`, `export_jsx_component`, `get_fill_image`, `list_comment_thread_authors`, `get_guide`, `open_file`, unified `*_resources` naming, and batch `familyNames: string[]` on `get_font_family_info`.
 - **Share dialog (single-user inspection):** Exposes two link-access modes (`Only team members can access`, `Anyone with the link can access`), `Copy link`, email `Invite`, and member roles.
 
+## Canvas, layout, selection and text
+
+Measured on 2026-12-27 and fixed the same day. See [canvas](comparisons/2026-12-27-canvas.md) and [layout and drawing](comparisons/2026-12-27-layout-and-drawing.md) for the results and the remaining differences.
+
 ## Not yet audited
 
 - **Font menu dropdown** (opening `Font family` / `Font style` in Chrome waits on the native `local-fonts` permission prompt; `Features` and `Formatting` popovers were audited).

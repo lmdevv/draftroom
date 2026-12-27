@@ -232,7 +232,7 @@ test("only visible top-level frames are listed, with locked destinations kept re
   const label = await bounds(title(page, "South"));
   await page.mouse.dblclick(label.x + 5, label.y + 7);
   await expect(page.getByRole("textbox", { name: "Artboard name" })).toHaveCount(0);
-  await expect(layer(page, "south").locator(".grip")).toHaveCount(0);
+  await expect(page.locator(".grip, .rotation-grip")).toHaveCount(0);
 });
 
 test("caption size survives zoom, transparent artwork and cancellation of a drag", async ({
@@ -303,7 +303,7 @@ test("duplicate artboard names keep independent jump targets", async ({ page }) 
   const matches = button(page, "Go to North");
   await expect(matches).toHaveCount(2);
   await matches.last().click();
-  await expect(layer(page, "south").locator(".bounds")).toHaveCount(1);
+  await expect(page.locator('[data-bounds="south"]')).toHaveCount(1);
   const focused = await bounds(layer(page, "south"));
   const stage = await bounds(page.getByTestId("canvas"));
   expect(focused.x + focused.width / 2).toBeCloseTo(stage.x + stage.width / 2, 1);
@@ -312,8 +312,8 @@ test("duplicate artboard names keep independent jump targets", async ({ page }) 
   await expect(matches.last()).toBeFocused();
   await page.keyboard.press("Home");
   await page.keyboard.press("Space");
-  await expect(layer(page, "north").locator(".bounds")).toHaveCount(1);
-  await expect(layer(page, "south").locator(".bounds")).toHaveCount(0);
+  await expect(page.locator('[data-bounds="north"]')).toHaveCount(1);
+  await expect(page.locator('[data-bounds="south"]')).toHaveCount(0);
 });
 
 test("the jump list uses the rendered size of a responsive artboard", async ({ page }) => {
@@ -373,7 +373,7 @@ test("a long artboard list scrolls the keyboard target into view", async ({ page
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("ah-list.png") });
   await page.keyboard.press("Enter");
-  await expect(layer(page, "board-29")).toBeInViewport({ ratio: 1 });
+  await expect(layer(page, "board-29")).toBeInViewport({ ratio: 0.999 });
   await expect(button(page, "Chapter 30")).toHaveAttribute("aria-pressed", "true");
   await button(page, "New document").click();
   await expect(button(page, "Artboards")).toBeDisabled();

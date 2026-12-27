@@ -33,7 +33,7 @@ export type Outline = typeof Outline.Type;
 export const defaultOutline: Outline = {
   width: 0,
   style: "solid",
-  color: "#202124",
+  color: "#000000",
   opacity: 1,
   offset: 0,
 };
@@ -146,7 +146,7 @@ export function parseOutlineShorthand(
 
   let result: Outline = {
     width: finalWidth,
-    color: color?.color ?? "#202124",
+    color: color?.color ?? "#000000",
     enabled: true,
   };
 

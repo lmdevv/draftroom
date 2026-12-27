@@ -378,8 +378,8 @@ test("sampling applies to the active common fill row and only the requested stro
 
   await button(page, "Undo").click();
   expect((await saved(page)).slice(0, 2).map((item) => item.fillStack?.above[0]?.fill)).toEqual([
-    "#000000",
-    "#000000",
+    block.fill,
+    block.fill,
   ]);
   await button(page, "Dune").click();
   await extend(page, "Heading");

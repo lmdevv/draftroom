@@ -6,6 +6,9 @@ function significantDelta(value: number) {
   return Math.abs(value) > 1e-9 ? value : 0;
 }
 
+/** One axis of a box. */
+type Span = { readonly start: number; readonly length: number };
+
 /** Capture one pixel policy for the lifetime of a gesture, in its local coordinate system. */
 export function pixelSnapping(enabled: boolean) {
   function snap(value: number) {
@@ -23,7 +26,8 @@ export function pixelSnapping(enabled: boolean) {
     return { x: snap(at.x), y: snap(at.y) };
   }
 
-  function draw(start: Point, end: Point, square: boolean): Box {
+  /** A centered box grows from its start on every side. */
+  function draw(start: Point, end: Point, square: boolean, centered = false): Box {
     const anchor = point(start);
     const target = point(end);
     const spanX = Math.abs(target.x - anchor.x);
@@ -31,6 +35,14 @@ export function pixelSnapping(enabled: boolean) {
     const size = Math.max(spanX, spanY);
     const width = Math.max(1, square ? size : spanX);
     const height = Math.max(1, square ? size : spanY);
+
+    if (centered)
+      return {
+        x: anchor.x - width,
+        y: anchor.y - height,
+        width: width * 2,
+        height: height * 2,
+      };
 
     return {
       x: significantDelta(end.x - start.x) < 0 ? anchor.x - width : anchor.x,
@@ -72,5 +84,22 @@ export function pixelSnapping(enabled: boolean) {
     return resizeFromCorner(layer, parent, width, height);
   }
 
-  return { point, draw, move, resize };
+  /** Round a length by its moving edge, so that growing toward the origin rounds the same way. */
+  function length(value: number, direction: number) {
+    return Math.max(1, direction < 0 ? -snap(-value) : snap(value));
+  }
+
+  function movedEdge(value: number, from: number) {
+    return Math.abs(value - from) < 1e-9 ? from : snap(value);
+  }
+
+  /** Round the edges that moved, so neighbours that touched still touch. */
+  function span(old: Span, next: Span): Span {
+    const start = movedEdge(next.start, old.start);
+    const end = movedEdge(next.start + next.length, old.start + old.length);
+
+    return { start, length: Math.max(1, end - start) };
+  }
+
+  return { point, draw, move, resize, length, span };
 }

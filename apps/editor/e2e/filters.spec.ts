@@ -52,7 +52,7 @@ test("Filters panel supports all 16 layer and backdrop types, drag reorder, visi
   await button(page, "Swatch").click();
   await page.locator(".filter-controls").scrollIntoViewIfNeeded();
 
-  // Add first filter (defaults to Layer blur 8px)
+  // Add first filter (defaults to Layer blur 4px)
   await button(page, "Add filter").click();
   const type1 = field(page, "Filter 1 type");
   const options = await type1.locator("option").allTextContents();
@@ -77,14 +77,15 @@ test("Filters panel supports all 16 layer and backdrop types, drag reorder, visi
   ]);
 
   const box = node(page, "swatch");
-  await expect(box).toHaveCSS("filter", "blur(8px)");
+  await expect(box).toHaveCSS("filter", "blur(4px)");
 
   // Switch first filter to Invert (100%)
   await type1.selectOption("layer:invert");
   await expect(box).toHaveCSS("filter", "invert(1)");
 
-  // Add second filter, switch to Brightness and set value to 50%
+  // Add second filter as Blur, the first kind not in use, then switch to Brightness at 50%
   await button(page, "Add filter").click();
+  await expect(field(page, "Filter 2 type")).toHaveValue("layer:blur");
   await field(page, "Filter 2 type").selectOption("layer:brightness");
   const value2 = field(page, "Filter 2 value");
   await value2.fill("50");

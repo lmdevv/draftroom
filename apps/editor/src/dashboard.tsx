@@ -83,7 +83,7 @@ function FileCard({
                   height: board.height,
                 }}
               >
-                {renderTree(scene, null, new Set(), 1, null, null)}
+                {renderTree(scene, null, null, null)}
               </div>
             </foreignObject>
           </svg>

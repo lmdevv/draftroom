@@ -1,6 +1,6 @@
 import type { Layer, LayerId, Patch } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
-import { fitFrame } from "./fit-frame.ts";
+import { fitFrame, type Side } from "./fit-frame.ts";
 
 export type ResizeAction = "fit" | "fill";
 
@@ -19,14 +19,19 @@ function sizing(mode: "hug" | "fill", limits: Layer["widthSizing"]) {
 }
 
 /** Use live sizing where the browser can measure intrinsic content. */
-export function resizeEdits(scene: Scene, members: readonly Layer[], action: ResizeAction) {
+export function resizeEdits(
+  scene: Scene,
+  members: readonly Layer[],
+  action: ResizeAction,
+  side?: Side,
+) {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of members) {
     if (!canResize(scene, layer, action)) continue;
 
     if (action === "fit" && layer.kind === "Frame" && axis(layer) === undefined) {
-      for (const [id, patch] of fitFrame(scene, layer)) edits.set(id, patch);
+      for (const [id, patch] of fitFrame(scene, layer, side)) edits.set(id, patch);
       continue;
     }
 
@@ -34,17 +39,23 @@ export function resizeEdits(scene: Scene, members: readonly Layer[], action: Res
 
     const mode = action === "fit" ? "hug" : "fill";
 
-    const align =
-      mode === "fill" && flowAxis(parent, layer) === undefined && (layer.x !== 0 || layer.y !== 0);
+    // A free layer that fills its frame starts at the frame's edge.
+    const align = mode === "fill" && flowAxis(parent, layer) === undefined;
+    const across = side !== "height";
+    const down = side !== "width";
 
-    if (!align && layer.widthSizing?.mode === mode && layer.heightSizing?.mode === mode) continue;
+    const settled =
+      (!across || (layer.widthSizing?.mode === mode && !(align && layer.x !== 0))) &&
+      (!down || (layer.heightSizing?.mode === mode && !(align && layer.y !== 0)));
 
-    const dimensions = {
-      widthSizing: sizing(mode, layer.widthSizing),
-      heightSizing: sizing(mode, layer.heightSizing),
-    };
+    if (settled) continue;
 
-    edits.set(layer.id, align ? { ...dimensions, x: 0, y: 0 } : dimensions);
+    edits.set(layer.id, {
+      ...(across && { widthSizing: sizing(mode, layer.widthSizing) }),
+      ...(down && { heightSizing: sizing(mode, layer.heightSizing) }),
+      ...(align && across && { x: 0 }),
+      ...(align && down && { y: 0 }),
+    });
   }
 
   return edits;

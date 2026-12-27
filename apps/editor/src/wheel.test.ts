@@ -17,7 +17,7 @@ const preferences = [pan, { zoom: false, invert: true }, zoom, inverted];
 function step(camera: Camera, options: WheelOptions, gesture: Partial<WheelInput>) {
   return wheelCamera(
     camera,
-    { at, deltaX: 0, deltaY: 0, pinch: false, horizontal: false, ...gesture },
+    { at, deltaX: 0, deltaY: 0, zoom: null, horizontal: false, ...gesture },
     options,
   );
 }
@@ -31,8 +31,14 @@ function anchored(before: Camera, after: Camera) {
 
 it("pinches keep the cursor fixed regardless of Shift, horizontal motion or wheel settings", () => {
   for (const options of preferences) {
-    const next = step(start, options, { pinch: true, horizontal: true, deltaX: 45, deltaY: -100 });
-    assert.equal(Math.round((next.zoom / start.zoom) * 100), 149);
+    const next = step(start, options, {
+      zoom: "pinch",
+      horizontal: true,
+      deltaX: 45,
+      deltaY: -100,
+    });
+
+    assert.equal(Math.round((next.zoom / start.zoom) * 100), 480);
     anchored(start, next);
   }
 });
@@ -41,8 +47,11 @@ it("zero deltas, including horizontal-only pinches, leave the camera untouched",
   for (const options of preferences) {
     assert.strictEqual(step(start, options, {}), start);
     assert.strictEqual(step(start, options, { horizontal: true }), start);
-    assert.strictEqual(step(start, options, { pinch: true, horizontal: true, deltaX: 60 }), start);
-    assert.strictEqual(step(start, options, { pinch: true, deltaY: 1e-20 }), start);
+    assert.strictEqual(
+      step(start, options, { zoom: "pinch", horizontal: true, deltaX: 60 }),
+      start,
+    );
+    assert.strictEqual(step(start, options, { zoom: "pinch", deltaY: 1e-20 }), start);
   }
 });
 
@@ -55,13 +64,13 @@ it("Shift pans along X and respects axes already converted by the browser", () =
     ] as const) {
       assert.deepEqual(step(start, options, { horizontal: true, deltaX, deltaY }), {
         ...start,
-        x: start.x - expected,
+        x: start.x - expected * 1.5,
       });
     }
   }
 });
 
-it("horizontal and diagonal motion always pan by the supplied deltas", () => {
+it("horizontal and diagonal swipes always pan", () => {
   for (const options of preferences) {
     for (const [deltaX, deltaY] of [
       [18, -24],
@@ -71,8 +80,8 @@ it("horizontal and diagonal motion always pan by the supplied deltas", () => {
       if (options.zoom && deltaX === 0) continue;
       assert.deepEqual(step(start, options, { deltaX, deltaY }), {
         ...start,
-        x: start.x - deltaX,
-        y: start.y - deltaY,
+        x: start.x - deltaX * 1.5,
+        y: start.y - deltaY * 1.5,
       });
     }
   }
@@ -84,7 +93,7 @@ for (const deltaY of [62.25, -37.5]) {
     anchored(start, normal);
     assert.equal(normal.zoom < start.zoom, deltaY > 0);
     assert.deepEqual(step(start, inverted, { deltaY: -deltaY }), normal);
-    assert.deepEqual(step(start, pan, { deltaY, pinch: true }), normal);
+    assert.deepEqual(step(start, pan, { deltaY, zoom: "wheel" }), normal);
   });
 }
 
@@ -93,11 +102,11 @@ for (const [deltaY, limit] of [
   [8000, 0.02],
 ] as const) {
   it("stops at " + String(limit * 100) + "% without drifting and allows reversing", () => {
-    const capped = step(start, pan, { pinch: true, deltaY });
+    const capped = step(start, pan, { zoom: "pinch", deltaY });
     assert.equal(capped.zoom, limit);
     anchored(start, capped);
     const farther = Math.sign(deltaY) * 120;
-    assert.strictEqual(step(capped, pan, { pinch: true, deltaY: farther }), capped);
+    assert.strictEqual(step(capped, pan, { zoom: "pinch", deltaY: farther }), capped);
     assert.strictEqual(step(capped, zoom, { deltaY: farther }), capped);
     assert.strictEqual(step(capped, inverted, { deltaY: -farther }), capped);
     const back = step(capped, zoom, { deltaY: -farther });
@@ -117,13 +126,13 @@ it("fractional zoom ticks compose around the same point", () => {
 });
 
 it("mixed input keeps the latest camera when switching from pan to zoom", () => {
-  const zoomed = step(start, zoom, { pinch: true, deltaY: -100 });
+  const zoomed = step(start, zoom, { zoom: "pinch", deltaY: -100 });
   const panned = step(zoomed, zoom, { deltaX: 25.5, deltaY: -14.25 });
   const shifted = step(panned, zoom, { horizontal: true, deltaY: 30 });
   const latest = step(shifted, zoom, { horizontal: true, deltaX: -12.5, deltaY: 99 });
   assert.deepEqual(latest, {
-    x: zoomed.x - 25.5 - 30 + 12.5,
-    y: zoomed.y + 14.25,
+    x: zoomed.x - (25.5 + 30 - 12.5) * 1.5,
+    y: zoomed.y + 14.25 * 1.5,
     zoom: zoomed.zoom,
   });
   const out = step(latest, inverted, { deltaY: -80 });
@@ -131,7 +140,36 @@ it("mixed input keeps the latest camera when switching from pan to zoom", () => 
   assert.isBelow(out.zoom, latest.zoom);
   assert.closeTo(restored.zoom, latest.zoom, 1e-12);
   anchored(latest, restored);
-  const capped = step(restored, pan, { pinch: true, deltaY: -5000 });
+  const capped = step(restored, pan, { zoom: "pinch", deltaY: -5000 });
   assert.strictEqual(capped.zoom, 256);
-  assert.strictEqual(step(capped, pan, { pinch: true, deltaY: -200 }), capped);
+  assert.strictEqual(step(capped, pan, { zoom: "pinch", deltaY: -200 }), capped);
+});
+
+it("zooms and pans at the speeds measured in Paper", () => {
+  const home: Camera = { x: 0, y: 0, zoom: 1 };
+
+  const zoomed = (deltaY: number, kind: "pinch" | "wheel") =>
+    step(home, pan, { deltaY, zoom: kind }).zoom;
+
+  for (const [deltaY, pinch, wheel] of [
+    [-10, 1.16986, 1.04409],
+    [-50, 2.19112, 1.24075],
+    [-100, 4.80102, 1.53945],
+    [-240, 43.1718, 1.60103],
+    [50, 0.45639, 0.80597],
+  ] as const) {
+    assert.closeTo(zoomed(deltaY, "pinch"), pinch, pinch * 1e-4);
+    assert.closeTo(zoomed(deltaY, "wheel"), wheel, wheel * 1e-4);
+  }
+
+  const panned = (deltaX: number, deltaY: number) => {
+    const next = step(home, pan, { deltaX, deltaY });
+
+    return [home.x - next.x, home.y - next.y];
+  };
+
+  assert.deepEqual(panned(5, 7), [7.5, 10.5]);
+  assert.deepEqual(panned(0, 100), [0, 150]);
+  assert.deepEqual(panned(0, 101), [0, 101]);
+  assert.deepEqual(panned(200, 5), [200, 5]);
 });

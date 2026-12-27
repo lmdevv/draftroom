@@ -77,6 +77,7 @@ import {
   type PeerPresence,
   type Point,
   type ShaderKind,
+  canDissolve,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
@@ -98,7 +99,9 @@ import {
 } from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
+import { holdFilledStacks } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
 import {
   addAutoLayout,
@@ -119,8 +122,8 @@ import {
   indexScene,
   type Scene,
 } from "./geometry.ts";
-import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
-import { Inspector, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { arrowEdits, clippingEdits, flowStep, navigate, protectionEdits } from "./selection.ts";
+import { Inspector, Layers, Toolbar, type SizingMode, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
 import { orderRoom } from "./stack-controls.tsx";
 import { arrangeCommands, matchCommand, orderCommands, type EditorCommand } from "./commands.ts";
@@ -203,6 +206,9 @@ const collabStatusLabels = {
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
 const noDesktopFamilies: readonly string[] = [];
+
+/** Screen pixels that an arrow key moves the view when nothing is selected. */
+const panStep = 20;
 
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
@@ -360,6 +366,10 @@ function Editor() {
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
   const main = useRef<HTMLElement>(null);
+  useEffect(
+    () => session.measureWith((measured) => indexScene(measured, main.current ?? undefined)),
+    [],
+  );
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
@@ -869,7 +879,7 @@ function Editor() {
 
       const patch: Patch =
         mode === "flow"
-          ? { pins: null }
+          ? { ...freezeFill(measured), pins: null }
           : {
               ...freezeFill(measured),
               pins: { horizontal: "start", vertical: "start" },
@@ -880,7 +890,10 @@ function Editor() {
       edits.set(layer.id, patch);
     }
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    if (edits.size === 0) return;
+
+    // An absolute layer paints above its siblings, and one that rejoins the flow becomes the last.
+    session.dispatch({ kind: "change", edits, raise: new Set(edits.keys()) });
   }
 
   function selected() {
@@ -914,6 +927,29 @@ function Editor() {
   }
 
   const members = editableRoots(sheet.layers, selection);
+
+  // New text copies the style of the text that was selected last.
+  const lastText = useRef<Layer | null>(null);
+
+  useEffect(() => {
+    const text = sheet.layers.findLast((layer) => layer.kind === "Text" && selection.has(layer.id));
+
+    if (text !== undefined) lastText.current = text;
+  }, [sheet, selection]);
+
+  const [marked, setMarked] = useState<ReadonlySet<LayerId> | null>(null);
+
+  const previewSelection = useCallback((ids: ReadonlySet<LayerId> | null) => {
+    setMarked((current) =>
+      current !== null &&
+      ids !== null &&
+      current.size === ids.size &&
+      [...ids].every((id) => current.has(id))
+        ? current
+        : ids,
+    );
+  }, []);
+
   const exportSettings = useExportSettings(activeFile, members);
   const { scale } = exportSettings.settings;
 
@@ -1046,13 +1082,32 @@ function Editor() {
     session.dispatch({ kind: "order", ids: selection, direction });
   }
 
-  function resizeSelection(action: ResizeAction) {
+  function resizeSelection(action: ResizeAction, side?: Side) {
     const stage = main.current;
 
     if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
-    const edits = resizeEdits(indexScene(sheet, stage), members, action);
+    const scene = indexScene(sheet, stage);
+    const edits = holdFilledStacks(scene, resizeEdits(scene, members, action, side));
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
+
+  function setSizing(
+    layers: readonly Layer[],
+    field: "widthSizing" | "heightSizing",
+    mode: SizingMode,
+  ) {
+    if (layers.length === 0) return;
+    const scene = indexScene(sheet, main.current ?? undefined);
+
+    const edits = new Map(
+      layers.map((layer) => [
+        layer.id,
+        { [field]: { min: null, max: null, ...layer[field], mode } },
+      ]),
+    );
+
+    session.dispatch({ kind: "change", edits: holdFilledStacks(scene, edits) });
   }
 
   function arrange(action: Arrangement) {
@@ -1069,7 +1124,7 @@ function Editor() {
     members.every((item) => item.parent === common);
 
   const canGroup = canWrap && members.length > 1 && axis(parent) === undefined;
-  const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
+  const canUngroup = members.some(canDissolve);
   const canAddLayout = members.length === 1 && first?.kind === "Frame" && axis(first) === undefined;
   const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
@@ -1222,16 +1277,26 @@ function Editor() {
     const scene = indexScene(sheet, main.current ?? undefined);
     const placements = new Map<LayerId, Pick<Layer, "x" | "y" | "rotation">>();
 
-    for (const child of scene.children.get(first.id) ?? []) {
-      const measured = scene.byId.get(child.id) ?? child;
-      placements.set(child.id, {
-        ...relativePose(scene, measured, common, { x: 0, y: 0 }),
-        ...freezeFill(measured),
-      });
+    const frames = members.filter(canDissolve);
+    const next = new Set(members.flatMap((layer) => (canDissolve(layer) ? [] : [layer.id])));
+
+    for (const frame of frames) {
+      for (const child of scene.children.get(frame.id) ?? []) {
+        const measured = scene.byId.get(child.id) ?? child;
+        next.add(child.id);
+        placements.set(child.id, {
+          ...relativePose(scene, measured, frame.parent, { x: 0, y: 0 }),
+          ...freezeFill(measured),
+        });
+      }
     }
 
-    session.dispatch({ kind: "ungroup", id: first.id, placements });
-    setSelection(new Set(placements.keys()));
+    session.dispatch({
+      kind: "ungroup",
+      ids: new Set(frames.map((frame) => frame.id)),
+      placements,
+    });
+    setSelection(next);
   }
 
   function remove() {
@@ -1332,7 +1397,20 @@ function Editor() {
     if (hasActiveGesture()) return;
     const previous = repeat.current?.selected === selection ? repeat.current.origins : undefined;
     const { layers, roots } = copies(sheet, selected(), fresh, previous);
-    commitCopies({ command: { kind: "add", layers }, roots, sources: members });
+
+    const above = new Map(
+      roots.flatMap((root, index) => {
+        const source = members[index];
+
+        return source === undefined ? [] : [[root, source.id] as const];
+      }),
+    );
+
+    commitCopies({
+      command: { kind: "duplicate", layers, sources: above },
+      roots,
+      sources: members,
+    });
   }
 
   async function addImages(files: readonly File[], point?: { x: number; y: number }) {
@@ -1759,8 +1837,7 @@ function Editor() {
 
   const visitSibling = (direction: "next" | "previous"): CommandAction => ({
     run: () => setSelection(navigate(tree, selection, direction)),
-    enabled: () =>
-      selection.size > 0 && tool === "Select" && navigate(tree, selection, direction).size > 0,
+    enabled: () => tool === "Select" && navigate(tree, selection, direction).size > 0,
   });
 
   const navigating = navigationPreferences.value;
@@ -1769,6 +1846,10 @@ function Editor() {
     run: () => navigationPreferences.update({ ...navigating, [key]: !navigating[key] }),
     checked: () => navigating[key],
   });
+
+  const stacked = members.filter(
+    (layer) => layer.parent !== null && axis(tree.byId.get(layer.parent)) !== undefined,
+  );
 
   const chosen = () => members.length > 0;
   const styled = () => members.some((layer) => layer.group !== true);
@@ -1833,7 +1914,7 @@ function Editor() {
     "zoom-out": { run: () => stepZoom("out") },
     "zoom-actual": { run: idle(() => zoom(1 / camera.zoom)) },
     "zoom-fit": { run: idle(() => center("all")) },
-    "zoom-selection": { run: idle(() => center(selection)), enabled: () => selection.size > 0 },
+    "zoom-selection": { run: idle(() => center(selection.size === 0 ? "all" : selection)) },
     "zoom-centers-selection": setting("zoomCentersSelection"),
     "invert-zoom": {
       run: () => wheel.update({ ...wheel.value, invert: !wheel.value.invert }),
@@ -1935,10 +2016,10 @@ function Editor() {
     "fill-container": { run: () => resizeSelection("fill"), enabled: chosen },
     "toggle-absolute": {
       run: idle(() => {
-        if (first !== undefined)
-          setAbsolute([first], flowAxis(parent, first) === undefined ? "flow" : "absolute");
+        const flowing = stacked.some((layer) => layer.pins == null);
+        setAbsolute(stacked, flowing ? "absolute" : "flow");
       }),
-      enabled: () => single() && axis(parent) !== undefined,
+      enabled: () => stacked.length > 0,
     },
     "clip-content": {
       run: idle(() => session.dispatch({ kind: "change", edits: clippingEdits(members) })),
@@ -2166,8 +2247,9 @@ function Editor() {
       }
     }
 
-    if (e.altKey) return;
     const arrow = offsets.get(e.key);
+
+    if (e.altKey && (arrow === undefined || command || e.shiftKey)) return;
 
     if (arrow !== undefined) {
       const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
@@ -2175,8 +2257,22 @@ function Editor() {
 
       if (viewer || selection.size === 0) {
         if (command) return;
-        setCamera((current) => ({ ...current, x: current.x - delta.x, y: current.y - delta.y }));
+        // The view moves by the same distance with and without Shift, as in Paper.
+        setCamera((current) => ({
+          ...current,
+          x: current.x - arrow.x * panStep,
+          y: current.y - arrow.y * panStep,
+        }));
       } else {
+        const direction = command ? undefined : flowStep(tree, members, arrow);
+
+        if (direction !== undefined) {
+          session.dispatch({ kind: "order", ids: selection, direction, flow: true });
+          e.preventDefault();
+
+          return;
+        }
+
         const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
@@ -2593,10 +2689,10 @@ function Editor() {
               offline={(format) => offline.current?.open(format)}
               focus={(ids) => {
                 selectPasted(ids);
-                center(
-                  new Set(ids),
-                  main.current?.querySelector<HTMLElement>(".art-bar")?.offsetHeight ?? 0,
-                );
+                // The bar floats above the bottom edge and covers everything below its top.
+                const bar = main.current?.querySelector(".art-bar")?.getBoundingClientRect();
+                const stage = main.current?.getBoundingClientRect();
+                center(new Set(ids), bar && stage ? stage.bottom - bar.top : 0);
               }}
             />
             <GeneratePanel
@@ -2737,7 +2833,7 @@ function Editor() {
                 folded={folded}
                 toggleFold={toggleFold}
                 scene={tree}
-                selected={selection}
+                selected={marked ?? selection}
                 select={select}
                 reparent={reparent}
                 openMenu={openTreeMenu}
@@ -2758,6 +2854,8 @@ function Editor() {
       >
         <Canvas
           readOnly={viewer}
+          lastText={lastText}
+          previewSelection={previewSelection}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
@@ -3119,6 +3217,7 @@ function Editor() {
             group={canGroup ? () => wrap("group") : undefined}
             ungroup={canUngroup ? ungroup : undefined}
             setAbsolute={setAbsolute}
+            setSizing={setSizing}
             scene={tree}
             layers={members}
             selection={selection}

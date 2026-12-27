@@ -320,7 +320,7 @@ test("arrangement controls fit the narrow inspector and respect a gesture alread
   expect(await saved(page)).toEqual(layers);
 });
 
-test("distribution never swaps the endpoints of a selection with a fully contained layer", async ({
+test("distribution leaves a selection alone when one layer spans all the others", async ({
   page,
 }) => {
   const wide = { ...apricot, x: 10, width: 240 };
@@ -329,10 +329,7 @@ test("distribution never swaps the endpoints of a selection with a fully contain
   await open(page, [board, wide, inset, edge]);
   await select(page, "Mint", "Lilac", "Apricot");
   await button(page, "Distribute horizontally").click();
-  const result = await saved(page);
-  expect(result[1]).toEqual(wide);
-  expect(result[3]).toEqual(edge);
-  expect(result[2]?.x).toBe(60);
+  expect(await saved(page)).toEqual([board, wide, inset, edge]);
   await page.keyboard.press("Control+Alt+h");
-  expect(await saved(page)).toEqual(result);
+  expect(await saved(page)).toEqual([board, wide, inset, edge]);
 });

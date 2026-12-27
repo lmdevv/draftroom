@@ -43,8 +43,8 @@ it("resolves visibleStroke, strokeOf and strokePatch by layer kind", () => {
   const rect = make("rect", "Rectangle");
   const textWithOldBorder = make("title", "Text", { border: legacy });
   const textWithStroke = make("label", "Text", { border: legacy, textStroke: enabled });
-  assert.deepEqual(strokeOf(rect), { color: "#202124", width: 0 });
-  assert.deepEqual(strokeOf(textWithOldBorder), { color: "#202124", width: 0 });
+  assert.deepEqual(strokeOf(rect), { color: "#000000", width: 0 });
+  assert.deepEqual(strokeOf(textWithOldBorder), { color: "#000000", width: 0 });
   assert.strictEqual(strokeOf(textWithStroke), enabled);
 
   assert.deepEqual(strokePatch(rect, enabled), { border: enabled });
@@ -177,9 +177,13 @@ it.effect(
       const once = yield* commit(start, { kind: "change", edits: onceEdits });
       const byIdOnce = new Map(once.layers.map((layer) => [layer.id, layer]));
 
-      assert.deepEqual(byIdOnce.get(fillOnly.id)?.border, {
+      // Paper strokes a layer that has no border with an outline.
+      assert.isUndefined(byIdOnce.get(fillOnly.id)?.border);
+      assert.deepEqual(byIdOnce.get(fillOnly.id)?.outline, {
         color: "#9d9bff",
         width: 1,
+        style: "solid",
+        offset: 0,
         enabled: true,
       });
       assert.strictEqual(byIdOnce.get(fillOnly.id)?.fillEnabled, false);
@@ -252,7 +256,7 @@ it.effect(
       });
       assert.deepEqual(byIdTwice.get(text.id)?.border, legacyBorder);
       assert.deepEqual(byIdTwice.get(text.id)?.textStroke, {
-        color: "#202124",
+        color: "#000000",
         width: 1,
         enabled: false,
       });
@@ -431,3 +435,26 @@ it.effect(
         );
     }),
 );
+
+function swapOnce(layer: Layer): Layer {
+  return { ...layer, ...swapPaints([layer]).get(layer.id) };
+}
+
+it("swaps with the border again after it turned that border off", () => {
+  const outline = { color: "#00aa00", width: 1, offset: 0, style: "solid" } as const;
+
+  const tile: Layer = {
+    ...newLayer(LayerId.make("both"), "Rectangle", { x: 0, y: 0, width: 40, height: 40 }),
+    fill: "#ffffff",
+    fillEnabled: false,
+    border: { color: "#aa0000", width: 2 },
+    outline,
+  };
+
+  const once = swapOnce(tile);
+  assert.deepInclude(once, { fill: "#aa0000", fillEnabled: true, outline });
+  assert.isFalse(once.border?.enabled);
+  const twice = swapOnce(once);
+  assert.deepInclude(twice, { fillEnabled: false, outline });
+  assert.deepInclude(twice.border, { color: "#aa0000", width: 2, enabled: true });
+});

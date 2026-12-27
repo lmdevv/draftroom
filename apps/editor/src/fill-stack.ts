@@ -1,5 +1,6 @@
 import { orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
 import { Equal, Struct } from "effect";
+import { changeFill } from "./gradients.ts";
 
 export { orderedFills, primaryIndex } from "@draftroom/core";
 
@@ -45,7 +46,11 @@ export function changeStack(layer: Layer, action: Action) {
 
   switch (action.kind) {
     case "add":
-      rows.unshift({ fill: "#000000", fillOpacity: 0.2, fillEnabled: true });
+      rows.unshift({
+        fill: changeFill(rows[0]?.fill ?? primary.fill, "solid"),
+        fillOpacity: 1,
+        fillEnabled: true,
+      });
       index = 0;
       break;
     case "move": {

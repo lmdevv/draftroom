@@ -75,7 +75,9 @@ test("drag a pinned layer into a stack and out to the canvas at 125% zoom", asyn
   const x = destination.x + 115,
     y = destination.y + 165;
 
-  await page.mouse.move(initial.x + 5, initial.y + 5);
+  // Grab the middle, clear of the edges that resize a selected layer.
+  const grip = { x: initial.width / 2, y: initial.height / 2 };
+  await page.mouse.move(initial.x + grip.x, initial.y + grip.y);
   await page.mouse.down();
   await page.mouse.move(x, y, { steps: 8 });
   await expect(target).toHaveAttribute("data-drop-target", "true");
@@ -83,7 +85,7 @@ test("drag a pinned layer into a stack and out to the canvas at 125% zoom", asyn
   await page.mouse.up();
   await expect(target.locator('[data-id="first"]')).toHaveCount(1);
   await expect(page.getByLabel("Position", { exact: true })).toHaveValue("absolute");
-  expect(await bounds(badge)).toMatchObject({ x: x - 5, y: y - 5 });
+  expect(await bounds(badge)).toMatchObject({ x: x - grip.x, y: y - grip.y });
   expect(await bounds(page.locator('[data-id="third"]'))).toEqual(tile);
   await page.mouse.move(x, y);
   await page.mouse.down();

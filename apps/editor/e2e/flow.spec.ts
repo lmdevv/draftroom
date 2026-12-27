@@ -143,11 +143,11 @@ test("rounded clipping, visible overflow and scroll change hit testing", async (
       { left: box.x + x, top: box.y + y },
     );
 
-  // Sample the rounded corner just beyond the northwest resize handle.
-  expect(await at(8, 8)).toBeUndefined();
+  // Sample the rounded corner between its edge and the northwest resize handle.
+  expect(await at(12, 12)).toBeUndefined();
   expect(await at(412, 230)).toBeUndefined();
   await overflow.selectOption("visible");
-  expect(await at(8, 8)).toBe("tile");
+  expect(await at(12, 12)).toBe("tile");
   expect(await at(412, 230)).toBe("card");
   await overflow.selectOption("hidden");
   expect(await at(412, 230)).toBeUndefined();
@@ -174,12 +174,12 @@ test("resizing a flow child preserves its freeform origin in the saved file", as
     ],
   });
   await page.getByRole("button", { name: "Card", exact: true }).click();
-  const handle = await bounds(page.locator('[data-id="card"] > .bounds .grip[data-handle="se"]'));
+  const handle = await bounds(page.locator('[data-resize="card"][data-handle="se"]'));
   const second = page.locator('[data-id="tile"]');
   const initial = await bounds(second);
-  await page.mouse.move(handle.x + 5, handle.y + 5);
+  await page.mouse.move(handle.x + 9, handle.y + 9);
   await page.mouse.down();
-  await page.mouse.move(handle.x + 30, handle.y + 5, { steps: 4 });
+  await page.mouse.move(handle.x + 34, handle.y + 9, { steps: 4 });
   await page.mouse.up();
   expect((await bounds(second)).x).toBe(initial.x + 25);
   const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
@@ -207,7 +207,7 @@ test("pin a stack child in place, drag it, resize the parent and return it to fl
   await page.getByLabel("Direction", { exact: true }).selectOption("row");
   await selectCard.click();
   const original = await bounds(first);
-  const previous = await bounds(second);
+  const inset = original.x - (await bounds(page.locator('[data-id="board"]'))).x;
   await position.selectOption("absolute");
   await expect(selectCard.getByTitle("Absolute position")).toBeVisible();
   expect(await bounds(first)).toEqual(original);
@@ -235,10 +235,11 @@ test("pin a stack child in place, drag it, resize the parent and return it to fl
   await position.selectOption("flow");
   await expect(selectCard.getByTitle("Absolute position")).toHaveCount(0);
   await expect(page.getByLabel("x", { exact: true })).toHaveCount(0);
-  const restored = await bounds(first);
-  expect((await bounds(second)).x - restored.x).toBe(previous.x - original.x);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  // Going absolute raised the card, so it returns to the flow as the last child.
   const board = await bounds(page.locator('[data-id="board"]'));
+  expect((await bounds(second)).x).toBe(board.x + inset);
+  expect((await bounds(first)).x).toBeGreaterThan((await bounds(second)).x);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
   expect(await bounds(first)).toMatchObject({ x: board.x + 347, y: board.y + 196 });
 });
 
@@ -255,10 +256,10 @@ test("stretched nested frames preview constraints and undo in one step", async (
   const inside = page.locator('[data-id="dot"]');
   const before = await bounds(first);
   const point = await bounds(inside);
-  const handle = await bounds(page.locator('[data-id="board"] > .bounds .grip[data-handle="se"]'));
-  await page.mouse.move(handle.x + 5, handle.y + 5);
+  const handle = await bounds(page.locator('[data-resize="board"][data-handle="se"]'));
+  await page.mouse.move(handle.x + 9, handle.y + 9);
   await page.mouse.down();
-  await page.mouse.move(handle.x + 85, handle.y + 65, { steps: 5 });
+  await page.mouse.move(handle.x + 89, handle.y + 69, { steps: 5 });
   expect(await bounds(first)).toMatchObject({
     width: before.width + 80,
     height: before.height + 60,

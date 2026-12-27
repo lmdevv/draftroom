@@ -25,6 +25,7 @@ import {
   type DesignFile,
   type Layer,
   type LayerId,
+  isHollow,
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import { indexScene, type Scene } from "./geometry.ts";
@@ -452,6 +453,7 @@ function render(
     const baseLayerStyle = layerStyle(node, parent, {
       pixelRatio,
       liveShader: emitLiveShader,
+      hollow: isHollow(node, activeScene.children.get(node.id)),
       ...(time !== undefined && { time }),
     });
 
@@ -522,10 +524,6 @@ function render(
       }
 
       style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
-
-      // CSS has no value for this multiple of the font size, so record that it was automatic.
-      if (target === "html" && type.lineHeight === "auto")
-        element.dataset.draftroomLineHeight = "auto";
 
       const copy = doc.createElement("span");
       style(copy, {

@@ -9,7 +9,8 @@ import {
 } from "@draftroom/core";
 import { relocate } from "./hierarchy.ts";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
-import { measureSheet } from "./measure-sheet.tsx";
+import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
+import { keepEmptiedStacks } from "./stack-size.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
 type Move = Extract<EditCall, { name: "move_nodes" }>["arguments"]["moves"][number];
@@ -90,7 +91,7 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
 
       const moved = yield* commit(combined, command);
 
-      if (from === to) dest = moved;
+      if (from === to) dest = keepEmptiedStacks(source, moved, () => scene);
       else
         dest = yield* commit(dest, {
           kind: "add",
@@ -104,7 +105,12 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
     }
 
     if (from !== to) {
-      const remaining = yield* commit(source, { kind: "remove", ids: new Set([id]) });
+      const remaining = yield* keepMeasuredStacks(
+        source,
+        yield* commit(source, { kind: "remove", ids: new Set([id]) }),
+        from.layers === live.layers ? stage : undefined,
+      );
+
       design = replaceLayers(file, from.id, remaining.layers);
     }
   }

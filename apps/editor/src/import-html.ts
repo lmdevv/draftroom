@@ -15,7 +15,7 @@ import {
   type TextRun,
   GridDefinition,
   GridPlacement,
-  automaticLineHeight,
+  automaticLineHeightCss,
   blendModes,
   colorSpaceOf,
   copyLayers,
@@ -683,9 +683,10 @@ function parse(
         ? { ...textType, typography: { ...textType.typography, decoration } }
         : textType;
 
+      // Files saved before 2026-12-27 wrote 1.25 and a marker. Paper writes the same CSS as Draftroom.
       const automaticLines =
-        element.dataset["draftroomLineHeight"] === "auto" &&
-        Number(style.lineHeight) === automaticLineHeight;
+        style.lineHeight === automaticLineHeightCss ||
+        (element.dataset["draftroomLineHeight"] === "auto" && Number(style.lineHeight) === 1.25);
 
       const lineType = automaticLines
         ? { ...baseType, typography: { ...baseType.typography, lineHeight: "auto" } }

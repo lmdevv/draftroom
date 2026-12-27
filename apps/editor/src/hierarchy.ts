@@ -13,8 +13,10 @@ import {
   type Point,
   type Box,
   type Command,
+  type DimensionPatch,
   type Patch,
   type ReparentPlacement,
+  type Sheet,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
@@ -22,6 +24,7 @@ import {
   ancestry,
   axis,
   contentOffset,
+  flowAxis,
   insideParent,
   worldMatrix,
   type Scene,
@@ -306,6 +309,44 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
       heightSizing: hug,
     },
   };
+}
+
+/**
+ * A frame drawn around whole siblings takes them in, unless they share a stack. The scene comes
+ * from the start of the drag, so a sibling that has changed in the live sheet since stays outside.
+ */
+export function adoptEnclosed(
+  scene: Scene,
+  live: Sheet,
+  command: Extract<Command, { kind: "add" }>,
+): Extract<Command, { kind: "add" | "wrap" }> {
+  const [frame] = command.layers;
+
+  if (frame?.kind !== "Frame") return command;
+  const parent = frame.parent === null ? undefined : scene.byId.get(frame.parent);
+
+  if (flowAxis(parent, frame) !== undefined || parent?.layout?.direction === "grid") return command;
+  const members = new Map<LayerId, Point & DimensionPatch>();
+  const current = new Map(live.layers.map((layer) => [layer.id, layer]));
+
+  for (const child of scene.children.get(frame.parent) ?? []) {
+    const item = scene.byId.get(child.id) ?? child;
+    const now = current.get(child.id);
+    const box = enclosingBox([item]);
+
+    if (
+      now?.parent === frame.parent &&
+      !now.hidden &&
+      !now.locked &&
+      box.x >= frame.x &&
+      box.y >= frame.y &&
+      box.x + box.width <= frame.x + frame.width &&
+      box.y + box.height <= frame.y + frame.height
+    )
+      members.set(item.id, { ...freezeFill(item), x: item.x - frame.x, y: item.y - frame.y });
+  }
+
+  return members.size === 0 ? command : { kind: "wrap", frame, members, front: true };
 }
 
 /** Capture the measured contents before replacing siblings with a single branch. */

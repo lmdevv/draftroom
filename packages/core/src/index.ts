@@ -11,6 +11,7 @@ import {
 } from "./model.ts";
 
 import { applyTextEdit } from "./rich-text.ts";
+import { axis, flowAxis } from "./layer-style.ts";
 
 export {
   applyTextEdit,
@@ -29,6 +30,7 @@ export {
   parseColor,
   colorSpaceOf,
   toSrgbHex,
+  fitSrgb,
   toDisplayP3,
   toOklch,
   displayP3,
@@ -163,6 +165,7 @@ export {
   axis,
   flowAxis,
   frameStyle,
+  isHollow,
   layerStyle,
   savedStyles,
   type StyleHost,
@@ -255,6 +258,7 @@ export {
   filterTargets,
   filterSpecs,
   defaultFilter,
+  nextFilter,
   blurFilter,
   migrateLegacyBlur,
   hasVisibleFilters,
@@ -565,6 +569,7 @@ export {
   genericFontFamilies,
   typographyOf,
   automaticLineHeight,
+  automaticLineHeightCss,
   isLineHeight,
   isTypeMetric,
   lineHeightFactor,
@@ -601,11 +606,13 @@ export type Command =
   | {
       readonly kind: "wrap";
       readonly frame: Layer;
+      /** Put the frame after its siblings instead of in the place of its last member. */
+      readonly front?: true;
       readonly members: ReadonlyMap<LayerId, Point & DimensionPatch>;
     }
   | {
       readonly kind: "ungroup";
-      readonly id: LayerId;
+      readonly ids: ReadonlySet<LayerId>;
       readonly placements: ReadonlyMap<
         LayerId,
         Pick<Layer, "x" | "y" | "rotation"> &
@@ -621,15 +628,32 @@ export type Command =
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
+  /** Place each copied branch directly above the layer it came from, or the frame it left. */
+  | {
+      readonly kind: "duplicate";
+      readonly layers: readonly Layer[];
+      readonly sources: ReadonlyMap<LayerId, LayerId>;
+    }
   | {
       readonly kind: "shape";
       readonly ids: ReadonlySet<LayerId>;
       readonly layerKind: "Rectangle" | "Ellipse";
     }
-  | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
+  | {
+      readonly kind: "change";
+      readonly edits: ReadonlyMap<LayerId, Patch>;
+      /** Also place these branches after their siblings. */
+      readonly raise?: ReadonlySet<LayerId>;
+    }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
   | { readonly kind: "rename"; readonly name: string }
-  | { readonly kind: "order"; readonly ids: ReadonlySet<LayerId>; readonly direction: LayerOrder };
+  | {
+      readonly kind: "order";
+      readonly ids: ReadonlySet<LayerId>;
+      readonly direction: LayerOrder;
+      /** Move only past siblings that flow in the same stack. */
+      readonly flow?: true;
+    };
 
 export const readSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(storedDocumentSchema));
 
@@ -666,6 +690,68 @@ export function movableLayer(
   }
 
   return source;
+}
+
+/** The layer itself, or the ancestor of it, that sits directly inside the parent. */
+function branchIn(
+  byId: ReadonlyMap<LayerId, Layer>,
+  id: LayerId,
+  parent: LayerId | null,
+): LayerId | undefined {
+  let layer = byId.get(id);
+
+  while (layer !== undefined && layer.parent !== parent)
+    layer = layer.parent === null ? undefined : byId.get(layer.parent);
+
+  return layer?.id;
+}
+
+type Placed = { readonly branch: readonly Layer[]; readonly above: LayerId | undefined };
+
+/** Put each branch directly above a sibling, or after every layer when it has none. */
+function placeAbove(doc: Sheet, placed: readonly Placed[]): Sheet {
+  const groups = Map.groupBy(placed, (item) => item.above);
+  const layers = [...doc.layers];
+
+  for (const [above, items] of groups) {
+    const at = above === undefined ? -1 : layers.findIndex((layer) => layer.id === above);
+    const parent = layers[at]?.parent;
+
+    const next =
+      parent === undefined
+        ? -1
+        : layers.findIndex((layer, index) => index > at && layer.parent === parent);
+
+    layers.splice(next < 0 ? layers.length : next, 0, ...items.flatMap((item) => item.branch));
+  }
+
+  return { ...doc, layers };
+}
+
+function addDuplicates(
+  doc: Sheet,
+  copies: readonly Layer[],
+  sources: ReadonlyMap<LayerId, LayerId>,
+): Sheet {
+  const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
+
+  // Someone else may have deleted a source or a target since the copy began. A copy without its
+  // source goes to the front, and one without its target has no place left.
+  const placed = copies.flatMap((copy) => {
+    const source = sources.get(copy.id);
+
+    if (source === undefined || (copy.parent !== null && !byId.has(copy.parent))) return [];
+    const ids = descendants({ ...doc, layers: copies }, new Set([copy.id]));
+
+    return [
+      {
+        branch: copies.filter((layer) => ids.has(layer.id)),
+        above: branchIn(byId, source, copy.parent),
+      },
+    ];
+  });
+
+  return placed.length === 0 ? doc : placeAbove(doc, placed);
 }
 
 function applyPlacement(
@@ -721,19 +807,30 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   if (parent !== null && (target?.kind !== "Frame" || subtree.has(parent))) return doc;
 
   const inStack = target?.layout !== undefined && target.layout.direction !== "free";
-  const remaining: Layer[] = [];
-  const moved: Layer[] = [];
+  const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
 
-  // Document order keeps each parent before its children even with a reverse selection.
-  for (const layer of doc.layers) {
+  const layers = doc.layers.map((layer) => {
     const placement = placements.get(layer.id);
 
-    if (placement !== undefined) moved.push(applyPlacement(layer, parent, placement, inStack));
-    else if (subtree.has(layer.id)) moved.push(layer);
-    else remaining.push(layer);
-  }
+    return placement === undefined ? layer : applyPlacement(layer, parent, placement, inStack);
+  });
 
-  return { ...doc, layers: [...remaining, ...moved] };
+  // A layer that leaves a frame lands directly above it. One that enters a frame goes to the front.
+  // A layer that is already in the target keeps its place.
+  const entering = roots.filter((root) => root.parent !== parent);
+  const leaving = descendants(doc, new Set(entering.map((root) => root.id)));
+
+  return placeAbove(
+    { ...doc, layers: layers.filter((layer) => !leaving.has(layer.id)) },
+    entering.map((root) => {
+      const branch = descendants(doc, new Set([root.id]));
+
+      return {
+        branch: layers.filter((layer) => branch.has(layer.id)),
+        above: branchIn(byId, root.id, parent),
+      };
+    }),
+  );
 }
 
 /** Put whole branches in the given order. Every other layer keeps its place. */
@@ -831,35 +928,63 @@ function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {
   // A flow follows document order, so the members decide it. Elsewhere that order is the paint order.
   const inside = flex ? sortBranches(moved, [...members.keys()]) : moved;
 
+  if (command.front === true) at = rest.length;
+
   return { ...doc, layers: [...rest.slice(0, at), frame, ...inside, ...rest.slice(at)] };
 }
 
-function ungroup(doc: Sheet, command: Extract<Command, { kind: "ungroup" }>): Sheet {
-  const frame = doc.layers.find((layer) => layer.id === command.id);
+/** Frames that Ungroup may dissolve. A component would lose what its instances follow. */
+export function canDissolve(layer: Layer) {
+  return (
+    layer.kind === "Frame" &&
+    !layer.locked &&
+    layer.componentId === undefined &&
+    layer.variantOf === undefined &&
+    layer.instanceOf === undefined &&
+    layer.sourceNodeId === undefined
+  );
+}
 
-  if (frame?.group !== true || frame.locked) return doc;
-  const children: Layer[] = [];
-  const rest: Layer[] = [];
-  const tree = descendants(doc, new Set([frame.id]));
-  let at = 0;
+function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungroup" }>): Sheet {
+  const frames = new Map(
+    editableRoots(doc.layers, ids).flatMap((layer) =>
+      canDissolve(layer) ? [[layer.id, layer] as const] : [],
+    ),
+  );
 
-  for (const layer of doc.layers) {
-    if (layer.id === frame.id) at = rest.length;
-    else if (layer.parent === frame.id) {
-      const placement = command.placements.get(layer.id);
+  if (frames.size === 0) return doc;
+  const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
+  const children = Map.groupBy(doc.layers, (layer) => layer.parent);
+  const pending = children.get(null)?.toReversed() ?? [];
+  const layers: Layer[] = [];
 
-      if (placement === undefined) return doc;
-      children.push({
-        ...layer,
-        ...placement,
-        parent: frame.parent,
-        pins: frame.parent === null ? null : (layer.pins ?? null),
-      });
-    } else if (tree.has(layer.id)) children.push(layer);
-    else rest.push(layer);
+  // Each child takes the place its frame had among the siblings.
+  while (pending.length > 0) {
+    const layer = pending.pop();
+
+    if (layer === undefined) break;
+    pending.push(...(children.get(layer.id)?.toReversed() ?? []));
+
+    if (frames.has(layer.id)) continue;
+    const frame = layer.parent === null ? undefined : frames.get(layer.parent);
+
+    if (frame === undefined) {
+      layers.push(layer);
+      continue;
+    }
+
+    const placement = placements.get(layer.id);
+
+    if (placement === undefined) return doc;
+    const outer = frame.parent === null ? undefined : byId.get(frame.parent);
+    const free = outer !== undefined && flowAxis(outer, frame) === undefined;
+    // Without pins, the children of an absolute frame would join the stack around it.
+    const pins = layer.pins ?? (axis(outer) === undefined ? null : frame.pins) ?? null;
+
+    layers.push({ ...layer, ...placement, parent: frame.parent, pins: free ? pins : null });
   }
 
-  return { ...doc, layers: [...rest.slice(0, at), ...children, ...rest.slice(at)] };
+  return { ...doc, layers };
 }
 
 /** Computes the next document for both interactive previews and validated commits. */
@@ -876,19 +1001,21 @@ export function apply(doc: Sheet, command: Command): Sheet {
     case "rename":
       return { ...doc, name: command.name };
     case "add": {
-      if (command.before == null) return { ...doc, layers: [...doc.layers, ...command.layers] };
-
       const at = doc.layers.findIndex(
         (item) => item.id === command.before && item.parent === command.layers[0]?.parent,
       );
 
-      if (at < 0) return doc;
+      // The sibling can disappear while someone draws or types.
+      if (at < 0) return { ...doc, layers: [...doc.layers, ...command.layers] };
 
       return {
         ...doc,
         layers: [...doc.layers.slice(0, at), ...command.layers, ...doc.layers.slice(at)],
       };
     }
+
+    case "duplicate":
+      return addDuplicates(doc, command.layers, command.sources);
 
     case "remove": {
       const removing = descendants(doc, command.ids);
@@ -925,8 +1052,8 @@ export function apply(doc: Sheet, command: Command): Sheet {
       };
     }
 
-    case "change":
-      return {
+    case "change": {
+      const changed = {
         ...doc,
         layers: updateLayers(doc.layers, (layer) => {
           const edit = command.edits.get(layer.id);
@@ -945,8 +1072,12 @@ export function apply(doc: Sheet, command: Command): Sheet {
           return { ...layer, ...edit };
         }),
       };
+
+      return command.raise === undefined ? changed : orderLayers(changed, command.raise, "front");
+    }
+
     case "order":
-      return orderLayers(doc, command.ids, command.direction);
+      return orderLayers(doc, command.ids, command.direction, command.flow);
     case "insert": {
       const group = descendants(doc, new Set([command.id]));
       const moving = doc.layers.filter((item) => group.has(item.id));

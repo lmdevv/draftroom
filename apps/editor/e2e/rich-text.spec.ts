@@ -89,7 +89,7 @@ test("formats a selection, edits its edges and commits the entire session once",
   const toolbar = page.getByRole("toolbar", { name: "Format selected text" });
   await select(field, 4, 8);
   await field.press("Control+b");
-  await expect(copy.locator("span").nth(1)).toHaveCSS("font-weight", "800");
+  await expect(copy.locator("span").nth(1)).toHaveCSS("font-weight", "700");
   await field.press("Meta+i");
   await field.press("Control+u");
   await toolbar.getByLabel("Range weight").fill("635");

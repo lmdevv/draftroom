@@ -56,6 +56,9 @@ const object = (page: Page, name: string) => page.locator('[data-name="' + name 
 
 const status = (page: Page) => page.locator("output.status");
 
+const outlineOf = (page: Page, id: string | null | undefined) =>
+  page.locator('[data-bounds="' + id + '"]');
+
 const read = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
@@ -96,7 +99,7 @@ test("copy snapshots nested artwork, pastes inside a frame and remaps every ID o
   await expect(clone.locator('[data-name="Trip"]')).toHaveText("BAY TRIP");
   await expect(clone.locator('[data-name="Melon"]')).toHaveCSS("pointer-events", "none");
   await expect(clone.locator('[data-name="Stub"]')).toHaveCount(0);
-  await expect(clone.locator(":scope > .bounds")).toBeVisible();
+  await expect(outlineOf(page, await clone.getAttribute("data-id"))).toBeVisible();
   const pasted = await layers(page);
   expect(pasted).toHaveLength(10);
   const [root, circle, text, hidden] = pasted.slice(6);
@@ -320,8 +323,11 @@ test("pasting mixed siblings into a flex frame preserves stacking order, relativ
   await button(page, "Sea").click();
   await page.keyboard.press("ControlOrMeta+v");
   const row = object(page, "Sea");
-  await expect(row.locator(".bounds")).toHaveCount(2);
   const [sun, moon] = (await layers(page)).slice(6);
+  await expect(page.locator(".bounds")).toHaveCount(2);
+  await expect(row.locator('[data-id="' + sun?.id + '"]')).toHaveCount(1);
+  await expect(outlineOf(page, sun?.id)).toBeVisible();
+  await expect(outlineOf(page, moon?.id)).toBeVisible();
   expect(sun).toMatchObject({ parent: target.id, name: "Sun" });
   expect(moon).toMatchObject({ parent: target.id, name: "Moon" });
 

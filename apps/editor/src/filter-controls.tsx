@@ -2,6 +2,7 @@ import { useState, type DragEvent } from "react";
 import {
   defaultFilter,
   filterKinds,
+  nextFilter,
   filterSpecs,
   filterTargets,
   type FilterKind,
@@ -110,7 +111,7 @@ export function FilterControls({
           className="fill-toggle"
           title="Add filter"
           aria-label="Add filter"
-          onClick={() => save([...filters, defaultFilter("blur", "layer")])}
+          onClick={() => save([...filters, nextFilter(filters)])}
         >
           <Plus aria-hidden="true" />
         </button>

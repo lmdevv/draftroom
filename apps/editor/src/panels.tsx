@@ -395,7 +395,7 @@ type Pin = LayerPins["horizontal"];
 
 type LayerSizing = NonNullable<Layer["widthSizing"]>;
 
-type SizingMode = LayerSizing["mode"];
+export type SizingMode = LayerSizing["mode"];
 
 type PositionMode = "flow" | "absolute";
 
@@ -789,6 +789,11 @@ type Details = {
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layers: readonly Layer[], mode: PositionMode) => void;
+  setSizing: (
+    layers: readonly Layer[],
+    field: "widthSizing" | "heightSizing",
+    mode: SizingMode,
+  ) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -826,6 +831,7 @@ export function Inspector({
   duplicate,
   remove,
   setAbsolute,
+  setSizing,
   group,
   ungroup,
   wrap,
@@ -1181,16 +1187,16 @@ export function Inspector({
   const heightMode = shared(layers, (layer) => modeFor(layer, "heightSizing"));
 
   const size = (field: "widthSizing" | "heightSizing", mode: SizingMode) =>
-    editLayers(layers, (layer) => {
-      if (
-        (mode === "hug" && !canHug(layer)) ||
-        (mode === "fill" && !canFill(layer)) ||
-        modeFor(layer, field) === mode
-      )
-        return {};
-
-      return { [field]: { ...defaultSizing, ...layer[field], mode } };
-    });
+    setSizing(
+      layers.filter(
+        (layer) =>
+          (mode !== "hug" || canHug(layer)) &&
+          (mode !== "fill" || canFill(layer)) &&
+          modeFor(layer, field) !== mode,
+      ),
+      field,
+      mode,
+    );
 
   const texts = layers.filter((layer) => layer.kind === "Text");
   const isFrame = kind === "Frame" && first.group !== true;

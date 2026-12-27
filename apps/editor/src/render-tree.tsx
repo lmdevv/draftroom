@@ -2,19 +2,18 @@ import { RichText } from "./rich-text.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
-import { borderInsets, borderOverlay } from "./borders.ts";
+import { borderOverlay } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
   dropShadows,
   isShaderFill,
-  layerFlipCss,
   typographyOf,
   type Command,
   type Layer,
   type LayerId,
+  isHollow,
 } from "@draftroom/core";
-import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
-import { TransformHandles } from "./transform-handles.tsx";
+import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -27,10 +26,7 @@ export type InlineTextEditor = {
   readonly render: (layer: Layer) => ReactNode;
 };
 
-const emptyIds: ReadonlySet<LayerId> = new Set();
-
 type AncestorFlags = {
-  readonly selected: ReadonlySet<LayerId>;
   readonly edited: ReadonlySet<LayerId>;
   readonly pending: ReadonlySet<LayerId>;
 };
@@ -46,14 +42,9 @@ function addAncestors(target: Set<LayerId>, scene: Scene, id: LayerId | null) {
 
 function ancestorFlags(
   scene: Scene,
-  selection: ReadonlySet<LayerId>,
   editor: InlineTextEditor | null,
   pending: Command | null,
 ): AncestorFlags {
-  const selected = new Set<LayerId>();
-
-  for (const id of selection) addAncestors(selected, scene, id);
-
   const edited = new Set<LayerId>();
 
   if (editor !== null) addAncestors(edited, scene, editor.id);
@@ -64,7 +55,7 @@ function ancestorFlags(
     addAncestors(pendingTargets, scene, pending.parent);
   else if (pending?.kind === "insert") addAncestors(pendingTargets, scene, pending.id);
 
-  return { selected, edited, pending: pendingTargets };
+  return { edited, pending: pendingTargets };
 }
 
 function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
@@ -96,11 +87,6 @@ type LayerBranchProps = {
   readonly scene: Scene;
   readonly node: Layer;
   readonly container: Layer | undefined;
-  readonly selected: boolean;
-  readonly subtreeSelected: boolean;
-  readonly selection: ReadonlySet<LayerId>;
-  readonly activeZoom: number;
-  readonly handles: boolean;
   readonly editor: InlineTextEditor | null;
   readonly dropTarget: boolean;
   readonly insertion: "row" | "column" | undefined;
@@ -112,38 +98,12 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
   if (
     prev.node !== next.node ||
     prev.container !== next.container ||
-    prev.selected !== next.selected ||
-    prev.subtreeSelected !== next.subtreeSelected ||
-    prev.activeZoom !== next.activeZoom ||
-    prev.handles !== next.handles ||
     prev.editor !== next.editor ||
     prev.dropTarget !== next.dropTarget ||
     prev.insertion !== next.insertion ||
     prev.pending !== next.pending
   )
     return false;
-
-  if (next.selected && prev.scene !== next.scene) {
-    const prevAncestors = ancestry(prev.scene, next.node.id);
-    const nextAncestors = ancestry(next.scene, next.node.id);
-
-    if (
-      prevAncestors.length !== nextAncestors.length ||
-      prevAncestors.some((item, index) => {
-        const nextItem = nextAncestors[index];
-
-        return (
-          nextItem === undefined ||
-          item.rotation !== nextItem.rotation ||
-          item.flipX !== nextItem.flipX ||
-          item.flipY !== nextItem.flipY
-        );
-      })
-    )
-      return false;
-  }
-
-  if (next.subtreeSelected && prev.selection !== next.selection) return false;
 
   if (next.node.kind === "Frame" && !sameBranchLayers(prev.scene, next.scene, next.node.id))
     return false;
@@ -155,10 +115,6 @@ const LayerBranch = memo(function LayerBranch({
   scene,
   node,
   container,
-  selected,
-  selection,
-  activeZoom,
-  handles,
   editor,
   dropTarget,
   insertion,
@@ -183,6 +139,7 @@ const LayerBranch = memo(function LayerBranch({
   const style = layerStyle(node, container, {
     liveShader: liveShader !== undefined,
     canvas: true,
+    hollow: isHollow(node, scene.children.get(node.id)),
   });
 
   const edge = borderOverlay(node);
@@ -245,22 +202,10 @@ const LayerBranch = memo(function LayerBranch({
             ...frameStyle(node),
           }}
         >
-          {renderChildren(
-            scene,
-            node.id,
-            selection,
-            activeZoom,
-            editor,
-            pending,
-            handles,
-            ancestors,
-          )}
+          {renderChildren(scene, node.id, editor, pending, ancestors)}
         </div>
       ) : null}
       {edge ? <span aria-hidden="true" data-border={node.border?.placement} style={edge} /> : null}
-      {selected ? (
-        <SelectionBounds scene={scene} layer={node} zoom={activeZoom} handles={handles} />
-      ) : null}
     </div>
   );
 }, sameBranch);
@@ -268,11 +213,8 @@ const LayerBranch = memo(function LayerBranch({
 function renderChildren(
   scene: Scene,
   parent: LayerId | null,
-  selection: ReadonlySet<LayerId>,
-  zoom: number,
   editor: InlineTextEditor | null,
   pending: Command | null,
-  handles: boolean,
   ancestors: AncestorFlags,
   visibleRoots?: ReadonlySet<LayerId>,
 ): ReactNode {
@@ -286,10 +228,6 @@ function renderChildren(
     if (node.hidden) continue;
 
     if (parent === null && visibleRoots !== undefined && !visibleRoots.has(node.id)) continue;
-
-    const selected = selection.has(node.id);
-    const subtreeSelected = ancestors.selected.has(node.id);
-    const activeSelection = selected || subtreeSelected;
 
     const activeEditor =
       editor !== null && (editor.id === node.id || ancestors.edited.has(node.id)) ? editor : null;
@@ -307,11 +245,6 @@ function renderChildren(
         scene={scene}
         node={node}
         container={container}
-        selected={selected}
-        subtreeSelected={subtreeSelected}
-        selection={subtreeSelected ? selection : emptyIds}
-        activeZoom={activeSelection ? zoom : 1}
-        handles={activeSelection ? handles : false}
         editor={activeEditor}
         dropTarget={dropTarget}
         insertion={insertion}
@@ -334,56 +267,11 @@ function renderChildren(
 export function renderTree(
   scene: Scene,
   parent: LayerId | null,
-  selection: ReadonlySet<LayerId>,
-  zoom: number,
   editor: InlineTextEditor | null,
   pending: Command | null,
-  handles = selection.size === 1,
   visibleRoots?: ReadonlySet<LayerId>,
 ): ReactNode {
-  const ancestors = ancestorFlags(scene, selection, editor, pending);
+  const ancestors = ancestorFlags(scene, editor, pending);
 
-  return renderChildren(
-    scene,
-    parent,
-    selection,
-    zoom,
-    editor,
-    pending,
-    handles,
-    ancestors,
-    visibleRoots,
-  );
-}
-
-/** Keep individual outlines when a shared set of handles surrounds multiple layers. */
-export function SelectionBounds({
-  scene,
-  layer,
-  zoom,
-  handles,
-}: {
-  scene: Scene;
-  layer: Layer;
-  zoom: number;
-  handles: boolean;
-}) {
-  const inset = borderInsets(layer.path ? undefined : layer.border);
-
-  return (
-    <span
-      className="bounds"
-      style={{
-        top: -inset.top,
-        right: -inset.right,
-        bottom: -inset.bottom,
-        left: -inset.left,
-        transform: layerFlipCss(layer),
-      }}
-    >
-      {handles && !layer.locked ? (
-        <TransformHandles scene={scene} layer={layer.id} zoom={zoom} />
-      ) : null}
-    </span>
-  );
+  return renderChildren(scene, parent, editor, pending, ancestors, visibleRoots);
 }

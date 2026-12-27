@@ -149,8 +149,8 @@ test("typography shortcuts edit selected text together and leave inline input al
   const date = page.locator('[data-id="date"] .copy');
   await page.getByRole("button", { name: "Date", exact: true }).click({ modifiers: ["Shift"] });
   await page.keyboard.press("Control+b");
-  await expect(label).toHaveCSS("font-weight", "800");
-  await expect(date).toHaveCSS("font-weight", "800");
+  await expect(label).toHaveCSS("font-weight", "700");
+  await expect(date).toHaveCSS("font-weight", "700");
   await page.keyboard.press("Control+z");
   await expect(label).toHaveCSS("font-weight", "400");
   await expect(date).toHaveCSS("font-weight", "400");

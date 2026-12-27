@@ -28,7 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { hasStack } from "./stack-style.ts";
-import { copyStyle, runStyle, typeStyle } from "./typography.ts";
+import { boldWeight, copyStyle, isBold, runStyle, typeStyle } from "./typography.ts";
 import "./rich-text.css";
 
 /** Canvas links preview their styling without navigating away from the document. */
@@ -132,7 +132,7 @@ export function InlineText({
     run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400);
 
   const active = {
-    Bold: selected.every((run) => weight(run) >= 700),
+    Bold: selected.every((run) => isBold(weight(run))),
     Italic: selected.every((run) => run.italic ?? type.italic === true),
     Underline: selected.every((run) => runStyle(run, type).textDecoration === "underline"),
     Strikethrough: selected.every((run) => runStyle(run, type).textDecoration === "line-through"),
@@ -219,7 +219,7 @@ export function InlineText({
     switch (name) {
       case "Bold":
         setWeightDraft(null);
-        format({ bold: !active.Bold, weight: null });
+        format({ bold: null, weight: active.Bold ? 400 : boldWeight });
         break;
       case "Italic":
         format({ italic: !active.Italic });

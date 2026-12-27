@@ -116,9 +116,9 @@ test("flips and rotates single and multiple selections with intact handles, resi
   if (!afterDotBox) throw new Error("Missing dot box");
   expect(afterDotBox.x).toBeGreaterThan(beforeCardBox.x + beforeCardBox.width / 2);
 
-  // Selection handles remain un-mirrored: rotate grip stays ABOVE the card, east grip stays on visual RIGHT.
-  const rotateGrip = cardEl.locator('[data-handle="rotate"]');
-  const eastGrip = cardEl.locator('[data-handle="e"]');
+  // Selection handles remain un-mirrored: the northeast ring stays above the card, and the east edge on its visual right.
+  const rotateGrip = page.locator('[data-corner="ne"]');
+  const eastGrip = page.locator('[data-handle="e"]');
   const rotateBox = await rotateGrip.boundingBox();
   const eastBox = await eastGrip.boundingBox();
 

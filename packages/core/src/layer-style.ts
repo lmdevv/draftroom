@@ -31,10 +31,18 @@ export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "colu
   return child.pins == null ? axis(parent) : undefined;
 }
 
+/** Whether a stack has no visible child in its flow. */
+export function isHollow(layer: Layer, children: readonly Layer[] | undefined) {
+  return (
+    axis(layer) !== undefined &&
+    (children ?? []).every((child) => child.hidden || child.pins != null)
+  );
+}
+
 /** Flex growth is meaningful only along the parent's main axis. */
-function sizeStyle(layer: Layer, parent: Layer | undefined) {
+function sizeStyle(layer: Layer, parent: Layer | undefined, hollow: boolean) {
   const flow = flowAxis(parent, layer);
-  const intrinsic = layer.kind === "Text" || axis(layer) !== undefined;
+  const intrinsic = layer.kind === "Text" || (axis(layer) !== undefined && !hollow);
   const width = layer.widthSizing;
   const height = layer.heightSizing;
   const fillX = parent !== undefined && width?.mode === "fill";
@@ -62,6 +70,8 @@ function sizeStyle(layer: Layer, parent: Layer | undefined) {
 type LayerStyleOptions = {
   /** Leave out a shader fill that a mounted component paints by itself. */
   readonly liveShader?: boolean;
+  /** Nothing flows in this stack, so a fitted side keeps its last size instead of closing up. */
+  readonly hollow?: boolean;
   /** Withhold extra CSS that would interfere with editing on the live canvas. */
   readonly canvas?: boolean;
 };
@@ -80,7 +90,7 @@ export function layerStyle(
   const placement = {
     ...otherStyleCssProperties(node.otherStyles, options.canvas === true),
     position: free ? ("absolute" as const) : ("relative" as const),
-    ...sizeStyle(node, parent),
+    ...sizeStyle(node, parent, options.hollow === true),
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
     left: free ? node.x : undefined,
     top: free ? node.y : undefined,
@@ -206,9 +216,11 @@ export type StyleHost = {
 export function savedStyles(
   node: Layer,
   parent: Layer | undefined,
+  children: readonly Layer[] | undefined,
   host: StyleHost,
 ): ReadonlyMap<string, string> {
-  const styles = new Map(cssDeclarations(layerStyle(node, parent, host.shader)));
+  const hollow = isHollow(node, children);
+  const styles = new Map(cssDeclarations(layerStyle(node, parent, host.shader, { hollow })));
 
   const add = (declarations: Iterable<readonly [string, string]>) => {
     for (const [name, value] of declarations) styles.set(name, value);

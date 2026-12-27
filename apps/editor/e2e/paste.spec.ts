@@ -63,7 +63,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   const card = object(page, "Field pass");
   await expect(card).toBeVisible();
   await expect(page.locator("output.status")).toHaveText("Saved locally");
-  expect(await card.locator(":scope > .bounds").boundingBox()).toEqual(await card.boundingBox());
+  expect(await page.locator(".bounds").boundingBox()).toEqual(await card.boundingBox());
   await expect(card).toHaveCSS("width", "380px");
   await expect(card).toHaveCSS("border-top-width", "3px");
   await expect(card).toHaveCSS("border-top-color", "rgb(24, 79, 69)");
@@ -123,6 +123,8 @@ test("paste never activates original nodes, non-image external resources or even
     `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img layer-name="Missing" src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
   );
   await expect(object(page, "Local")).toHaveText("Safe & sound");
+  // The handles around both pasted layers would take the click.
+  await page.keyboard.press("Escape");
   await object(page, "Local").click();
   expect(await page.title()).not.toBe("changed");
   expect(requests).not.toContain("https://fixture.invalid/one");
@@ -387,6 +389,7 @@ test("HTML clones insert repeated native branches in order with independent edit
   await expect(row.locator('[data-name="Dot"]')).toHaveCount(2);
   const labels = row.locator('[data-name="Stop"]');
   await expect(labels).toHaveText(["Pier", "Pier"]);
+  await labels.first().click({ modifiers: ["ControlOrMeta"] });
   await labels.first().dblclick();
   await page.getByLabel("Edit on canvas").fill("Port");
   await page.keyboard.press("Escape");

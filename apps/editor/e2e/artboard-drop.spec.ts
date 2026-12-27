@@ -240,7 +240,10 @@ test("dropping a frame and shape into a stack keeps the subtree intact and exist
   const flow = page.locator('[data-id="flow"]');
   const initial = await center(flow);
   await first.click();
-  await second.click({ modifiers: ["Shift"] });
+  await page
+    .getByTestId("canvas")
+    .getByText("Stamp", { exact: true })
+    .click({ modifiers: ["Shift"] });
   const drop = await center(board);
   await drag(page, second, drop);
   await page.mouse.up();

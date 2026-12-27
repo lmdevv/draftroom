@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vitest";
 import { apply, LayerId, newLayer, type Layer, type Sheet, type Command } from "@draftroom/core";
-import { flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion } from "./flow-insertion.ts";
 
 const parentId = LayerId.make("stack");
 
@@ -144,4 +144,12 @@ describe("flowInsertion", () => {
     assert.strictEqual(flowInsertion([a], "row", a.id)({ x: 10, y: 20 }, true)?.before, a.id);
     assert.strictEqual(flowInsertion([a], "row", a.id)({ x: 50, y: 20 }, true)?.before, null);
   });
+});
+
+it("puts a drawn layer in the slot where the drag started", () => {
+  const items = [box("a", 20, 20, 60, 80), box("b", 120, 20, 60, 80), box("c", 220, 20, 60, 80)];
+  const before = (x: number) => drawnBefore(items, "row", { x, y: 40 });
+
+  assert.deepEqual([30, 65, 100, 130, 292].map(before), ["a", "b", "b", "b", null]);
+  assert.isNull(drawnBefore([], "row", { x: 10, y: 10 }));
 });

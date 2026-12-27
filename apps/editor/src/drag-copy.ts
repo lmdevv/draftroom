@@ -11,7 +11,7 @@ import {
 type Addition = Extract<Command, { kind: "add" }>;
 
 export type CopyCommit = {
-  readonly command: Addition;
+  readonly command: Addition | Extract<Command, { kind: "duplicate" }>;
   readonly roots: readonly LayerId[];
   readonly sources: readonly Layer[];
 };
@@ -36,6 +36,15 @@ export function prepareCopies(
   }));
 
   const rootIds = new Set(roots);
+
+  const origins = new Map(
+    roots.flatMap((root, index) => {
+      const from = sources[index];
+
+      return from === undefined ? [] : [[root, from.id] as const];
+    }),
+  );
+
   const positions = new Map<LayerId, number>();
 
   for (const [index, layer] of layers.entries()) {
@@ -46,16 +55,17 @@ export function prepareCopies(
     const placed = [...layers];
     let marker = motion;
 
-    // The move owns stack pinning and Fill sizing. Reuse only the final positions of its roots.
-    const positioned =
+    // The move owns stack pinning and Fill sizing. It may also reorder its roots, so match them by ID.
+    const moved =
       motion.kind === "reparent"
-        ? apply(doc, motion).layers.filter((item) => moving.has(item.id))
-        : sources;
+        ? new Map(apply(doc, motion).layers.map((item) => [item.id, item]))
+        : undefined;
 
-    for (const [index, root] of positioned.entries()) {
+    for (const [index, original] of sources.entries()) {
+      const root = moved === undefined ? original : moved.get(original.id);
       const id = roots[index];
 
-      if (id === undefined) return null;
+      if (id === undefined || root === undefined) return null;
       const at = positions.get(id);
 
       if (at === undefined) return null;
@@ -65,11 +75,10 @@ export function prepareCopies(
       if (motion.kind === "insert") marker = { ...motion, id };
     }
 
-    const command: Addition = {
-      kind: "add",
-      layers: placed,
-      before: motion.kind === "insert" ? motion.before : null,
-    };
+    const command: CopyCommit["command"] =
+      motion.kind === "insert"
+        ? { kind: "add", layers: placed, before: motion.before }
+        : { kind: "duplicate", layers: placed, sources: origins };
 
     return { kind: "copy", command, marker, roots, sources };
   }

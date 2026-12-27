@@ -45,7 +45,7 @@ it.effect("preserves parent links through a save and reload", () =>
   }),
 );
 
-it.effect("inserts an independent branch only before a sibling in the destination", () =>
+it.effect("inserts a branch before a sibling, or in front without one", () =>
   Effect.gen(function* () {
     const card = { ...frame, id: LayerId.make("card"), parent: frame.id };
     const label = { ...text, id: LayerId.make("caption"), parent: card.id };
@@ -53,8 +53,9 @@ it.effect("inserts an independent branch only before a sibling in the destinatio
     const next = yield* commit(doc, { ...add, before: text.id });
     assert.deepEqual(next.layers, [frame, card, label, text]);
     assert.deepEqual(yield* readSheet(yield* writeSheet(next)), next);
-    assert.strictEqual(apply(doc, { ...add, before: frame.id }), doc);
-    assert.strictEqual(apply(doc, { ...add, before: LayerId.make("missing") }), doc);
+    const front = apply(doc, add);
+    assert.deepEqual(apply(doc, { ...add, before: frame.id }), front);
+    assert.deepEqual(apply(doc, { ...add, before: LayerId.make("missing") }), front);
   }),
 );
 
@@ -334,13 +335,17 @@ it.effect("mixed drops preserve pins, pin new stack children and clear pins on l
     assert.strictEqual(apply(moved, move), moved);
     assert.deepEqual(
       moved.layers.map((layer) => layer.id),
-      [stack.id, other.id, pinned.id, incoming.id],
+      [stack.id, pinned.id, other.id, incoming.id],
     );
-    assert.deepEqual(moved.layers[2]?.pins, pinned.pins);
+    assert.deepEqual(moved.layers[1]?.pins, pinned.pins);
     assert.deepEqual(moved.layers[3]?.pins, { horizontal: "start", vertical: "start" });
     const lifted = yield* commit(moved, { ...move, parent: null });
+    assert.deepEqual(
+      lifted.layers.map((layer) => layer.id),
+      [stack.id, pinned.id, incoming.id, other.id],
+    );
+    assert.isNull(lifted.layers[1]?.pins);
     assert.isNull(lifted.layers[2]?.pins);
-    assert.isNull(lifted.layers[3]?.pins);
     assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
   }),
 );

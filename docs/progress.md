@@ -696,17 +696,24 @@ The inspector edits every selected layer at once and shows a dash where values d
 
 ## Text layout and shadow types
 
-A Formatting panel beside the inspector sets alignment, case, wrapping, whole words and truncation with a live preview. Text can sit at the top, middle or bottom of its box, take an automatic line height, and be filled with placeholder writing that fits. Automatic line height is 1.25 times the size, which matches the one value measured in Paper. Shadows can follow the layer's box or its visible pixels. All of these edit every selected layer. Text pasted from Figma keeps its measured line height, because automatic would move it. An estimate is used when the clipboard has no measurement. Tests cover [text layout](../apps/editor/e2e/text-layout.spec.ts), [shadow types](../apps/editor/e2e/shadow-types.spec.ts) and [several layers](../apps/editor/e2e/multi-inspector.spec.ts).
+A Formatting panel beside the inspector sets alignment, case, wrapping, whole words and truncation with a live preview. Text can sit at the top, middle or bottom of its box, take an automatic line height, and be filled with placeholder writing that fits. Automatic line height is 1.2 times the size, rounded up to an even pixel, as measured in Paper. Shadows can follow the layer's box or its visible pixels. All of these edit every selected layer. Text pasted from Figma keeps its measured line height, because automatic would move it. An estimate is used when the clipboard has no measurement. Tests cover [text layout](../apps/editor/e2e/text-layout.spec.ts), [shadow types](../apps/editor/e2e/shadow-types.spec.ts) and [several layers](../apps/editor/e2e/multi-inspector.spec.ts).
 
 ## Menus, shortcut list and panel tabs
 
 One table describes the commands that the menus, the shortcut list and the keyboard share. The digit keys for opacity and the type style keys still have their own handling. Right-click opens a menu on the canvas and on Layers rows. Ctrl or Command with right-click still picks a covered layer. The left panel has Design, Components and Theme tabs, and Layers now lists back to front, as Paper does. Panning, zoom and agent animation preferences are saved in the browser. Shift+Command+E repeats the last successful export of the selected layers, except video, which needs a single layer. The settings belong to one file, room or desktop document. An unsaved desktop document keeps them with its tab, and saving copies them to the new file. An export that finishes after the save counts for the new file. Option+Command+R exports an animated layer as video, and a still GIF does not count as animated. Tests cover [menus](../apps/editor/e2e/context-menu.spec.ts), [shortcuts](../apps/editor/e2e/shortcut-list.spec.ts), [tabs](../apps/editor/e2e/panel-tabs.spec.ts), [preferences](../apps/editor/e2e/navigation-preferences.spec.ts) and [export keys](../apps/editor/e2e/export-shortcuts.spec.ts). Real Mac keyboards are untested.
 
+## Canvas behavior measured in Paper
+
+On 2026-12-27 one script drove both editors through about 35 scenarios. The differences it found in zooming, handles, snapping, stacks, selection, drawing, layer order, text styles, new fills and effects, and the pen are fixed. The two reports, [canvas](comparisons/2026-12-27-canvas.md) and [layout and drawing](comparisons/2026-12-27-layout-and-drawing.md), list each one with what is still different or unmeasured. The [browser tests](../apps/editor/e2e/canvas-parity.spec.ts) use the measured values. Text saved with automatic line height can become slightly taller or shorter, because the rule changed.
+
+A small live OpenRouter request made one image on the same day. An account that blocks a model's providers now gets a message that says so.
+
 ## Next
 
-All 165 scenarios have a passing product test. Only two are verified against Paper: pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
+All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Make one small live OpenRouter request with the owner's key.
-2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
+1. Add what Paper's gradients have and Draftroom's do not: mixing in OKLAB or OKLCH, midpoints, radial sizes and even spacing.
+2. Decide on the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
+3. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

@@ -72,6 +72,7 @@ export const Failure = Schema.Struct({
     "unauthorized",
     "credits",
     "denied",
+    "unrouted",
     "large",
     "limited",
     "busy",

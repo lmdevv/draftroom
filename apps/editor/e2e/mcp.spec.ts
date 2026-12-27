@@ -1882,7 +1882,7 @@ test("the pixel grid stays out of MCP screenshots and PNG downloads", async ({ p
     const initial = await capture(client, "®");
     const exported = await download();
     await button(page, "Zoom to selection").click();
-    await expect(button(page, "Actual size")).toHaveText("1889%");
+    await expect(button(page, "Actual size")).toHaveText("2011%");
     await expect(button(page, "Pixel grid")).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: info.outputPath("grid-export.png") });
     expect((await capture(client, "®")).equals(initial)).toBe(true);

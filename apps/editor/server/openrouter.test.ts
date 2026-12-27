@@ -196,6 +196,7 @@ it("classifies failures without retries, redirects or echoing sensitive upstream
       [401, "unauthorized"],
       [402, "credits"],
       [403, "denied"],
+      [404, "unrouted"],
       [413, "large"],
       [429, "limited"],
       [500, "provider"],
