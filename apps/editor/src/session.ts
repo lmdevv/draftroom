@@ -1633,6 +1633,24 @@ export const session = {
   component: designAction((design, command: ComponentCommand) =>
     changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
   ),
+  /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
+  promoteAs: designAction(
+    (
+      design,
+      {
+        framing,
+        id,
+      }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
+    ) => {
+      return commit(project(design), framing).pipe(
+        Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
+        Effect.flatMap((sheet) =>
+          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+        ),
+        Effect.map((next) => reconcileTokens(next, design)),
+      );
+    },
+  ),
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),

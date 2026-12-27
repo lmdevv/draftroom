@@ -90,3 +90,20 @@ export function nextArtboardX(layers: Iterable<Layer>) {
 
   return Math.max(0, Math.ceil(box.x + box.width + 40));
 }
+
+/** Tops this close to the first artboard of a row still belong to that row. */
+const rowTolerance = 16;
+
+/** Rows from the top down, each from left to right. */
+export function readingOrder(artboards: readonly Layer[]): readonly Layer[] {
+  const rows: { readonly top: number; readonly items: Layer[] }[] = [];
+
+  for (const layer of artboards.toSorted((a, b) => a.y - b.y)) {
+    const row = rows.at(-1);
+
+    if (row !== undefined && layer.y - row.top <= rowTolerance) row.items.push(layer);
+    else rows.push({ top: layer.y, items: [layer] });
+  }
+
+  return rows.flatMap((row) => row.items.toSorted((a, b) => a.x - b.x));
+}

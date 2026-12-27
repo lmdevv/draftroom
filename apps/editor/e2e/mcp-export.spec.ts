@@ -263,6 +263,9 @@ async function countFrames(page: Page) {
   return () => page.evaluate(() => Number(document.documentElement.dataset.frames ?? 0));
 }
 
+/** A busy machine can take seconds for the first frames. */
+const encoding = { timeout: 25_000 };
+
 test("cancelling an export or closing the client stops the encoder", async ({ page }) => {
   const frames = await countFrames(page);
   await openDesign(page, fixture);
@@ -287,7 +290,7 @@ test("cancelling an export or closing the client stops the encoder", async ({ pa
     client.callTool({ name: "export", arguments: long }, undefined, { signal: cancel.signal }),
   ).rejects.toThrow();
 
-  await expect.poll(frames).toBeGreaterThan(2);
+  await expect.poll(frames, encoding).toBeGreaterThan(2);
   cancel.abort();
   await cancelled;
   await expectStopped();
@@ -298,7 +301,7 @@ test("cancelling an export or closing the client stops the encoder", async ({ pa
   await invoke(client, "export", { nodeId: "board", format: "svg" });
 
   const closed = expect(client.callTool({ name: "export", arguments: long })).rejects.toThrow();
-  await expect.poll(frames).toBeGreaterThan(first + 2);
+  await expect.poll(frames, encoding).toBeGreaterThan(first + 2);
   await client.close();
   await closed;
   await expectStopped();

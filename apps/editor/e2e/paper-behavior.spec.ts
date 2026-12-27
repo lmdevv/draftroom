@@ -149,15 +149,10 @@ test("page and artboard keys travel in order, wrap around and fit the artboard",
   const zoom = page.getByRole("button", { name: "Actual size", exact: true });
   await expect(zoom).toHaveText("100%");
 
+  // With nothing selected, the keys only move the view.
   await page.keyboard.press("n");
-  const left = await field(page, "x").inputValue();
   await expect(zoom).not.toHaveText("100%");
-  await page.keyboard.press("n");
-  await expect(field(page, "x")).not.toHaveValue(left);
-  await page.keyboard.press("n");
-  await expect(field(page, "x")).toHaveValue(left);
-  await page.keyboard.press("Shift+n");
-  await expect(field(page, "x")).not.toHaveValue(left);
+  await expect(page.locator(".bounds")).toHaveCount(0);
   await page.keyboard.press("Shift+0");
   await expect(zoom).toHaveText("100%");
 
@@ -296,10 +291,59 @@ const tile = (id: string, y: number) => ({
 test("artboard keys move past a locked artboard", async ({ page }) => {
   await open(page, [board("North", 0, true), board("South", 400, false)]);
   const chosen = page.locator('.item[aria-pressed="true"]');
+  await page.getByRole("button", { name: "South", exact: true }).click();
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("South");
   await page.keyboard.press("n");
   await expect(chosen).toHaveText("North");
   await page.keyboard.press("n");
   await expect(chosen).toHaveText("South");
+});
+
+test("artboard keys follow rows, start at the selected layer and start over after a pan", async ({
+  page,
+}) => {
+  await open(page, [
+    { ...board("Below", 0, false), y: 300 },
+    board("Right", 400, false),
+    { ...board("Left", 0, false), y: 12 },
+  ]);
+  const chosen = page.locator('.item[aria-pressed="true"]');
+  await page.getByRole("button", { name: "Right", exact: true }).click();
+
+  // The first press goes to the selected artboard, in either direction.
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Right");
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Left");
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Below");
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Left");
+
+  await page.mouse.move(600, 400);
+  await page.mouse.wheel(0, 40);
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Left");
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Right");
+});
+
+test("leaving a text empty removes it in one undo step", async ({ page }) => {
+  const words = {
+    ...newLayer(LayerId.make("words"), "Text", { x: 0, y: 0, width: 200, height: 40 }),
+    name: "Words",
+    text: "Words",
+  };
+
+  await open(page, [words]);
+  await page.getByRole("button", { name: "Words", exact: true }).click();
+  await page.keyboard.press("Enter");
+  await page.getByRole("textbox", { name: "Edit on canvas" }).fill("");
+  await page.keyboard.press("Escape");
+  await expect(layers(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator('[data-id="words"]')).toHaveText("Words");
 });
 
 test("nudges of different layers never share an undo step", async ({ page }) => {

@@ -206,7 +206,8 @@ test("inline text entry stays aligned and commits once on exit", async ({
   context,
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const title = page.locator('[data-name="FORMA"]');
+  // Its name follows the text while it is edited.
+  const title = page.locator('[data-id="FORMA"]');
   const before = await box(title);
   await title.dblclick();
   const input = page.getByRole("textbox", { name: "Edit on canvas" });

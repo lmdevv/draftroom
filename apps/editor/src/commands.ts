@@ -67,6 +67,7 @@ export const commands = [
     view: true,
   },
   { id: "duplicate-file", label: "Duplicate file", group: "Navigation", keys: [] },
+  { id: "set-cover", label: "Set as file thumbnail", group: "Navigation", keys: [] },
   {
     id: "next-page",
     label: "Next page",

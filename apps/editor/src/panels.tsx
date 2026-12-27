@@ -1,3 +1,4 @@
+import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
@@ -601,6 +602,7 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
         ) : null}
         {stacks.length > 0 ? (
           <>
+            <AlignmentGrid layers={stacks} stackOf={stackOf} />
             <label className="canvas-option wrap-lines">
               <input
                 type="checkbox"

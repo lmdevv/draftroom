@@ -21,7 +21,7 @@ Use **Fill** and **Stroke** to change a path’s colors and line weight. Select 
 
 Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
-Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter saves and Escape cancels. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Locked artboards are view-only.
+Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter, Escape or a click elsewhere keeps the new name. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Press N or Shift+N to go to the next or previous artboard, row by row. The first press shows the artboard of the selected layer. Locked artboards are view-only.
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
@@ -55,7 +55,7 @@ Press Ctrl or Command with Shift and `?` for a list of every shortcut. Search by
 
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
-Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
+Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels, and how far their other edges are out of line. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
 
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
@@ -109,7 +109,7 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
+Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. On the canvas, **Select layer** in this menu lists every layer under the pointer, and **Select parent** picks the layer around the selected one. An artboard also offers **Set as file thumbnail**. **Create component** works on any single layer. Draftroom puts a frame around a layer that isn't one. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
 Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
 

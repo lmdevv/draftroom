@@ -60,7 +60,8 @@ test("minimize sidebars and restore tools and selection across modes", async ({ 
 
 test("interface shortcuts respect text input and typography modifiers", async ({ page }) => {
   await page.goto("/");
-  const title = page.locator('[data-name="FORMA"]');
+  // Its name follows the text while it is edited.
+  const title = page.locator('[data-id="FORMA"]');
   await title.dblclick();
   const input = page.getByRole("textbox", { name: "Edit on canvas" });
   await expect(input).toBeFocused();
@@ -72,7 +73,7 @@ test("interface shortcuts respect text input and typography modifiers", async ({
   await expect(button(page, "FORMA")).toBeVisible();
   await input.press("Escape");
   await page.keyboard.press("Control+Shift+Period");
-  await expect(button(page, "FORMA")).toBeVisible();
+  await expect(button(page, "Orbit 1")).toBeVisible();
   await expect(title).toHaveCSS("font-size", "107px");
 });
 

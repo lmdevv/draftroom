@@ -794,7 +794,7 @@ test("MCP respects active edits, locked descendants and surviving selections", a
 
     expect(blocked.isError).toBe(true);
     await expect(label).toBeVisible();
-    await button(page, "FORMA").click();
+    await button(page, "Draft").click();
     await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
     await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
     await expect(page.getByLabel("Export format")).toBeVisible();
@@ -1465,7 +1465,7 @@ test("mixed-page batches reject partial changes and undo text, styles and deleti
     });
 
     expect(renamed).toMatchObject({ nodes: [{ name: "Departure" }, { name: "Pier" }] });
-    await button(page, "FORMA").click();
+    await button(page, "PIER").click();
     const beforeDelete = await saved();
     await invoke(client, "delete_nodes", { nodeIds: ["FORMA", mark] });
     await expect(copy).toHaveCount(0);

@@ -195,9 +195,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/distances.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Chromium tests cover target changes, parent insets, a multi-selection, rotation, zoom, scrolling and focus loss. The MCP screenshot test in apps/editor/e2e/mcp.spec.ts compares artboard captures with and without measurements. https://paper.design/docs/support documents the modifier. Compare label precision, targeting and overlap behavior in a live editor."
+      "notes": "Chromium tests cover target changes, parent insets, a multi-selection, rotation, zoom, scrolling and focus loss. The MCP screenshot test in apps/editor/e2e/mcp.spec.ts compares artboard captures with and without measurements. https://paper.design/docs/support documents the modifier. Compared with Paper on 2026-12-27: 16 arrangements of two layers, dashed extensions, label positions and two decimals. Rotated layers were not compared."
     },
     {
       "id": "canvas.align-selection",
@@ -997,9 +997,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/artboards.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-artboards.md"
       },
-      "notes": "Notebook covers title drags across frames, inline rename, zoom, transparent artwork, keyboard navigation, duplicate names and locked destinations. The sidebar fits a visible root frame immediately. Compare the camera transition, title interactions and menu behavior in Paper."
+      "notes": "Notebook covers title drags across frames, inline rename, zoom, transparent artwork, keyboard navigation, duplicate names and locked destinations. The sidebar fits a visible root frame immediately. Compared with Paper on 2026-12-27: renaming on the canvas, and the order and first press of N and Shift+N. Title drags over other frames and the camera transition were not compared."
     },
     {
       "id": "artboards.isolation-and-nesting",
@@ -2628,9 +2628,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/context-menu.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-context-menu.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has a Copy as menu for one selected layer and a picker for overlapping layers."
+      "notes": "Compared with Paper on 2026-12-27: the menus on a nested, overlapped and root layer, on several layers, on a layer row and on the empty canvas. Select layer, Select parent, Add flex layout, Ungroup, Set as file thumbnail and Create component on any layer were added. Paper's desktop menus were not compared."
     },
     {
       "id": "documents.panel-tabs",

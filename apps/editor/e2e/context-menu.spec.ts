@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
-import { expectItems, menuItem, pick, savedText } from "./menu.ts";
+import { expectItems, menuItem, openFiles, pick, savedText, showTab } from "./menu.ts";
 
 const ticket = {
   ...newLayer(LayerId.make("ticket"), "Frame", { x: 0, y: 0, width: 300, height: 180 }),
@@ -34,6 +34,11 @@ const lamp = {
   ...newLayer(LayerId.make("lamp"), "Ellipse", { x: 400, y: 40, width: 100, height: 100 }),
   name: "Lamp",
   fill: "#f4b942",
+};
+
+const quay = {
+  ...newLayer(LayerId.make("quay"), "Frame", { x: 0, y: 300, width: 300, height: 80 }),
+  name: "Quay",
 };
 
 const sheet: Sheet = { version: 1, name: "Night ferry", layers: [ticket, seat, berth, lamp] };
@@ -70,12 +75,12 @@ async function expectSelected(page: Page, ...names: readonly string[]) {
   await expect(page.locator('[data-row][aria-pressed="true"]')).toHaveText(names);
 }
 
-async function open(page: Page) {
+async function open(page: Page, file = sheet) {
   await page.goto("/");
   await page.getByLabel("Open file").setInputFiles({
     name: "ferry.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(sheet)),
+    buffer: Buffer.from(JSON.stringify(file)),
   });
   await expect(node(page, "lamp")).toBeVisible();
 }
@@ -95,8 +100,7 @@ test("the canvas offers commands that fit one layer, several layers and the empt
   await node(page, "lamp").click({ button: "right" });
   await expectSelected(page, "Lamp");
   await expectItems(page, "Layer menu", oneLayer);
-  // A shape on the page itself has nothing to become, and nothing has moved in front of it.
-  await expect(menuItem(page, "Create component")).toHaveAttribute("aria-disabled", "true");
+  // Nothing has moved in front of it.
   await expect(menuItem(page, "Bring to front")).toHaveAttribute("aria-disabled", "true");
   await expect(menuItem(page, "Send to back")).not.toHaveAttribute("aria-disabled");
   await menuItem(page, "Copy as").click();
@@ -129,6 +133,7 @@ test("the canvas offers commands that fit one layer, several layers and the empt
     "Paste styles",
     "Frame selection",
     "Wrap in flex",
+    "Ungroup",
     ...order,
     "Show / hide",
     "Lock / unlock",
@@ -152,7 +157,79 @@ test("the canvas offers commands that fit one layer, several layers and the empt
   await menuItem(page, "Cursor chat").click({ force: true });
   await expect(menu(page)).toBeVisible();
   await pick(page, "Next artboard");
+  await expect(menu(page)).toHaveCount(0);
+  await expectSelected(page);
+});
+
+test("a layer over another can be reached from the menu", async ({ page }) => {
+  await open(page);
+  await button(page, "Seat").click();
+  await node(page, "seat").click({ button: "right" });
+  await expectItems(page, "Layer menu", [
+    "Select layer",
+    "Select parent",
+    "Clear selection",
+    ...oneLayer,
+  ]);
+  await menuItem(page, "Select layer").click();
+  // From the back to the front, like the rows in Layers.
+  await expectItems(page, "Select layer", ["Ticket", "Seat"]);
+  await menuItem(page, "Ticket").click();
   await expectSelected(page, "Ticket");
+
+  await button(page, "Seat").click();
+  await node(page, "seat").click({ button: "right" });
+  await pick(page, "Select parent");
+  await expectSelected(page, "Ticket");
+  await button(page, "Seat").click();
+  await node(page, "seat").click({ button: "right" });
+  await pick(page, "Clear selection");
+  await expectSelected(page);
+});
+
+test("an artboard offers its own commands, such as the picture of the file", async ({ page }) => {
+  await open(page, { ...sheet, layers: [quay, ...sheet.layers] });
+  await page.locator('[data-artboard="ticket"]').click({ button: "right" });
+  await expectSelected(page, "Ticket");
+  await expectItems(
+    page,
+    "Layer menu",
+    oneLayer
+      .map((name) => (name === "Wrap in flex" ? "Add flex layout" : name))
+      .toSpliced(oneLayer.indexOf("Wrap in flex") + 1, 0, "Ungroup")
+      .concat("Set as file thumbnail"),
+  );
+  await pick(page, "Set as file thumbnail");
+  await expect(menu(page)).toHaveCount(0);
+  await openFiles(page);
+  await expect(page.getByLabel("Cover for Night ferry", { exact: true })).toHaveValue("ticket");
+});
+
+test("any single layer can become a component in one undo step", async ({ page }) => {
+  await open(page);
+  const before = await savedText(page);
+
+  // A plain rectangle turns into the frame itself.
+  await button(page, "Seat").click();
+  await node(page, "seat").click({ button: "right" });
+  await pick(page, "Create component");
+  await expect(page.getByRole("heading", { name: "Main component" })).toHaveCount(0);
+  await expect(node(page, "seat")).toHaveAttribute("data-kind", "Frame");
+  await expect(node(page, "seat")).toHaveCSS("background-color", "rgb(47, 127, 107)");
+  await showTab(page, "Components");
+  await expect(page.getByRole("heading", { name: "Main component" })).toBeVisible();
+  await showTab(page, "Design");
+  await button(page, "Undo").click();
+  expect(await savedText(page)).toBe(before);
+
+  // Other layers get a frame around them.
+  await node(page, "lamp").click({ button: "right" });
+  const place = await node(page, "lamp").boundingBox();
+  await pick(page, "Create component");
+  await expect(node(page, "lamp").locator("xpath=ancestor::*[@data-kind='Frame']")).toHaveCount(1);
+  expect(await node(page, "lamp").boundingBox()).toEqual(place);
+  await button(page, "Undo").click();
+  expect(await savedText(page)).toBe(before);
 });
 
 test("every edit from the menu is one undo step", async ({ page, context }) => {
@@ -187,7 +264,8 @@ test("every edit from the menu is one undo step", async ({ page, context }) => {
   await expect(rows).toHaveCount(5);
   await revert();
 
-  await edit("ticket", "Wrap in flex");
+  // A plain frame becomes the stack itself.
+  await edit("ticket", "Add flex layout");
   await expect(node(page, "ticket").locator("> .contents")).toHaveCSS("display", "flex");
   await revert();
 
