@@ -168,7 +168,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
   let targetIndex = 0;
 
   for (const item of baseSheet.layers.slice(1)) {
-    if (item.pins == null) continue;
+    if (item.pins == null || item.pins.horizontal === "scale") continue;
     let varyX = false;
     let varyWidth = false;
 

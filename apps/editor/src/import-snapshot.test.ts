@@ -721,4 +721,46 @@ describe("convertSnapshotDocument", () => {
       max: null,
     });
   });
+
+  it("imports percentage left/right and top/bottom insets as proportional scale pins", () => {
+    const stretched: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "ScaleCard",
+      rect: { x: 20, y: 32, width: 60, height: 48 },
+      style: makeStyle({
+        position: "absolute",
+        authoredLeft: "10%",
+        authoredRight: "60%",
+        authoredTop: "20%",
+        authoredBottom: "50%",
+        backgroundColor: "rgb(59, 130, 246)",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "ScalePins",
+      viewportWidth: 200,
+      contentHeight: 160,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 200, height: 160 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [stretched],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 200, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("ScaleCard")?.pins).toEqual({ horizontal: "scale", vertical: "scale" });
+  });
 });

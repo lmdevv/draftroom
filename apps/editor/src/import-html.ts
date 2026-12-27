@@ -26,6 +26,7 @@ import {
   parseFilterCss,
   parseLayerTransformCss,
   relativeSizing,
+  roundHalf,
   transformOriginShift,
   type BasicAlign,
   type DesignFile,
@@ -65,6 +66,9 @@ function pixels(value: string) {
 const cssPercentPattern =
   /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
 
+const signedCssPercentPattern =
+  /^(?:([+-]?(?:\d+(?:\.\d+)?|\.\d+))%|round\(\s*(?:nearest\s*,\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*,\s*(?:0\.5|1)px\s*\))$/i;
+
 function percentage(value: string): number | undefined {
   const match = cssPercentPattern.exec(value.trim());
   const raw = match?.[1] ?? match?.[2];
@@ -73,6 +77,16 @@ function percentage(value: string): number | undefined {
   const n = Number.parseFloat(raw);
 
   return Number.isFinite(n) && n >= 0 ? n + 0 : undefined;
+}
+
+function signedPercentage(value: string): number | undefined {
+  const match = signedCssPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const n = Number.parseFloat(raw);
+
+  return Number.isFinite(n) ? n + 0 : undefined;
 }
 
 function inlineStyleValue(element: HTMLElement, property: string): string {
@@ -643,16 +657,65 @@ function parse(
       h = height ?? fallbackH ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
     }
 
-    const { x, y } = origin(style, center, parent, w, h);
+    // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
+    const parentInner =
+      parent !== undefined && (parent.layout === undefined || positioned)
+        ? parentContentBox(parent, false)
+        : undefined;
+
+    const free = parentInner !== undefined;
+    const leftPct = free ? signedPercentage(inlineStyleValue(element, "left")) : undefined;
+    const rightPct = free ? signedPercentage(inlineStyleValue(element, "right")) : undefined;
+    const topPct = free ? signedPercentage(inlineStyleValue(element, "top")) : undefined;
+    const bottomPct = free ? signedPercentage(inlineStyleValue(element, "bottom")) : undefined;
+
+    const scaleX =
+      parentInner !== undefined &&
+      parentInner.width > 0 &&
+      leftPct !== undefined &&
+      rightPct !== undefined &&
+      leftPct + rightPct < 100
+        ? {
+            x: roundHalf((leftPct / 100) * parentInner.width),
+            width: Math.max(
+              1,
+              parentInner.width -
+                roundHalf((leftPct / 100) * parentInner.width) -
+                roundHalf((rightPct / 100) * parentInner.width),
+            ),
+          }
+        : undefined;
+
+    const scaleY =
+      parentInner !== undefined &&
+      parentInner.height > 0 &&
+      topPct !== undefined &&
+      bottomPct !== undefined &&
+      topPct + bottomPct < 100
+        ? {
+            y: roundHalf((topPct / 100) * parentInner.height),
+            height: Math.max(
+              1,
+              parentInner.height -
+                roundHalf((topPct / 100) * parentInner.height) -
+                roundHalf((bottomPct / 100) * parentInner.height),
+            ),
+          }
+        : undefined;
+
+    if (scaleX !== undefined) w = scaleX.width;
+
+    if (scaleY !== undefined) h = scaleY.height;
+
+    const { x: baseX, y: baseY } = origin(style, center, parent, w, h);
+    const x = scaleX !== undefined ? scaleX.x : baseX;
+    const y = scaleY !== undefined ? scaleY.y : baseY;
     const parsedTransform = parseLayerTransformCss(style.transform);
 
     const shift =
       parsedTransform === undefined
         ? { x: 0, y: 0 }
         : transformOriginShift(style.transformOrigin, { width: w, height: h }, parsedTransform);
-
-    // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
-    const free = parent !== undefined && (parent.layout === undefined || positioned);
 
     if (shift === undefined || (!free && parent !== undefined && (shift.x !== 0 || shift.y !== 0)))
       skipped = true;
@@ -683,6 +746,9 @@ function parse(
       radius !== undefined &&
       (Predicate.isNumber(radius) || kind === "Frame" || kind === "Rectangle");
 
+    const rawWidthSizing = sizing(element, "width", parent?.layout, intrinsic);
+    const rawHeightSizing = sizing(element, "height", parent?.layout, intrinsic);
+
     let common: Layer = {
       ...base,
       name: imgName ?? labelName ?? (img ? "Image" : base.name),
@@ -691,8 +757,14 @@ function parse(
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
       radius: supportedRadius ? radius : 0,
       rotation: parsedTransform?.rotation ?? 0,
-      widthSizing: sizing(element, "width", parent?.layout, intrinsic),
-      heightSizing: sizing(element, "height", parent?.layout, intrinsic),
+      widthSizing:
+        scaleX !== undefined
+          ? { mode: "fixed", min: rawWidthSizing.min, max: rawWidthSizing.max }
+          : rawWidthSizing,
+      heightSizing:
+        scaleY !== undefined
+          ? { mode: "fixed", min: rawHeightSizing.min, max: rawHeightSizing.max }
+          : rawHeightSizing,
     };
 
     if (parsedTransform?.flipX === true) common = { ...common, flipX: true };
@@ -739,7 +811,15 @@ function parse(
 
     if (importedOutline.skipped) skipped = true;
 
-    if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
+    if (positioned || scaleX !== undefined || scaleY !== undefined) {
+      common = {
+        ...common,
+        pins: {
+          horizontal: scaleX !== undefined ? "scale" : "start",
+          vertical: scaleY !== undefined ? "scale" : "start",
+        },
+      };
+    }
 
     if (
       layerFilters === undefined ||

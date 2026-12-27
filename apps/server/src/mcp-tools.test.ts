@@ -501,4 +501,48 @@ describe("remote calls that need a browser", () => {
     assert.instanceOf(result.moveNeedsBrowser, BrowserRequired);
     assert.instanceOf(result.rejectedRoot, RemoteInvalidStyle);
   });
+
+  it("supports proportional scale pins via left/right percentage update_styles and find_nodes", async () => {
+    const readFrom = Effect.fnUntraced(function* (
+      design: DesignFile,
+      name: string,
+      args: Schema.Json,
+    ) {
+      const call = yield* decodeRead({ name, arguments: args });
+      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+      return yield* executeServerReadTool(call, design);
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const updated = yield* edit(
+          base,
+          "update_styles",
+          style("chip", { left: "10%", right: "60%" }),
+        );
+
+        const found = yield* readFrom(updated, "find_nodes", {
+          filters: [{ styleName: "right", styleValue: "60%" }],
+        });
+
+        const rejectedRoot = yield* Effect.flip(
+          edit(base, "update_styles", style("board", { left: "10%", right: "60%" })),
+        );
+
+        return { updated, found, rejectedRoot };
+      }),
+    );
+
+    assert.deepStrictEqual(layerIn(result.updated, "chip").pins, {
+      horizontal: "scale",
+      vertical: "start",
+    });
+    assert.strictEqual(layerIn(result.updated, "chip").x, 10);
+    assert.strictEqual(layerIn(result.updated, "chip").width, 30);
+    assert.strictEqual(result.found.data.total, 1);
+    assert.instanceOf(result.rejectedRoot, RemoteInvalidStyle);
+  });
 });

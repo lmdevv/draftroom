@@ -1,5 +1,12 @@
-import { formatPercent, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import {
+  formatPercent,
+  relativePercent,
+  type Layer,
+  type LayerId,
+  type Patch,
+} from "@draftroom/core";
 import { useId, useRef, useState, type ReactElement } from "react";
+import type { Scene } from "./geometry.ts";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { limitNumber, readSizeInput, wrapDegrees, type SizeFieldValue } from "./number-entry.ts";
 import type { NudgeSettings } from "./nudge.ts";
@@ -119,7 +126,17 @@ function formatSizeDisplay(value: SizeFieldValue): string {
   return String(limitNumber(value.value, { decimals: Math.abs(value.value) < 0.01 ? 6 : 2 }));
 }
 
-function readLayerSizeValue(layer: Layer, field: "width" | "height"): SizeFieldValue {
+function readLayerSizeValue(layer: Layer, field: "width" | "height", scene: Scene): SizeFieldValue {
+  const pinAxis = field === "width" ? "horizontal" : "vertical";
+
+  if (layer.parent !== null && layer.pins?.[pinAxis] === "scale") {
+    const parent = scene.byId.get(layer.parent);
+
+    if (parent !== undefined) {
+      return { kind: "relative", percent: relativePercent(layer[field], parent, field, false) };
+    }
+  }
+
   const sizing = layer[field === "width" ? "widthSizing" : "heightSizing"];
 
   if (sizing?.mode === "relative" && layer.parent !== null) {
@@ -138,17 +155,19 @@ type ScrubState = {
 
 /**
  * Width or height field supporting fixed pixels, relative percentages (e.g. `50%`),
- * math expressions, arrow stepping, mixed selections, and label drag scrubbing.
+ * proportional pin shares, math expressions, arrow stepping, mixed selections, and label drag scrubbing.
  */
 export function SizeInput({
   label,
   field,
+  scene,
   layers,
   nudge,
   onCommit,
 }: {
   readonly label: string;
   readonly field: "width" | "height";
+  readonly scene: Scene;
   readonly layers: readonly Layer[];
   readonly nudge?: NudgeSettings["steps"];
   readonly onCommit: (
@@ -165,7 +184,7 @@ export function SizeInput({
 
   if (layers.length === 0) return null;
 
-  const current = shared(layers, (layer) => readLayerSizeValue(layer, field));
+  const current = shared(layers, (layer) => readLayerSizeValue(layer, field, scene));
   const shown = current === undefined ? "" : formatSizeDisplay(current);
 
   const numericCurrent =

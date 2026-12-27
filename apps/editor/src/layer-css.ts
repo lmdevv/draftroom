@@ -99,7 +99,7 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
     ];
 
     for (const item of resized.layers.slice(1)) {
-      if (item.pins == null) continue;
+      if (item.pins == null || item.pins.horizontal === "scale") continue;
       const base = baseById.get(item.id);
 
       if (base === undefined) continue;

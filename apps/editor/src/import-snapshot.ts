@@ -112,6 +112,10 @@ export type SnapshotStyle = {
   readonly maxHeight: string;
   readonly authoredWidth?: string;
   readonly authoredHeight?: string;
+  readonly authoredLeft?: string;
+  readonly authoredRight?: string;
+  readonly authoredTop?: string;
+  readonly authoredBottom?: string;
   readonly backgroundColor: string;
   readonly backgroundImage: string;
   readonly backgroundSize: string;
@@ -1256,6 +1260,9 @@ function sizeConstraints(style: SnapshotStyle, axis: "width" | "height") {
 const authoredPercentPattern =
   /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
 
+const authoredSignedPercentPattern =
+  /^(?:([+-]?(?:\d+(?:\.\d+)?|\.\d+))%|round\(\s*(?:nearest\s*,\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*,\s*(?:0\.5|1)px\s*\))$/i;
+
 function parseAuthoredPercent(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const match = authoredPercentPattern.exec(value.trim());
@@ -1265,6 +1272,17 @@ function parseAuthoredPercent(value: string | undefined): number | undefined {
   const parsed = Number.parseFloat(raw);
 
   return Number.isFinite(parsed) && parsed >= 0 ? parsed + 0 : undefined;
+}
+
+function parseSignedAuthoredPercent(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = authoredSignedPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) ? parsed + 0 : undefined;
 }
 
 function childSizing(
@@ -1782,6 +1800,42 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const singleInlineButton = !layoutResult.autoLayout && (canFlattenText || isInputElement);
       const effectiveAutoLayout = layoutResult.autoLayout || singleInlineButton;
 
+      const freeChild = pinned || !parent.autoLayout;
+
+      const scaleHorizontal =
+        freeChild &&
+        parseSignedAuthoredPercent(style.authoredLeft) !== undefined &&
+        parseSignedAuthoredPercent(style.authoredRight) !== undefined;
+
+      const scaleVertical =
+        freeChild &&
+        parseSignedAuthoredPercent(style.authoredTop) !== undefined &&
+        parseSignedAuthoredPercent(style.authoredBottom) !== undefined;
+
+      const rawWidthSizing = childSizing(
+        style,
+        rect,
+        kind,
+        kind === "Frame" && effectiveAutoLayout,
+        parent.layer.layout,
+        parent.style,
+        parent.innerSize,
+        pinned,
+        "width",
+      );
+
+      const rawHeightSizing = childSizing(
+        style,
+        rect,
+        kind,
+        kind === "Frame" && effectiveAutoLayout,
+        parent.layer.layout,
+        parent.style,
+        parent.innerSize,
+        pinned,
+        "height",
+      );
+
       let layer: Layer = {
         ...base,
         name: node.name ?? defaultElementName(tagName, kind),
@@ -1789,31 +1843,23 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         opacity,
         radius,
         rotation,
-        widthSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "width",
-        ),
-        heightSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "height",
-        ),
+        widthSizing: scaleHorizontal
+          ? { mode: "fixed", min: rawWidthSizing.min, max: rawWidthSizing.max }
+          : rawWidthSizing,
+        heightSizing: scaleVertical
+          ? { mode: "fixed", min: rawHeightSizing.min, max: rawHeightSizing.max }
+          : rawHeightSizing,
       };
 
-      if (pinned) layer = { ...layer, pins: { horizontal: "start", vertical: "start" } };
+      if (pinned || scaleHorizontal || scaleVertical) {
+        layer = {
+          ...layer,
+          pins: {
+            horizontal: scaleHorizontal ? "scale" : "start",
+            vertical: scaleVertical ? "scale" : "start",
+          },
+        };
+      }
 
       if (parent.layer.layout?.direction === "grid" && !pinned) {
         const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
@@ -2219,10 +2265,10 @@ function compareWeight(
   return 0;
 }
 
-function authoredCssDimension(
+function authoredCssProperty(
   element: HTMLElement,
   rules: readonly IndexedStyleRule[],
-  property: "width" | "height",
+  property: "width" | "height" | "left" | "right" | "top" | "bottom",
 ): string | undefined {
   let winner: string | undefined;
   let best: readonly [number, number, number, number, number] = [-1, -1, -1, -1, -1];
@@ -2448,13 +2494,21 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             const computed = sandboxWin.getComputedStyle(node);
 
             if (computed.display === "none") return [];
-            const authoredWidth = authoredCssDimension(node, indexedRules, "width");
-            const authoredHeight = authoredCssDimension(node, indexedRules, "height");
+            const authoredWidth = authoredCssProperty(node, indexedRules, "width");
+            const authoredHeight = authoredCssProperty(node, indexedRules, "height");
+            const authoredLeft = authoredCssProperty(node, indexedRules, "left");
+            const authoredRight = authoredCssProperty(node, indexedRules, "right");
+            const authoredTop = authoredCssProperty(node, indexedRules, "top");
+            const authoredBottom = authoredCssProperty(node, indexedRules, "bottom");
 
             const style: SnapshotStyle = {
               ...readComputedStyle(computed),
               ...(authoredWidth !== undefined && { authoredWidth }),
               ...(authoredHeight !== undefined && { authoredHeight }),
+              ...(authoredLeft !== undefined && { authoredLeft }),
+              ...(authoredRight !== undefined && { authoredRight }),
+              ...(authoredTop !== undefined && { authoredTop }),
+              ...(authoredBottom !== undefined && { authoredBottom }),
             };
 
             if (computed.display === "contents") return collectChildren(node, style);

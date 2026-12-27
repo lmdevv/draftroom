@@ -1208,8 +1208,13 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 /* ---------- Style and text planning ---------- */
 
 /** Apply the shared style rules, reporting colors that only a browser can evaluate. */
-function serverStylePatch(tool: string, layer: Layer, styles: Parameters<typeof stylePatch>[1]) {
-  return stylePatch(layer, styles, parseCssColor).pipe(
+function serverStylePatch(
+  tool: string,
+  layer: Layer,
+  styles: Parameters<typeof stylePatch>[1],
+  parent?: Layer,
+) {
+  return stylePatch(layer, styles, parseCssColor, parent).pipe(
     Effect.mapError(({ property }) => {
       const value = styles[property];
 
@@ -2291,12 +2296,25 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
     case "update_styles": {
       const edits = new Map<LayerId, Patch>();
+      const byId = new Map(sheet.layers.map((item) => [item.id, item]));
 
       for (const { nodeIds, styles } of call.arguments.updates) {
         for (const id of nodeIds) {
           const layer = yield* lookup(id);
           const previous = edits.get(id);
-          const patch = yield* serverStylePatch(call.name, { ...layer, ...previous }, styles);
+          const parentLayer = layer.parent === null ? undefined : byId.get(layer.parent);
+          const parentEdit = layer.parent === null ? undefined : edits.get(layer.parent);
+
+          const effectiveParent =
+            parentLayer === undefined ? undefined : { ...parentLayer, ...parentEdit };
+
+          const patch = yield* serverStylePatch(
+            call.name,
+            { ...layer, ...previous },
+            styles,
+            effectiveParent,
+          );
+
           edits.set(id, { ...previous, ...patch });
         }
       }

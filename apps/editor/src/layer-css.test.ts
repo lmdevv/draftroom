@@ -340,3 +340,37 @@ it("emits clean percentage CSS and exact/arbitrary Tailwind utilities for relati
   expect(tailwindClass("height", "50%")).toBe("h-1/2");
   expect(tailwindClass("height", "33.5%")).toBe("h-[33.5%]");
 });
+
+it("emits percentage left/right/top/bottom CSS and Tailwind utilities for scale pins", () => {
+  const parentBoard: Layer = {
+    ...newLayer(LayerId.make("pboard"), "Frame", { x: 0, y: 0, width: 200, height: 160 }),
+    name: "Board",
+  };
+
+  const scaled: Layer = {
+    ...newLayer(
+      LayerId.make("scaled"),
+      "Rectangle",
+      { x: 20, y: 32, width: 60, height: 48 },
+      parentBoard.id,
+    ),
+    name: "Scaled",
+    pins: { horizontal: "scale", vertical: "scale" },
+  };
+
+  const sheet = { version: 1 as const, name: "ScaleCss", layers: [parentBoard, scaled] };
+  const rule = layerCss(indexScene(sheet), scaled);
+
+  expect(rule).toContain("left: 10%;");
+  expect(rule).toContain("right: 60%;");
+  expect(rule).toContain("top: 20%;");
+  expect(rule).toContain("bottom: 50%;");
+  expect(rule).not.toContain("width: 60px;");
+  expect(rule).not.toContain("height: 48px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("left", "10%")).toBe("left-[10%]");
+  expect(tailwindClass("right", "60%")).toBe("right-[60%]");
+  expect(tailwindClass("top", "20%")).toBe("top-[20%]");
+  expect(tailwindClass("bottom", "50%")).toBe("bottom-[50%]");
+});

@@ -60,8 +60,10 @@ import {
   fixedSizing,
   isCommentThreadUnread,
   newLayer,
+  parentContentBox,
   relativePercent,
   relativeSizing,
+  roundHalf,
   shaderDefinition,
   sizingWithMode,
   swapPaints,
@@ -1157,11 +1159,17 @@ function Editor() {
   ) {
     if (layers.length === 0) return;
     const side = field === "widthSizing" ? "width" : "height";
+    const pinAxis = field === "widthSizing" ? "horizontal" : "vertical";
     const scene = indexScene(sheet, main.current ?? undefined);
     const edits = new Map<LayerId, Patch>();
 
     for (const layer of layers) {
       const measured = scene.byId.get(layer.id) ?? layer;
+
+      const clearScalePin =
+        (mode === "relative" || mode === "fill") && layer.pins?.[pinAxis] === "scale"
+          ? { pins: { ...layer.pins, [pinAxis]: "start" as const } }
+          : undefined;
 
       if (mode === "relative") {
         const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
@@ -1175,14 +1183,14 @@ function Editor() {
           flowAxis(container, layer) !== undefined,
         );
 
-        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
+        edits.set(layer.id, { ...clearScalePin, [field]: relativeSizing(percent, layer[field]) });
       } else if (mode === "fixed" && layer[field]?.mode === "relative") {
         edits.set(layer.id, {
           [side]: Math.max(1, measured[side]),
           [field]: sizingWithMode(layer[field], "fixed"),
         });
       } else {
-        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
+        edits.set(layer.id, { ...clearScalePin, [field]: sizingWithMode(layer[field], mode) });
       }
     }
 
@@ -1198,11 +1206,33 @@ function Editor() {
   ) {
     if (layers.length === 0) return;
     const sizingField = field === "width" ? "widthSizing" : "heightSizing";
+    const pinAxis = field === "width" ? "horizontal" : "vertical";
     const scene = indexScene(sheet, main.current ?? undefined);
     const edits = new Map<LayerId, Patch>();
 
     for (const layer of layers) {
       const measured = scene.byId.get(layer.id) ?? layer;
+      const scalePin = layer.parent !== null && layer.pins?.[pinAxis] === "scale";
+
+      if (scalePin) {
+        if (next.kind === "relative") {
+          const container = scene.byId.get(layer.parent);
+
+          if (container === undefined) continue;
+          const basis = parentContentBox(container, false)[field];
+
+          if (basis <= 0) continue;
+          const target = Math.max(1, roundHalf((next.percent / 100) * basis));
+
+          if (target === measured[field]) continue;
+          edits.set(layer.id, resizeTurnedCorner(measured, field, target));
+        } else {
+          if (next.value === measured[field]) continue;
+          edits.set(layer.id, resizeTurnedCorner(measured, field, next.value));
+        }
+
+        continue;
+      }
 
       if (next.kind === "relative") {
         if (layer.parent === null) continue;

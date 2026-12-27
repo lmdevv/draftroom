@@ -153,7 +153,12 @@ const LayerBranch = memo(function LayerBranch({
     <div
       className={"object" + (frame ? " frame" : "")}
       data-responsive={
-        node.widthSizing !== undefined || node.heightSizing !== undefined ? true : undefined
+        node.widthSizing !== undefined ||
+        node.heightSizing !== undefined ||
+        node.pins?.horizontal === "scale" ||
+        node.pins?.vertical === "scale"
+          ? true
+          : undefined
       }
       data-transparent={node.fillEnabled === false ? true : undefined}
       data-group={node.group}
