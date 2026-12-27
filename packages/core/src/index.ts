@@ -345,7 +345,7 @@ export {
   translateShift,
 } from "./css-translate.ts";
 
-export { movedLayer, wrapperStyles } from "./flow-styles.ts";
+export { limitedSides, movedLayer, sidesFromPlace, wrapperStyles } from "./flow-styles.ts";
 
 export {
   alignSelfValues,

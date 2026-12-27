@@ -5,7 +5,9 @@ import { flowAxis } from "./layer-style.ts";
 import type { Layer, LayerId } from "./model.ts";
 import { fixedDimensions, type Shown } from "./resize.ts";
 
-type Side = "width" | "height";
+const sideNames = ["width", "height"] as const;
+
+type Side = (typeof sideNames)[number];
 
 /** The styles that a wrapper takes over from what it wraps, so that it stands in the same place. */
 const wrapperProperties: ReadonlySet<string> = new Set([...placingProperties, "z-index"]);
@@ -28,6 +30,30 @@ type Move = {
   readonly replaced?: boolean;
 };
 
+const percentLimitsOf = (layer: Layer, side: Side) =>
+  percentLimits[side].filter(
+    (name) =>
+      layer.otherStyles?.[name]?.includes("%") === true &&
+      layer.otherStylesDisabled?.includes(name) !== true,
+  );
+
+/** The sides whose size on screen comes from the place of a layer, and not from the layer alone. */
+export function sidesFromPlace(
+  layer: Layer,
+  { from, fromGrid = false }: Pick<Move, "from" | "fromGrid">,
+): ReadonlySet<Side> {
+  const sides = new Set(sideNames.filter((side) => percentLimitsOf(layer, side).length > 0));
+
+  if (from !== undefined && !fromGrid && hasFlexItemSizing(layerItemStyles(layer)))
+    sides.add(from === "row" ? "width" : "height");
+
+  return sides;
+}
+
+/** Whether a layer stays where it was, in the flow of its parent or outside of it. */
+const staysPut = ({ from, to, sameParent }: Pick<Move, "from" | "to" | "sameParent">) =>
+  sameParent && (from === undefined) === (to === undefined);
+
 /**
  * Take a layer out of its place and put it in another one. Margins and the like belong to a place
  * in a flow, so a layer that leaves the flow loses them. It is drawn at its `x` and `y` from then
@@ -36,33 +62,16 @@ type Move = {
  * @param shown - The layer at its size on screen in the old place.
  */
 export function movedLayer(layer: Layer, move: Move, shown: Pick<Layer, Side>): Layer {
-  if (layer.otherStyles === undefined) return layer;
-  const { from, to, sameParent, replaced = false } = move;
-  const stays = from !== undefined && to !== undefined && !replaced;
+  if (layer.otherStyles === undefined || staysPut(move)) return layer;
+  const { from, to, replaced = false } = move;
+  const drop = new Set<string>(sideNames.flatMap((side) => percentLimitsOf(layer, side)));
 
-  if (stays && sameParent) return layer;
-  const drop = new Set<string>();
-
-  if (stays) for (const name of ["order", ...mainAxisProperties]) drop.add(name);
+  if (from !== undefined && to !== undefined && !replaced)
+    for (const name of ["order", ...mainAxisProperties]) drop.add(name);
   else if (from !== undefined || to !== undefined)
     for (const name of placingProperties) drop.add(name);
 
-  const item = layerItemStyles(layer);
-  const sides = new Set<Side>();
-
-  if (from !== undefined && move.fromGrid !== true && hasFlexItemSizing(item))
-    sides.add(from === "row" ? "width" : "height");
-
-  // A percentage of another parent is another size.
-  for (const side of ["width", "height"] as const) {
-    const relative = percentLimits[side].filter(
-      (name) => !sameParent && layer.otherStyles?.[name]?.includes("%") === true,
-    );
-
-    for (const name of relative) drop.add(name);
-
-    if (relative.length > 0) sides.add(side);
-  }
+  const sides = sidesFromPlace(layer, move);
 
   return withoutEmptyStyles({
     ...layer,
@@ -103,6 +112,40 @@ const marginEnds = {
 type WrapperStyles = Pick<Layer, "otherStyles" | "otherStylesDisabled">;
 
 /**
+ * The sides on which a frame around this layer alone has to take over a percentage limit and the
+ * saved size below it. A grid makes its tracks from that size, and not from the one on screen.
+ */
+export function limitedSides(layer: Layer): readonly Side[] {
+  const sizing = { width: layer.widthSizing, height: layer.heightSizing };
+
+  // The box around a turned layer has other sides.
+  if (layer.rotation !== 0) return [];
+
+  return sideNames.filter(
+    (side) =>
+      percentLimitsOf(layer, side).length > 0 && (sizing[side]?.mode ?? "fixed") === "fixed",
+  );
+}
+
+/** What stands in for a layer takes its place in the flow, and its percentage limits on `sides`. */
+function standInStyles(layer: Layer, sides: readonly Side[]): WrapperStyles {
+  const limits = sides.flatMap((side) => percentLimitsOf(layer, side));
+
+  const { otherStyles, otherStylesDisabled } = pickStyles(
+    layer,
+    new Set([...wrapperProperties, ...limits]),
+  );
+
+  return otherStyles === undefined || Object.keys(otherStyles).length === 0
+    ? {}
+    : {
+        otherStyles,
+        ...(otherStylesDisabled !== undefined &&
+          otherStylesDisabled.length > 0 && { otherStylesDisabled }),
+      };
+}
+
+/**
  * The placement styles of a wrapper around these layers of one flow. One layer hands over all of
  * them. Several hand over the margins around them, their order and what they have in common.
  *
@@ -117,18 +160,7 @@ export function wrapperStyles(
 
   if (first === undefined || last === undefined) return {};
 
-  if (first === last) {
-    const { otherStyles, otherStylesDisabled } = pickStyles(first, wrapperProperties);
-
-    return otherStyles === undefined || Object.keys(otherStyles).length === 0
-      ? {}
-      : {
-          otherStyles,
-          ...(otherStylesDisabled !== undefined &&
-            otherStylesDisabled.length > 0 && { otherStylesDisabled }),
-        };
-  }
-
+  if (first === last) return standInStyles(first, limitedSides(first));
   const cross = direction === "row" ? "column" : "row";
   const start = cross === "row" ? "x" : "y";
   const breadth = cross === "row" ? "width" : "height";
@@ -233,25 +265,24 @@ export function settleFlowStyles(
     const to = flowAxis(parent, layer);
     const sameParent = previous.parent === layer.parent;
     const own = written(layer);
+    const restyled = own?.otherStyles !== undefined || own?.otherStylesDisabled !== undefined;
 
-    if (sameParent && kind === "change") {
-      const restyled = own?.otherStyles !== undefined || own?.otherStylesDisabled !== undefined;
+    if (staysPut({ from, to, sameParent })) {
+      if (from !== undefined || !restyled) return layer;
+      const { x, y } = styleShift(previous, layer, { before: container, after: parent });
 
-      if (from === undefined && to === undefined) {
-        if (!restyled) return layer;
-        const { x, y } = styleShift(previous, layer, { before: container, after: parent });
-
-        // The same edit can give the layer a place.
-        return {
-          ...layer,
-          x: own.x === undefined ? layer.x + x : layer.x,
-          y: own.y === undefined ? layer.y + y : layer.y,
-        };
-      }
-
-      // As in CSS, a parent that becomes a stack finds the margins that its children have.
-      if (from === undefined || restyled) return layer;
+      // The same edit can give the layer a place.
+      return {
+        ...layer,
+        x: own.x === undefined ? layer.x + x : layer.x,
+        y: own.y === undefined ? layer.y + y : layer.y,
+      };
     }
+
+    // As in CSS, a parent that becomes a stack finds the margins that its children have.
+    if (sameParent && kind === "change" && (from === undefined || restyled)) return layer;
+    const sizes = shown();
+    const onScreen = sizes.get(previous.id) ?? previous;
 
     const moved = movedLayer(
       layer,
@@ -262,7 +293,7 @@ export function settleFlowStyles(
         sameParent,
         replaced: kind === "wrap" && from !== undefined,
       },
-      shown().get(previous.id) ?? previous,
+      onScreen,
     );
 
     if (kind !== "ungroup" || to === undefined || container === undefined) return moved;
@@ -273,16 +304,32 @@ export function settleFlowStyles(
       before.every((other) => other.parent !== container.id || other === previous);
 
     return alone && flowAxis(parentIn(old, container), container) !== undefined
-      ? replaceWrapper(moved, container)
+      ? replaceWrapper(moved, container, (side) =>
+          sameSize(onScreen[side], (sizes.get(container.id) ?? container)[side]),
+        )
       : moved;
   });
 }
 
-function replaceWrapper(layer: Layer, wrapper: Layer): Layer {
-  const { otherStyles } = wrapperStyles([wrapper], "row");
+const sameSize = (first: number, second: number) => Math.abs(first - second) < 0.5;
+
+/** @param filled - Whether the layer is as large as the wrapper on a side. */
+function replaceWrapper(layer: Layer, wrapper: Layer, filled: (side: Side) => boolean): Layer {
+  const sides = limitedSides(wrapper).filter(filled);
+  const { otherStyles, otherStylesDisabled = [] } = standInStyles(wrapper, sides);
 
   if (otherStyles === undefined) return layer;
-  const kept = omitOtherStyles(layer, wrapperProperties)?.otherStyles ?? layer.otherStyles;
+  const kept = { ...layer, ...omitOtherStyles(layer, wrapperProperties) };
+  const disabled = [...(kept.otherStylesDisabled ?? []), ...otherStylesDisabled];
 
-  return { ...layer, otherStyles: { ...kept, ...otherStyles } };
+  return {
+    ...kept,
+    ...fixedDimensions(
+      layer,
+      sides.includes("width") ? wrapper.width : undefined,
+      sides.includes("height") ? wrapper.height : undefined,
+    ),
+    otherStyles: { ...kept.otherStyles, ...otherStyles },
+    ...(disabled.length > 0 && { otherStylesDisabled: disabled }),
+  };
 }

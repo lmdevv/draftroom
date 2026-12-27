@@ -28,6 +28,7 @@ import {
 import {
   expandOtherStyleShorthand,
   marginProperties,
+  omitOtherStyles,
   otherStyleShorthands,
 } from "./item-styles.ts";
 import {
@@ -224,33 +225,10 @@ function setOtherStyleEntry(layer: Layer, patch: Patch, property: string, value:
 }
 
 function removeOtherStyleKeys(layer: Layer, patch: Patch, keys: ReadonlySet<string>): boolean {
-  const current = patch.otherStyles ?? layer.otherStyles;
+  const next = omitOtherStyles({ ...layer, ...patch }, keys);
+  Object.assign(patch, next);
 
-  if (current === undefined) return false;
-  let removed = false;
-  const next: Record<string, string> = {};
-
-  for (const [k, v] of Object.entries(current)) {
-    if (keys.has(k)) {
-      removed = true;
-      continue;
-    }
-
-    next[k] = v;
-  }
-
-  if (!removed) return false;
-  const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
-  const remainingDisabled = normalizeOtherStylesDisabled(next, currentDisabled);
-
-  Object.assign(patch, {
-    otherStyles: next,
-    ...(currentDisabled !== undefined && {
-      otherStylesDisabled: remainingDisabled ?? [],
-    }),
-  });
-
-  return true;
+  return next !== undefined;
 }
 
 type BorderProperty =

@@ -321,75 +321,23 @@ export function isOtherStyleShorthand(property: string): boolean {
   return otherStyleShorthands.has(property);
 }
 
-function expandMarginBox(
+/** As in CSS, a side without a value takes the one of the opposite side, and else the first. */
+function expandMargins(
+  sides: readonly string[],
   tokens: readonly string[],
   omitZeros: boolean,
 ): readonly (readonly [string, string])[] | undefined {
-  let top: string;
-  let right: string;
-  let bottom: string;
-  let left: string;
+  if (tokens.length > sides.length) return undefined;
 
-  if (tokens.length === 1 && tokens[0] !== undefined) {
-    top = right = bottom = left = tokens[0];
-  } else if (tokens.length === 2 && tokens[0] !== undefined && tokens[1] !== undefined) {
-    top = bottom = tokens[0];
-    right = left = tokens[1];
-  } else if (
-    tokens.length === 3 &&
-    tokens[0] !== undefined &&
-    tokens[1] !== undefined &&
-    tokens[2] !== undefined
-  ) {
-    top = tokens[0];
-    right = left = tokens[1];
-    bottom = tokens[2];
-  } else if (
-    tokens.length === 4 &&
-    tokens[0] !== undefined &&
-    tokens[1] !== undefined &&
-    tokens[2] !== undefined &&
-    tokens[3] !== undefined
-  ) {
-    top = tokens[0];
-    right = tokens[1];
-    bottom = tokens[2];
-    left = tokens[3];
-  } else {
-    return undefined;
-  }
+  const entries = sides.flatMap((side, index) => {
+    const value = tokens[index] ?? tokens[index - 2] ?? tokens[0];
 
-  const entries: readonly (readonly [string, string])[] = [
-    ["margin-top", top],
-    ["margin-right", right],
-    ["margin-bottom", bottom],
-    ["margin-left", left],
-  ];
+    return value === undefined ? [] : [[side, value] as const];
+  });
 
-  if (!entries.every(([prop, val]) => isValidOtherStyle(prop, val))) return undefined;
+  if (!entries.every(([side, value]) => isValidOtherStyle(side, value))) return undefined;
 
-  return omitZeros ? entries.filter(([, val]) => !isZeroCssLength(val)) : entries;
-}
-
-function expandLogicalMargin(
-  axis: "inline" | "block",
-  tokens: readonly string[],
-  omitZeros: boolean,
-): readonly (readonly [string, string])[] | undefined {
-  if (tokens.length !== 1 && tokens.length !== 2) return undefined;
-  const start = tokens[0];
-  const end = tokens[1] ?? start;
-
-  if (start === undefined || end === undefined) return undefined;
-
-  const entries: readonly (readonly [string, string])[] = [
-    [`margin-${axis}-start`, start],
-    [`margin-${axis}-end`, end],
-  ];
-
-  if (!entries.every(([prop, val]) => isValidOtherStyle(prop, val))) return undefined;
-
-  return omitZeros ? entries.filter(([, val]) => !isZeroCssLength(val)) : entries;
+  return omitZeros ? entries.filter(([, value]) => !isZeroCssLength(value)) : entries;
 }
 
 function isFlexFactor(token: string) {
@@ -400,85 +348,31 @@ function isFlexBasis(token: string) {
   return isValidOtherStyle("flex-basis", token);
 }
 
+const flexKeywords: ReadonlyMap<string, string> = new Map([
+  ["none", "0 0 auto"],
+  ["auto", "1 1 auto"],
+  ["initial", "0 1 auto"],
+]);
+
 function expandFlexShorthand(rawText: string): readonly (readonly [string, string])[] | undefined {
-  const lower = rawText.trim().toLowerCase();
+  const text = rawText.trim();
+  const tokens = splitTopLevel(flexKeywords.get(text.toLowerCase()) ?? text, " ") ?? [];
+  const last = tokens.at(-1);
 
-  if (lower === "none") {
-    return [
-      ["flex-grow", "0"],
-      ["flex-shrink", "0"],
-      ["flex-basis", "auto"],
-    ];
-  }
+  if (last === undefined) return undefined;
+  // A zero can be a factor or a basis. Only the third value has to be the basis.
+  const basis = tokens.length === 3 || !isFlexFactor(last) ? last : undefined;
+  const factors = basis === undefined ? tokens : tokens.slice(0, -1);
+  const [grow = "1", shrink = "1"] = factors;
 
-  if (lower === "auto") {
-    return [
-      ["flex-grow", "1"],
-      ["flex-shrink", "1"],
-      ["flex-basis", "auto"],
-    ];
-  }
+  if (factors.length > 2 || !factors.every(isFlexFactor)) return undefined;
 
-  if (lower === "initial") {
-    return [
-      ["flex-grow", "0"],
-      ["flex-shrink", "1"],
-      ["flex-basis", "auto"],
-    ];
-  }
-
-  const tokens = splitTopLevel(rawText.trim(), " ");
-
-  if (tokens === undefined || tokens.length === 0 || tokens.length > 3) return undefined;
-
-  let grow = "1";
-  let shrink = "1";
-  let basis = "0%";
-
-  if (tokens.length === 1 && tokens[0] !== undefined) {
-    if (isFlexFactor(tokens[0])) {
-      grow = tokens[0];
-      shrink = "1";
-      basis = "0%";
-    } else if (isFlexBasis(tokens[0])) {
-      grow = "1";
-      shrink = "1";
-      basis = tokens[0];
-    } else {
-      return undefined;
-    }
-  } else if (tokens.length === 2 && tokens[0] !== undefined && tokens[1] !== undefined) {
-    if (!isFlexFactor(tokens[0])) return undefined;
-    grow = tokens[0];
-
-    if (isFlexFactor(tokens[1])) {
-      shrink = tokens[1];
-      basis = "0%";
-    } else if (isFlexBasis(tokens[1])) {
-      shrink = "1";
-      basis = tokens[1];
-    } else {
-      return undefined;
-    }
-  } else if (
-    tokens.length === 3 &&
-    tokens[0] !== undefined &&
-    tokens[1] !== undefined &&
-    tokens[2] !== undefined
-  ) {
-    if (!isFlexFactor(tokens[0]) || !isFlexFactor(tokens[1]) || !isFlexBasis(tokens[2]))
-      return undefined;
-    grow = tokens[0];
-    shrink = tokens[1];
-    basis = tokens[2];
-  } else {
-    return undefined;
-  }
+  if (basis !== undefined && !isFlexBasis(basis)) return undefined;
 
   return [
     ["flex-grow", grow],
     ["flex-shrink", shrink],
-    ["flex-basis", basis],
+    ["flex-basis", basis ?? "0%"],
   ];
 }
 
@@ -493,7 +387,9 @@ export function expandOtherStyleShorthand(
 ): readonly (readonly [string, string])[] | undefined {
   const property = normalizeOtherStyleProperty(rawProperty);
 
-  if (property === undefined || !otherStyleShorthands.has(property)) return undefined;
+  const longhands = property === undefined ? undefined : otherStyleShorthands.get(property);
+
+  if (longhands === undefined) return undefined;
 
   const rawText = Predicate.isNumber(rawValue)
     ? Number.isFinite(rawValue)
@@ -507,16 +403,9 @@ export function expandOtherStyleShorthand(
 
   const tokens = splitTopLevel(rawText, " ");
 
-  if (tokens === undefined || tokens.length === 0) return undefined;
-  const omitZeros = options.omitZeroMargins === true;
-
-  if (property === "margin") return expandMarginBox(tokens, omitZeros);
-
-  if (property === "margin-inline") return expandLogicalMargin("inline", tokens, omitZeros);
-
-  if (property === "margin-block") return expandLogicalMargin("block", tokens, omitZeros);
-
-  return undefined;
+  return tokens === undefined || tokens.length === 0
+    ? undefined
+    : expandMargins(longhands, tokens, options.omitZeroMargins === true);
 }
 
 /** The fields of a layer without these extra CSS properties, or undefined when it has none. */

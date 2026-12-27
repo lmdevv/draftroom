@@ -298,3 +298,127 @@ test("a dragged layer snaps by the place where its placement styles draw it", as
   await page.mouse.up();
   await expectLeft(page, "Loose", mark[0]);
 });
+
+const names = ["A", "B", "C"] as const;
+
+const shownBoxes = (page: Page) => Promise.all(names.map((name) => shownBox(page, name)));
+
+const rounded = (boxes: readonly Box[]) => boxes.map((box) => box.map(Math.round));
+
+/** Check that A, B and C are all drawn in these places. */
+async function expectAll(page: Page, want: readonly Box[]) {
+  await expect.poll(async () => rounded(await shownBoxes(page))).toEqual(rounded(want));
+}
+
+const grid = "display:grid;grid-template-columns:1fr 1fr";
+
+const percentLimits = [
+  ["row", "", "min-width:40%"],
+  ["row", "", "max-width:12%"],
+  ["grid", grid, "min-width:40%"],
+  ["grid", grid, "max-width:12%"],
+  ["grid", grid, "min-height:60%"],
+] as const;
+
+for (const [flow, css, limit] of percentLimits) {
+  const open = async (page: Page) => {
+    await openHtml(page, board(item("A", "") + item("B", limit) + item("C", ""), css), "Board");
+
+    return shownBoxes(page);
+  };
+
+  test(`Absolute keeps the size that ${limit} gives in a ${flow}`, async ({ page }) => {
+    const [, b] = await open(page);
+
+    if (b === undefined) throw new Error("Missing layer B");
+    await select(page, "B");
+    await page.getByLabel("Position", { exact: true }).selectOption("absolute");
+    await expect(panel(page)).toHaveCount(0);
+    await expectShown(page, "B", b);
+  });
+
+  test(`removing a ${flow} keeps the size that ${limit} gives`, async ({ page }) => {
+    const before = await open(page);
+    await select(page, "Row");
+    await button(page, "Remove " + (flow === "row" ? "flex" : "grid")).click();
+    await expect(page.locator(".wrap-remove")).toHaveCount(0);
+    await expectAll(page, before);
+  });
+
+  for (const keys of ["Shift+KeyA", "ControlOrMeta+Alt+KeyG"])
+    test(`${keys} around a layer with ${limit} in a ${flow} moves nothing`, async ({ page }) => {
+      const before = await open(page);
+      await select(page, "B");
+      await page.keyboard.press(keys);
+      await expect(page.locator(".left .row.chosen")).not.toHaveText("B");
+      await expectAll(page, before);
+      await page.keyboard.press("ControlOrMeta+Shift+KeyG");
+      await expect(page.locator(".left .row.chosen")).toHaveText("B");
+      await expectAll(page, before);
+    });
+}
+
+const styledChildren =
+  item("A", "margin-left:20px;order:1") +
+  item("B", "flex-grow:1;margin-top:12px") +
+  item("C", "align-self:flex-end;max-width:10%;z-index:2");
+
+for (const keys of ["Shift+KeyF", "ControlOrMeta+Alt+KeyG"])
+  test(`${keys} around a stack leaves the styles of its children alone`, async ({ page }) => {
+    await openHtml(page, board(styledChildren), "Board");
+    const before = await shownBoxes(page);
+    await select(page, "Row");
+    await page.keyboard.press(keys);
+    await expect(page.locator(".left .row.chosen")).not.toHaveText("Row");
+    await expectAll(page, before);
+    await select(page, "B");
+    await expect(panel(page)).toContainText("flex-grow");
+    await expect(panel(page)).toContainText("margin-top");
+  });
+
+const sizing = (page: Page) => page.getByLabel("Width sizing", { exact: true });
+
+for (const [css, shown] of [
+  ["flex-grow:1", "Fill"],
+  ["flex-basis:120px", "Flex"],
+  ["flex-shrink:1;width:700px", "Flex"],
+] as const)
+  test(`the sizing menu says ${shown} for ${css}, and Fixed keeps that size`, async ({ page }) => {
+    await openHtml(page, board(item("A", "") + item("B", css) + item("C", "")), "Board");
+    const before = await shownBoxes(page);
+    await select(page, "B");
+    await expect(sizing(page).locator("option:checked")).toHaveText(shown);
+    await sizing(page).selectOption("fixed");
+    await expect(sizing(page).locator("option:checked")).toHaveText("Fixed");
+    await expect(panel(page)).toHaveCount(0);
+    await expectAll(page, before);
+    await button(page, "Undo").click();
+    await expect(sizing(page).locator("option:checked")).toHaveText(shown);
+    await expectAll(page, before);
+  });
+
+test("pasting a growing layer into its own row shares the room like Duplicate", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openHtml(page, board(item("A", "") + item("B", "flex-grow:1") + item("C", "")), "Board");
+
+  const widths = () =>
+    page
+      .locator('.camera [data-name="B"]')
+      .evaluateAll((all) => all.map((element) => element.getBoundingClientRect().width));
+
+  await select(page, "B");
+  await page.keyboard.press("ControlOrMeta+KeyD");
+  await expect.poll(async () => (await widths()).length).toBe(2);
+  const duplicated = await widths();
+  expect(duplicated[0]).toBeCloseTo(duplicated[1] ?? 0, 1);
+  await button(page, "Undo").click();
+  await expect.poll(async () => (await widths()).length).toBe(1);
+  await select(page, "B");
+  await page.keyboard.press("ControlOrMeta+KeyC");
+  await expect(page.getByText("Copied layers")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+KeyV");
+  await expect.poll(widths).toEqual(duplicated);
+});

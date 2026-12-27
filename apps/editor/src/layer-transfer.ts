@@ -1,7 +1,9 @@
+import { Equal, Struct } from "effect";
 import {
   copyLayers,
   descendants,
   movedLayer,
+  sidesFromPlace,
   type Box,
   type Layer,
   type LayerId,
@@ -56,16 +58,22 @@ function arriving(
   const container = original?.parent == null ? undefined : scene.byId.get(original.parent);
   const parent = placed.parent === null ? undefined : scene.byId.get(placed.parent);
 
-  return movedLayer(
-    root,
-    {
-      from: original === undefined ? "row" : flowAxis(container, original),
-      to: flowAxis(parent, placed),
-      fromGrid: container?.layout?.direction === "grid",
-      sameParent: original !== undefined && original.parent === placed.parent,
-    },
-    root,
-  );
+  const move = {
+    from: original === undefined ? "row" : flowAxis(container, original),
+    to: flowAxis(parent, placed),
+    fromGrid: container?.layout?.direction === "grid",
+    sameParent: original !== undefined && original.parent === placed.parent,
+  } as const;
+
+  const moved = movedLayer(root, move, root);
+
+  // The clipboard has the size on screen. Beside the original the same styles work it out again, so
+  // the copy starts from the same saved size.
+  const saved = scene.children.get(original?.parent ?? null)?.find((layer) => layer.id === root.id);
+
+  return moved === root && saved !== undefined && Equal.equals(saved.otherStyles, root.otherStyles)
+    ? { ...root, ...Struct.pick(saved, [...sidesFromPlace(root, move)]) }
+    : moved;
 }
 
 /** Paper leaves this much room between a frame and its copy on the page. */

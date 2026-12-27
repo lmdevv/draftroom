@@ -66,12 +66,36 @@ describe("a layer that changes its place", () => {
   });
 });
 
+describe("a percentage limit", () => {
+  const shown = { width: 176, height: 144 };
+  const limits = { "min-width": "40%", "max-height": "60%" };
+
+  it("becomes the drawn size when the layer leaves the flow of the same parent", () => {
+    const move = { from: "row", to: undefined, sameParent: true } as const;
+    const moved = movedLayer(item("a", limits), move, shown);
+    expect(moved).toMatchObject(shown);
+    expect(moved.otherStyles).toBeUndefined();
+  });
+
+  it("stays when the layer keeps its place", () => {
+    const layer = item("a", limits);
+    expect(movedLayer(layer, { from: "row", to: "row", sameParent: true }, shown)).toBe(layer);
+    const still = { from: undefined, to: undefined, sameParent: true } as const;
+    expect(movedLayer(layer, still, shown)).toBe(layer);
+  });
+});
+
 describe("the styles of a wrapper", () => {
   it("are those of the only layer in it, switched off ones included", () => {
     const layer = item("a", { ...grown, "z-index": "3" }, { otherStylesDisabled: ["z-index"] });
 
     expect(wrapperStyles([layer], "row")).toEqual({
-      otherStyles: { "margin-left": "20px", "flex-grow": "1", "z-index": "3" },
+      otherStyles: {
+        "margin-left": "20px",
+        "flex-grow": "1",
+        "max-width": "90%",
+        "z-index": "3",
+      },
       otherStylesDisabled: ["z-index"],
     });
   });
@@ -99,17 +123,130 @@ describe("commands", () => {
   });
 
   it("give the styles of a layer to the frame around it, and back when that is ungrouped", () => {
-    const layer = item("a", { "margin-left": "20px", order: "-1" });
+    const layer = item(
+      "a",
+      { "margin-left": "20px", order: "-1", "min-width": "50%", cursor: "pointer" },
+      { pins: null, otherStylesDisabled: ["order"] },
+    );
+
+    const start = sheetOf(row, layer);
     const frame = newLayer(LayerId.make("wrap"), "Frame", box, rowId);
 
-    const wrapped = apply(sheetOf(row, layer), {
-      kind: "wrap",
-      frame: { ...frame, ...wrapperStyles([layer], "row") },
-      members: new Map([[layer.id, { x: 0, y: 0 }]]),
+    const drawn = (...ids: readonly LayerId[]) =>
+      new Map(ids.map((id) => [id, { ...layer, width: 200 }]));
+
+    const wrapped = apply(
+      start,
+      {
+        kind: "wrap",
+        frame: { ...frame, ...wrapperStyles([layer], "row") },
+        members: new Map([[layer.id, { x: 0, y: 0 }]]),
+      },
+      () => drawn(layer.id),
+    );
+
+    expect(layerIn(wrapped, "wrap")).toMatchObject({
+      width: 80,
+      otherStyles: { "margin-left": "20px", order: "-1", "min-width": "50%" },
+      otherStylesDisabled: ["order"],
+    });
+    expect(layerIn(wrapped, "a")).toMatchObject({ width: 200, otherStyles: { cursor: "pointer" } });
+
+    const back = apply(
+      wrapped,
+      {
+        kind: "ungroup",
+        ids: new Set([frame.id]),
+        placements: new Map([[layer.id, { x: layer.x, y: layer.y, rotation: 0 }]]),
+      },
+      () => drawn(layer.id, frame.id),
+    );
+
+    expect(back).toEqual(start);
+  });
+});
+
+describe("commands on a layer with children", () => {
+  const inner = LayerId.make("inner");
+
+  const styled = [
+    item("b", { "margin-left": "9px", order: "1" }, { parent: inner }),
+    item("c", { "flex-grow": "1", "z-index": "2" }, { parent: inner }),
+    item("d", { "min-width": "40%", translate: "4px 0px" }, { parent: inner }),
+  ];
+
+  const stack: Layer = { ...item("inner", { "margin-top": "3px" }), kind: "Frame" };
+  const holder: Layer = { ...stack, ...(row.layout !== undefined && { layout: row.layout }) };
+  const sheet = sheetOf(row, item("a"), holder, ...styled);
+
+  const kept = (next: Sheet) => styled.map(({ id }) => layerIn(next, id));
+
+  it("leave the styles inside it alone when it gets a wrapper", () => {
+    for (const layout of [row.layout, undefined]) {
+      const frame = {
+        ...newLayer(LayerId.make("wrap"), "Frame", box, rowId),
+        ...(layout !== undefined && { layout }),
+      };
+
+      const next = apply(sheet, {
+        kind: "wrap",
+        frame,
+        members: new Map([[inner, { x: 0, y: 0 }]]),
+      });
+
+      expect(layerIn(next, "inner")?.parent).toBe(frame.id);
+      expect(kept(next)).toEqual(styled);
+    }
+  });
+
+  it("leave the styles inside it alone when it moves or its own parent is dissolved", () => {
+    const edits = new Map([[inner, { x: 5, y: 5, rotation: 0 }]]);
+    const moved = apply(sheet, { kind: "reparent", parent: null, placements: edits });
+    expect(kept(moved)).toEqual(styled);
+
+    const pose = { x: 0, y: 0, rotation: 0 };
+
+    const freed = apply(sheet, {
+      kind: "ungroup",
+      ids: new Set([rowId]),
+      placements: new Map([
+        [LayerId.make("a"), pose],
+        [inner, pose],
+      ]),
     });
 
-    expect(layerIn(wrapped, "wrap")?.otherStyles).toEqual({ "margin-left": "20px", order: "-1" });
-    expect(layerIn(wrapped, "a")?.otherStyles).toBeUndefined();
+    expect(kept(freed)).toEqual(styled);
+  });
+});
+
+describe("ungrouping a frame around one layer", () => {
+  it("keeps a style that was switched off on the frame switched off", () => {
+    const frame = {
+      ...item("frame", { "margin-left": "20px", order: "2" }, { kind: "Frame" as const }),
+      otherStylesDisabled: ["margin-left"] as const,
+    };
+
+    const child = item(
+      "a",
+      { cursor: "pointer", "text-indent": "2px" },
+      { parent: frame.id, otherStylesDisabled: ["cursor"] },
+    );
+
+    const next = apply(sheetOf(row, frame, child), {
+      kind: "ungroup",
+      ids: new Set([frame.id]),
+      placements: new Map([[child.id, { x: 0, y: 0, rotation: 0 }]]),
+    });
+
+    expect(layerIn(next, "a")).toMatchObject({
+      otherStyles: {
+        cursor: "pointer",
+        "text-indent": "2px",
+        "margin-left": "20px",
+        order: "2",
+      },
+      otherStylesDisabled: ["cursor", "margin-left"],
+    });
   });
 });
 

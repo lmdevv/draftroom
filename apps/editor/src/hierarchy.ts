@@ -1,8 +1,10 @@
+import { Struct } from "effect";
 import {
   applyMatrix,
   decomposeOrthogonal,
   invertOrthogonal,
   layerMatrix,
+  limitedSides,
   movableLayer,
   mulMatrix,
   newLayer,
@@ -448,9 +450,11 @@ export function wrapLayers(
   const direction = parent === null ? undefined : axis(scene.byId.get(parent));
   const pinned = direction !== undefined && measured.every((layer) => layer.pins != null);
   const box = enclosingBox(measured);
+  const [only] = items.length === 1 && direction !== undefined && !pinned ? items : [];
+  const limited = only === undefined ? [] : limitedSides(only);
 
   const frame: Layer = {
-    ...newLayer(id, "Frame", box, parent),
+    ...newLayer(id, "Frame", { ...box, ...(only && Struct.pick(only, limited)) }, parent),
     overflow: "visible",
     pins: pinned ? (first?.pins ?? null) : null,
     // The frame takes the place of its contents in the flow.
@@ -492,8 +496,8 @@ export function wrapLayers(
     frame: {
       ...transparent,
       layout,
-      widthSizing: hug,
-      heightSizing: hug,
+      ...(!limited.includes("width") && { widthSizing: hug }),
+      ...(!limited.includes("height") && { heightSizing: hug }),
     },
   };
 }
