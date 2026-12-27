@@ -60,6 +60,7 @@ const isCommentCall = Schema.is(
     name: Schema.Literals([
       "list_comment_threads",
       "get_comment_thread",
+      "list_comment_thread_authors",
       "set_comment_thread_status",
     ]),
   }),
@@ -255,6 +256,7 @@ const callServer = Effect.fnUntraced(
             Match.tagsExhaustive({
               BrowserRequired: ({ requires }) => ({ code: "BrowserRequired", requires }),
               RemoteNodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+              NoImageFill: ({ nodeId, reason }) => ({ code: "NoImageFill", nodeId, reason }),
               RemoteSearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
               RemoteInvalidEdit: ({ code, reason }) => ({ code, reason }),
               RemoteInvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
