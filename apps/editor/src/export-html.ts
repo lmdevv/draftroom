@@ -454,6 +454,7 @@ function render(
       pixelRatio,
       liveShader: emitLiveShader,
       hollow: isHollow(node, activeScene.children.get(node.id)),
+      roundRelative: target === "image",
       ...(time !== undefined && { time }),
     });
 

@@ -57,9 +57,13 @@ import {
   apply,
   defaultShaderFill,
   editableRoots,
+  fixedSizing,
   isCommentThreadUnread,
   newLayer,
+  relativePercent,
+  relativeSizing,
   shaderDefinition,
+  sizingWithMode,
   swapPaints,
   themeClipboardMarker,
   toWorld,
@@ -103,8 +107,10 @@ import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
-import { holdFilledStacks } from "./stack-size.ts";
+import { settleSizingEdits } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
+import type { SizeFieldValue } from "./number-entry.ts";
+import { resizeFromCorner as resizeTurnedCorner } from "./turned-corner.ts";
 import {
   addAutoLayout,
   wrapLayers,
@@ -1139,7 +1145,7 @@ function Editor() {
 
     if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
     const scene = indexScene(sheet, stage);
-    const edits = holdFilledStacks(scene, resizeEdits(scene, members, action, side));
+    const edits = settleSizingEdits(scene, resizeEdits(scene, members, action, side));
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -1150,16 +1156,75 @@ function Editor() {
     mode: SizingMode,
   ) {
     if (layers.length === 0) return;
+    const side = field === "widthSizing" ? "width" : "height";
     const scene = indexScene(sheet, main.current ?? undefined);
+    const edits = new Map<LayerId, Patch>();
 
-    const edits = new Map(
-      layers.map((layer) => [
-        layer.id,
-        { [field]: { min: null, max: null, ...layer[field], mode } },
-      ]),
-    );
+    for (const layer of layers) {
+      const measured = scene.byId.get(layer.id) ?? layer;
 
-    session.dispatch({ kind: "change", edits: holdFilledStacks(scene, edits) });
+      if (mode === "relative") {
+        const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+
+        if (container === undefined) continue;
+
+        const percent = relativePercent(
+          measured[side],
+          container,
+          side,
+          flowAxis(container, layer) !== undefined,
+        );
+
+        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
+      } else if (mode === "fixed" && layer[field]?.mode === "relative") {
+        edits.set(layer.id, {
+          [side]: Math.max(1, measured[side]),
+          [field]: sizingWithMode(layer[field], "fixed"),
+        });
+      } else {
+        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
+      }
+    }
+
+    if (edits.size === 0) return;
+    session.dispatch({ kind: "change", edits: settleSizingEdits(scene, edits) });
+  }
+
+  function setSize(
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue,
+    merge?: string,
+  ) {
+    if (layers.length === 0) return;
+    const sizingField = field === "width" ? "widthSizing" : "heightSizing";
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const edits = new Map<LayerId, Patch>();
+
+    for (const layer of layers) {
+      const measured = scene.byId.get(layer.id) ?? layer;
+
+      if (next.kind === "relative") {
+        if (layer.parent === null) continue;
+        const current = layer[sizingField];
+
+        if (current?.mode === "relative" && current.percent === next.percent) continue;
+        edits.set(layer.id, { [sizingField]: relativeSizing(next.percent, current) });
+      } else {
+        const wasRelative = layer[sizingField]?.mode === "relative";
+
+        if (!wasRelative && next.value === measured[field]) continue;
+        const patch = resizeTurnedCorner(measured, field, next.value);
+
+        edits.set(
+          layer.id,
+          wasRelative ? { ...patch, [sizingField]: fixedSizing(layer[sizingField]) } : patch,
+        );
+      }
+    }
+
+    if (edits.size === 0) return;
+    session.dispatch({ kind: "change", edits: settleSizingEdits(scene, edits) }, merge);
   }
 
   function arrange(action: Arrangement) {
@@ -3325,6 +3390,7 @@ function Editor() {
             ungroup={canUngroup ? ungroup : undefined}
             setAbsolute={setAbsolute}
             setSizing={setSizing}
+            setSize={setSize}
             scene={tree}
             layers={members}
             selection={selection}

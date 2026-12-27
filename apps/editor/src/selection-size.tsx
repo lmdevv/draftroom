@@ -1,4 +1,4 @@
-import type { Box, Layer, LayerId } from "@draftroom/core";
+import { formatPercent, type Box, type Layer, type LayerId } from "@draftroom/core";
 import type { ReactElement } from "react";
 import { axis, type Scene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
@@ -10,6 +10,9 @@ function dimension(size: number, sizing?: Layer["widthSizing"], layer?: Layer) {
     return "Fit " + value;
 
   if (sizing?.mode === "fill" && layer?.parent != null) return "Fill " + value;
+
+  if (sizing?.mode === "relative" && layer?.parent != null)
+    return formatPercent(sizing.percent) + " " + value;
 
   return value;
 }

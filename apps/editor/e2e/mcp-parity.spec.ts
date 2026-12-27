@@ -424,7 +424,8 @@ const edits: readonly Call[] = [
   style("rect", { backgroundColor: "red" }),
   style("rect", { borderRadius: "-1px" }),
   style("rect", { width: 0 }),
-  style("rect", { width: "50%" }),
+  style("rect", { width: "-10%" }),
+  style("board", { width: "50%" }),
   style("ell", { borderRadius: 4 }),
   style("lock", { opacity: 0.5 }),
   text("title", "<b>Bold</b>"),
@@ -471,6 +472,9 @@ const flowEdits: readonly Call[] = [
   style("fill", { width: 77 }),
   style("hug", { height: 20 }),
   move({ nodeId: "fixed", after: "hug" }),
+  style("rect", { width: "50%", height: "33.5%" }),
+  find({ styleName: "width", styleValue: "50%" }),
+  style("rect", { width: "100px", height: "50px" }),
 ];
 
 const reads: readonly Call[] = [

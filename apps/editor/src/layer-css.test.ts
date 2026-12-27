@@ -315,3 +315,28 @@ it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", ()
   expect(tailwindClass("align-items", "first baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");
 });
+
+it("emits clean percentage CSS and exact/arbitrary Tailwind utilities for relative sizing", () => {
+  const relChild: Layer = {
+    ...newLayer(LayerId.make("rel"), "Rectangle", box, frame.id),
+    widthSizing: { mode: "relative", percent: 50, min: null, max: null },
+    heightSizing: { mode: "relative", percent: 33.5, min: 40, max: 200 },
+  };
+
+  const rule = css(relChild);
+  expect(rule).toContain("width: 50%;");
+  expect(rule).toContain("height: 33.5%;");
+  expect(rule).toContain("min-height: 40px;");
+  expect(rule).toContain("max-height: 200px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("width", "50%")).toBe("w-1/2");
+  expect(tailwindClass("width", "25%")).toBe("w-1/4");
+  expect(tailwindClass("width", "75%")).toBe("w-3/4");
+  expect(tailwindClass("width", "40%")).toBe("w-2/5");
+  expect(tailwindClass("width", "100%")).toBe("w-full");
+  expect(tailwindClass("width", "33.5%")).toBe("w-[33.5%]");
+  expect(tailwindClass("width", "150%")).toBe("w-[150%]");
+  expect(tailwindClass("height", "50%")).toBe("h-1/2");
+  expect(tailwindClass("height", "33.5%")).toBe("h-[33.5%]");
+});

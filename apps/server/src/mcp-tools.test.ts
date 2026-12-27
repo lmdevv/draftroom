@@ -440,4 +440,65 @@ describe("remote calls that need a browser", () => {
     assert.isArray(nodes);
     assert.strictEqual(JSON.stringify(nodes).includes('"align":"last baseline"'), true);
   });
+
+  it("supports relative percentage width/height on child layers in update_styles, find_nodes, get_node_info and move_nodes", async () => {
+    const readFrom = Effect.fnUntraced(function* (
+      design: DesignFile,
+      name: string,
+      args: Schema.Json,
+    ) {
+      const call = yield* decodeRead({ name, arguments: args });
+      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+      return yield* executeServerReadTool(call, design);
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const updated = yield* edit(
+          base,
+          "update_styles",
+          style("chip", { width: "50%", height: "33.5%" }),
+        );
+
+        const found = yield* readFrom(updated, "find_nodes", {
+          filters: [{ styleName: "width", styleValue: "50%" }],
+        });
+
+        const info = yield* readFrom(updated, "get_node_info", { nodeIds: ["chip"] });
+
+        const moveNeedsBrowser = yield* Effect.flip(
+          edit(updated, "move_nodes", {
+            moves: [{ nodeId: "chip", parentId: null }],
+          }),
+        );
+
+        const rejectedRoot = yield* Effect.flip(
+          edit(base, "update_styles", style("board", { width: "50%" })),
+        );
+
+        return { updated, found, info, moveNeedsBrowser, rejectedRoot };
+      }),
+    );
+
+    assert.deepStrictEqual(layerIn(result.updated, "chip").widthSizing, {
+      mode: "relative",
+      percent: 50,
+      min: null,
+      max: null,
+    });
+    assert.deepStrictEqual(layerIn(result.updated, "chip").heightSizing, {
+      mode: "relative",
+      percent: 33.5,
+      min: null,
+      max: null,
+    });
+    assert.strictEqual(result.found.data.total, 1);
+    assert.strictEqual(JSON.stringify(result.info.data.nodes).includes('"mode":"relative"'), true);
+    // Reparenting a relative child on the hosted server defers to the browser layout engine.
+    assert.instanceOf(result.moveNeedsBrowser, BrowserRequired);
+    assert.instanceOf(result.rejectedRoot, RemoteInvalidStyle);
+  });
 });

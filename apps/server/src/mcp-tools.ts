@@ -1622,19 +1622,29 @@ function summarizeChangedNodes(
   return nodes;
 }
 
+function isResponsiveSizing(sizing: Layer["widthSizing"]): boolean {
+  return (
+    sizing !== undefined && (sizing.mode !== "fixed" || sizing.min !== null || sizing.max !== null)
+  );
+}
+
+function hasResponsiveSizing(layer: Layer): boolean {
+  return isResponsiveSizing(layer.widthSizing) || isResponsiveSizing(layer.heightSizing);
+}
+
 function needsLayoutMeasurementForReparent(
   scene: PureScene,
   layer: Layer,
   targetParent: LayerId | null,
 ): boolean {
-  if (layer.widthSizing !== undefined || layer.heightSizing !== undefined) return true;
+  if (hasResponsiveSizing(layer)) return true;
 
   for (const ancestor of [...ancestry(scene, layer.parent), ...ancestry(scene, targetParent)]) {
     if (ancestor.layout !== undefined && ancestor.layout.direction !== "free") {
       return true;
     }
 
-    if (ancestor.widthSizing !== undefined || ancestor.heightSizing !== undefined) {
+    if (hasResponsiveSizing(ancestor)) {
       return true;
     }
   }

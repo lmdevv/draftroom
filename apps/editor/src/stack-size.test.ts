@@ -1,8 +1,15 @@
-import { apply, LayerId, newLayer, type Command, type Layer } from "@draftroom/core";
+import {
+  apply,
+  LayerId,
+  newLayer,
+  relativeSizing,
+  type Command,
+  type Layer,
+} from "@draftroom/core";
 import { assert, it } from "vitest";
 import { indexScene } from "./geometry.ts";
 import { resizeEdits } from "./resize-selection.ts";
-import { holdFilledStacks, keepEmptiedStacks } from "./stack-size.ts";
+import { holdFilledStacks, keepEmptiedStacks, settleSizingEdits } from "./stack-size.ts";
 
 const hug = { mode: "hug", min: null, max: null } as const;
 
@@ -132,4 +139,58 @@ it("fits or fills only the side whose edge was double-clicked", () => {
   assert.deepInclude(patch("fit", "height").get(card.id), { x: 50, y: 80, height: 120 });
   const stretched = patch("fill", "height").get(card.id);
   assert.deepEqual(stretched, { heightSizing: { mode: "fill", min: null, max: null }, y: 0 });
+});
+
+it("choosing relative in a fitted stack fixes that axis, and fitting a parent freezes relative children", () => {
+  // Choosing relative height on a child fixes the stack's hugged height (cross axis in a row stack).
+  const relHeightEdits = settleSizingEdits(
+    scene,
+    new Map([[first.id, { heightSizing: relativeSizing(50) }]]),
+  );
+
+  const afterRelHeight = apply(doc, { kind: "change", edits: relHeightEdits });
+  const stackAfterH = afterRelHeight.layers.find((layer) => layer.id === stack.id);
+  assert.deepEqual([stackAfterH?.heightSizing?.mode, stackAfterH?.height], ["fixed", 80]);
+  assert.equal(stackAfterH?.widthSizing?.mode, "hug");
+
+  // Choosing relative width on a child fixes the stack's hugged width (main axis).
+  const relWidthEdits = settleSizingEdits(
+    scene,
+    new Map([[first.id, { widthSizing: relativeSizing(40) }]]),
+  );
+
+  const afterRelWidth = apply(doc, { kind: "change", edits: relWidthEdits });
+  const stackAfterW = afterRelWidth.layers.find((layer) => layer.id === stack.id);
+  assert.deepEqual([stackAfterW?.widthSizing?.mode, stackAfterW?.width], ["fixed", 200]);
+  assert.equal(stackAfterW?.heightSizing?.mode, "hug");
+
+  // Setting parent stack back to Fit content turns children's relative sides on that axis into Fixed.
+  const fixedStack: Layer = {
+    ...stack,
+    widthSizing: { mode: "fixed", min: null, max: null },
+    heightSizing: { mode: "fixed", min: null, max: null },
+  };
+
+  const relFirst: Layer = {
+    ...first,
+    width: 100,
+    height: 40,
+    widthSizing: relativeSizing(50, { mode: "fixed", min: 20, max: null }),
+    heightSizing: relativeSizing(50),
+  };
+
+  const relDoc = { version: 1, name: "RelStack", layers: [fixedStack, relFirst, second] } as const;
+  const relScene = indexScene(relDoc);
+
+  const fitParentEdits = settleSizingEdits(
+    relScene,
+    new Map([[fixedStack.id, { widthSizing: hug }]]),
+  );
+
+  const afterFit = apply(relDoc, { kind: "change", edits: fitParentEdits });
+  const frozenChild = afterFit.layers.find((layer) => layer.id === relFirst.id);
+  assert.deepEqual(frozenChild?.widthSizing, { mode: "fixed", min: 20, max: null });
+  assert.equal(frozenChild?.width, 100);
+  // Untouched height axis stays relative.
+  assert.deepEqual(frozenChild?.heightSizing, relativeSizing(50));
 });

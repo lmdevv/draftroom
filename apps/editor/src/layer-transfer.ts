@@ -90,7 +90,15 @@ export function placeBranches(
   const dx = at.center.x - bounds.width / 2 - bounds.x;
   const dy = at.center.y - bounds.height / 2 - bounds.y;
 
+  const freezeRoot =
+    at.parent === null ||
+    (selection.length === 1 &&
+      selection[0]?.kind === "Frame" &&
+      selection[0].group !== true &&
+      at.parent === selection[0].id);
+
   return copyLayers(layers, fresh, (root) => ({
+    ...(freezeRoot && freezeFill(root)),
     x: root.x + dx,
     y: root.y + dy,
     parent: at.parent,

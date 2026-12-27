@@ -364,7 +364,14 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const replace = mode === "replace";
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
-      const branch = yield* importMcpHtml(html, fresh, file);
+
+      const container = replace
+        ? target.parent === null
+          ? undefined
+          : sheet.layers.find((item) => item.id === target.parent)
+        : target;
+
+      const branch = yield* importMcpHtml(html, fresh, file, container);
       const [first, ...children] = branch.layers;
 
       const root = first.id;
