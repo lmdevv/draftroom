@@ -12,6 +12,7 @@ import {
 
 import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
@@ -108,6 +109,7 @@ export {
   selectionColorScope,
   collectSelectionColors,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   type SelectionColorEntry,
 } from "./selection-colors.ts";
 
@@ -219,6 +221,8 @@ export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   OtherStyles,
+  OtherStylesDisabled,
+  activeOtherStyles,
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
@@ -237,6 +241,7 @@ export {
   strokeOf,
   strokePatch,
   swapPaints,
+  textStrokeOrderOf,
 } from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";
@@ -352,6 +357,7 @@ export {
   borderStyles,
   type BorderEdge,
   type Border,
+  type TextStrokeOrder,
   blendModes,
   gradientMixes,
   gradientReach,
@@ -654,6 +660,7 @@ export {
   underlineStyles,
   underlineBounds,
   TextUnderline,
+  isUnderlineVisible,
   webFontFamilies,
   webFontFor,
   webFonts,
@@ -1198,13 +1205,23 @@ export function apply(doc: Sheet, command: Command): Sheet {
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
 
-          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
-            const { otherStyles: _cleared, ...restEdit } = edit;
+          let nextLayer: Layer = { ...layer, ...edit };
 
-            return { ...Struct.omit(layer, ["otherStyles"]), ...restEdit };
+          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+            nextLayer = Struct.omit(nextLayer, ["otherStyles", "otherStylesDisabled"]);
+          } else if (edit.otherStyles !== undefined || edit.otherStylesDisabled !== undefined) {
+            const disabled = normalizeOtherStylesDisabled(
+              nextLayer.otherStyles,
+              nextLayer.otherStylesDisabled,
+            );
+
+            nextLayer =
+              disabled === undefined
+                ? Struct.omit(nextLayer, ["otherStylesDisabled"])
+                : { ...nextLayer, otherStylesDisabled: disabled };
           }
 
-          return { ...layer, ...edit };
+          return nextLayer;
         }),
       };
 

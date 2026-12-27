@@ -1,6 +1,9 @@
 import type { Layer } from "./model.ts";
+import { paintColor } from "./paint-css.ts";
 import {
   automaticLineHeightCss,
+  isUnderlineVisible,
+  visibleUnderlinePaint,
   webFontFor,
   webFonts,
   type GoogleFamily,
@@ -53,13 +56,14 @@ function formatFeatureSettings(style: Typography): string | undefined {
   return entries.map(([tag, value]) => '"' + tag + '" ' + String(value)).join(", ");
 }
 
-/** Underline details, which only apply while the text is underlined. */
+/** Underline details, which only apply while the text is underlined and not hidden. */
 export function underlineCss(style: Typography, underlined: boolean): UnderlineCss {
-  if (!underlined || style.underline === undefined) return {};
-  const { color, thickness, offset, style: lineStyle } = style.underline;
+  if (!underlined || style.underline === undefined || style.underline.enabled === false) return {};
+  const { thickness, offset, style: lineStyle } = style.underline;
+  const paint = visibleUnderlinePaint(style.underline);
   const result: UnderlineCss = {};
 
-  if (color !== undefined) result.textDecorationColor = color;
+  if (paint !== undefined) result.textDecorationColor = paintColor(paint);
 
   if (thickness !== undefined)
     result.textDecorationThickness = String(Number(thickness.toFixed(4))) + "px";
@@ -82,6 +86,11 @@ export function typeCss(
   const variation = formatVariationSettings(style);
   const features = formatFeatureSettings(style);
 
+  const visibleDecoration: Typography["decoration"] =
+    style.decoration === "underline" && style.underline?.enabled === false
+      ? "none"
+      : style.decoration;
+
   const result: TypeCss = {
     fontFamily: fontFamily(style.family),
     fontWeight: style.weight,
@@ -90,10 +99,10 @@ export function typeCss(
     lineHeight: style.lineHeight === "auto" ? automaticLineHeightCss : style.lineHeight,
     textAlign: style.align,
     textTransform: style.transform,
-    textDecoration: hasRuns ? "none" : style.decoration,
+    textDecoration: hasRuns ? "none" : visibleDecoration,
   };
 
-  if (!hasRuns) Object.assign(result, underlineCss(style, style.decoration === "underline"));
+  if (!hasRuns) Object.assign(result, underlineCss(style, isUnderlineVisible(style)));
 
   if (style.opticalSizing !== undefined) result.fontOpticalSizing = style.opticalSizing;
 

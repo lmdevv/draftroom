@@ -227,3 +227,11 @@ it("checks page fills in the incremental check as strictly as in the full one", 
   assert.isFalse(isDesign(broken));
   assert.isFalse(isDesignIncremental(broken, trusted));
 });
+
+it.effect("round-trips the junk page icon", () =>
+  Effect.gen(function* () {
+    const updated = yield* updatePages(first, [{ pageId: first.activePageId, icon: "junk" }]);
+    const restored = yield* readDesign(yield* writeDesign(updated));
+    assert.strictEqual(activePage(restored).icon, "junk");
+  }),
+);
