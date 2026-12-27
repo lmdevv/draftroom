@@ -1,14 +1,7 @@
-import { Predicate, Struct } from "effect";
+import { Equal, Predicate, Struct } from "effect";
 import type { FillId, LayerRecord, PatchOp, Replica, SyncPatch } from "./collab-schema.ts";
-import {
-  applyPatch,
-  asStored,
-  diffLayerContent,
-  normalizeReplica,
-  shownFills,
-  type ShownFills,
-} from "./collab-replica.ts";
-import { firstFill, firstFillFields, paintOf } from "./collab-fills.ts";
+import { applyPatch, normalizeReplica, shownFills, type ShownFills } from "./collab-replica.ts";
+import { everyFill, firstFill, firstFillFields, paintOf } from "./collab-fills.ts";
 import {
   isShaderFill,
   type Fill,
@@ -272,6 +265,23 @@ function mapShaders(
     return fill === op.write.value ? op : { ...op, write: { field: "fill", value: fill } };
   }
 
+  if (op.op === "layer.fill.restore") {
+    if (op.copy === undefined) return op;
+    const paint = map(op.copy.paint, { kind: "paint", id: op.id, paint: op.fill });
+
+    return paint === op.copy.paint ? op : { ...op, copy: { ...op.copy, paint } };
+  }
+
+  if (op.op === "layer.fill.replace") {
+    const rows = op.rows.map((row) => {
+      const paint = map(row.paint, { kind: "paint", id: op.id, paint: row.id });
+
+      return paint === row.paint ? row : { ...row, paint };
+    });
+
+    return rows.every((row, index) => row === op.rows[index]) ? op : { ...op, rows };
+  }
+
   if (op.op !== "layer.override.set" || op.set.field !== "fill") return op;
   const value = inSlot(op.id)(op.set.value, op.slot);
 
@@ -292,6 +302,33 @@ export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
   );
 }
 
+/** The operations that give each fill of a layer the value it has in `next`. */
+function recolors(before: LayerRecord, next: LayerRecord): readonly PatchOp[] {
+  const { id } = next;
+
+  const own = everyFill(next).flatMap(({ id: fill, paint }): readonly PatchOp[] => {
+    const value = paint.fill;
+
+    if (Equal.equals(paintOf(before, fill)?.fill, value)) return [];
+
+    return fill === firstFill
+      ? [{ op: "layer.set", id, set: { field: "fill", value } }]
+      : [{ op: "layer.fill.set", id, fill, write: { field: "fill", value } }];
+  });
+
+  const { overrides = {} } = next.fields;
+
+  const inSlots = Struct.keys(overrides).flatMap((slot): readonly PatchOp[] => {
+    const value = overrides[slot]?.fill;
+
+    return value === undefined || Equal.equals(before.fields.overrides?.[slot]?.fill, value)
+      ? []
+      : [{ op: "layer.override.set", id, slot, set: { field: "fill", value } }];
+  });
+
+  return [...own, ...inSlots];
+}
+
 /** The room right before and right after a patch. */
 export type RoomChange = { readonly before: Replica; readonly after: Replica };
 
@@ -305,14 +342,12 @@ export function patchForOlderApp(patch: SyncPatch, { before, after }: RoomChange
 
   if (target === after) return readable;
   const reached = applyPatch(replicaForOlderApp(before), readable);
-  const ops: PatchOp[] = [];
 
-  for (const record of Object.values(target.layers)) {
+  const ops = Object.values(target.layers).flatMap((record) => {
     const prev = reached.layers[record.id];
 
-    if (prev === undefined || record === after.layers[record.id]) continue;
-    diffLayerContent(prev, record.fields, asStored, patch.opId, ops);
-  }
+    return prev === undefined || record === after.layers[record.id] ? [] : recolors(prev, record);
+  });
 
   return ops.length === 0 ? readable : { ...readable, ops: [...readable.ops, ...ops] };
 }
@@ -353,16 +388,31 @@ function slotRecord(room: Replica, instance: LayerId, slot: LayerId): LayerRecor
   return inside ?? room.layers[instance];
 }
 
-function originalFill(room: Replica, target: FillTarget, place: FillPlace): Fill | undefined {
+function originalFill(
+  room: Replica,
+  sent: ShaderFill,
+  target: FillTarget,
+  place: FillPlace,
+): Fill | undefined {
   if (target.kind === "new") return undefined;
   const record = room.layers[target.id];
 
   if (record === undefined) return undefined;
 
-  if (target.kind === "paint")
-    return target.paint === firstFill
-      ? firstFillFields(record).fill
-      : paintOf(record, target.paint)?.fill;
+  if (target.kind === "paint") {
+    const known =
+      target.paint === firstFill
+        ? firstFillFields(record).fill
+        : paintOf(record, target.paint)?.fill;
+
+    // A replaced list and a copied paint use new names for paints that the app was shown.
+    return (
+      known ??
+      everyFill(record).find(
+        ({ paint }) => isShaderFill(paint.fill) && Equal.equals(plainShader(paint.fill), sent),
+      )?.paint.fill
+    );
+  }
 
   if (target.kind === "layer") return fillAt(record.fields, place);
 
@@ -382,7 +432,7 @@ export function patchFromOlderApp(patch: SyncPatch, room: Replica): SyncPatch {
 
   return mapOps(patch, (op) =>
     mapShaders(op, (fill, target, place) =>
-      restoredShader(fill, originalFill(shown, target, place)),
+      restoredShader(fill, originalFill(shown, fill, target, place)),
     ),
   );
 }

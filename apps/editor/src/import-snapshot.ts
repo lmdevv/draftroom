@@ -171,6 +171,7 @@ export type SnapshotStyle = {
   readonly webkitTextFillColor: string;
   readonly webkitTextStrokeWidth: string;
   readonly webkitTextStrokeColor: string;
+  readonly paintOrder?: string;
   readonly objectFit: string;
 };
 
@@ -920,10 +921,14 @@ function snapshotBackgrounds(
       size: style.backgroundSize,
       position: style.backgroundPosition,
       repeat: style.backgroundRepeat,
+      clip: style.backgroundClip,
     },
     {
       overColor,
       box,
+      padded: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].some(
+        (side) => Number.parseFloat(side) > 0,
+      ),
       loadImage: (url) =>
         asset !== undefined && asset.src === url ? decodeImageFill(asset, "cover") : undefined,
     },
@@ -1127,7 +1132,18 @@ function snapshotType(style: SnapshotStyle) {
     fields = { ...fields, fillEnabled: false };
   else if (textFill.opacity < 1) fields = { ...fields, fillOpacity: textFill.opacity };
 
-  if (strokeWidth > 0) fields = { ...fields, textStroke: importStroke(strokeWidth, strokeColor) };
+  if (strokeWidth > 0) {
+    const paintOrderTokens = (style.paintOrder ?? "").trim().toLowerCase().split(/\s+/);
+    const strokeIdx = paintOrderTokens.indexOf("stroke");
+    const fillIdx = paintOrderTokens.indexOf("fill");
+    const below = strokeIdx !== -1 && (fillIdx === -1 || strokeIdx < fillIdx);
+    const baseStroke = importStroke(strokeWidth, strokeColor);
+
+    fields = {
+      ...fields,
+      textStroke: below ? baseStroke : { ...baseStroke, order: "above" },
+    };
+  }
 
   return { current: colorPaint, fontSize, fields };
 }
@@ -2239,6 +2255,7 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     webkitTextFillColor: style.webkitTextFillColor,
     webkitTextStrokeWidth: style.webkitTextStrokeWidth,
     webkitTextStrokeColor: style.webkitTextStrokeColor,
+    paintOrder: style.getPropertyValue("paint-order"),
     objectFit: style.objectFit,
   };
 }

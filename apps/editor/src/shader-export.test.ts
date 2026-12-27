@@ -1,6 +1,7 @@
 import { parseSync } from "oxc-parser";
 import { expect, it } from "vitest";
 import {
+  ColorTokenId,
   defaultShaderFill,
   LayerId,
   migrateLegacyShaderFill,
@@ -8,6 +9,7 @@ import {
   patchShaderFill,
   shaderDefinition,
   shaderKinds,
+  withShaderColorToken,
   type LegacyShaderFill,
   type Sheet,
 } from "@draftroom/core";
@@ -55,7 +57,11 @@ it("emits valid @paper-design/shaders-react JSX and props for all 30 shader kind
       expect(propMap.get("speed")).toBe(fill.speed);
     }
 
-    const jsx = formatShaderReactElement(link.exportName, { fill, opacity: 0.8 });
+    const jsx = formatShaderReactElement(link.exportName, {
+      fill,
+      opacity: 0.8,
+      radius: "inherit",
+    });
 
     const moduleSource =
       "import { " +
@@ -103,9 +109,15 @@ it("maps paused animated shaders to speed=0 and preserves transform props in liv
   expect(props.get("offsetY")).toBe(0.5);
   expect(props.get("fit")).toBe("cover");
 
-  const element = formatShaderReactElement("MeshGradient", { fill: configured, opacity: 0.75 });
+  const element = formatShaderReactElement("MeshGradient", {
+    fill: configured,
+    opacity: 0.75,
+    radius: "6px",
+  });
+
   expect(element).toContain("speed={0}");
   expect(element).toContain('"opacity":0.75');
+  expect(element).toContain('"borderRadius":"6px"');
 });
 
 it("emits deterministic CSS fallback and metadata comment for shader layers", () => {
@@ -199,4 +211,26 @@ it("round-trips modern and legacy shader HTML metadata", () => {
 
   expect(oldProps.get("scale")).toBe(1);
   expect(oldProps.get("fit")).toBe("cover");
+});
+
+it("keeps shader color links in the settings of copied code and names them in live code", () => {
+  const ink = ColorTokenId.make("ink");
+  const plain = defaultShaderFill("mesh-gradient");
+  const linked = withShaderColorToken(plain, "colors.0", ink);
+
+  const pasted = importShaderPaint({
+    getAttribute: (name) => (name === "data-draftroom-shader" ? shaderMetadata(linked) : null),
+    style: { backgroundImage: 'url("' + samplePng + '")' },
+  });
+
+  expect(pasted?.fill.colorTokens).toEqual({ "colors.0": ink });
+
+  // The live component takes plain colors, so the code says which ones followed a token.
+  const live = (fill: typeof plain) =>
+    formatShaderReactElement("MeshGradient", { fill, opacity: 1, radius: "0px" });
+
+  expect(live(linked)).toContain("follow color tokens in Draftroom, but not here: colors.0 */}");
+  expect(live(plain)).not.toContain("{/*");
+  const code = "export default () => <div>" + live(linked) + "</div>;";
+  expect(parseSync("live.tsx", code).errors).toEqual([]);
 });

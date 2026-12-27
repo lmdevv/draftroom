@@ -34,7 +34,7 @@ const card = LayerId.make("card");
 
 const stacked = LayerId.make("stacked");
 
-const older = RoomVersion.make(2);
+const older = RoomVersion.make(shaderLinkVersion - 1);
 
 const linked = withShaderColorToken(
   { ...defaultShaderFill("mesh-gradient"), colors: ["#0000ff80", "#ffffff"], speed: 20 },
@@ -69,16 +69,23 @@ const design: DesignFile = {
   colorTokens: [{ id: ink, name: "Ink", value: "#0000ff" }],
 };
 
+const paint = (fill: ShaderFill) => ({ fill, fillEnabled: true, fillOpacity: 1 });
+
 const opId = (seq: number) => ({ clientId: ClientId.make("person"), seq: OperationSeq.make(seq) });
 
 /** Everything an older app would refuse to read. */
 const unreadable = (value: Replica | SyncPatch) =>
   /"colors\.0"|"speed":(20|-)|"angle":-/.test(JSON.stringify(value));
 
-function editCard(room: Replica, change: (layer: Layer) => Layer, seq = 1): SyncPatch {
+function editCard(
+  room: Replica,
+  change: (layer: Layer) => Layer,
+  seq = 1,
+  id: LayerId = card,
+): SyncPatch {
   const before = normalizeReplica(room);
   const [page, ...rest] = before.pages;
-  const layers = page.layers.map((layer) => (layer.id === card ? change(layer) : layer));
+  const layers = page.layers.map((layer) => (layer.id === id ? change(layer) : layer));
   const after = settleEdit(before, { ...before, pages: [{ ...page, layers }, ...rest] }, false);
 
   return diffReplica(room, after, opId(seq));
@@ -192,6 +199,66 @@ describe("a room with linked shader colors and an older app", () => {
     assert.deepEqual(shaderOf(edited).colorTokens, { "colors.0": ink });
     assert.deepEqual(shaderOf(edited).colors, ["#ff000080", "#ffffff"]);
     assert.strictEqual(shaderOf(edited).scale, 2);
+  });
+
+  /** The linked color of each fill of the layer with several fills, front first. */
+  const stackLinks = (state: Replica) => {
+    const layer = normalizeReplica(state).pages[0].layers.find(({ id }) => id === stacked);
+    const { above = [], below = [] } = layer?.fillStack ?? {};
+    const fills = [...above, ...below].map(({ fill }) => fill);
+
+    return fills.map((fill) => (isShaderFill(fill) ? [fill.colors?.[0], fill.colorTokens] : fill));
+  };
+
+  const slow = { ...linked, speed: 2 };
+
+  const several = applyPatch(
+    room,
+    editCard(
+      room,
+      (layer) => ({ ...layer, fillStack: { above: [paint(linked)], below: [paint(slow)] } }),
+      1,
+      stacked,
+    ),
+  );
+
+  it("recolors several linked fills one by one, so they keep their names", () => {
+    const patch = recolor(several, "#ff0000", 2);
+    const after = applyPatch(several, patch);
+    const sent = patchForOlderApp(patch, { before: several, after });
+    const layerOps = sent.ops.filter(({ op }) => op.startsWith("layer."));
+    assert.isTrue(layerOps.every(({ op }) => op === "layer.set" || op === "layer.fill.set"));
+    assert.isAtLeast(layerOps.length, 3);
+    const copy = applyPatch(replicaForOlderApp(several), sent);
+    assert.deepEqual(copy.layers[stacked]?.fills, after.layers[stacked]?.fills);
+    assert.deepEqual(normalizeReplica(copy), normalizeReplica(replicaForOlderApp(after)));
+  });
+
+  it("keeps links when the older app replaces a whole list of fills", () => {
+    const copy = replicaForOlderApp(several);
+
+    const patch = editCard(
+      copy,
+      (layer) => ({
+        ...layer,
+        fill: "#123456",
+        fillStack: {
+          above: layer.fillStack?.below ?? [],
+          below: [...(layer.fillStack?.above ?? []), { ...paint(slow), fill: "#abcdef" }],
+        },
+      }),
+      2,
+      stacked,
+    );
+
+    assert.isTrue(patch.ops.some(({ op }) => op === "layer.fill.replace"));
+    const edited = applyPatch(several, patchFromOlderApp(patch, several));
+
+    assert.deepEqual(stackLinks(edited), [
+      ["#0000ff80", { "colors.0": ink }],
+      ["#0000ff80", { "colors.0": ink }],
+      "#abcdef",
+    ]);
   });
 
   it("knows which side can read a patch", () => {

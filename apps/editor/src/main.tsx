@@ -83,6 +83,7 @@ import {
   type CommentStatus,
   type CommentThreadId,
   type Layer,
+  type FillRenames,
   type LayerId,
   type LayerOrder,
   type PageCommand,
@@ -581,6 +582,9 @@ function Editor() {
         notice?: string,
       ) => {
         session.applyRemoteReplica(replica, notice);
+      },
+      onFillsRenamed: (renames: FillRenames) => {
+        session.renameFills(renames);
       },
       onPeersSnapshot: (peers: readonly PeerPresence[]) => {
         presence.setRemotePeers(peers);
@@ -2024,7 +2028,7 @@ function Editor() {
     "enterRoom"
   > | null>(null);
 
-  const desktop = useDesktop(design, {
+  const desktop = useDesktop(design, directory, {
     moved: (from, to) => exportMemory.copy(desktopFileKey(from), desktopFileKey(to)),
     step,
     stepZoom,
@@ -3709,6 +3713,7 @@ function Editor() {
           <Inspector
             readOnly={viewer}
             focusLayer={focusLayer}
+            selectLayers={(ids) => setSelection(new Set(ids))}
             design={design}
             cssHostRef={setCssHost}
             paintMode={{

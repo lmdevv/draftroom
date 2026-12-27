@@ -13,6 +13,8 @@ export const shaderReactPackage = "@paper-design/shaders-react";
 export type LiveShaderBinding = {
   readonly fill: ShaderFill;
   readonly opacity: number;
+  /** Corners of the area inside the border of its layer. */
+  readonly radius: string;
 };
 
 /** Named JSX prop emitted on a live @paper-design/shaders-react component. */
@@ -114,7 +116,7 @@ export function formatShaderReactElement(localName: string, binding: LiveShaderB
     inset: 0,
     width: "100%",
     height: "100%",
-    borderRadius: "inherit",
+    borderRadius: binding.radius,
     pointerEvents: "none",
   };
 
@@ -123,5 +125,15 @@ export function formatShaderReactElement(localName: string, binding: LiveShaderB
 
   parts.push("style={" + safeJson(styleProp) + "}");
 
-  return "<" + localName + " " + parts.join(" ") + " />";
+  const linked = Object.keys(binding.fill.colorTokens ?? {});
+
+  // The component takes plain colors only, so the code says which ones followed a token.
+  const note =
+    linked.length === 0
+      ? ""
+      : "{/* These colors follow color tokens in Draftroom, but not here: " +
+        linked.join(", ") +
+        " */}";
+
+  return note + "<" + localName + " " + parts.join(" ") + " />";
 }

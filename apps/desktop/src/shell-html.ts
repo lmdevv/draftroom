@@ -167,6 +167,7 @@ export const shellScript = `(() => {
   const newButton = document.getElementById("new-tab");
   if (!list || !newButton) return;
 
+  let releasing;
   let currentTabs = [];
   let renamingTabId = null;
   let draggedTabId = null;
@@ -194,10 +195,16 @@ export const shellScript = `(() => {
   }
 
   list.addEventListener("pointerdown", (event) => {
-    if (event.button === 0) pressed = true;
+    if (event.button !== 0) return;
+    // The end of the click before, still waiting on a busy page, must not end this press too.
+    clearTimeout(releasing);
+    pressed = true;
   });
   // The click that follows still needs the old tab.
-  window.addEventListener("pointerup", () => setTimeout(release));
+  window.addEventListener("pointerup", () => {
+    clearTimeout(releasing);
+    releasing = setTimeout(release);
+  });
   window.addEventListener("pointercancel", () => {
     // Starting a drag cancels the pointer. That drag ends with its own event.
     if (!draggedTabId) release();

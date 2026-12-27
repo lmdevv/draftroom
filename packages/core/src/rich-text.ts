@@ -15,6 +15,10 @@ const styleFields = {
   italic: Schema.optionalKey(Schema.Boolean),
   weight: Schema.optionalKey(Typography.fields.weight),
   color: Schema.optionalKey(Color),
+  /** Opacity of `color`. A run without a color of its own follows its layer. */
+  colorOpacity: Schema.optionalKey(
+    Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  ),
   decoration: Schema.optionalKey(Typography.fields.decoration),
   href: Schema.optionalKey(SafeUrl),
 };
@@ -42,6 +46,7 @@ function same(a: Style, b: Style) {
     a.italic === b.italic &&
     a.weight === b.weight &&
     a.color === b.color &&
+    (a.colorOpacity ?? 1) === (b.colorOpacity ?? 1) &&
     a.decoration === b.decoration &&
     a.href === b.href
   );
@@ -141,7 +146,11 @@ export function styleRange(
       end: Math.min(end, run.end),
     };
 
-    const next = Object.fromEntries(Object.entries(styled).filter(([, value]) => value != null));
+    const next = Object.fromEntries(
+      Object.entries(styled).filter(
+        ([key, value]) => value != null && (key !== "colorOpacity" || styled.color != null),
+      ),
+    );
 
     if (!isRun(next)) return runs;
     append(result, next);

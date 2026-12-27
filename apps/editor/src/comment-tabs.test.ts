@@ -126,7 +126,7 @@ describe("comments of a local file open in two tabs", () => {
   it("does not count a refused action as an unsaved change", () => {
     const tab = openTab();
     const id = tab.add("Saved in the file");
-    tab.store.markSaved(tab.store.getThreadsForExport());
+    tab.store.markSaved(fileId, tab.store.getThreadsForExport());
     expect(tab.store.addReply(CommentThreadId.make("t-missing"), "Nowhere", []).ok).toBe(false);
     expect(tab.store.getSnapshot().unsaved).toBe(false);
     expect(tab.store.deleteThread(id).ok).toBe(true);

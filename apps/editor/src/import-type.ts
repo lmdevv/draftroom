@@ -8,6 +8,7 @@ import {
   underlineBounds,
   underlineStyles,
   type Layer,
+  type TextStrokeOrder,
   type Typography,
 } from "@draftroom/core";
 import { webFontFor } from "./web-fonts.ts";
@@ -24,6 +25,7 @@ interface InheritedTextPaint {
   readonly fill: InheritedPaint;
   readonly strokeColor: InheritedPaint;
   readonly strokeWidth: number;
+  readonly strokeOrder: TextStrokeOrder;
 }
 
 /** Resolved text paint and typography inherited or declared on an HTML element. */
@@ -68,6 +70,7 @@ const defaultType: ImportedType = {
     fill: currentColorPaint,
     strokeColor: currentColorPaint,
     strokeWidth: 0,
+    strokeOrder: "above",
   },
 };
 
@@ -369,6 +372,7 @@ function parseUnderline(
   }
 
   let color = inherited?.color;
+  let opacity = inherited?.opacity;
   let thickness = inherited?.thickness;
   let offset = inherited?.offset;
   let lineStyle = inherited?.style;
@@ -378,10 +382,14 @@ function parseUnderline(
 
     if (lower === "currentcolor" || lower === "initial" || lower === "auto") {
       color = undefined;
+      opacity = undefined;
     } else {
       const paint = parseCssPaint(rawColor);
 
-      if (paint?.kind === "solid") color = paint.color;
+      if (paint?.kind === "solid") {
+        color = paint.color;
+        opacity = paint.opacity < 1 ? paint.opacity : undefined;
+      }
     }
   }
 
@@ -421,6 +429,7 @@ function parseUnderline(
 
   const next = {
     ...(color !== undefined && { color }),
+    ...(color !== undefined && opacity !== undefined && { opacity }),
     ...(thickness !== undefined && { thickness }),
     ...(offset !== undefined && { offset }),
     ...(lineStyle !== undefined && { style: lineStyle }),
@@ -467,6 +476,23 @@ function parseStrokeWidth(raw: string, fontSize: number, inherited: number): num
   return cleanNumber(pixels);
 }
 
+function parsePaintOrder(raw: string, inherited: TextStrokeOrder): TextStrokeOrder {
+  const value = raw.trim().toLowerCase();
+
+  if (value === "" || value === "inherit" || value === "unset") return inherited;
+
+  if (value === "initial" || value === "normal") return "above";
+  const tokens = value.split(/\s+/);
+  const strokeIndex = tokens.indexOf("stroke");
+  const fillIndex = tokens.indexOf("fill");
+
+  if (strokeIndex !== -1 && (fillIndex === -1 || strokeIndex < fillIndex)) return "below";
+
+  if (tokens.some((token) => token === "fill" || token === "markers")) return "above";
+
+  return inherited;
+}
+
 function resolvePaint(paint: InheritedPaint, color: ConcretePaint): ConcretePaint {
   return paint.kind === "currentColor" ? color : paint;
 }
@@ -490,6 +516,11 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
     style.webkitTextStrokeWidth,
     fontSize,
     base.paint.strokeWidth,
+  );
+
+  const strokeOrder = parsePaintOrder(
+    style.getPropertyValue("paint-order"),
+    base.paint.strokeOrder,
   );
 
   const family = parseFamily(style.fontFamily) ?? base.typography.family;
@@ -554,6 +585,7 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
       fill: textFill,
       strokeColor,
       strokeWidth,
+      strokeOrder,
     },
   };
 }
@@ -581,9 +613,12 @@ export function textProperties(type: ImportedType): ImportedText {
     result = { ...result, fillOpacity: fillPaint.opacity };
 
   if (type.paint.strokeWidth > 0 && strokePaint.kind === "solid") {
+    const baseStroke = importStroke(type.paint.strokeWidth, strokePaint);
+
     result = {
       ...result,
-      textStroke: importStroke(type.paint.strokeWidth, strokePaint),
+      textStroke:
+        type.paint.strokeOrder === "above" ? { ...baseStroke, order: "above" } : baseStroke,
     };
   }
 

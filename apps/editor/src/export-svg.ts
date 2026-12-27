@@ -1,5 +1,6 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
+  activeOtherStyles,
   cropStops,
   flattenGradientStops,
   hasVisibleFilters,
@@ -122,7 +123,7 @@ function nativeSvg(scene: Scene, source: Layer) {
       layer.kind === "Text" ||
       hasStack(layer) ||
       hasVisibleFilters(layer.filters) ||
-      layer.otherStyles !== undefined ||
+      activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) !== undefined ||
       visibleOutline(layer.outline) !== undefined ||
       layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")

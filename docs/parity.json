@@ -714,7 +714,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
     },
     {
       "id": "documents.safari-viewing",
@@ -2198,7 +2198,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file. Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
+      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work in every file of a tab, not only the open one, survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file, also in a shared room. Each file keeps its own place on disk (apps/editor/e2e/desktop.spec.ts). Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-fonts",

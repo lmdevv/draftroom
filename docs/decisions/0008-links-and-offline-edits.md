@@ -14,7 +14,7 @@ A `draftroom://` link comes from outside the app. A page can send many of them, 
 
 Document edits are in IndexedDB `draftroom.collab.v3` and comment changes in `draftroom.comments.v2`. The keys are the server's HTTP origin, the room ID and, for a tab's queue, the client ID. `room-database.ts` holds the storage code for both, and `room-tab.ts` decides which saved identity a tab takes.
 
-The saved copy of a room also has the room version of the app that received it in full from the server (`copyVersion`). An app that later applies changes to the copy keeps that version, because the changes build on it. A copy from the earlier database has no version. The version only records this: nothing reads it to decide what to send yet.
+The saved copy of a room also has the room version that the app and the server had in common when the copy arrived in full (`copyVersion`). An app that later applies changes to the copy keeps that version, because the changes build on it. A copy from the earlier database has no version. When a server now has another version in common with the app, the app asks for the room in full again. See [the room decision](0002-collaboration.md).
 
 The same server under another address counts as another server. Its edits wait under the address they were made on.
 

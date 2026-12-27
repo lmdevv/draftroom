@@ -48,11 +48,11 @@ export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Pa
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */
 export function editTypography(
   layers: readonly Layer[],
-  edit: (type: Typography) => Typography,
+  edit: (type: Typography, layer: Layer) => Typography,
 ): void {
   editLayers(layers, (layer) => {
     const before = typographyOf(layer);
-    const typography = edit(before);
+    const typography = edit(before, layer);
 
     return typography === before ? {} : { typography, bold: typography.weight >= 700 };
   });

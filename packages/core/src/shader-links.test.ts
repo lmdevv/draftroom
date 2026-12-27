@@ -178,6 +178,26 @@ describe("two people and a linked shader color", () => {
     }),
   );
 
+  it.effect("sends a token change without the fills that follow it", () =>
+    Effect.gen(function* () {
+      const paint = { fill: linked, fillEnabled: true, fillOpacity: 1 };
+      const calm = { ...linked, speed: 0.5 };
+
+      const stacked = edit(linkedStart, mesh, (layer) => ({
+        ...layer,
+        fillStack: { above: [paint], below: [{ ...paint, fill: calm }] },
+      }));
+
+      const red = yield* recolor(stacked, "#ff0000");
+      const patch = diffReplica(designToReplica(stacked), red, opId("a"));
+      assert.isTrue(patch.ops.every(({ op }) => op.startsWith("colorToken.")));
+      assert.deepEqual(
+        normalizeReplica(applyPatch(designToReplica(stacked), patch)).pages,
+        red.pages,
+      );
+    }),
+  );
+
   it.effect("keeps a parameter and a theme switch", () =>
     Effect.gen(function* () {
       const night = settleEdit(

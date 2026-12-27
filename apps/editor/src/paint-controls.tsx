@@ -32,6 +32,7 @@ import { blendModeChoices } from "./blend-modes.ts";
 import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
+import { TextStrokeOrderMenu } from "./text-stroke-order-menu.tsx";
 import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
@@ -719,6 +720,7 @@ function StrokeEditor({
           name={text ? "Sample text stroke" : path ? "Sample stroke" : "Sample border"}
           sample={() => sample(channel)}
         />
+        {text ? <TextStrokeOrderMenu layers={layers} /> : null}
         {!text && !path ? (
           <button
             type="button"
