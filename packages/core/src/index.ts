@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema, Struct } from "effect";
+import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import {
@@ -694,6 +694,8 @@ export type Command =
       readonly kind: "reparent";
       readonly parent: LayerId | null;
       readonly placements: ReadonlyMap<LayerId, ReparentPlacement>;
+      /** Place moved branches before this sibling in `parent`, or last when `null`. */
+      readonly before?: LayerId | null;
     }
   | {
       readonly kind: "wrap";
@@ -849,16 +851,25 @@ function addDuplicates(
   return placed.length === 0 ? doc : placeAbove(doc, placed);
 }
 
+function isStack(layer: Layer | undefined): boolean {
+  return layer?.layout !== undefined && layer.layout.direction !== "free";
+}
+
 function applyPlacement(
   layer: Layer,
   parent: LayerId | null,
   placement: ReparentPlacement,
   inStack: boolean,
+  wasInStack: boolean,
 ): Layer {
   const pins =
     parent === null
       ? null
-      : (layer.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
+      : inStack
+        ? wasInStack && layer.pins != null
+          ? layer.pins
+          : null
+        : (layer.pins ?? null);
 
   const base = parent === null ? layer : Struct.omit(layer, ["breakpoints", "activeBreakpoint"]);
 
@@ -886,7 +897,7 @@ function applyPlacement(
 }
 
 function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): Sheet {
-  const { parent, placements } = command;
+  const { parent, placements, before } = command;
 
   if (placements.size === 0) return doc;
 
@@ -894,21 +905,65 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   const roots = editableRoots(doc.layers, ids);
 
   // A protected, missing or overlapping selection invalidates the entire gesture.
-  if (roots.length !== ids.size || roots.every((layer) => layer.parent === parent)) return doc;
+  if (
+    roots.length !== ids.size ||
+    (before === undefined && roots.every((layer) => layer.parent === parent))
+  )
+    return doc;
 
   const subtree = descendants(doc, ids);
   const target = parent === null ? undefined : editableRoots(doc.layers, new Set([parent]))[0];
 
   if (parent !== null && (target?.kind !== "Frame" || subtree.has(parent))) return doc;
 
-  const inStack = target?.layout !== undefined && target.layout.direction !== "free";
+  const inStack = isStack(target);
   const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
 
   const layers = doc.layers.map((layer) => {
     const placement = placements.get(layer.id);
 
-    return placement === undefined ? layer : applyPlacement(layer, parent, placement, inStack);
+    if (placement === undefined) return layer;
+    const oldParent = layer.parent === null ? undefined : byId.get(layer.parent);
+
+    return applyPlacement(layer, parent, placement, inStack, isStack(oldParent));
   });
+
+  if (before !== undefined) {
+    const moving = roots.flatMap((root) => {
+      const branch = descendants(doc, new Set([root.id]));
+
+      return layers.filter((layer) => branch.has(layer.id));
+    });
+
+    const remaining = layers.filter((layer) => !subtree.has(layer.id));
+    let anchor: LayerId | null = before;
+
+    if (anchor !== null && subtree.has(anchor)) {
+      const from = doc.layers.findIndex((item) => item.id === anchor && item.parent === parent);
+
+      anchor =
+        from < 0
+          ? null
+          : (doc.layers
+              .slice(from + 1)
+              .find((item) => item.parent === parent && !subtree.has(item.id))?.id ?? null);
+    }
+
+    const at =
+      anchor === null
+        ? remaining.length
+        : remaining.findIndex((item) => item.id === anchor && item.parent === parent);
+
+    remaining.splice(at < 0 ? remaining.length : at, 0, ...moving);
+
+    if (
+      remaining.length === doc.layers.length &&
+      remaining.every((layer, index) => Equal.equals(layer, doc.layers[index]))
+    )
+      return doc;
+
+    return { ...doc, layers: remaining };
+  }
 
   // A layer that leaves a frame lands directly above it. One that enters a frame goes to the front.
   // A layer that is already in the target keeps its place.

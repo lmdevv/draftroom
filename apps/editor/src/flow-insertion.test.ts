@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vitest";
 import { apply, LayerId, newLayer, type Layer, type Sheet, type Command } from "@draftroom/core";
-import { drawnBefore, flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion, stackDropBefore } from "./flow-insertion.ts";
 
 const parentId = LayerId.make("stack");
 
@@ -152,4 +152,32 @@ it("puts a drawn layer in the slot where the drag started", () => {
 
   assert.deepEqual([30, 65, 100, 130, 292].map(before), ["a", "b", "b", "b", null]);
   assert.isNull(drawnBefore([], "row", { x: 10, y: 10 }));
+});
+
+it("resolves grid drops before the visible flow child under the pointer, or last", () => {
+  const a = box("a", 10, 10, 80, 60);
+  const b = box("b", 100, 10, 80, 60);
+  const hidden = box("hidden", 10, 10, 80, 60, { hidden: true });
+
+  const pinned = box("pinned", 10, 10, 80, 60, {
+    pins: { horizontal: "start", vertical: "start" },
+  });
+
+  const gridFrame: Layer = {
+    ...newLayer(parentId, "Frame", { x: 0, y: 0, width: 300, height: 200 }),
+    layout: {
+      direction: "grid",
+      gap: 10,
+      padding: 10,
+      align: "start",
+      justify: "start",
+      grid: { columns: "repeat(2, 1fr)", rows: "auto", rowGap: 10, autoFlow: "row" },
+    },
+  };
+
+  const items = [a, hidden, pinned, b];
+  assert.strictEqual(stackDropBefore(gridFrame, items, { x: 50, y: 40 }), a.id);
+  assert.strictEqual(stackDropBefore(gridFrame, items, { x: 150, y: 40 }), b.id);
+  assert.isNull(stackDropBefore(gridFrame, items, { x: 250, y: 150 }));
+  assert.isNull(stackDropBefore(gridFrame, items, { x: 50, y: 40 }, new Set([a.id])));
 });

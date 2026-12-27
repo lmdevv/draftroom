@@ -31,7 +31,7 @@ Use Ctrl or Command with A to select siblings. Add Shift to select the other sib
 
 Press Alt or Option with L to collapse every branch on the current page. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
 
-Select one editable layer and press Ctrl or Command with R to edit its name in the inspector. Enter or a click outside saves the name. Escape cancels.
+Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
 
 Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
 
@@ -99,13 +99,13 @@ Typography applies to the whole text layer. Line height accepts a multiplier, pi
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
-Drag a layer or a selection of freely positioned layers into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Layers dropped into a stack keep their positions as absolute children. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
+Drag a layer or selection into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Loose layers, free-frame children and flow children from another stack join a target stack’s flow at the slot under the pointer in layer order (with Alt or Option copies following the same rule); an absolute child dragged from one stack to another stays absolute at its screen position. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
 
-In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
+In **Layers**, drag a selected row to move the whole selection (or an unselected row to select and move only that one) into any gap between visible rows across parents and depths. Move horizontally below a frame’s last child to choose whether to stay inside the frame or step out to an ancestor; drop on the middle of a closed or empty frame to open and nest inside it, or drop on **Move to canvas** to lift layers out. Moving between free parents keeps screen positions, while moving into a stack joins its flow at that gap.
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
-Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
