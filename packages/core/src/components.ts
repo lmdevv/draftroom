@@ -30,6 +30,7 @@ import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
 import { visibleStroke } from "./paints.ts";
 import { typographyOf } from "./typography.ts";
+import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -1185,7 +1186,7 @@ function cloneInstance(
     if (result.length === 0) {
       ids.set(layer.id, instance.id);
 
-      const root = {
+      const base = {
         ...Struct.omit(ordinaryLayer(layer), ["pins", "gridCell"]),
         ...Struct.pick(instance, [
           "id",
@@ -1203,6 +1204,9 @@ function cloneInstance(
         ]),
         ...(hasOverrides && { overrides }),
       };
+
+      // The page has no size to share, so there an instance keeps the one it was placed with.
+      const root = base.parent === null ? { ...base, ...freezeFill(base, instance) } : base;
 
       result.push(resolve(root, overrides[main.id]));
       continue;
@@ -1251,6 +1255,18 @@ function replaceBranches(
   return { ...file, pages };
 }
 
+/** An instance takes its sizing from its main, which can make it Relative inside a Fit stack. */
+function settlePages(file: DesignFile, previous: DesignFile, shown: Shown): DesignFile {
+  const pages = Arr.map(file.pages, (page) => {
+    const before = previous.pages.find((item) => item.id === page.id)?.layers;
+    const layers = settleFitted(page.layers, before, shown);
+
+    return layers === page.layers ? page : { ...page, layers };
+  });
+
+  return { ...file, pages };
+}
+
 /** Freeze a rendered branch in place, retaining every layer ID and resolved style. */
 export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
   const branch = indexBranches(file)(id);
@@ -1264,8 +1280,14 @@ export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
  * Resolve inner sets first so outer slots see the final nested tree. Compare only the
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
  * Invalid structural moves (including cycles) leave the previous revision intact.
+ *
+ * @param shown - The layers at their size on screen before the edit, when a browser can tell.
  */
-export function propagateComponents(edited: DesignFile, previous: DesignFile): DesignFile {
+export function propagateComponents(
+  edited: DesignFile,
+  previous: DesignFile,
+  shown: Shown = unmeasured,
+): DesignFile {
   if (
     !edited.pages.some((page) =>
       page.layers.some(
@@ -1352,7 +1374,7 @@ export function propagateComponents(edited: DesignFile, previous: DesignFile): D
       replacements.set(instance.id, resolved);
     }
 
-    next = replaceBranches(next, replacements);
+    next = settlePages(replaceBranches(next, replacements), previous, shown);
   }
 
   // A main and its instances can sit in different theme modes.
@@ -1693,7 +1715,7 @@ function resetSlots(
   return next;
 }
 
-function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefined {
+function edit(file: DesignFile, command: ComponentCommand, shown: Shown): DesignFile | undefined {
   const lookup = indexBranches(file);
   const node = lookup(command.id)?.[0];
 
@@ -1709,7 +1731,12 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
 
     if (command.kind === "instantiate") {
       const { x, y, parent } = command;
-      const frame = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
+      const inherited = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
+
+      const frame =
+        parent === null
+          ? { ...inherited, ...freezeFill(inherited, shown().get(source.id) ?? source) }
+          : inherited;
 
       return append(file, [
         {
@@ -1939,12 +1966,17 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
   return command satisfies never;
 }
 
-/** Validate the entire transition before exposing a revision to history or autosave. */
+/**
+ * Validate the entire transition before exposing a revision to history or autosave.
+ *
+ * @param shown - The layers of the open page at their size on screen, when a browser can tell.
+ */
 export const changeComponent = Effect.fn("components.change")(function* (
   file: DesignFile,
   command: ComponentCommand,
+  shown: Shown = unmeasured,
 ) {
-  const edited = edit(file, command);
+  const edited = edit(file, command, shown);
 
   if (!edited)
     return yield* new ComponentError({ reason: "Choose a compatible component and layer." });
@@ -1964,7 +1996,7 @@ export const changeComponent = Effect.fn("components.change")(function* (
     }
   }
 
-  const result = propagateComponents(edited, file);
+  const result = propagateComponents(edited, file, shown);
 
   if (result === file)
     return yield* new ComponentError({

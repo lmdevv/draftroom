@@ -36,6 +36,17 @@ it("marks a centered layer with a cross of one size on the screen", () => {
   );
 });
 
+it("draws no lines for a Stretch pin, which holds no side at a distance", () => {
+  assert.deepEqual(
+    pinLines({ ...layer, pins: { horizontal: "scale", vertical: "scale" } }, frame, 1),
+    [],
+  );
+  assert.deepEqual(
+    pinLines({ ...layer, pins: { horizontal: "scale", vertical: "start" } }, frame, 1),
+    [{ from: { x: 90, y: 0 }, to: { x: 90, y: 30 } }],
+  );
+});
+
 it("stops at the edge of a turned layer and leaves out a side the layer covers", () => {
   const [left] = pinLines({ ...layer, rotation: 30 }, frame, 1);
   assert.closeTo(left?.to.x ?? 0, 90 - 60 / Math.cos(Math.PI / 6), 0.001);

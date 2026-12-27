@@ -1040,7 +1040,13 @@ for (const board of parityBoards) {
   );
 }
 
-const boardNames: readonly CodeBoard[] = ["FlowPanels", "BorderPanels", "WordPanels", "LinkPanels"];
+const boardNames: readonly CodeBoard[] = [
+  "FlowPanels",
+  "BorderPanels",
+  "WordPanels",
+  "LinkPanels",
+  "PartPanels",
+];
 
 for (const name of boardNames) {
   test(
@@ -1133,6 +1139,10 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
       ...limitsOf(layer.heightSizing),
       (layer.heightSizing?.mode ?? "fixed") === "fixed" ? round(layer.height) : null,
     ],
+    percents: [layer.widthSizing, layer.heightSizing].map((sizing) =>
+      sizing?.mode === "relative" ? sizing.percent : null,
+    ),
+    shares: layer.pins?.shares ?? null,
     // Any fill in a stack may be the main one, so only their order counts.
     fills: fillsOf(layer),
     border: border === undefined ? null : [border.placement ?? "inside", ...sidesOf(border)],

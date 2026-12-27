@@ -563,7 +563,7 @@
         "productTest": "apps/editor/e2e/sizing.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Its relative sizes are missing in Draftroom."
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Relative sizes and Stretch pins follow Paper's measured rules: shares of the parent, whole-pixel sizes and half-pixel insets. Tests are in packages/core/src/percent-shares.test.ts and apps/editor/e2e/percent-layers.spec.ts."
     },
     {
       "id": "layout.resize-shortcuts",

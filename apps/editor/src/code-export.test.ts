@@ -766,6 +766,8 @@ const row = { direction: "row", ...packing } as const;
 const sizing = (mode: "fixed" | "hug" | "fill", min: number | null = null) =>
   ({ mode, min, max: null }) as const;
 
+const part = (percent: number) => ({ mode: "relative", percent, min: null, max: null }) as const;
+
 const both = (root: Layer, ...rest: readonly Layer[]) => {
   const scene = sceneOf(root, ...rest);
 
@@ -791,6 +793,40 @@ describe("copied code matches the canvas", () => {
     expect(both(root, fill, wide, side).tw).toContain("flex-1 h-20 min-w-0 flex");
     expect(both(root, fill, wide, side).react).toContain("minWidth: 0,");
     expect(both(root, fill, narrow, side).tw).not.toContain("min-w-");
+  });
+
+  it("writes Relative sizes and Stretch pins as percentages, except on the copied layer", () => {
+    const root = frame("root", box(300, 80), undefined, { layout: row, widthSizing: part(75) });
+
+    const shares = {
+      horizontal: { start: -5, end: 57.5 },
+      vertical: { start: 0, end: 25 },
+    };
+
+    const pins = { horizontal: "scale", vertical: "scale", shares } as const;
+    const half = rect("half", box(150, 40), root, { widthSizing: part(50) });
+
+    const whole = rect("whole", box(100, 80), root, {
+      widthSizing: part(33.33),
+      heightSizing: part(100),
+    });
+
+    const { tw, react } = both(root, half, whole, rect("span", box(97, 64), root, { pins }));
+    expect(tw).toContain("w-75 h-20");
+    expect(tw).toContain("shrink-0 w-1/2 h-10");
+    expect(tw).toContain("shrink-0 w-[33.33%] h-full");
+    expect(tw).toContain("absolute left-[-5%] right-[57.5%] top-[0%] bottom-1/4 z-1 bg-");
+    expect(react).toContain("width: '50%'");
+    expect(react).toContain("right: '57.5%'");
+
+    const { css, ignored } = readTailwindClasses("w-1/2 -left-1/4 top-full bottom-[-5%] p-1/2");
+    expect(Object.fromEntries(css)).toEqual({
+      width: "50%",
+      left: "-25%",
+      top: "100%",
+      bottom: "-5%",
+    });
+    expect(ignored).toEqual(["p-1/2"]);
   });
 
   it("keeps a later sibling above an earlier one with a stacking context", () => {

@@ -670,11 +670,99 @@ const linked: readonly Panel[] = [
   ]),
 ];
 
+const share = (percent: number, min: number | null = null, max: number | null = null) => ({
+  mode: "relative" as const,
+  percent,
+  min,
+  max,
+});
+
+const between = (start: number, end: number) => ({ start, end });
+
+const spanX = {
+  pins: { horizontal: "scale", vertical: "start", shares: { horizontal: between(10, 30) } },
+} as const;
+
+const spanBoth = {
+  pins: {
+    horizontal: "scale",
+    vertical: "scale",
+    shares: { horizontal: between(10, 30), vertical: between(10, 20) },
+  },
+} as const;
+
+const wedge = (width: number, height: number): Paint => ({
+  fill: "#aa2288",
+  path: {
+    closed: true,
+    width,
+    height,
+    nodes: [
+      { x: 0, y: height },
+      { x: width / 2, y: 0 },
+      { x: width, y: height },
+    ],
+  },
+});
+
+const parts: readonly Panel[] = [
+  panel("halves", { layout: row({ gap: 8, padding: 20 }) }, [
+    rect("halves-a", "halves", { width: 80 }, { widthSizing: share(50) }),
+    rect(
+      "halves-b",
+      "halves",
+      { width: 40, height: 100 },
+      { ...green, widthSizing: share(25), heightSizing: share(100) },
+    ),
+  ]),
+  // CSS would shrink these two to fit. The canvas lets them overflow.
+  panel("over", { layout: row(), overflow: "hidden" }, [
+    rect("over-a", "over", { width: 120 }, { widthSizing: share(60) }),
+    rect("over-b", "over", { width: 120 }, { ...green, widthSizing: share(60) }),
+  ]),
+  panel("limited", { layout: column }, [
+    rect("limited-a", "limited", { width: 60 }, { widthSizing: share(80, null, 60) }),
+    rect("limited-b", "limited", { width: 90 }, { ...green, widthSizing: share(10, 90) }),
+  ]),
+  panel("loose", { border: { width: 10, color: "#aa0000" } }, [
+    rect("loose-a", "loose", at(10, 10, 45, 60), {
+      widthSizing: share(25),
+      heightSizing: share(50),
+    }),
+    words("loose-b", "loose", "Three words here", at(70, 10, 90, 60), { widthSizing: share(50) }),
+  ]),
+  panel("spans", {}, [
+    rect("spans-a", "spans", at(20, 14, 120, 98), spanBoth),
+    frame("spans-b", "spans", at(20, 20, 120, 40), spanX),
+    rect("spans-c", "spans-b", at(0, 5, 72, 20), {
+      ...green,
+      pins: { horizontal: "scale", vertical: "start", shares: { horizontal: between(0, 40) } },
+    }),
+    rect("spans-d", "spans", at(20, 80, 50, 20), {
+      ...green,
+      ...spanX,
+      widthSizing: size("fixed", null, 50),
+    }),
+  ]),
+  panel("drawn", {}, [
+    layer("Path", "drawn-a", "drawn", at(20, 14, 120, 98), { ...wedge(120, 98), ...spanBoth }),
+    layer("Path", "drawn-b", "drawn", at(130, 10, 50, 40), {
+      ...wedge(50, 40),
+      widthSizing: share(25),
+    }),
+  ]),
+  panel("beside", { layout: row({ padding: 10 }) }, [
+    rect("beside-a", "beside", {}, green),
+    rect("beside-b", "beside", at(20, 30, 120, 40), spanX),
+  ]),
+];
+
 const codeBoards = {
   FlowPanels: flow,
   BorderPanels: borders,
   WordPanels: writing,
   LinkPanels: linked,
+  PartPanels: parts,
 } as const;
 
 /** The name of a board. */

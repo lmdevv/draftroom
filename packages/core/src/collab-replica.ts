@@ -61,6 +61,7 @@ import {
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
+import { freezeFill, settleFitted, unmeasured } from "./resize.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
@@ -2494,8 +2495,12 @@ function sanitizeLayerFields(
     layer = { ...layer, radius: 0 };
   }
 
-  if (layer.parent === null && layer.pins != null) {
-    layer = Struct.omit(layer, ["pins"]);
+  if (layer.parent === null) {
+    if (layer.pins != null) layer = Struct.omit(layer, ["pins"]);
+
+    if (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative") {
+      layer = { ...layer, ...freezeFill(layer) };
+    }
   }
 
   layer = sanitizeBreakpoints(layer);
@@ -2557,6 +2562,18 @@ function sanitizeLayerFields(
   return layer;
 }
 
+/**
+ * One person can pick a Relative size while another fits the stack around it. Nothing measures a
+ * room, so the stack takes its saved size, which is the same for everybody.
+ */
+function fitPages(pages: DesignFile["pages"]): DesignFile["pages"] {
+  return Arr.map(pages, (page) => {
+    const layers = settleFitted(page.layers, undefined, unmeasured);
+
+    return layers === page.layers ? page : { ...page, layers };
+  });
+}
+
 function sanitizeComponents(file: DesignFile): DesignFile {
   const hasAnyComponent = file.pages.some((page) =>
     page.layers.some(
@@ -2583,7 +2600,11 @@ function sanitizeComponents(file: DesignFile): DesignFile {
 
       if (parentInInstance && node.sourceNodeId === undefined) {
         // A layer concurrently moved into an instance cannot be an untracked child; reattach to root.
-        node = Struct.omit({ ...node, parent: null }, ["pins"]);
+        const root = Struct.omit({ ...node, parent: null }, ["pins"]);
+        node =
+          root.widthSizing?.mode === "relative" || root.heightSizing?.mode === "relative"
+            ? { ...root, ...freezeFill(root) }
+            : root;
       } else if (!parentInInstance && node.sourceNodeId !== undefined) {
         node = Struct.omit(node, ["sourceNodeId"]);
       }
@@ -3203,7 +3224,7 @@ export function normalizeReplica(
     ...(themeTokens.length > 0 && { themeTokens }),
   };
 
-  return reconcileAllTokens(sanitizeComponents(baseFile));
+  return reconcileAllTokens(sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }));
 }
 
 /** Alias for `normalizeReplica` when projecting a replica to a `DesignFile`. */

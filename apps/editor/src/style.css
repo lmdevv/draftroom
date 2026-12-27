@@ -345,6 +345,10 @@ textarea {
 .field span {
   color: var(--muted);
 }
+.field span.scrub-label {
+  cursor: ew-resize;
+  user-select: none;
+}
 .field input {
   width: 100%;
   outline: none;
