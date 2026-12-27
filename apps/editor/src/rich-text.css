@@ -33,11 +33,10 @@
   width: 58px;
 }
 
-.range-toolbar input[type="color"] {
-  width: 30px;
-  height: 29px;
-  padding: 2px;
-  cursor: pointer;
+.range-toolbar .range-color-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
 }
 
 .range-toolbar form {

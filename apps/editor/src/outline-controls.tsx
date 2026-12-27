@@ -8,8 +8,16 @@ import {
   type Outline,
   type PaintChannel,
 } from "@draftroom/core";
+import type { ColorPanelChange } from "./color-panel-target.ts";
+import { colorPreview } from "./color-preview.ts";
 import { SharedColor } from "./mixed-controls.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import {
+  dispatchEdits,
+  editLayers,
+  layerEdits,
+  savePaints,
+  shared,
+} from "./inspector-selection.ts";
 import { NumberField, SelectField } from "./inspector-fields.tsx";
 
 const styleChoices = outlineStyles.map((value) => ({
@@ -29,12 +37,28 @@ export function OutlineControls({
 }): ReactElement {
   const enabled = shared(layers, (layer) => visibleOutline(layer.outline) !== undefined);
 
-  function change(patch: Partial<Outline>) {
-    const shown = patch.width === undefined && patch.offset === undefined ? {} : { enabled: true };
-    editLayers(layers, (layer) => ({
-      outline: { ...outlineOf(layer.outline), ...shown, ...patch },
-    }));
+  function outlineEdits(patchOf: (layer: Layer) => Partial<Outline>, enableWidth = false) {
+    return layerEdits(layers, (layer) => {
+      const current = outlineOf(layer.outline);
+      const patch = patchOf(layer);
+      const width = enableWidth && current.width === 0 ? 1 : (patch.width ?? current.width);
+
+      const shown =
+        patch.width !== undefined || patch.offset !== undefined || enableWidth
+          ? { enabled: true }
+          : {};
+
+      return { outline: { ...current, ...shown, ...patch, width } };
+    });
   }
+
+  function change(patch: Partial<Outline>) {
+    dispatchEdits(outlineEdits(() => patch));
+  }
+
+  /** A new color also shows the outline. An opacity leaves a hidden outline hidden. */
+  const paintOutline = (next: ColorPanelChange) =>
+    outlineEdits(() => next, next.color !== undefined);
 
   return (
     <section>
@@ -73,6 +97,22 @@ export function OutlineControls({
           enabled={enabled !== false}
           label="Outline"
           value={shared(layers, (layer) => outlineOf(layer.outline).color)}
+          first={outlineOf(layers[0]?.outline).color}
+          panel={{
+            id: "outline",
+            opacity: outlineOf(layers[0]?.outline).opacity ?? 1,
+            opacityMixed:
+              shared(layers, (layer) => outlineOf(layer.outline).opacity ?? 1) === undefined,
+            onPreview: (next) => colorPreview.setLayers(paintOutline(next)),
+            onCommit: (next, mergeKey) => dispatchEdits(paintOutline(next), mergeKey),
+            capture: () =>
+              savePaints(layers, (layer) => {
+                const { color, opacity = 1 } = outlineOf(layer.outline);
+
+                return { color, opacity };
+              }),
+            onRestore: (saved) => dispatchEdits(outlineEdits((layer) => saved.get(layer.id) ?? {})),
+          }}
           onCommit={(color) => setColor("outline", color)}
         />
         <NumberField

@@ -51,7 +51,8 @@ test("Shoal edits each imported side, links sides again and preserves paint thro
   await expect(field(page, "Border style")).toHaveValue("dashed");
   await change(page, "Border width", "14");
   await field(page, "Border style").selectOption("solid");
-  await field(page, "Border color").fill("#c93d55");
+  await field(page, "Border hex").fill("#c93d55");
+  await field(page, "Border hex").press("Enter");
   await change(page, "Border opacity", "50");
   const right = "14px solid rgba(201, 61, 85, 0.5)";
   await expect(node).toHaveCSS("border-right", right);

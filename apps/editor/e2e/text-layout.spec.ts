@@ -389,6 +389,7 @@ test("HTML, PNG, SVG and PDF exports keep every setting, and the HTML opens unch
 
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(html);
+  await expect(layer(page, "Note")).toBeVisible();
   await expect.poll(() => canvasLines(page)).toEqual(lines);
   await openPanel(page);
   await expect(wrap(page)).toHaveValue("balance");

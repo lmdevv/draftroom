@@ -33,6 +33,17 @@ The React best practices, performance optimization and debugging guides under `.
 
 The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`. HTML downloads that embed Inter include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
 
+## Paper Mono
+
+- **Package:** `@fontsource/paper-mono@6.0.0`
+- **Source:** https://github.com/paper-design/paper-mono (packaged via https://fontsource.org/fonts/paper-mono)
+- **License:** SIL Open Font License 1.1 (`OFL-1.1`, `node_modules/@fontsource/paper-mono/LICENSE`)
+- **Copyright:**
+  - Copyright 2025 The Paper-Mono.Git Project Authors
+  - Paper Mono, Copyright (c) 2025 Lost Coast Labs, Inc. (Paper Design)
+  - Based on Geist Mono, Copyright (c) 2023 Vercel, in collaboration with basement.studio
+- **Usage:** Bundled static monospace family (weights 100–800) available offline in the editor, hosted server, desktop app, starter theme, and standalone HTML, SVG, PDF, and code exports. Standalone exports that embed Paper Mono include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
+
 ## @paper-design/shaders
 
 - **Package:** `@paper-design/shaders@0.0.84`

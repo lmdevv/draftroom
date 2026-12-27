@@ -9,6 +9,7 @@ import {
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
+import { transitionPageView, type PageView } from "./page-views.ts";
 import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
@@ -19,6 +20,8 @@ import "@fontsource-variable/source-serif-4/index.css";
 import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
+import "@fontsource/paper-mono/latin.css";
+import "@fontsource/paper-mono/extra.css";
 import "./style.css";
 
 import {
@@ -60,6 +63,7 @@ import {
   Magnet,
 } from "lucide-react";
 import {
+  fillIds,
   activePage,
   apply,
   canBeContentSlot,
@@ -84,6 +88,7 @@ import {
   zoomAt,
   type Camera,
   type ClientId,
+  type Color,
   type CommentAnchor,
   type CommentAttachment,
   type CommentStatus,
@@ -102,8 +107,8 @@ import {
   type Box,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
+import { ColorPanelProvider } from "./color-panel.tsx";
 import { shaderSampleImage } from "./shader-sample.ts";
-import type { PreviewEdits } from "./inspector-selection.ts";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -255,9 +260,6 @@ import {
 } from "./address-sync.ts";
 import { forgetLeftAddress, keepLeftAddress } from "./address-storage.ts";
 
-/** What a page looked like when it was left. */
-type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
-
 const initialFolds: FoldState = new Map();
 
 const collabStatusLabels = {
@@ -318,6 +320,18 @@ function isEditing(target: EventTarget | null) {
   );
 }
 
+/** The row of the chosen fill, which others can move or remove in a room. */
+function focusedFill(
+  focus: { readonly index: number; readonly id: string | undefined } | undefined,
+  count: number,
+  names: readonly string[],
+): number | undefined {
+  if (focus === undefined) return undefined;
+  const index = focus.id === undefined ? focus.index : names.indexOf(focus.id);
+
+  return index >= 0 && index < count ? index : undefined;
+}
+
 function Editor() {
   const {
     sheet,
@@ -329,6 +343,7 @@ function Editor() {
     future,
     file: activeFile,
     directory,
+    replica: sharedReplica,
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
@@ -374,6 +389,8 @@ function Editor() {
   const [paintFocus, setPaintFocus] = useState<{
     selection: ReadonlySet<LayerId>;
     index: number;
+    /** The name of the fill in a room, where others can move it. */
+    id: string | undefined;
   }>();
 
   const [gradientSelection, setGradientSelection] = useState<ReadonlySet<LayerId> | null>(null);
@@ -545,33 +562,37 @@ function Editor() {
     pages: new Map<PageId, PageView>(),
   });
 
-  const restoredSelection = useRef<Set<LayerId> | null>(null);
+  const restoredSelection = useRef<{
+    readonly restored: Set<LayerId>;
+    readonly departing: ReadonlySet<LayerId>;
+  } | null>(null);
 
   const restoreView = useEffectEvent(() => {
-    const previous = views.current;
+    const pendingRestore = restoredSelection.current;
 
-    if (previous.file !== activeFile) {
-      previous.pages.clear();
-      fold({ kind: "reset" });
-    } else if (previous.page !== design.activePageId)
-      previous.pages.set(previous.page, { camera, selection });
-    views.current = { file: activeFile, page: design.activePageId, pages: previous.pages };
-    const saved = previous.pages.get(design.activePageId);
+    const transition = transitionPageView(views.current, {
+      file: activeFile,
+      page: design.activePageId,
+      camera,
+      selection,
+      layers: sheet.layers,
+      restoredSelection: pendingRestore?.restored,
+      departingSelection: pendingRestore?.departing,
+    });
+
+    views.current = transition.memory;
+
+    if (transition.resetFolds) fold({ kind: "reset" });
 
     if (followingId === null) {
-      if (saved === undefined) center("page");
-      else setCameraRaw(saved.camera);
+      if (transition.camera === undefined) center("page");
+      else setCameraRaw(transition.camera);
     }
 
     setBreakpointPreview(new Set());
     clear();
 
-    // Undo can return to another page or file and brings its selection along.
-    if (restoredSelection.current !== null) setSelection(restoredSelection.current);
-    else if (saved !== undefined) {
-      const present = new Set(sheet.layers.map((layer) => layer.id));
-      setSelection(new Set([...saved.selection].filter((id) => present.has(id))));
-    }
+    if (transition.selection.size > 0) setSelection(transition.selection);
   });
 
   useLayoutEffect(() => {
@@ -1003,14 +1024,24 @@ function Editor() {
   }
 
   function step(forward: boolean) {
+    const departing = selection;
     const restored = forward ? session.redo() : session.undo();
 
     if (restored === undefined) return;
     const present = new Set(session.get().sheet.layers.map((layer) => layer.id));
-    const kept = new Set(restored.filter((id) => present.has(id)));
+    const ids = restored.filter((id) => present.has(id));
+
+    // The same selection keeps its chosen fill, and an open color picker stays open.
+    const same =
+      session.get().design.activePageId === design.activePageId &&
+      ids.length === selection.size &&
+      ids.every((id) => selection.has(id));
+
+    const kept = same ? selection : new Set(ids);
     clear();
     setSelection(kept);
-    restoredSelection.current = kept;
+
+    if (!same) restoredSelection.current = { restored: kept, departing };
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
@@ -1177,7 +1208,7 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open], :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1197,15 +1228,64 @@ function Editor() {
     });
   }
 
+  function beginColorSample(onPick: (color: Color) => void) {
+    const stage = main.current;
+
+    if (
+      stage === null ||
+      hasActiveGesture() ||
+      temporaryNavigation !== null ||
+      document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
+        null
+    )
+      return;
+    const surface = stage.querySelector(".stage");
+
+    if (surface === null) return;
+    setSample({
+      sheet,
+      layers: members,
+      fillIndex,
+      target: "fill",
+      camera,
+      scene: indexScene(sheet, stage),
+      rect: stage.getBoundingClientRect(),
+      background: getComputedStyle(surface).backgroundColor,
+      stage,
+      onPick,
+    });
+  }
+
+  const colorSelectionKey = useMemo(
+    () =>
+      directory.current.id +
+      "::" +
+      design.activePageId +
+      "::" +
+      Array.from(selection).toSorted().join(","),
+    [directory.current.id, design.activePageId, selection],
+  );
+
   const first = members[0];
 
   const firstSurface = members.find((item) => item.group !== true);
 
+  const fillRecord =
+    selection.size === 1 && firstSurface !== undefined
+      ? sharedReplica?.layers[firstSurface.id]
+      : undefined;
+
+  const fillNames = fillRecord === undefined ? [] : fillIds(fillRecord);
+
   const fillIndex = firstSurface
-    ? paintFocus?.selection === selection && orderedFills(firstSurface)[paintFocus.index]
-      ? paintFocus.index
-      : primaryIndex(firstSurface)
+    ? (focusedFill(
+        paintFocus?.selection === selection ? paintFocus : undefined,
+        orderedFills(firstSurface).length,
+        fillNames,
+      ) ?? primaryIndex(firstSurface))
     : 0;
+
+  const fillName = fillNames[fillIndex];
 
   const activePaint = first && paintLayer(first, fillIndex);
 
@@ -1219,7 +1299,7 @@ function Editor() {
       : undefined;
 
   function focusPaint(index: number) {
-    setPaintFocus({ selection, index });
+    setPaintFocus({ selection, index, id: fillNames[index] });
     setGradientSelection(null);
   }
 
@@ -1389,10 +1469,6 @@ function Editor() {
     const edits = sizeEdits(scene, layers, field, next);
     setPanelPreview({ command: { kind: "change", edits }, scene });
   }
-
-  /** Show other edits of the panel while they are dragged. */
-  const previewEdits: PreviewEdits = (edits) =>
-    setPanelPreview(edits === null ? null : { command: { kind: "change", edits } });
 
   function arrange(action: Arrangement) {
     if (!canAlign || (action.mode === "distribute" && !canDistribute) || hasActiveGesture()) return;
@@ -2845,6 +2921,8 @@ function Editor() {
       return;
     }
 
+    if (e.target instanceof Element && e.target.closest("dialog.color-popover") !== null) return;
+
     if (desktop?.shortcut(e) === true) return;
 
     if (key === "contextmenu" || (key === "f10" && e.shiftKey && !command && !e.altKey)) {
@@ -3078,7 +3156,13 @@ function Editor() {
   );
 
   return (
-    <>
+    <ColorPanelProvider
+      selectionKey={colorSelectionKey}
+      onStartSample={beginColorSample}
+      onStep={step}
+      sampling={sample !== null}
+      readOnly={viewer}
+    >
       {dashboard && (
         <Dashboard
           readOnly={viewer}
@@ -3898,6 +3982,7 @@ function Editor() {
               active: gradientEditing,
               toggle: toggleGradient,
               index: fillIndex,
+              ...(fillName !== undefined && { id: fillName }),
               select: focusPaint,
             }}
             guides={{ shown: showGuides, setShown: setShowGuides }}
@@ -3943,7 +4028,6 @@ function Editor() {
             setSizing={setSizing}
             setSize={setSize}
             previewSize={previewSize}
-            previewEdits={previewEdits}
             scene={tree}
             layers={members}
             selection={selection}
@@ -4036,7 +4120,7 @@ function Editor() {
           />
         );
       })()}
-    </>
+    </ColorPanelProvider>
   );
 }
 

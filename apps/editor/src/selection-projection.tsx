@@ -2,10 +2,17 @@ import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
-import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
+import {
+  layerFlipCss,
+  layerTransformCss,
+  type Layer,
+  type LayerId,
+  type Point,
+} from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { pinLines } from "./pin-lines.ts";
+import { usePreviewedLayer } from "./color-preview.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { TransformHandles } from "./transform-handles.tsx";
@@ -51,8 +58,23 @@ function SelectionBounds({
   );
 }
 
+/** The handles show the colors of the gradient, also while one of them is dragged. */
+function PaintHandles({ layer, index, zoom }: { layer: Layer; index: number; zoom: number }) {
+  return <GradientHandles layer={paintLayer(usePreviewedLayer(layer), index)} zoom={zoom} />;
+}
+
 /** Dashed lines from the only selected layer to the sides of its frame that hold it. */
-function PinLines({ layer, frame, zoom }: { layer: Layer; frame: Layer; zoom: number }) {
+function PinLines({
+  layer,
+  frame,
+  zoom,
+  scroll,
+}: {
+  layer: Layer;
+  frame: Layer;
+  zoom: number;
+  scroll: Point;
+}) {
   const inset = borderInsets(frame.border);
 
   const inside = {
@@ -66,9 +88,9 @@ function PinLines({ layer, frame, zoom }: { layer: Layer; frame: Layer; zoom: nu
       data-instance={isInstanceLayer(layer) ? "true" : undefined}
       aria-hidden="true"
     >
-      {pinLines(layer, inside, zoom).map(({ from, to }) => (
+      {pinLines(layer, inside, zoom, scroll).map(({ from, to }, index) => (
         <line
-          key={[from.x, from.y, to.x, to.y].join(" ")}
+          key={index}
           x1={from.x}
           y1={from.y}
           x2={to.x}
@@ -118,12 +140,21 @@ function renderBranch(
 
     if (
       isSelected &&
+      selected.size === 1 &&
       handles === "transform" &&
       container !== undefined &&
       container.group !== true &&
       pinned
     )
-      items.push(<PinLines key="pins" layer={node} frame={container} zoom={zoom} />);
+      items.push(
+        <PinLines
+          key="pins"
+          layer={node}
+          frame={container}
+          zoom={zoom}
+          scroll={{ x: offsetX, y: offsetY }}
+        />,
+      );
 
     items.push(
       <div
@@ -173,7 +204,7 @@ function renderBranch(
               handles={handles === "transform"}
             />
             {!Predicate.isString(handles) ? (
-              <GradientHandles layer={paintLayer(node, handles.gradientIndex)} zoom={zoom} />
+              <PaintHandles layer={node} index={handles.gradientIndex} zoom={zoom} />
             ) : null}
           </>
         ) : null}

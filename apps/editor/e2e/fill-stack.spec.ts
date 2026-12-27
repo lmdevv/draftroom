@@ -75,7 +75,8 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
   await button(page, "Add fill").click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator(".camera [data-id]")).toHaveCount(1);
-  await field(page, "Color").fill("#e69238");
+  await field(page, "Fill hex").fill("#e69238");
+  await field(page, "Fill hex").press("Enter");
   await change(page, "Fill opacity", "50");
   await button(page, "Edit fill 2").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tidepool-paints.png") });
@@ -119,7 +120,7 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
   await page.reload();
   await button(page, "Tidepool").click();
   await expect(rows(page)).toHaveCount(2);
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   const html = await save(page, "Export HTML", "html");
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(html);
@@ -141,7 +142,8 @@ test("the active gradient uses canvas handles and a moved token still drives CSS
   await field(page, "Fill type").selectOption("linear");
   await change(page, "Gradient angle", "90");
   await change(page, "Fill opacity", "70");
-  await field(page, "Stop 1 color").fill("#ef8754");
+  await field(page, "Stop 1 hex").fill("#ef8754");
+  await field(page, "Stop 1 hex").press("Enter");
   await button(page, "Edit gradient on canvas").click();
   const point = page.locator('[data-gradient-stop="0"]');
   await expect(point).toBeVisible();
@@ -159,7 +161,7 @@ test("the active gradient uses canvas handles and a moved token still drives CSS
   await page.screenshot({ path: info.outputPath("tidepool-gradient.png") });
   await button(page, "Move fill 2 up").click();
   await expect(point).toHaveCount(0);
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   await field(page, "Export format").selectOption("css");
   const css = await readFile(await save(page, "Download CSS", "css"), "utf8");
   expect(css).toContain("linear-gradient(var(--color-");
@@ -228,11 +230,13 @@ test("three text paints clip to letters, remain editable and travel together in 
   });
   const label = page.locator('[data-name="Inlet"]');
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#e69238");
+  await field(page, "Fill hex").fill("#e69238");
+  await field(page, "Fill hex").press("Enter");
   await change(page, "Fill opacity", "50");
   await button(page, "Add fill").click();
   await field(page, "Fill type").selectOption("linear");
-  await field(page, "Stop 1 color").fill("#2fd6ca");
+  await field(page, "Stop 1 hex").fill("#2fd6ca");
+  await field(page, "Stop 1 hex").press("Enter");
   await change(page, "Fill opacity", "80");
   await expect(rows(page)).toHaveCount(3);
   await expect(label).toHaveCSS("background-clip", "text, text, text");
@@ -270,7 +274,7 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
   const chip = page.locator('[data-name="Chip"]');
   await chip.click();
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await expect(rows(page)).toHaveCount(2);
 
   // Only non-bottom fills have the blend mode drop button.
@@ -411,7 +415,7 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
   });
   const headline = page.locator('[data-name="Headline"]');
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await button(page, "Blend mode for fill 1").click();
   await page
     .getByRole("menu", { name: "Fill 1 blend mode" })
@@ -486,9 +490,9 @@ test("only fills above the lowest visible one offer a blend mode, and Normal twi
 }) => {
   const menu = page.getByRole("menu", { name: "Fill 2 blend mode" });
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#80c0ff");
+  await change(page, "Fill hex", "#80c0ff");
   await button(page, "Move fill 3 up").click();
   await expect(button(page, "Blend mode for fill 1")).toBeVisible();
   await expect(button(page, "Blend mode for fill 2")).toBeVisible();
@@ -499,7 +503,7 @@ test("only fills above the lowest visible one offer a blend mode, and Normal twi
   await button(page, "Undo").click();
   await button(page, "Tidepool").click();
   await button(page, "Edit fill 3").click();
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   await button(page, "Redo").click();
   await button(page, "Tidepool").click();
 

@@ -46,12 +46,13 @@ test("Dawn imports editable stops, changes direction and restores the hidden fil
   await edit(page, "Gradient angle", "90");
   await edit(page, "Stop 2 position", "36");
   await edit(page, "Stop 2 opacity", "60");
-  await field(page, "Stop 2 color").fill("#fe5646");
+  await field(page, "Stop 2 hex").fill("#fe5646");
+  await field(page, "Stop 2 hex").press("Enter");
   expect(await background(page)).toContain("rgba(254, 86, 70, 0.6) 36%");
   await button(page, "Add gradient stop").click();
   await expect(field(page, "Stop 3 position")).toHaveValue("68");
   await expect(field(page, "Stop 3 opacity")).toHaveValue("80");
-  await expect(field(page, "Stop 3 color")).toHaveValue("#ffa66a");
+  await expect(field(page, "Stop 3 hex")).toHaveValue("#ffa66a");
   await button(page, "Reverse gradient").click();
   await expect(field(page, "Stop 3 position")).toHaveValue("64");
   await button(page, "Undo").click();
@@ -78,9 +79,10 @@ test("convert solid fills and keep stop colors while changing radial and conic c
   const type = field(page, "Fill type");
   await type.selectOption("linear");
   await expect(field(page, "Mixing")).toHaveValue("oklab");
-  await expect(field(page, "Stop 1 color")).toHaveValue("#163045");
+  await expect(field(page, "Stop 1 hex")).toHaveValue("#163045");
   await expect(button(page, "Remove gradient stop 1")).toBeDisabled();
-  await field(page, "Stop 2 color").fill("#fcc449");
+  await field(page, "Stop 2 hex").fill("#fcc449");
+  await field(page, "Stop 2 hex").press("Enter");
   await type.selectOption("radial");
   await expect(field(page, "Mixing")).toHaveValue("oklab");
   await expect(field(page, "Gradient radius H")).toHaveValue("50");
@@ -99,7 +101,7 @@ test("convert solid fills and keep stop colors while changing radial and conic c
   await page.locator(".gradient-editor").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("dawn-conic.png") });
   await type.selectOption("solid");
-  await expect(field(page, "Color")).toHaveValue("#163045");
+  await expect(field(page, "Fill hex")).toHaveValue("#163045");
   await expect(art(page)).toHaveCSS("background-image", "none");
   await button(page, "Undo").click();
   expect(await background(page)).toContain("conic-gradient(");

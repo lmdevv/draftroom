@@ -57,7 +57,8 @@ test("copies all token types, aliases, modes and overrides between files with co
   const nightMode = await field(page, "Frame mode").inputValue();
 
   await button(page, "Edit color token").click();
-  await field(page, "Token color").fill("#0f172a");
+  await field(page, "Token hex").fill("#0f172a");
+  await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
 
   await button(page, "Create color token").click();

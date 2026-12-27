@@ -3,7 +3,8 @@ import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
-import { memo, useContext, type ReactNode } from "react";
+import { memo, useContext, useMemo, type ReactNode } from "react";
+import { usePreviewedLayer } from "./color-preview.ts";
 import {
   dropShadows,
   isShaderFill,
@@ -119,7 +120,7 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
 
 const LayerBranch = memo(function LayerBranch({
   scene,
-  node,
+  node: saved,
   container,
   editor,
   dropTarget,
@@ -128,6 +129,15 @@ const LayerBranch = memo(function LayerBranch({
   ancestors,
 }: LayerBranchProps) {
   const still = useContext(StillPixelRatio);
+  const node = usePreviewedLayer(saved);
+
+  // A color preview redraws this layer alone. Its children do not depend on its paint.
+  const children = useMemo(
+    () =>
+      saved.kind === "Frame" ? renderChildren(scene, saved.id, editor, pending, ancestors) : null,
+    [scene, saved, editor, pending, ancestors],
+  );
+
   const text = node.kind === "Text";
   const type = text ? typographyOf(node) : undefined;
   const frame = node.kind === "Frame";
@@ -218,7 +228,7 @@ const LayerBranch = memo(function LayerBranch({
             ...frameStyle(node),
           }}
         >
-          {renderChildren(scene, node.id, editor, pending, ancestors)}
+          {children}
           {still === undefined &&
           node.contentSlot !== undefined &&
           node.sourceNodeId !== undefined &&
