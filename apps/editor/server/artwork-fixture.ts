@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Predicate, Redacted, Schema } from "effect";
 import { Model, Ratio, cutout, imagePack, artworkPath } from "../src/openrouter-protocol.ts";
-import { createArtworkHandler } from "./openrouter.ts";
+import { createArtworkHandler, type ArtworkKeyStore } from "./openrouter.ts";
 
 const call = Schema.Struct({
   model: Schema.String,
@@ -40,10 +40,14 @@ async function listen(handle: (req: IncomingMessage, res: ServerResponse) => voi
   };
 }
 
+/** Publishes no aspect ratios, so it always picks its own shape. */
+export const ratioless = "black-forest-labs/flux.2-pro";
+
 /** Two loopback HTTP servers exercise the real handler without sending credentials externally. */
 export async function artworkFixture(
   reply: (body: typeof call.Type, res: ServerResponse) => void,
   timeoutMs = 5000,
+  store?: ArtworkKeyStore,
 ) {
   const secret = Redacted.make(crypto.randomUUID());
   const requests: (typeof call.Type)[] = [];
@@ -64,7 +68,7 @@ export async function artworkFixture(
                 id,
                 supported_parameters: {
                   aspect_ratio:
-                    id === cutout
+                    id === cutout || id === ratioless
                       ? undefined
                       : { type: "enum", values: id === imagePack[2] ? ["1:1"] : Ratio.literals },
                   output_format:
@@ -109,7 +113,11 @@ export async function artworkFixture(
   });
 
   const host = await listen(
-    createArtworkHandler({ baseUrl: upstream.origin + "/api/v1", timeoutMs }),
+    createArtworkHandler({
+      baseUrl: upstream.origin + "/api/v1",
+      timeoutMs,
+      ...(store && { store }),
+    }),
   );
 
   const url = host.origin + artworkPath;

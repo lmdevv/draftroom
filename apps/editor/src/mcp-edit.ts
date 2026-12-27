@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema, Struct, Array as Arr } from "effect";
+import { Effect, Option, Predicate, Schema, Struct, Array as Arr } from "effect";
 import {
   type Layer,
   commit,
@@ -10,7 +10,12 @@ import {
   arrangePages,
   updatePages,
   descendants,
+  editableRoots,
+  findLostEdit,
+  type ImageFill,
   LayerId,
+  lostEditReason,
+  settleEdit,
   newLayer,
   type Command,
   type Patch,
@@ -19,9 +24,16 @@ import {
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
 import { connection, liveArtwork, problems } from "./live-artwork.ts";
 import { selectionReference } from "./artwork-reference.ts";
-import { Ratio, Model, cutout, supportsFormat } from "./openrouter-protocol.ts";
+import { Ratio, Model, cutout, sharedRatios, supportsFormat } from "./openrouter-protocol.ts";
 import { defaults, type Artwork } from "./artwork.ts";
-import { placeArtwork, prepareArtwork, type Preview } from "./generate-image.ts";
+import {
+  displacedReason,
+  placeArtwork,
+  prepareArtwork,
+  unchangedImage,
+  type ImageTarget,
+  type Preview,
+} from "./generate-image.ts";
 import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { measureSheet } from "./measure-sheet.tsx";
@@ -85,14 +97,150 @@ function nearestRatio(input: Artwork) {
   return Ratio.literals.reduce((best, item) => (distance(item) < distance(best) ? item : best));
 }
 
+/** Choose the shape before asking the user to pay, and refuse a size that the model cannot follow. */
+function requestedRatio(call: ImageCall, supported: readonly Ratio[]) {
+  const ratio = nearestRatio(artworkInput(call));
+
+  if (supported.includes(ratio)) return Effect.succeed(ratio);
+
+  if (call.arguments.width === undefined && call.arguments.height === undefined)
+    return Effect.undefined;
+
+  return Effect.fail(
+    reject(
+      supported.length === 0
+        ? "This model chooses its own shape. Omit width and height to accept it."
+        : "This model does not support " +
+            ratio +
+            ". Use a width and height close to " +
+            supported.join(", ") +
+            ", or choose another model.",
+    ),
+  );
+}
+
 type ImageCall = Extract<FileEdit, { name: "generate_image" }>;
 
 function artworkInput(call: ImageCall): Artwork {
   return { ...defaults, ...Struct.omit(call.arguments, ["targetNodeId", "model"]) };
 }
 
-/** Finished paid artwork, with the page that was open when the agent asked for it. */
-export type PaidArtwork = { readonly preview: Preview; readonly pageId: PageId };
+/** Where artwork goes: beside the page's layers, inside a frame, or in place of an image. */
+type Destination = {
+  readonly page: Page;
+  readonly target: Layer | undefined;
+  readonly replace: ImageTarget | undefined;
+};
+
+/** Finished paid artwork, with the destination that was open when the agent asked for it. */
+export type PaidArtwork = { readonly preview: Preview; readonly asked: Destination };
+
+const artworkDestination = Effect.fn("mcp.artworkDestination")(function* (
+  call: ImageCall,
+  file: DesignFile,
+): Effect.fn.Return<Destination, ReturnType<typeof reject>> {
+  const { targetNodeId } = call.arguments;
+  const { owners, sources } = indexFile(file);
+
+  const page =
+    targetNodeId === undefined ? sources.get(file.activePageId) : owners.get(targetNodeId);
+
+  if (page === undefined) return yield* reject("Missing target");
+
+  if (targetNodeId === undefined) return { page, target: undefined, replace: undefined };
+  const target = yield* editable(pageSheet(file, page))(targetNodeId);
+
+  if (
+    !Predicate.isString(target.fill) &&
+    target.fill.kind === "image" &&
+    artworkInput(call).format !== "svg"
+  )
+    return {
+      page,
+      target,
+      replace: { layer: target, index: primaryIndex(target), image: target.fill },
+    };
+
+  if (target.kind !== "Frame")
+    return yield* reject("Choose a frame or an image fill for raster replacement.");
+
+  return { page, target, replace: undefined };
+});
+
+/** Place artwork, or reject it when the target is a component instance that would drop it. */
+const insertArtwork = Effect.fn("mcp.insertArtwork")(function* (
+  file: DesignFile,
+  preview: Preview,
+  { page, target, replace }: Destination,
+) {
+  const origin = { x: target ? 0 : nextArtboardX(page.layers), y: 0 };
+  const { command, changed } = placeArtwork(preview, origin, target?.id ?? null, replace);
+  const sheet = yield* commit(pageSheet(file, page), command);
+  const design = replaceLayers(file, page.id, sheet.layers);
+  const edit = { kind: "layers", design, changed, removed: Arr.empty<LayerId>() } as const;
+
+  if (findLostEdit(file, design, settleEdit(file, design, false), edit) !== undefined)
+    return yield* reject(lostEditReason);
+
+  return edit;
+});
+
+/** Stands in for artwork that does not exist yet, to try its placement before paying. */
+function standIn(): Preview {
+  const box = { width: 1, height: 1 };
+  const src = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  const fill: ImageFill = { kind: "image", src, ...box, fit: "cover" };
+
+  return {
+    src,
+    layers: [{ ...newLayer(fresh(), "Rectangle", { x: 0, y: 0, ...box }), fill }],
+    fill,
+  };
+}
+
+/** The destination as it is now, or undefined when the artwork no longer belongs there. */
+function currentDestination(file: DesignFile, { page, target, replace }: Destination) {
+  const { owners, sources } = indexFile(file);
+  const current = target === undefined ? sources.get(page.id) : owners.get(target.id);
+
+  if (current === undefined) return undefined;
+
+  if (target === undefined) return { page: current, target, replace: undefined };
+
+  if (replace !== undefined) {
+    const image = unchangedImage(current.layers, replace);
+
+    return image && { page: current, target: image.layer, replace: image };
+  }
+
+  const [frame] = editableRoots(current.layers, new Set([target.id]));
+
+  return frame?.kind === "Frame" ? { page: current, target: frame, replace } : undefined;
+}
+
+/**
+ * Place artwork that is already charged. It never replaces an image that it was not generated from,
+ * and becomes a new layer when its destination changed or is gone.
+ */
+const placePaidArtwork = Effect.fn("mcp.placePaidArtwork")(function* (
+  file: DesignFile,
+  { preview, asked }: PaidArtwork,
+) {
+  const destination = currentDestination(file, asked);
+
+  const placed = destination
+    ? yield* Effect.option(insertArtwork(file, preview, destination))
+    : Option.none();
+
+  if (Option.isSome(placed)) return placed.value;
+  const { sources } = indexFile(file);
+  const page = sources.get(asked.page.id) ?? sources.get(file.activePageId);
+
+  if (page === undefined) return yield* reject("Missing page");
+  const edit = yield* insertArtwork(file, preview, { page, target: undefined, replace: undefined });
+
+  return { ...edit, note: displacedReason };
+});
 
 /**
  * Generate paid artwork before planning the edit. It can take minutes, so the edit is then planned
@@ -104,21 +252,15 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
   stage: HTMLElement,
 ) {
   if (call.name !== "generate_image" || call.arguments.model === undefined) return undefined;
-  const { model, targetNodeId } = call.arguments;
+  const { model } = call.arguments;
   const input = artworkInput(call);
 
   if (!Schema.is(Model)(model) || model === cutout || !supportsFormat(model, input.format))
     return yield* reject(problems.unavailable);
 
-  const { owners, sources } = indexFile(file);
-
-  const page =
-    targetNodeId === undefined ? sources.get(file.activePageId) : owners.get(targetNodeId);
-
-  if (page === undefined) return yield* reject("Missing target");
-  const sheet = pageSheet(file, page);
-  const target = targetNodeId === undefined ? undefined : yield* editable(sheet)(targetNodeId);
-  yield* replacedImage(target, input.format);
+  const asked = yield* artworkDestination(call, file);
+  const { page, target } = asked;
+  yield* insertArtwork(file, standIn(), asked);
 
   return yield* Effect.gen(function* () {
     const state = yield* connection("status");
@@ -127,6 +269,8 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
 
     if (!state.available.includes(model) || (input.format === "gif" && !state.gif))
       return yield* reject(problems.unavailable);
+
+    const ratio = yield* requestedRatio(call, sharedRatios(state, [model]));
 
     if (
       !window.confirm(
@@ -142,34 +286,18 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
 
     const reference = target
       ? yield* selectionReference(
-          sheet,
+          pageSheet(file, page),
           page.id === file.activePageId ? stage : undefined,
           [target],
           fresh,
         )
       : undefined;
 
-    const preview = yield* liveArtwork(
-      input,
-      { model, ratio: nearestRatio(input), reference },
-      fresh,
-    );
+    const preview = yield* liveArtwork(input, { model, ratio, reference }, fresh);
 
-    return { preview, pageId: page.id } satisfies PaidArtwork;
+    return { preview, asked } satisfies PaidArtwork;
   }).pipe(Effect.catchTag("ArtworkFailure", ({ reason }) => Effect.fail(reject(reason))));
 });
-
-/** The image fill that new artwork replaces, or undefined when it becomes a new layer. */
-function replacedImage(target: Layer | undefined, format: Artwork["format"]) {
-  if (target === undefined) return Effect.undefined;
-
-  if (!Predicate.isString(target.fill) && target.fill.kind === "image" && format !== "svg")
-    return Effect.succeed({ layer: target, index: primaryIndex(target), image: target.fill });
-
-  return target.kind === "Frame"
-    ? Effect.undefined
-    : Effect.fail(reject("Choose a frame or an image fill for raster replacement."));
-}
 
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
@@ -177,6 +305,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
     FileEdit,
     {
       name:
+        | "generate_image"
         | "create_page"
         | "update_pages"
         | "arrange_pages"
@@ -192,28 +321,11 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
   sheet: Sheet,
   file: DesignFile,
   stage: HTMLElement | undefined,
-  paid: PaidArtwork | undefined,
 ) {
   const lookup = editable(sheet);
   const edits = new Map<LayerId, Patch>();
 
   switch (call.name) {
-    case "generate_image": {
-      const { targetNodeId } = call.arguments;
-      const input = artworkInput(call);
-      const target = targetNodeId === undefined ? undefined : yield* lookup(targetNodeId);
-      const replace = yield* replacedImage(target, input.format);
-
-      const preview =
-        paid?.preview ??
-        (yield* prepareArtwork(input, fresh).pipe(Effect.mapError(({ reason }) => reject(reason))));
-
-      const origin = { x: target ? 0 : nextArtboardX(sheet.layers), y: 0 };
-      const { command, changed } = placeArtwork(preview, origin, target?.id ?? null, replace);
-
-      return { commands: [command], changed, removed: [] } satisfies Batch;
-    }
-
     case "create_artboard": {
       const { styles, name } = call.arguments;
 
@@ -375,19 +487,23 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
     return { kind: "pages", design } as const;
   }
 
+  if (call.name === "generate_image") {
+    if (paid !== undefined) return yield* placePaidArtwork(file, paid);
+    const destination = yield* artworkDestination(call, file);
+
+    const preview = yield* prepareArtwork(artworkInput(call), fresh).pipe(
+      Effect.mapError(({ reason }) => reject(reason)),
+    );
+
+    return yield* insertArtwork(file, preview, destination);
+  }
+
   if (call.name === "move_nodes") return yield* reorder(file, stage, call.arguments.moves);
 
   const { owners, sources } = indexFile(file);
   const involved = new Set<Page>();
 
-  if (call.name === "generate_image") {
-    const id = call.arguments.targetNodeId;
-
-    const page = id === undefined ? sources.get(paid?.pageId ?? file.activePageId) : owners.get(id);
-
-    if (!page) return yield* reject("Missing target");
-    involved.add(page);
-  } else if (call.name === "set_shader_fill") {
+  if (call.name === "set_shader_fill") {
     const targetId = call.arguments.nodeId ?? call.arguments.targetNodeId;
 
     const page =
@@ -440,7 +556,6 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
     sheet,
     file,
     first.id === file.activePageId ? stage : undefined,
-    paid,
   );
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);

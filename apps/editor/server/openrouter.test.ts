@@ -1,8 +1,15 @@
 import { request as httpRequest } from "node:http";
 import { Redacted, Schema } from "effect";
 import { expect, it, vi } from "vitest";
-import { Connection, imagePack, cutout } from "../src/openrouter-protocol.ts";
-import { artworkFixture } from "./artwork-fixture.ts";
+import {
+  Connection,
+  Ratio,
+  cutout,
+  imagePack,
+  sharedRatios,
+  type Generation,
+} from "../src/openrouter-protocol.ts";
+import { artworkFixture, ratioless } from "./artwork-fixture.ts";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
@@ -29,7 +36,10 @@ it("filters parameters, sends one inline reference and refuses missing or mismat
     const reference = "data:image/png;base64," + png;
     await server.post(JSON.stringify({ action: "generate", request: { ...input, reference } }));
     await server.post(
-      JSON.stringify({ action: "generate", request: { ...input, model: imagePack[2] } }),
+      JSON.stringify({
+        action: "generate",
+        request: { ...input, model: imagePack[2], ratio: "1:1" },
+      }),
     );
     expect(server.requests).toEqual([
       {
@@ -40,7 +50,12 @@ it("filters parameters, sends one inline reference and refuses missing or mismat
         output_format: "png",
         input_references: [{ type: "image_url", image_url: { url: reference } }],
       },
-      { model: imagePack[2], prompt: "Maple", response_format: "b64_json" },
+      {
+        model: imagePack[2],
+        prompt: "Maple",
+        response_format: "b64_json",
+        aspect_ratio: "1:1",
+      },
     ]);
 
     await Promise.all(
@@ -65,6 +80,51 @@ it("filters parameters, sends one inline reference and refuses missing or mismat
     await server.post('{"action":"remove"}');
     expect(await (await server.post(request)).json()).toEqual({ error: "missing" });
     expect(server.requests).toHaveLength(2);
+  } finally {
+    server.close();
+  }
+});
+
+it("refuses an aspect ratio that the model lacks before sending a billable request", async () => {
+  const server = await artworkFixture((_call, res) =>
+    res.end(JSON.stringify({ data: [{ b64_json: png }] })),
+  );
+
+  const send = (changes: Pick<Generation, "model" | "ratio">) =>
+    server.post(JSON.stringify({ action: "generate", request: { ...input, ...changes } }));
+
+  try {
+    const status = await server.post(
+      JSON.stringify({ action: "connect", key: Redacted.value(server.secret) }),
+    );
+
+    const connection = Schema.decodeSync(Schema.fromJsonString(Connection))(await status.text());
+    expect(connection.ratios[imagePack[2]]).toEqual(["1:1"]);
+    expect(connection.ratios[ratioless]).toEqual([]);
+    expect(sharedRatios(connection, imagePack)).toEqual(["1:1"]);
+    expect(sharedRatios(connection, [imagePack[0]])).toEqual(Ratio.literals);
+    // A model that cannot be called is never billed, so it does not limit the others.
+    expect(sharedRatios(connection, [imagePack[0], "google/gemini-3-pro-image"])).toEqual(
+      Ratio.literals,
+    );
+
+    const refusals = await Promise.all([
+      send({ model: imagePack[2], ratio: "16:9" }),
+      send({ model: ratioless, ratio: "1:1" }),
+    ]);
+
+    expect(refusals.map((refused) => refused.status)).toEqual([400, 400]);
+    expect(await Promise.all(refusals.map((refused) => refused.json()))).toEqual([
+      { error: "ratio" },
+      { error: "ratio" },
+    ]);
+
+    expect(server.requests).toHaveLength(0);
+    const own = { model: ratioless, format: "png", prompt: "Maple" };
+    expect((await server.post(JSON.stringify({ action: "generate", request: own }))).ok).toBe(true);
+    expect(server.requests).toEqual([
+      { model: ratioless, prompt: "Maple", response_format: "b64_json" },
+    ]);
   } finally {
     server.close();
   }
@@ -201,5 +261,51 @@ it("keeps the host environment credential private and disconnects it for the ses
     }
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+/** Holds one saved key. A write without a keyring keeps the new key in memory, as on desktop. */
+function profile(read: () => Promise<Redacted.Redacted>) {
+  let present = true;
+
+  return {
+    present: () => present,
+    store: {
+      read,
+      write: async () => "session" as const,
+      remove: async () => {
+        present = false;
+      },
+    },
+  };
+}
+
+it("removes only the saved key it is using", async () => {
+  const saved = Redacted.make(crypto.randomUUID());
+
+  const session = profile(async () => saved);
+  const sessionHost = await artworkFixture((_call, res) => res.end(), undefined, session.store);
+
+  try {
+    await sessionHost.post(JSON.stringify({ action: "connect", key: crypto.randomUUID() }));
+    expect(await (await sessionHost.post('{"action":"remove"}')).json()).toMatchObject({
+      storage: "none",
+    });
+    expect(session.present()).toBe(true);
+  } finally {
+    sessionHost.close();
+  }
+
+  const unreadable = profile(() => Promise.reject(new Error("Keyring locked")));
+  const lockedHost = await artworkFixture((_call, res) => res.end(), undefined, unreadable.store);
+
+  try {
+    expect(await (await lockedHost.post('{"action":"status"}')).json()).toEqual({
+      error: "storage",
+    });
+    expect((await lockedHost.post('{"action":"remove"}')).ok).toBe(true);
+    expect(unreadable.present()).toBe(false);
+  } finally {
+    lockedHost.close();
   }
 });

@@ -15,17 +15,22 @@ import { flowAxis, type ImageFill, type Layer, type LayerId, type Sheet } from "
 import { ArtworkSettings } from "./artwork-settings.tsx";
 import { choices, modelNames } from "./artwork-models.ts";
 import { connection, liveBatch } from "./live-artwork.ts";
-import { Ratio, cutout, type Connection } from "./openrouter-protocol.ts";
+import { Ratio, cutout, sharedRatios, type Connection } from "./openrouter-protocol.ts";
 import { selectionReference, originalReference } from "./artwork-reference.ts";
 import { ImageColors, imageColors } from "./image-colors.tsx";
 import { canVectorize, extractImageRaster } from "./vectorize.ts";
 import { VectorizeDialog } from "./vectorize-dialog.tsx";
 import type { GenerateHandle } from "./generate-panel.tsx";
-import type { ImageTarget, Preview } from "./generate-image.ts";
+import {
+  displacedReason,
+  unchangedImage,
+  type ImageTarget,
+  type Preview,
+} from "./generate-image.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
-import { paintLayer, paintPatch } from "./fill-stack.ts";
+import { paintPatch } from "./fill-stack.ts";
 
 type Props = {
   readonly ref: Ref<GenerateHandle>;
@@ -65,22 +70,19 @@ function place(previews: readonly Preview[], focus: Props["focus"]) {
 }
 
 /** Swap the image the request was made for. Returns false when it changed or was deleted meanwhile. */
-function replaceImage({ layer, index, image }: ImageTarget, fill: ImageFill): boolean {
-  const current = session.get().sheet.layers.find((item) => item.id === layer.id);
+function replaceImage(target: ImageTarget, fill: ImageFill): boolean {
+  const current = unchangedImage(session.get().sheet.layers, target);
 
   if (current === undefined) return false;
-  const paint = paintLayer(current, index).fill;
+  const { layer, index, image } = current;
 
-  if (Predicate.isString(paint) || paint.kind !== "image" || paint.src !== image.src) return false;
-
-  const patch = paintPatch(current, index, {
-    fill: { ...paint, src: fill.src, width: fill.width, height: fill.height },
+  const patch = paintPatch(layer, index, {
+    fill: { ...image, src: fill.src, width: fill.width, height: fill.height },
   });
 
-  const { sheet } = session.get();
   session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
 
-  return session.get().sheet !== sheet;
+  return unchangedImage(session.get().sheet.layers, { ...current, image: fill }) !== undefined;
 }
 
 /** Only the explicit submit gesture may issue paid requests. Pending results never enter history. */
@@ -103,13 +105,18 @@ export function ArtworkBar({
   const [canConfigure, setCanConfigure] = useState(false);
   const [prompts, setPrompts] = useState({ image: "", svg: "" });
   const [selected, setSelected] = useState({ image: 0, svg: 0 });
-  const [ratio, setRatio] = useState<typeof Ratio.Type>("1:1");
+  const [ratio, setRatio] = useState<Ratio>("1:1");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const prompt = useRef<HTMLInputElement>(null);
   const choice = choices[mode][selected[mode]] ?? choices[mode][0];
   const connected = state !== undefined && state.storage !== "none";
+
+  const ratios = connected ? sharedRatios(state, choice.models) : Ratio.literals;
+
+  // Keep the user's ratio for the next model that supports it.
+  const chosenRatio = ratios.includes(ratio) ? ratio : ratios[0];
 
   const active = target !== undefined || !Predicate.isString(tool) ? tool : "create";
 
@@ -238,15 +245,27 @@ export function ArtworkBar({
     perform(
       input.pipe(
         Effect.flatMap((reference) =>
-          liveBatch(removing ? [cutout] : choice.models, parameters, { ratio, reference }, fresh),
+          liveBatch(
+            removing ? [cutout] : choice.models,
+            parameters,
+            { ratio: removing ? undefined : chosenRatio, reference },
+            fresh,
+          ),
         ),
       ),
       ({ previews, failures }) => {
         const cut = removing ? previews[0]?.fill : undefined;
 
+        const notes = failures.map(({ model, reason }) => modelNames[model] + " — " + reason);
+
         if (cut && target && replaceImage(target, cut)) setTool("create");
-        else place(previews, focus);
-        setError(failures.map(({ model, reason }) => modelNames[model] + " — " + reason).join(" "));
+        else {
+          place(previews, focus);
+
+          if (cut) notes.push(displacedReason);
+        }
+
+        setError(notes.join(" "));
       },
     );
   }
@@ -424,15 +443,18 @@ export function ArtworkBar({
                         </select>
                         <select
                           aria-label="Artwork aspect ratio"
-                          disabled={pending}
-                          value={ratio}
+                          disabled={pending || chosenRatio === undefined}
+                          value={chosenRatio ?? ""}
                           onChange={(event) => {
                             const next = event.currentTarget.value;
 
                             if (Schema.is(Ratio)(next)) setRatio(next);
                           }}
                         >
-                          {Ratio.literals.map((value) => (
+                          {chosenRatio === undefined ? (
+                            <option value="">Model default</option>
+                          ) : null}
+                          {ratios.map((value) => (
                             <option key={value}>{value}</option>
                           ))}
                         </select>

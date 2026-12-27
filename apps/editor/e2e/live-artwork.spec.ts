@@ -1,14 +1,21 @@
 import { text } from "node:stream/consumers";
-import { expect, test as base, type Page } from "@playwright/test";
-import { Redacted } from "effect";
-import { artworkFixture } from "../server/artwork-fixture.ts";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { LayerId, newLayer } from "@draftroom/core";
+import { Redacted, Schema } from "effect";
+import { artworkFixture, ratioless } from "../server/artwork-fixture.ts";
+import { DesktopEvent } from "../src/desktop-protocol.ts";
 import { imagePack, cutout } from "../src/openrouter-protocol.ts";
 import { generateGif } from "../src/generate-gif.ts";
 import { defaults } from "../src/artwork.ts";
 import { button, enable, invoke } from "./mcp-client.ts";
 
 const test = base.extend<{
-  provider: Awaited<ReturnType<typeof artworkFixture>> & { release: () => void };
+  provider: Awaited<ReturnType<typeof artworkFixture>> & {
+    /** Keep the next reply back until `release`, for requests that carry no prompt. */
+    hold: () => void;
+    release: () => void;
+  };
 }>({
   provider: async ({ page }, runFixture) => {
     const [image, transparent] = await page.evaluate(() =>
@@ -42,14 +49,18 @@ const test = base.extend<{
     }).split(",")[1];
 
     let release: (() => void) | undefined;
+    let held = false;
 
     const pack: (() => void)[] = [];
 
     const provider = await artworkFixture((body, res) => {
-      if (body.prompt === "wait") {
+      if (held || body.prompt === "wait") {
+        held = false;
+        const reply = body.model === cutout ? transparent : image;
+
         release = () => {
           res.end(
-            JSON.stringify({ created: 123, data: [{ b64_json: image, media_type: "image/png" }] }),
+            JSON.stringify({ created: 123, data: [{ b64_json: reply, media_type: "image/png" }] }),
           );
         };
 
@@ -117,7 +128,13 @@ const test = base.extend<{
     try {
       await page.goto("/");
       await button(page, "New document").click();
-      await runFixture({ ...provider, release: () => release?.() });
+      await runFixture({
+        ...provider,
+        hold: () => {
+          held = true;
+        },
+        release: () => release?.(),
+      });
     } finally {
       provider.close();
     }
@@ -417,6 +434,289 @@ test("MCP places paid artwork on a file that changed meanwhile, and refuses with
   }
 });
 
+const created = Schema.decodeUnknownSync(
+  Schema.Struct({ nodes: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String })) }),
+);
+
+const layer = (page: Page, id: string) => page.locator('.camera [data-id="' + id + '"]');
+
+const image = (target: Locator) =>
+  target.evaluate((element) => getComputedStyle(element).backgroundImage);
+
+/** Ask for paid artwork. The caller decides when the provider answers. */
+function requestPaid(page: Page, client: Client, targetNodeId?: string) {
+  page.once("dialog", (dialog) => void dialog.accept());
+
+  return client.callTool({
+    name: "generate_image",
+    arguments: { prompt: "wait", model: imagePack[0], targetNodeId },
+  });
+}
+
+/** Give the selected layer another image, as a teammate could while a request runs. */
+async function paintImage(page: Page) {
+  const url = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 30;
+    const context = canvas.getContext("2d");
+
+    if (!context) throw new Error("Canvas unavailable");
+    context.fillStyle = "#b0327a";
+    context.fillRect(0, 0, 40, 30);
+
+    return canvas.toDataURL();
+  });
+
+  await page.getByLabel("Image fill file").setInputFiles({
+    name: "newer.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(url.split(",")[1] ?? "", "base64"),
+  });
+  await expect(button(page, "Replace image").locator("img")).toHaveAttribute("src", url);
+}
+
+test("MCP refuses a component instance before asking or paying", async ({ page, provider }) => {
+  const box = { x: 0, y: 0, width: 200, height: 120 };
+  const card = { ...newLayer(LayerId.make("card"), "Frame", box), fill: "#ffedcd" };
+
+  await page.getByLabel("Open file", { exact: true }).setInputFiles({
+    name: "cards.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 2,
+        name: "Cards",
+        activePageId: "main",
+        pages: [
+          {
+            id: "main",
+            name: "Main",
+            layers: [
+              { ...card, componentId: "card" },
+              { ...card, id: "copy", x: 300, instanceOf: "card" },
+            ],
+          },
+        ],
+      }),
+    ),
+  });
+  await expect(roots(page)).toHaveCount(2);
+  await connect(page, provider.secret);
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked++;
+    void dialog.accept();
+  });
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const refusals = await Promise.all(
+      [
+        { model: imagePack[0], format: "png" },
+        { model: "recraft/recraft-v4.1-vector", format: "svg" },
+      ].map((request) =>
+        client.callTool({
+          name: "generate_image",
+          arguments: { prompt: "live", targetNodeId: "copy", ...request },
+        }),
+      ),
+    );
+
+    for (const refused of refusals) {
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.structuredContent)).toContain("component instance");
+    }
+
+    expect(asked).toBe(0);
+    expect(provider.requests).toHaveLength(0);
+    // The main component can hold the child, and its instance follows.
+    await invoke(client, "generate_image", {
+      prompt: "live",
+      model: imagePack[0],
+      targetNodeId: "card",
+    });
+    expect(provider.requests).toHaveLength(1);
+    await expect(page.locator('.camera [data-kind="Rectangle"]')).toHaveCount(2);
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP adds paid artwork as a new layer when its target changed or is gone", async ({
+  page,
+  provider,
+}) => {
+  await connect(page, provider.secret);
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const [first] = created(await invoke(client, "generate_image", { prompt: "forest" })).nodes;
+
+    // Without a concurrent change, the artwork replaces its own source image.
+    const replacing = requestPaid(page, client, first.id);
+    await expect.poll(() => provider.requests.length).toBe(1);
+    provider.release();
+    const replaced = await replacing;
+    expect(replaced.structuredContent).toMatchObject({ nodes: [{ id: first.id }] });
+    expect(replaced.structuredContent).not.toHaveProperty("note");
+    await expect(roots(page)).toHaveCount(1);
+
+    // Another image arrives on the same layer.
+    const changed = requestPaid(page, client, first.id);
+    await expect.poll(() => provider.requests.length).toBe(2);
+    await invoke(client, "generate_image", { prompt: "ocean", targetNodeId: first.id });
+    const newer = await image(layer(page, first.id));
+    provider.release();
+    const beside = await changed;
+    expect(beside.isError).toBe(false);
+    expect(beside.structuredContent).toMatchObject({
+      note: expect.stringContaining("added as a new layer"),
+      nodes: [{ parent: null, geometry: { width: 320, height: 256 } }],
+    });
+    expect(await image(layer(page, first.id))).toBe(newer);
+    await expect(roots(page)).toHaveCount(2);
+
+    // The layer is deleted.
+    const orphaned = requestPaid(page, client, first.id);
+    await expect.poll(() => provider.requests.length).toBe(3);
+    await invoke(client, "delete_nodes", { nodeIds: [first.id] });
+    provider.release();
+    const kept = await orphaned;
+    expect(kept.isError).toBe(false);
+    expect(kept.structuredContent).toMatchObject({
+      note: expect.stringContaining("added as a new layer"),
+    });
+    await expect(roots(page)).toHaveCount(2);
+
+    // A plain frame gains an image that the request never saw.
+    const [board] = created(
+      await invoke(client, "create_artboard", {
+        name: "Board",
+        styles: { width: 300, height: 200 },
+      }),
+    ).nodes;
+
+    const inside = requestPaid(page, client, board.id);
+    await expect.poll(() => provider.requests.length).toBe(4);
+    await button(page, "Board").click();
+    await paintImage(page);
+    const painted = await image(layer(page, board.id));
+    expect(painted).toContain("data:image/");
+    provider.release();
+    expect((await inside).structuredContent).toMatchObject({ nodes: [{ parent: board.id }] });
+    expect(await image(layer(page, board.id))).toBe(painted);
+  } finally {
+    await client.close();
+  }
+});
+
+test("the bar keeps a newer image and adds the paid cutout beside it", async ({
+  page,
+  provider,
+}) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await generate(page, "blocks");
+  await expect(roots(page)).toHaveCount(1);
+  await button(page, "Image tools").click();
+  await button(page, "Remove background").click();
+  provider.hold();
+  await bar(page).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(() => provider.requests.length).toBe(2);
+  await paintImage(page);
+  const newer = await background(page);
+  provider.release();
+  await expect(roots(page)).toHaveCount(2);
+  expect(await background(page)).toBe(newer);
+  await expect(bar(page)).toContainText("added as a new layer");
+});
+
+test("switching pages does not discard paid artwork", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await generate(page, "wait");
+  await expect.poll(() => provider.requests.length).toBe(1);
+  await button(page, "Add page").click();
+  provider.release();
+  await expect(roots(page)).toHaveCount(1);
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const result = requestPaid(page, client);
+    await expect.poll(() => provider.requests.length).toBe(2);
+    await button(page, "Page actions").click();
+    await button(page, "Delete page").click();
+    await expect(roots(page)).toHaveCount(0);
+    provider.release();
+    expect((await result).structuredContent).toMatchObject({
+      note: expect.stringContaining("added as a new layer"),
+    });
+    await expect(roots(page)).toHaveCount(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("only shapes that every chosen model supports can be paid for", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  const ratio = page.getByLabel("Artwork aspect ratio");
+  const offered = ratio.locator("option");
+
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await ratio.selectOption("16:9");
+  await model(page).selectOption({ label: "Compare 4 models" });
+  await expect(offered).toHaveText(["1:1"]);
+  await expect(ratio).toHaveValue("1:1");
+  await model(page).selectOption({ label: "FLUX.2 Pro" });
+  await expect(offered).toHaveText(["Model default"]);
+  await generate(page, "shore");
+  await expect(roots(page)).toHaveCount(1);
+  expect(provider.requests[0]).not.toHaveProperty("aspect_ratio");
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await expect(ratio).toHaveValue("16:9");
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked++;
+    void dialog.accept();
+  });
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const refusals = await Promise.all(
+      [imagePack[2], ratioless].map((id) =>
+        client.callTool({
+          name: "generate_image",
+          arguments: { prompt: "live", model: id, width: 1600, height: 900 },
+        }),
+      ),
+    );
+
+    expect(refusals.map((refused) => refused.isError)).toEqual([true, true]);
+    expect(JSON.stringify(refusals[0]?.structuredContent)).toContain("does not support 16:9");
+    expect(JSON.stringify(refusals[1]?.structuredContent)).toContain("chooses its own shape");
+    expect(asked).toBe(0);
+    expect(provider.requests).toHaveLength(1);
+    await invoke(client, "generate_image", { prompt: "live", model: ratioless });
+    await invoke(client, "generate_image", { prompt: "live", model: imagePack[2] });
+    expect(asked).toBe(2);
+    expect(provider.requests[1]).not.toHaveProperty("aspect_ratio");
+    expect(provider.requests[2]?.aspect_ratio).toBe("1:1");
+  } finally {
+    await client.close();
+  }
+});
+
 test("unavailable host still offers the offline generator", async ({ page, provider }) => {
   await page.route("**/api/artwork", (route) => route.fulfill({ status: 404, body: "" }));
   await button(page, "Create image").click();
@@ -426,4 +726,48 @@ test("unavailable host still offers the offline generator", async ({ page, provi
     "Generated locally",
   );
   expect(provider.requests).toHaveLength(0);
+});
+
+test("the desktop app proves its session with a header, and the browser editor sends none", async ({
+  page,
+  provider,
+}) => {
+  const session = crypto.randomUUID();
+  const sent: { readonly url: string; readonly authorization: string | undefined }[] = [];
+
+  page.on("request", (request) => {
+    if (request.url().includes("/api/artwork"))
+      sent.push({ url: request.url(), authorization: request.headers().authorization });
+  });
+
+  await connect(page, provider.secret);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(sent.every((call) => call.authorization === undefined)).toBe(true);
+  sent.length = 0;
+
+  await page.route(
+    (url) => url.pathname === "/",
+    async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      await route.fulfill({
+        response,
+        body: html.replace("<head>", '<head><meta name="draftroom-desktop" content="1">'),
+      });
+    },
+  );
+  await page.routeWebSocket(/\/(desktop|mcp\/relay-tab)/, (socket) => {
+    if (socket.url().includes("/desktop"))
+      socket.send(JSON.stringify(DesktopEvent.cases.Ready.make({ fonts: [], recent: [] })));
+  });
+  await page.goto("about:blank");
+  await page.goto("/#" + session);
+  await page.keyboard.press("Control+Shift+i");
+  await expect(bar(page)).toContainText("Your account is charged");
+  expect(sent).not.toHaveLength(0);
+
+  for (const { url, authorization } of sent) {
+    expect(authorization).toBe("Bearer " + session);
+    expect(url).not.toContain(session);
+  }
 });

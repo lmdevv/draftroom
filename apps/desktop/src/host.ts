@@ -31,6 +31,7 @@ import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
 import { createRecoveryStore, type RecoveryRecord } from "./recovery.ts";
 import { createMcpRelayHub } from "./mcp-relay-hub.ts";
+import { verifyBearerToken } from "./mcp-relay-security.ts";
 import { shellHtml, shellScript } from "./shell-html.ts";
 
 class StartupError extends Schema.TaggedError<StartupError, { readonly brand: unique symbol }>()(
@@ -521,7 +522,13 @@ function createHost(
 
     if (req.url === remoteImagePath) return remoteImageHandler(req, res);
 
-    if (req.url === artworkPath) return artworkHandler(req, res);
+    // Any local process can reach this port, and these requests spend, replace or remove a key.
+    if (req.url === artworkPath) {
+      if (verifyBearerToken(req.headers.authorization, key)) return artworkHandler(req, res);
+      res.writeHead(401, { "Cache-Control": "no-store" }).end();
+
+      return;
+    }
 
     if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
     res.setHeader("Cache-Control", "no-store");

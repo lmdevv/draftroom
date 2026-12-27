@@ -168,7 +168,7 @@ export const readVerifiedDiscovery = Effect.fn("relay.readVerifiedDiscovery")(fu
   return Option.some(parsed.value);
 });
 
-/** Constant-time bearer comparison for `/mcp/relay` WebSocket upgrades. */
+/** Constant-time bearer comparison for `/mcp/relay` upgrades and desktop artwork requests. */
 export function verifyBearerToken(
   authorizationHeader: string | undefined,
   expectedSecret: Redacted.Redacted,

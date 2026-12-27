@@ -32,11 +32,15 @@ export type Model = typeof Model.Type;
 /** Common ratios across the curated image and vector models. */
 export const Ratio = Schema.Literals(["1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"]);
 
+/** One of the offered image shapes, as width to height. */
+export type Ratio = typeof Ratio.Type;
+
 /** The reference is a flattened PNG. The server never fetches remote URLs. */
 export const Generation = Schema.Struct({
   model: Model,
   format: Schema.Literals(["png", "gif", "svg"]),
-  ratio: Ratio,
+  /** Omit to accept the model's own shape. The host refuses a ratio that the model lacks. */
+  ratio: Schema.optionalKey(Ratio),
   prompt: Schema.String.check(Schema.isMaxLength(4096)),
   reference: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)),
@@ -46,10 +50,12 @@ export const Generation = Schema.Struct({
 /** One model call, after rendering any selected artwork. */
 export type Generation = typeof Generation.Type;
 
-/** Return only availability and retention, never the credential. */
+/** Return only availability, supported shapes and retention, never the credential. */
 export const Connection = Schema.Struct({
   storage: Schema.Literals(["none", "session", "encrypted", "environment"]),
   available: Schema.Array(Model),
+  /** Supported ratios by model ID. */
+  ratios: Schema.Record(Schema.String, Schema.Array(Ratio)),
   gif: Schema.Boolean,
 });
 
@@ -60,6 +66,7 @@ export type Connection = typeof Connection.Type;
 export const Failure = Schema.Struct({
   error: Schema.Literals([
     "invalid",
+    "ratio",
     "unavailable",
     "missing",
     "unauthorized",
@@ -89,4 +96,16 @@ export function supportsFormat(model: Model, format: Generation["format"]): bool
 /** Limit intrinsic surfaces before decoding and again after browser layout. */
 export function fitsArtwork(width: number, height: number): boolean {
   return width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 16777216;
+}
+
+/** The ratios that every available model of a choice supports, so none is billed for another shape. */
+export function sharedRatios(
+  { available, ratios }: Connection,
+  models: readonly Model[],
+): readonly Ratio[] {
+  const billed = models.filter((model) => available.includes(model));
+
+  return Ratio.literals.filter((ratio) =>
+    billed.every((model) => ratios[model]?.includes(ratio) === true),
+  );
 }

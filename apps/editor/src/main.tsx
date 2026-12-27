@@ -2581,7 +2581,7 @@ function Editor() {
               <Globe />
             </button>
             <ArtworkBar
-              key={directory.current.id + page}
+              key={"artwork:" + directory.current.id}
               ref={generator}
               stage={main}
               sheet={sheet}
