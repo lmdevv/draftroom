@@ -55,7 +55,11 @@ it("emits valid @paper-design/shaders-react JSX and props for all 30 shader kind
       expect(propMap.get("speed")).toBe(fill.speed);
     }
 
-    const jsx = formatShaderReactElement(link.exportName, { fill, opacity: 0.8 });
+    const jsx = formatShaderReactElement(link.exportName, {
+      fill,
+      opacity: 0.8,
+      radius: "inherit",
+    });
 
     const moduleSource =
       "import { " +
@@ -103,9 +107,15 @@ it("maps paused animated shaders to speed=0 and preserves transform props in liv
   expect(props.get("offsetY")).toBe(0.5);
   expect(props.get("fit")).toBe("cover");
 
-  const element = formatShaderReactElement("MeshGradient", { fill: configured, opacity: 0.75 });
+  const element = formatShaderReactElement("MeshGradient", {
+    fill: configured,
+    opacity: 0.75,
+    radius: "6px",
+  });
+
   expect(element).toContain("speed={0}");
   expect(element).toContain('"opacity":0.75');
+  expect(element).toContain('"borderRadius":"6px"');
 });
 
 it("emits deterministic CSS fallback and metadata comment for shader layers", () => {

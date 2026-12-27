@@ -728,7 +728,7 @@ Selecting a layer opens the layer list as far as that layer, and **Collapse all*
 
 The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
 
-Copied code matches the canvas and pastes back with its vectors, pictures and text. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
+Copied code matches the canvas and pastes back with its vectors, pictures and text. It names theme tokens and number variables with their present value as a fallback, and pasting links them again when the file has the same token. It keeps fill blend modes, hidden border sides and the settings of still shaders. A token named like a Tailwind default takes Tailwind's value on a page without the exported theme. Color tokens on vector paths, opacity tokens on gradient, picture or shader fills, and whole type styles are not in the code. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
 
 ## Tokens, fills and comments in shared rooms
 

@@ -8,6 +8,8 @@ export const shaderReactPackage = "@paper-design/shaders-react";
 export type LiveShaderBinding = {
   readonly fill: ShaderFill;
   readonly opacity: number;
+  /** Corners of the area inside the border of its layer. */
+  readonly radius: string;
 };
 
 /** Named JSX prop emitted on a live @paper-design/shaders-react component. */
@@ -99,7 +101,7 @@ export function formatShaderReactElement(localName: string, binding: LiveShaderB
     inset: 0,
     width: "100%",
     height: "100%",
-    borderRadius: "inherit",
+    borderRadius: binding.radius,
     pointerEvents: "none",
   };
 
