@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { build } from "vite";
 import {
   ColorTokenId,
@@ -13,12 +13,14 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
+import {
+  blankFile,
+  codeBoardFile,
+  samplePngDataUrl,
+  type CodeBoard,
+} from "./copied-code-boards.ts";
 import { compileTailwind4 } from "./tailwind-helper.ts";
-
-// Valid 2x2 opaque PNG (red, green, blue, yellow pixels) embedded for image fill & stacked fill tests.
-const samplePngDataUrl =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGklEQVR4nGP4z8DwH4j/AwEjEwMDwwIGBgYACfECf1Q+84MAAAAASUVORK5CYII=";
 
 const brandToken = ColorTokenId.make("brand-ocean");
 
@@ -909,34 +911,112 @@ function expectPixelParity(actual: Buffer, expected: Buffer, label: string) {
   ).toBeLessThanOrEqual(1);
 }
 
+async function savedLayers(page: Page): Promise<readonly Layer[]> {
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) return [];
+  const design = await Effect.runPromise(readDesign(raw));
+
+  return design.pages[0].layers;
+}
+
+type Copied = { readonly react: string; readonly tailwind: string };
+
+async function openDesign(page: Page, file: DesignFile) {
+  await page.getByLabel("Open file").setInputFiles({
+    name: "boards.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect.poll(async () => (await savedLayers(page)).length).toBe(file.pages[0].layers.length);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function pasteText(page: Page, text: string) {
+  await page.evaluate((source) => navigator.clipboard.writeText(source), text);
+  await page.keyboard.press("ControlOrMeta+v");
+}
+
+/** Copy the named board as React and as Tailwind with the keyboard. */
+async function copyBoard(page: Page, name: string): Promise<Copied> {
+  await page.getByRole("button", { name, exact: true }).click();
+  await page.keyboard.press("Alt+r");
+  await expect(page.locator("output.status")).toHaveText("Copied React");
+  const react = await page.evaluate(() => navigator.clipboard.readText());
+  await page.keyboard.press("Alt+t");
+  await expect(page.locator("output.status")).toHaveText("Copied Tailwind");
+  const tailwind = await page.evaluate(() => navigator.clipboard.readText());
+
+  return { react, tailwind };
+}
+
+/** Run both kinds of copied code in an empty page and compare them with the canvas. */
+async function expectCanvasParity(
+  { page, browser, info }: { page: Page; browser: Browser; info: TestInfo },
+  board: { readonly id: string; readonly name: string },
+  { react, tailwind }: Copied,
+) {
+  const fontFaceCss = await extractCanvasFontCss(page);
+
+  // Center on the selected board, then zoom to 100% so canvas pixels are exact 1:1 CSS pixels.
+  await page.keyboard.press("Shift+Digit2");
+  await page.keyboard.press("Shift+Digit0");
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+  // Deselect on canvas before capturing canvas screenshot
+  await page.keyboard.press("Escape");
+  const original = page.locator('[data-id="' + board.id + '"]');
+  await expect(original).toBeVisible();
+  const bounds = await original.boundingBox();
+
+  if (bounds === null) throw new Error("Missing board bounds for " + board.name);
+
+  const canvasShot = await original.screenshot({
+    path: info.outputPath(board.id + "-canvas.png"),
+  });
+
+  const [reactBundle, twBundle, twCss] = await Promise.all([
+    bundleCopiedComponent(react, board.id + "-react"),
+    bundleCopiedComponent(tailwind, board.id + "-tw"),
+    compileTailwind4(tailwind),
+  ]);
+
+  const [reactShot, twShot] = await Promise.all([
+    captureRendered(
+      browser,
+      reactBundle,
+      "",
+      bounds,
+      fontFaceCss,
+      info.outputPath(board.id + "-react.png"),
+    ),
+    captureRendered(
+      browser,
+      twBundle,
+      twCss,
+      bounds,
+      fontFaceCss,
+      info.outputPath(board.id + "-tw.png"),
+    ),
+  ]);
+
+  expectPixelParity(reactShot, canvasShot, board.name + " React CSS pixel parity");
+  expectPixelParity(twShot, canvasShot, board.name + " Tailwind 4 pixel parity");
+  expect(reactShot.equals(twShot), board.name + " React CSS === Tailwind 4").toBe(true);
+}
+
 for (const board of parityBoards) {
   test(
     board.name + " copied React CSS and Tailwind 4 render pixel-equal to the canvas",
     async ({ page, context, browser }, info) => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.goto("/");
-      const fixture = makeFixture();
-      await page.getByLabel("Open file").setInputFiles({
-        name: "parity.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(fixture)),
-      });
-      await page.evaluate(() => document.fonts.ready);
-      const fontFaceCss = await extractCanvasFontCss(page);
+      await openDesign(page, makeFixture());
+      const copied = await copyBoard(page, board.name);
 
-      await page.getByRole("button", { name: board.name, exact: true }).click();
-
-      // Copy as React CSS (Alt+R)
-      await page.keyboard.press("Alt+r");
-      await expect(page.locator("output.status")).toHaveText("Copied React");
-      const reactCode = await page.evaluate(() => navigator.clipboard.readText());
-
-      // Copy as Tailwind (Alt+T)
-      await page.keyboard.press("Alt+t");
-      await expect(page.locator("output.status")).toHaveText("Copied Tailwind");
-      const twCode = await page.evaluate(() => navigator.clipboard.readText());
-
-      for (const code of [reactCode, twCode]) {
+      for (const code of [copied.react, copied.tailwind]) {
         expect(code).toContain("from Draftroom");
         expect(code).toMatch(/on [A-Z][a-z]{2} \d{1,2}, \d{4}/);
         expect(code).toContain("export default function () {");
@@ -947,63 +1027,169 @@ for (const board of parityBoards) {
         expect(code).not.toContain("#FF0000");
       }
 
-      expect(twCode).not.toContain("box-border");
+      expect(copied.tailwind).not.toContain("box-border");
 
       if (board.id === "paint-root") {
-        expect(reactCode).toContain("var(--color-brand-ocean, #0369A1)");
-        expect(twCode).toContain("var(--color-brand-ocean,#0369A1)");
+        expect(copied.react).toContain("var(--color-brand-ocean, #0369A1)");
+        expect(copied.tailwind).toContain("var(--color-brand-ocean,#0369A1)");
       }
 
-      // Center on the selected board, then zoom to 100% so canvas pixels are exact 1:1 CSS pixels.
-      await page.keyboard.press("Shift+Digit2");
-      await page.keyboard.press("Shift+Digit0");
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
-
-      // Deselect on canvas before capturing canvas screenshot
-      await page.keyboard.press("Escape");
-      const original = page.locator('[data-id="' + board.id + '"]');
-      await expect(original).toBeVisible();
-      const bounds = await original.boundingBox();
-
-      if (bounds === null) throw new Error("Missing board bounds for " + board.name);
-
-      // Click empty stage area so hover/selection overlays are cleared, then capture at 1:1.
-      const canvasShot = await original.screenshot({
-        path: info.outputPath(board.id + "-canvas.png"),
-      });
-
-      const [reactBundle, twBundle, twCss] = await Promise.all([
-        bundleCopiedComponent(reactCode, board.id + "-react"),
-        bundleCopiedComponent(twCode, board.id + "-tw"),
-        compileTailwind4(twCode),
-      ]);
-
-      const [reactShot, twShot] = await Promise.all([
-        captureRendered(
-          browser,
-          reactBundle,
-          "",
-          bounds,
-          fontFaceCss,
-          info.outputPath(board.id + "-react.png"),
-        ),
-        captureRendered(
-          browser,
-          twBundle,
-          twCss,
-          bounds,
-          fontFaceCss,
-          info.outputPath(board.id + "-tw.png"),
-        ),
-      ]);
-
-      expect(reactShot.equals(twShot), board.name + " React CSS === Tailwind 4").toBe(true);
-      expectPixelParity(reactShot, canvasShot, board.name + " React CSS pixel parity");
-      expectPixelParity(twShot, canvasShot, board.name + " Tailwind 4 pixel parity");
+      await expectCanvasParity({ page, browser, info }, board, copied);
     },
   );
+}
+
+const boardNames: readonly CodeBoard[] = ["FlowPanels", "BorderPanels", "WordPanels"];
+
+for (const name of boardNames) {
+  test(
+    "every case in " + name + " looks the same in copied code",
+    async ({ page, context, browser }, info) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.goto("/");
+      await openDesign(page, codeBoardFile(name));
+      const copied = await copyBoard(page, name);
+      await expectCanvasParity({ page, browser, info }, { id: "board", name }, copied);
+    },
+  );
+}
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+const limitsOf = (sizing: Layer["widthSizing"]) => [
+  sizing?.mode ?? "fixed",
+  sizing?.min ?? null,
+  sizing?.max ?? null,
+];
+
+const paintOf = (fill: Layer["fill"]) =>
+  Predicate.isString(fill) ? fill.toLowerCase() : [fill.kind, "stops" in fill ? fill.stops : null];
+
+/** What a person would miss when a pasted layer lost it. Names, IDs and defaults may differ. */
+function describeLayer(layer: Layer, parent: Layer | undefined) {
+  const { layout, border, path } = layer;
+  const type = typographyOf(layer);
+  const flows = parent?.layout !== undefined && parent.layout.direction !== "free";
+  const placed = parent !== undefined && (!flows || layer.pins !== undefined);
+
+  return {
+    kind: layer.kind,
+    place: placed ? [round(layer.x), round(layer.y)] : null,
+    pinned: flows && layer.pins !== undefined,
+    width: [
+      ...limitsOf(layer.widthSizing),
+      (layer.widthSizing?.mode ?? "fixed") === "fixed" ? round(layer.width) : null,
+    ],
+    height: [
+      ...limitsOf(layer.heightSizing),
+      (layer.heightSizing?.mode ?? "fixed") === "fixed" ? round(layer.height) : null,
+    ],
+    // Any fill in a stack may be the main one, so only their order counts.
+    fills: [...(layer.fillStack?.above ?? []), layer, ...(layer.fillStack?.below ?? [])].map(
+      (paint) =>
+        paint.fillEnabled === false ? "off" : [paintOf(paint.fill), round(paint.fillOpacity ?? 1)],
+    ),
+    border:
+      border === undefined
+        ? null
+        : [
+            border.width,
+            border.color.toLowerCase(),
+            round(border.opacity ?? 1),
+            border.style ?? "solid",
+            border.placement ?? "inside",
+          ],
+    turn: [round(layer.rotation), layer.flipX === true, layer.flipY === true],
+    look: [round(layer.opacity), layer.radius, layer.shadows?.length ?? 0],
+    outline: layer.outline === undefined ? null : [layer.outline.width, layer.outline.offset ?? 0],
+    layout:
+      layout === undefined || layout.direction === "free"
+        ? null
+        : [
+            layout.direction,
+            layout.align,
+            layout.justify,
+            layout.gap,
+            layout.padding,
+            layout.wrap?.enabled === true ? layout.wrap : null,
+            layout.grid?.columns ?? null,
+          ],
+    cell: layer.gridCell ?? null,
+    styles: layer.otherStyles ?? null,
+    path:
+      path === undefined ? null : [path.closed, path.nodes.map(({ x, y }) => [round(x), round(y)])],
+    text:
+      layer.kind === "Text"
+        ? [
+            layer.text,
+            layer.fontSize,
+            type.weight,
+            type.align,
+            type.transform,
+            type.overflow,
+            layer.textWrap ?? "normal",
+            layer.keepWords === true,
+            layer.verticalAlign ?? "top",
+            (layer.runs ?? []).map((run) => [
+              run.start,
+              run.end,
+              run.href ?? null,
+              run.color?.toLowerCase() ?? null,
+              run.italic ?? null,
+              run.decoration ?? null,
+            ]),
+          ]
+        : null,
+  };
+}
+
+/** The visible layers below a root in reading order. */
+function describeTree(
+  layers: readonly Layer[],
+  root: Layer,
+  parent?: Layer,
+): readonly ReturnType<typeof describeLayer>[] {
+  return [
+    describeLayer(root, parent),
+    ...layers
+      .filter((layer) => layer.parent === root.id && !layer.hidden)
+      .flatMap((layer) => describeTree(layers, layer, root)),
+  ];
+}
+
+for (const name of boardNames) {
+  test("copied " + name + " paste back as the same layers", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/");
+    const file = codeBoardFile(name);
+    // Pasted shaders become pictures or are named as skipped, which another test covers.
+    const layers = file.pages[0].layers.filter((layer) => !layer.name.startsWith("texture"));
+    const [root] = layers;
+
+    if (root === undefined) throw new Error("Missing board");
+    await openDesign(page, {
+      ...file,
+      pages: [{ id: file.pages[0].id, name: file.pages[0].name, layers }],
+    });
+    const { react, tailwind } = await copyBoard(page, name);
+
+    const pasteBack = async (code: string) => {
+      await openDesign(page, blankFile);
+      await pasteText(page, code);
+      await expect(page.locator('[data-kind="Frame"]').first()).toBeVisible();
+      await expect(page.locator("output.status")).not.toContainText("omitted");
+      await expect.poll(async () => (await savedLayers(page)).length).toBeGreaterThan(1);
+      const pasted = await savedLayers(page);
+      const [first] = pasted;
+
+      if (first === undefined) throw new Error("Nothing was pasted");
+
+      return describeTree(pasted, first);
+    };
+
+    expect(await pasteBack(react)).toEqual(describeTree(layers, root));
+    expect(await pasteBack(tailwind)).toEqual(describeTree(layers, root));
+  });
 }
 
 test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas preserves layers", async ({
@@ -1054,4 +1240,59 @@ test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas 
   // Verify the pasted TypePathBoard preserved escaped text, spaces, and trailing blank line
   const pastedSpaces = layers.filter((layer) => layer.text === "  {A} & <b>   end  \nLine 2\n");
   expect(pastedSpaces.length).toBeGreaterThanOrEqual(2);
+  expect(layers.filter((layer) => layer.path !== undefined)).toHaveLength(2);
+});
+
+test("pasted code brings its remote images, and names what it leaves out", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await context.route("https://example.test/**", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: Buffer.from(samplePngDataUrl.slice(samplePngDataUrl.indexOf(",") + 1), "base64"),
+    }),
+  );
+  await page.goto("/");
+  await openDesign(page, blankFile);
+
+  const source = `export default function () {
+  return (
+    <div className="flex w-80 h-40 gap-3 bg-white prose">
+      <div className="size-20 bg-[url(https://example.test/cover.png)] bg-cover" />
+      <img src="https://example.test/hero.png" style={{ width: 60, height: 40, objectFit: 'cover' }} />
+    </div>
+  );
+}
+`;
+
+  await pasteText(page, source);
+  await expect.poll(async () => (await savedLayers(page)).length).toBe(3);
+  const [, cover, hero] = await savedLayers(page);
+
+  for (const layer of [cover, hero])
+    expect(layer?.fill).toMatchObject({ kind: "image", src: samplePngDataUrl, width: 2 });
+  await expect(page.locator("output.status")).toContainText("Some HTML omitted");
+});
+
+test("prose and ordinary source files do not paste as layers", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await openDesign(page, blankFile);
+
+  await pasteText(page, "If a < b and c > d, use <b>bold</b> text.");
+  await pasteText(page, "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')\n");
+  await pasteText(
+    page,
+    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}\n",
+  );
+  // This one is markup, so its layer shows that the others were read and refused.
+  await pasteText(page, "<p>Markup</p>");
+
+  await expect(page.locator('[data-kind="Text"]')).toHaveText("Markup");
+  await expect
+    .poll(async () => (await savedLayers(page)).map((layer) => layer.text))
+    .toEqual(["Markup"]);
 });

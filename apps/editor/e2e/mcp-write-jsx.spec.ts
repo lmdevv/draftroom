@@ -292,13 +292,13 @@ test("write_jsx answers very deep markup with an error and keeps serving", async
   }
 });
 
-test("get_jsx output goes back into write_jsx exactly where the guide says so", async ({
-  page,
-}) => {
+test("exported JSX goes back into write_jsx exactly where the guide says so", async ({ page }) => {
   await openDesign(page, fixture);
   const { client } = await enable(page, true);
 
-  async function writeBack(jsx: string) {
+  async function isRefused(tool: string, args: Readonly<Record<string, string | boolean>>) {
+    const { jsx } = jsxOutput(await invoke(client, tool, args));
+
     const reply = await client.callTool({
       name: "write_jsx",
       arguments: { targetNodeId: "board", mode: "insert-children", jsx },
@@ -311,30 +311,40 @@ test("get_jsx output goes back into write_jsx exactly where the guide says so", 
     await page.keyboard.press("Escape");
 
     expect(await invoke(client, "get_guide", { topic: "components/extracting" })).toMatchObject({
-      content: expect.stringContaining("`write_jsx` refuses Tailwind classes, shader layers"),
+      content: expect.stringContaining("`write_jsx` accepts the output of `export_jsx`"),
     });
-
-    const plain = jsxOutput(await invoke(client, "get_jsx", { nodeId: "badge" })).jsx;
-    expect(await writeBack(plain)).toBe(false);
-
-    const refused = [
-      await invoke(client, "get_jsx", { nodeId: "badge", styles: "tailwind" }),
-      await invoke(client, "get_jsx", { nodeId: "glow" }),
-      await invoke(client, "get_jsx", { nodeId: "glow", liveShaders: true }),
-      await invoke(client, "get_jsx", { nodeId: "curve" }),
-      await invoke(client, "get_jsx_component", { nodeId: "badge" }),
-    ];
-
     await invoke(client, "write_jsx", {
       targetNodeId: "footer-1",
       mode: "insert-children",
       jsx: "<Pill />",
     });
-    refused.push(await invoke(client, "get_jsx", { nodeId: "footer-1" }));
 
-    await inOrder(refused, async (output) => {
-      expect(await writeBack(jsxOutput(output).jsx)).toBe(true);
+    const copies = ["badge", "glow", "curve", "footer-1"].flatMap((nodeId) =>
+      ["inline", "tailwind"].map((styles) => ({ nodeId, styles })),
+    );
+
+    await inOrder(copies, async (copy) => {
+      expect(await isRefused("export_jsx", copy), JSON.stringify(copy)).toBe(false);
     });
+    const kinds = (await savedDesign(page)).pages[0].layers.map((layer) => layer.kind);
+    // The original, and one from each style.
+    expect(kinds.filter((kind) => kind === "Path")).toHaveLength(3);
+
+    expect(await isRefused("get_jsx", { nodeId: "badge" })).toBe(false);
+
+    const refused = [
+      { nodeId: "badge", styles: "tailwind" },
+      { nodeId: "glow" },
+      { nodeId: "glow", liveShaders: true },
+      { nodeId: "curve" },
+      { nodeId: "footer-1" },
+    ];
+
+    await inOrder(refused, async (args) => {
+      expect(await isRefused("get_jsx", args), JSON.stringify(args)).toBe(true);
+    });
+    expect(await isRefused("export_jsx", { nodeId: "glow", liveShaders: true })).toBe(true);
+    expect(await isRefused("get_jsx_component", { nodeId: "badge" })).toBe(true);
   } finally {
     await client.close();
   }
