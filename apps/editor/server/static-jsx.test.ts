@@ -1,5 +1,7 @@
+import { LayerId } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
+import { prepareMcpCall } from "./mcp.ts";
 import { staticJsx } from "./static-jsx.ts";
 
 it("keeps literal content separate from JSX entities and escapes markup once", () => {
@@ -77,4 +79,132 @@ it.each([
   "<Icons.Badge />",
 ])("rejects unsupported component instance syntax: %s", (source) => {
   expect(Effect.runSync(Effect.isFailure(staticJsx(source, { allowComponents: true })))).toBe(true);
+});
+
+const reasonOf = (source: string) =>
+  Effect.runSync(
+    staticJsx(source, { allowComponents: true }).pipe(
+      Effect.match({ onFailure: ({ reason }) => reason, onSuccess: () => undefined }),
+    ),
+  );
+
+const nest = (before: string, inner: string, after: string, levels = 20_000) =>
+  before.repeat(levels) + inner + after.repeat(levels);
+
+// Each of these ended the process in the native parser, so only the scan before it can answer.
+it.each([
+  ["elements", nest("<div>", "x", "</div>")],
+  ["unclosed elements", nest("<div>", "", "")],
+  ["elements in attributes", nest("<p id=", "<i/>", "/>")],
+  ["parentheses", nest("(", "<p>x</p>", ")")],
+  ["parentheses in a value", "<p>{" + nest("(", "1", ")") + "}</p>"],
+  ["objects", "<p style={" + nest("{a:", "1", "}") + "}/>"],
+  ["arrays", "<p>{" + nest("[", "", "]") + "}</p>"],
+  ["arrow functions", "<p>{" + nest("a=>", "1", "") + "}</p>"],
+  ["conditions", "<p>{" + nest("a?b:", "1", "") + "}</p>"],
+  ["template substitutions", "<p>{" + nest("`${", "1", "}`") + "}</p>"],
+  ["statements", nest("{", "", "}")],
+  ["signs behind commas", "<Tag {...{a:" + nest("-(1,", "1", ")") + "}}/>"],
+  ["words split by odd spaces", "<p>{" + nest("typeof\u00a0", "a", "") + "}</p>"],
+  [
+    "elements after a commented closing tag",
+    '<p><i></i /*>{"*/>' + nest("<b>", "", "</b>") + '"}</p>',
+  ],
+])("refuses deep %s before the native parser runs", (_name, source) => {
+  expect(reasonOf(source)).toBeTypeOf("string");
+});
+
+it("gives every JSX tool the typed error for JSX that is too deep", () => {
+  const jsx = nest("<div>", "x", "</div>");
+  const target = { targetNodeId: LayerId.make("board"), mode: "insert-children" } as const;
+
+  const codes = [
+    prepareMcpCall({ name: "write_jsx", arguments: { ...target, jsx } }),
+    prepareMcpCall({ name: "write_html", arguments: { ...target, html: jsx, format: "jsx" } }),
+    prepareMcpCall({ name: "write_jsx_component", arguments: { name: "Deep", jsx } }),
+  ].map((prepared) => Effect.runSync(Effect.flip(prepared)));
+
+  expect(codes).toEqual([
+    expect.objectContaining({ _tag: "InvalidJSX", reason: "JSX exceeds the import nesting limit" }),
+    expect.objectContaining({ _tag: "InvalidJSX", reason: "JSX exceeds the import nesting limit" }),
+    expect.objectContaining({ _tag: "InvalidJSX", reason: "JSX exceeds the import nesting limit" }),
+  ]);
+});
+
+it("accepts 128 levels and any number of siblings", () => {
+  expect(reasonOf(nest("<div>", "x", "</div>", 128))).toBeUndefined();
+  expect(reasonOf(nest("<div>", "x", "</div>", 129))).toBe("JSX exceeds the import nesting limit");
+  expect(reasonOf("<div>" + "<p id='a'>{-1}</p>".repeat(20_000) + "</div>")).toBeUndefined();
+  expect(
+    reasonOf(
+      "<Tag {...{" +
+        Array.from({ length: 500 }, (_, i) => '"p ' + String(i) + '": -1').join() +
+        "}}/>",
+    ),
+  ).toBeUndefined();
+});
+
+it("leaves brackets and tags alone inside strings, comments and text", () => {
+  const open = "<div>({[".repeat(300);
+
+  const source = [
+    "// " + open,
+    "/* " + open + " */ (",
+    "  <p // " + open,
+    '    id="' + open + "\" aria-label='its' /* " + open + " */",
+    String.raw`    layer-name={"\"` + open + '"}',
+    '    style={{ color: "red", /* ' + open + " */ width: 1e+2 }}",
+    "  >",
+    `    call(fn[0]) it's 5 "quoted {/* ` + open + " */}",
+    "    {`" + open + String.raw`\` $ {` + "`}",
+    `    {"Map<string, Array<T>>"}{((-0.5))}`,
+    "  </ p /* > */>",
+    ") /* " + open + " */ ;",
+  ].join("\n");
+
+  const text = open.replaceAll("<", "&lt;");
+
+  expect(Effect.runSync(staticJsx(source))).toBe(
+    `<p id="${text}" aria-label="its" layer-name="&quot;${text}" style="color:red;width:100px">` +
+      `call(fn[0]) it's 5 &quot;quoted ${text}` +
+      "` $ {Map&lt;string, Array&lt;T>>-0.5</p>",
+  );
+});
+
+it("decodes entities in text, attributes and component props like a JSX compiler", () => {
+  const encoded =
+    "&copy; caf&eacute; &#169;&#xE9; &hearts;&Alpha;&nbsp;&amp;lt; &copy &nope; &toString;";
+
+  const decoded = "© café ©é ♥Α\u00a0&lt; &copy &nope; &toString;";
+  const html = decoded.replaceAll("&", "&amp;");
+
+  expect(
+    Effect.runSync(
+      staticJsx(`<p layer-name="${encoded}">${encoded}<Tag label="${encoded}" /></p>`, {
+        allowComponents: true,
+      }),
+    ),
+  ).toBe(
+    `<p layer-name="${html}">${html}<x-draftroom-instance component-name="Tag" data-props="{&quot;label&quot;:&quot;${html}&quot;}"></x-draftroom-instance></p>`,
+  );
+});
+
+it("reads literal spread props, the form exported code uses for names with spaces", () => {
+  const source = `<Tag tone={"Dark"} {...{"Show dot": false, 'aria-label': "Mine", count: -2}} />`;
+
+  expect(Effect.runSync(staticJsx(source, { allowComponents: true }))).toBe(
+    '<x-draftroom-instance component-name="Tag" data-props="{&quot;tone&quot;:&quot;Dark&quot;,&quot;Show dot&quot;:false,&quot;aria-label&quot;:&quot;Mine&quot;,&quot;count&quot;:-2}"></x-draftroom-instance>',
+  );
+});
+
+it.each([
+  "<Tag {...props} />",
+  "<Tag {...{ ...props }} />",
+  "<Tag {...{ [name]: 1 }} />",
+  "<Tag {...{ label }} />",
+  "<Tag {...{ label: value() }} />",
+  "<Tag label='a' {...{ label: 'b' }} />",
+  "<Tag {...{ label: 'b' }} label='a' />",
+])("rejects a spread it cannot read whole: %s", (source) => {
+  expect(reasonOf(source)).toBeTypeOf("string");
 });

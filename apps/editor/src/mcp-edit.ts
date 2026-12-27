@@ -61,6 +61,8 @@ type Batch = {
   readonly commands: readonly Command[];
   readonly changed: readonly LayerId[];
   readonly removed: readonly LayerId[];
+  /** Tells the agent about something it asked for that the edit left out. */
+  readonly note?: string;
 };
 
 function changes(edits: ReadonlyMap<LayerId, Patch>): Batch {
@@ -302,20 +304,38 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
   }).pipe(Effect.catchTag("ArtworkFailure", ({ reason }) => Effect.fail(reject(reason))));
 });
 
-function resolveSlotTarget(sheet: Sheet, containerId: LayerId, slot: string): Layer | undefined {
+/** An ID always names one layer. A name must too, or the markup could land in the wrong place. */
+const resolveSlotTarget = Effect.fn("mcp.resolveSlotTarget")(function* (
+  sheet: Sheet,
+  containerId: LayerId,
+  slot: string,
+) {
   const inside = descendants(sheet, new Set([containerId]));
   inside.delete(containerId);
   const candidates = sheet.layers.filter((item) => inside.has(item.id));
 
-  const exact = candidates.find(
-    (item) => item.name === slot || item.slotId === slot || item.id === slot,
-  );
+  const byId =
+    candidates.find((item) => item.id === slot) ?? candidates.find((item) => item.slotId === slot);
 
-  if (exact !== undefined) return exact;
+  if (byId !== undefined) return byId;
+  const exact = candidates.filter((item) => item.name === slot);
   const lower = slot.toLowerCase();
 
-  return candidates.find((item) => item.name.toLowerCase() === lower);
-}
+  const [match, ...others] =
+    exact.length > 0 ? exact : candidates.filter((item) => item.name.toLowerCase() === lower);
+
+  if (match === undefined) return yield* reject("Slot not found: " + slot);
+
+  if (others.length > 0)
+    return yield* reject(
+      "Several layers are named " +
+        slot +
+        ". Pass one of these layer IDs as slot instead: " +
+        [match, ...others].map((item) => item.id).join(", "),
+    );
+
+  return match;
+});
 
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
@@ -385,13 +405,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const target =
         slot === undefined
           ? container
-          : yield* (() => {
-              const matched = resolveSlotTarget(sheet, container.id, slot);
-
-              if (matched === undefined) return Effect.fail(reject("Slot not found: " + slot));
-
-              return lookup(matched.id);
-            })();
+          : yield* lookup((yield* resolveSlotTarget(sheet, container.id, slot)).id);
 
       const replace = mode === "replace";
 
@@ -422,7 +436,12 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
         );
       }
 
-      return { commands, changed: layers.map((item) => item.id), removed };
+      return {
+        commands,
+        changed: layers.map((item) => item.id),
+        removed,
+        ...(branch.notes.length > 0 && { note: Array.from(new Set(branch.notes)).join(" ") }),
+      };
     }
 
     case "rename_nodes":
@@ -821,7 +840,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   const source = sheet;
   const visible = involved.size === 1 && first.id === file.activePageId ? stage : undefined;
 
-  const batch = yield* planLayers(
+  const batch: Batch = yield* planLayers(
     call,
     sheet,
     file,
@@ -830,7 +849,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);
   sheet = yield* keepMeasuredStacks(source, sheet, visible);
-  const { changed, removed } = batch;
+  const { changed, removed, note } = batch;
 
   if (involved.size === 1)
     return {
@@ -838,6 +857,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
       design: replaceLayers(file, first.id, sheet.layers),
       changed,
       removed,
+      ...(note !== undefined && { note }),
     } as const;
   const groups = new Map<Page, Layer[]>();
 

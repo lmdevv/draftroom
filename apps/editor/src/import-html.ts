@@ -1,4 +1,4 @@
-import { inline, isCloneTag, isImportTag, isInstanceTag } from "./html-tags.ts";
+import { inline, isCloneTag, isImportTag, isInstanceTag, referenceSelector } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -297,6 +297,9 @@ const InstancePropsSchema = Schema.fromJsonString(
 
 const decodeInstanceProps = Schema.decodeUnknownOption(InstancePropsSchema);
 
+/** Placement comes from the parent, so these say where an instance goes, not how it looks. */
+const instanceStyles = new Set(["position", "left", "top", "opacity", "display"]);
+
 function normalizeComponentName(value: string): string {
   return value.replaceAll(/[^A-Za-z0-9]+/g, "").toLowerCase();
 }
@@ -390,6 +393,7 @@ function parse(
   template.innerHTML = source;
   let skipped = false;
   const failedImages: string[] = [];
+  const notes: string[] = [];
   let branch: ReturnType<typeof indexBranches> | undefined;
   const images = options?.images;
 
@@ -423,7 +427,7 @@ function parse(
 
   const first = roots[0];
 
-  if (first === undefined) return { layers, skipped, failedImages };
+  if (first === undefined) return { layers, skipped, failedImages, notes };
   const root = roots.length === 1 ? first : template.content.ownerDocument.createElement("div");
 
   if (root !== first) root.append(...roots);
@@ -508,13 +512,29 @@ function parse(
         const seenPropIds = new Set<string>();
 
         for (const [key, value] of Object.entries(parsedProps.value)) {
+          const spelled = normalizeComponentName(key);
+
+          // JSX cannot spell every name, so "Show dot" also answers to showDot.
+          const alike = definitions.filter(
+            (item) => spelled !== "" && normalizeComponentName(item.name) === spelled,
+          );
+
           const prop =
             definitions.find((item) => item.id === key) ??
             definitions.find((item) => item.name === key) ??
-            definitions.find((item) => item.name.toLowerCase() === key.toLowerCase());
+            definitions.find((item) => item.name.toLowerCase() === key.toLowerCase()) ??
+            (alike.length === 1 ? alike[0] : undefined);
 
           if (prop === undefined)
-            return new HtmlImportError({ reason: "Unknown component property: " + key });
+            return new HtmlImportError({
+              reason:
+                (alike.length > 1
+                  ? "Ambiguous component property: "
+                  : "Unknown component property: ") +
+                key +
+                ". Available: " +
+                definitions.map((item) => item.name).join(", "),
+            });
 
           if (seenPropIds.has(prop.id))
             return new HtmlImportError({ reason: "Duplicate component property: " + prop.name });
@@ -537,6 +557,22 @@ function parse(
           }
         }
       }
+
+      const ownOpacity = style.opacity === "" ? undefined : Number(style.opacity);
+
+      if (ownOpacity !== undefined)
+        slotOverrides.set(main.id, { ...slotOverrides.get(main.id), opacity: ownOpacity });
+
+      const unused = Array.from(style).filter((name) => !instanceStyles.has(name));
+
+      if (unused.length > 0)
+        notes.push(
+          "Not applied to the instance of " +
+            main.name +
+            ": " +
+            unused.join(", ") +
+            ". An instance takes its size and other styles from its main component.",
+        );
 
       const frames = [main, ...variants];
 
@@ -579,6 +615,7 @@ function parse(
             name: labelName ?? main.name + " instance",
             hidden: hidden || rootOverride?.hidden === true || item.hidden,
             locked: locked || item.locked,
+            ...(ownOpacity !== undefined && { opacity: ownOpacity }),
             ...(hasOverrides && { overrides: overridesRecord }),
           });
         } else {
@@ -745,7 +782,7 @@ function parse(
       children.every(
         (child) =>
           inline.has(child.tagName) &&
-          child.querySelector("x-paper-clone, x-draftroom-clone") === null &&
+          child.querySelector(referenceSelector) === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
           !child.hasAttribute("data-paper-locked") &&
@@ -1048,7 +1085,7 @@ function parse(
 
   if (error !== undefined) return error;
 
-  return { layers, skipped, failedImages };
+  return { layers, skipped, failedImages, notes };
 }
 
 /** Exported text keeps its line breaking on the inner span and its position on the paragraph. */
@@ -1160,9 +1197,10 @@ export const importHtml = Effect.fn("html.import")(function* (
 ) {
   if (svgMarkup(source)) {
     const failedImages: readonly string[] = [];
+    const notes: readonly string[] = [];
 
     return yield* importSvg(source, center, fresh).pipe(
-      Effect.map((result) => ({ ...result, failedImages })),
+      Effect.map((result) => ({ ...result, failedImages, notes })),
       Effect.mapError((error) => new HtmlImportError({ reason: error.reason })),
     );
   }
@@ -1173,10 +1211,10 @@ export const importHtml = Effect.fn("html.import")(function* (
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const { layers, skipped, failedImages } = parsed;
+  const { layers, skipped, failedImages, notes } = parsed;
 
   if (!Arr.isArrayNonEmpty(layers))
     return yield* new HtmlImportError({ reason: "No supported HTML layers" });
 
-  return { layers, skipped, failedImages, root: layers[0].id };
+  return { layers, skipped, failedImages, notes, root: layers[0].id };
 });

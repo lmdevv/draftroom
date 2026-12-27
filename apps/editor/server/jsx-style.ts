@@ -6,7 +6,7 @@ const camelCase = /^(?:[a-z]|(?:Webkit|Moz|Ms|O)[A-Z])[a-zA-Z]*$/;
 
 const kebabCase = /^(?:-(?:webkit|moz|ms|o)-)?[a-z]+(?:-[a-z]+)*$/;
 
-function propertyName(key: PropertyKey) {
+export function propertyName(key: PropertyKey) {
   if (key.type === "Identifier") return key.name;
 
   if (key.type === "Literal" && Predicate.isString(key.value)) return key.value;

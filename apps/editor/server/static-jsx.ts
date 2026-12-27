@@ -1,7 +1,9 @@
 import { Effect, Predicate, Schema } from "effect";
-import { parseSync, type JSXAttribute, type JSXChild } from "oxc-parser";
+import { parseSync, type Expression, type JSXAttribute, type JSXChild } from "oxc-parser";
 import { isImportTag } from "../src/html-tags.ts";
-import { staticValue, inlineStyle } from "./jsx-style.ts";
+import { decodeJsxEntities } from "./jsx-entities.ts";
+import { jsxNestingProblem } from "./jsx-nesting.ts";
+import { inlineStyle, propertyName, staticValue } from "./jsx-style.ts";
 
 type StaticJsxOptions = {
   /** Allow PascalCase component instance tags (used by `write_jsx`). */
@@ -51,28 +53,44 @@ function escape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 }
 
-function decodeJsxStringEntities(value: string): string {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
+type ComponentPropValue = string | number | boolean;
+
+function componentValue(node: Expression): ComponentPropValue | undefined {
+  if (node.type === "Literal" && Predicate.isBoolean(node.value)) return node.value;
+
+  return staticValue(node);
 }
 
-function componentPropValue(value: JSXAttribute["value"]): string | number | boolean | undefined {
+function componentPropValue(value: JSXAttribute["value"]): ComponentPropValue | undefined {
   if (value === null) return true;
 
-  if (value.type === "Literal") return decodeJsxStringEntities(value.value);
+  // JSX text and quoted attribute tokens still contain their HTML entities in Oxc.
+  if (value.type === "Literal") return decodeJsxEntities(value.value);
 
   if (value.type !== "JSXExpressionContainer" || value.expression.type === "JSXEmptyExpression")
     return undefined;
 
-  if (value.expression.type === "Literal" && Predicate.isBoolean(value.expression.value))
-    return value.expression.value;
+  return componentValue(value.expression);
+}
 
-  return staticValue(value.expression);
+/** Read `{...{"Show dot": true}}`, the only way to write a property name that JSX cannot spell. */
+function spreadProps(
+  node: Expression,
+): readonly (readonly [string, ComponentPropValue])[] | undefined {
+  if (node.type !== "ObjectExpression") return undefined;
+  const entries: (readonly [string, ComponentPropValue])[] = [];
+
+  for (const prop of node.properties) {
+    if (prop.type !== "Property" || prop.kind !== "init" || prop.computed || prop.method)
+      return undefined;
+    const name = propertyName(prop.key);
+    const value = componentValue(prop.value);
+
+    if (name === undefined || value === undefined) return undefined;
+    entries.push([name, value]);
+  }
+
+  return entries;
 }
 
 function attribute(name: string, value: JSXAttribute["value"]) {
@@ -91,8 +109,7 @@ function attribute(name: string, value: JSXAttribute["value"]) {
       ? ""
       : undefined;
 
-  // JSX text and quoted attribute tokens still contain their HTML entities in Oxc.
-  if (value.type === "Literal") return value.value.replaceAll('"', "&quot;");
+  if (value.type === "Literal") return escape(decodeJsxEntities(value.value));
 
   if (value.type !== "JSXExpressionContainer" || value.expression.type === "JSXEmptyExpression")
     return undefined;
@@ -114,13 +131,10 @@ function jsxText(value: string) {
     .join(" ");
 }
 
-function render(
-  node: JSXChild,
-  depth: number,
-  options: StaticJsxOptions,
-): Effect.Effect<string, InvalidJSX> {
+function render(node: JSXChild, options: StaticJsxOptions): Effect.Effect<string, InvalidJSX> {
   return Effect.gen(function* () {
-    if (node.type === "JSXText") return jsxText(node.value);
+    // Whitespace collapses before entities decode, so an encoded space stays.
+    if (node.type === "JSXText") return escape(decodeJsxEntities(jsxText(node.value)));
 
     if (node.type === "JSXExpressionContainer") {
       if (node.expression.type === "JSXEmptyExpression") return "";
@@ -133,11 +147,7 @@ function render(
 
     if (node.type === "JSXSpreadChild") return yield* invalid("Spread children are unsupported");
 
-    // Keep JSX nesting below the HTML parser's limit so it cannot silently flatten the tree.
-    if (depth >= 128) return yield* invalid("JSX exceeds the import nesting limit");
-
-    const children = () =>
-      Effect.forEach(node.children, (child) => render(child, depth + 1, options));
+    const children = () => Effect.forEach(node.children, (child) => render(child, options));
 
     if (node.type === "JSXFragment") return (yield* children()).join("");
 
@@ -156,15 +166,29 @@ function render(
 
       const seen = new Set<string>();
       const parts = ["<x-draftroom-instance", ' component-name="', escape(name.name), '"'];
-      const componentProps: Record<string, string | number | boolean> = {};
-      let propCount = 0;
+      const componentProps = new Map<string, ComponentPropValue>();
 
       for (const prop of props) {
-        if (prop.type !== "JSXAttribute" || prop.name.type !== "JSXIdentifier")
-          return yield* invalid("Use explicit attributes");
+        if (prop.type === "JSXSpreadAttribute") {
+          const entries = spreadProps(prop.argument);
+
+          if (entries === undefined)
+            return yield* invalid("Spread only an object of literal component props");
+
+          for (const [key, value] of entries) {
+            if (componentProps.has(key))
+              return yield* invalid("Duplicate attribute on component instance");
+            componentProps.set(key, value);
+          }
+
+          continue;
+        }
+
+        if (prop.name.type !== "JSXIdentifier") return yield* invalid("Use explicit attributes");
         const key = prop.name.name;
 
-        if (seen.has(key)) return yield* invalid("Duplicate attribute on component instance");
+        if (seen.has(key) || componentProps.has(key))
+          return yield* invalid("Duplicate attribute on component instance");
         seen.add(key);
 
         if (key === "dangerouslySetInnerHTML" || eventHandlerPattern.test(key))
@@ -185,12 +209,12 @@ function render(
           return yield* invalid(
             "Use literal string, number, or boolean values for component props",
           );
-        componentProps[key] = propVal;
-        propCount += 1;
+        componentProps.set(key, propVal);
       }
 
-      if (propCount > 0) {
-        parts.push(' data-props="', escape(JSON.stringify(componentProps)), '"');
+      if (componentProps.size > 0) {
+        const json = JSON.stringify(Object.fromEntries(componentProps));
+        parts.push(' data-props="', escape(json), '"');
       }
 
       parts.push("></x-draftroom-instance>");
@@ -237,6 +261,10 @@ export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
   source: string,
   options: StaticJsxOptions = {},
 ) {
+  const unsafe = jsxNestingProblem(source);
+
+  if (unsafe !== undefined) return yield* invalid(unsafe);
+
   const body = yield* Effect.try({
     try: () => {
       const parsed = parseSync("branch.jsx", source, { preserveParens: false });
@@ -255,7 +283,7 @@ export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
   if (root.type !== "JSXElement" && root.type !== "JSXFragment")
     return yield* invalid("Expected one JSX element or fragment");
 
-  const html = yield* render(root, 0, options);
+  const html = yield* render(root, options);
 
   if (html.trim() === "") return yield* invalid("Expected non-empty JSX");
 

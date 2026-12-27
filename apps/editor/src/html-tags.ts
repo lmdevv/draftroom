@@ -28,6 +28,9 @@ export function isInstanceTag(tag: string) {
   return tag === instanceTag;
 }
 
+/** Matches elements that stand for other layers, which plain text can never hold. */
+export const referenceSelector = [...cloneTags, instanceTag].join(",").toLowerCase();
+
 const blocks = new Set([
   ...cloneTags,
   instanceTag,
