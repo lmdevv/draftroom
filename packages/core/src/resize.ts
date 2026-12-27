@@ -1,5 +1,91 @@
+import { borderInsets } from "./borders.ts";
 import type { DimensionPatch } from "./index.ts";
-import type { Layer, LayerId } from "./model.ts";
+import type { Layer, LayerId, LayerSizing } from "./model.ts";
+
+/** Strip any relative percentage and keep min/max limits when setting a fixed size. */
+export function fixedSizing(limits?: LayerSizing): LayerSizing {
+  return { mode: "fixed", min: limits?.min ?? null, max: limits?.max ?? null };
+}
+
+/** Switch an axis to fixed, hug, or fill while preserving its min/max pixel limits. */
+export function sizingWithMode(
+  limits: LayerSizing | undefined,
+  mode: "fixed" | "hug" | "fill",
+): LayerSizing {
+  return { mode, min: limits?.min ?? null, max: limits?.max ?? null };
+}
+
+/** Build a validated non-negative relative percentage sizing rule, preserving pixel limits. */
+export function relativeSizing(
+  percent: number,
+  limits?: LayerSizing,
+): Extract<LayerSizing, { readonly mode: "relative" }> {
+  return {
+    mode: "relative",
+    percent: Math.max(0, percent) + 0,
+    min: limits?.min ?? null,
+    max: limits?.max ?? null,
+  };
+}
+
+/** Update min/max limits on one axis while keeping its current mode and relative percentage. */
+export function sizingLimits(
+  limits: LayerSizing | undefined,
+  patch: { readonly min?: number | null; readonly max?: number | null },
+): LayerSizing {
+  const min = patch.min !== undefined ? patch.min : (limits?.min ?? null);
+  const max = patch.max !== undefined ? patch.max : (limits?.max ?? null);
+
+  if (limits?.mode === "relative") {
+    return { mode: "relative", percent: limits.percent, min, max };
+  }
+
+  return { mode: limits?.mode ?? "fixed", min, max };
+}
+
+/** Format a non-negative percentage for CSS and labels without trailing decimal noise. */
+export function formatPercent(percent: number): string {
+  const clean = Number((Math.max(0, percent) + 0).toFixed(4)) + 0;
+
+  return String(clean) + "%";
+}
+
+/**
+ * Containing-block size that CSS percentage widths and heights resolve against.
+ *
+ * Flowing children inside a stack or grid resolve against the parent's content box (inside
+ * borders and padding). Free and absolute children resolve against the padding box (inside borders).
+ */
+export function parentContentBox(parent: Layer, inFlow: boolean): Pick<Layer, "width" | "height"> {
+  const border = borderInsets(parent.border);
+  let width = parent.width - border.left - border.right;
+  let height = parent.height - border.top - border.bottom;
+
+  if (inFlow && parent.layout !== undefined && parent.layout.direction !== "free") {
+    const top = parent.layout.padding;
+    const right = parent.layout.paddingSides?.right ?? top;
+    const bottom = parent.layout.paddingSides?.bottom ?? top;
+    const left = parent.layout.paddingSides?.left ?? top;
+    width -= left + right;
+    height -= top + bottom;
+  }
+
+  return { width: Math.max(0, width), height: Math.max(0, height) };
+}
+
+/** Convert a measured pixel size into a percentage of its parent's containing box. */
+export function relativePercent(
+  size: number,
+  parent: Layer,
+  side: "width" | "height",
+  inFlow: boolean,
+): number {
+  const basis = parentContentBox(parent, inFlow)[side];
+
+  if (basis <= 0) return 0;
+
+  return Math.max(0, Math.round((size / basis) * 10_000) / 100) + 0;
+}
 
 function pinnedAxis(
   mode: NonNullable<Layer["pins"]>["horizontal"],
@@ -10,6 +96,20 @@ function pinnedAxis(
 ) {
   // Fill already resolves against the new parent size on this axis.
   if (sizing?.mode === "fill") return { origin, length };
+
+  if (sizing?.mode === "relative") {
+    switch (mode) {
+      case "start":
+      case "stretch":
+        return { origin, length };
+      case "end":
+        return { origin: origin + delta * (1 - sizing.percent / 100), length };
+      case "center":
+        return { origin: origin + delta * (0.5 - sizing.percent / 200), length };
+    }
+
+    return mode satisfies never;
+  }
 
   switch (mode) {
     case "start":
@@ -40,13 +140,17 @@ type ParentResize = {
 
 /** Scale an unpinned child proportionally when its enclosing group container resizes. */
 function scaleInGroup(layer: Layer, parent: ParentResize): Layer {
+  const fixedX = layer.widthSizing?.mode !== "fill" && layer.widthSizing?.mode !== "relative";
+
+  const fixedY = layer.heightSizing?.mode !== "fill" && layer.heightSizing?.mode !== "relative";
+
   const width =
-    layer.numberBindings?.width === undefined && parent.scaleX !== 1
+    fixedX && layer.numberBindings?.width === undefined && parent.scaleX !== 1
       ? constrained(layer.width * parent.scaleX, layer.widthSizing)
       : layer.width;
 
   const height =
-    layer.numberBindings?.height === undefined && parent.scaleY !== 1
+    fixedY && layer.numberBindings?.height === undefined && parent.scaleY !== 1
       ? constrained(layer.height * parent.scaleY, layer.heightSizing)
       : layer.height;
 
@@ -140,24 +244,28 @@ export function fixedDimensions(
     patch = { width };
 
     if (layer.widthSizing !== undefined)
-      patch = { ...patch, widthSizing: { ...layer.widthSizing, mode: "fixed" } };
+      patch = { ...patch, widthSizing: fixedSizing(layer.widthSizing) };
   }
 
   if (height !== undefined) {
     patch = { ...patch, height };
 
     if (layer.heightSizing !== undefined)
-      patch = { ...patch, heightSizing: { ...layer.heightSizing, mode: "fixed" } };
+      patch = { ...patch, heightSizing: fixedSizing(layer.heightSizing) };
   }
 
   return patch;
 }
 
-/** A new containing block would resolve percentages against a different size. */
+/** A new containing block would resolve fill and relative percentages against a different size. */
 export function freezeFill(layer: Layer): DimensionPatch {
   return fixedDimensions(
     layer,
-    layer.widthSizing?.mode === "fill" ? layer.width : undefined,
-    layer.heightSizing?.mode === "fill" ? layer.height : undefined,
+    layer.widthSizing?.mode === "fill" || layer.widthSizing?.mode === "relative"
+      ? layer.width
+      : undefined,
+    layer.heightSizing?.mode === "fill" || layer.heightSizing?.mode === "relative"
+      ? layer.height
+      : undefined,
   );
 }

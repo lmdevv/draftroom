@@ -36,6 +36,7 @@ import {
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
+import { freezeFill } from "./resize.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
@@ -1757,8 +1758,12 @@ function sanitizeLayerFields(
     layer = { ...layer, radius: 0 };
   }
 
-  if (layer.parent === null && layer.pins != null) {
-    layer = Struct.omit(layer, ["pins"]);
+  if (layer.parent === null) {
+    if (layer.pins != null) layer = Struct.omit(layer, ["pins"]);
+
+    if (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative") {
+      layer = { ...layer, ...freezeFill(layer) };
+    }
   }
 
   layer = sanitizeBreakpoints(layer);
@@ -1846,7 +1851,11 @@ function sanitizeComponents(file: DesignFile): DesignFile {
 
       if (parentInInstance && node.sourceNodeId === undefined) {
         // A layer concurrently moved into an instance cannot be an untracked child; reattach to root.
-        node = Struct.omit({ ...node, parent: null }, ["pins"]);
+        const root = Struct.omit({ ...node, parent: null }, ["pins"]);
+        node =
+          root.widthSizing?.mode === "relative" || root.heightSizing?.mode === "relative"
+            ? { ...root, ...freezeFill(root) }
+            : root;
       } else if (!parentInInstance && node.sourceNodeId !== undefined) {
         node = Struct.omit(node, ["sourceNodeId"]);
       }

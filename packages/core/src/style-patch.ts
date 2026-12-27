@@ -14,7 +14,7 @@ import {
   parseOtherStyleDeclaration,
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
-import { fixedDimensions } from "./resize.ts";
+import { fixedDimensions, relativeSizing } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
@@ -199,6 +199,8 @@ const alignItemsValues: ReadonlyMap<string, RowAlign> = new Map([
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 
+const percentPattern = /^(\d+(?:\.\d+)?|\.\d+)%$/;
+
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
@@ -229,6 +231,16 @@ function parsePixel(value: StyleValue): number | undefined {
   const parsed = Number.parseFloat(match[1]);
 
   return Number.isFinite(parsed) ? normalizeZero(parsed) : undefined;
+}
+
+function parsePercent(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const match = percentPattern.exec(value.trim());
+
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseFloat(match[1]);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? normalizeZero(parsed) : undefined;
 }
 
 function parseOpacity(value: StyleValue): number | undefined {
@@ -633,6 +645,18 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     const next = setLayoutAlign(layer.layout, align);
 
     return next === undefined ? undefined : { layout: next };
+  }
+
+  if (key === "width" || key === "height") {
+    const pct = parsePercent(value);
+
+    if (pct !== undefined) {
+      if (layer.parent === null) return undefined;
+
+      return key === "width"
+        ? { widthSizing: relativeSizing(pct, layer.widthSizing) }
+        : { heightSizing: relativeSizing(pct, layer.heightSizing) };
+    }
   }
 
   const px = parsePixel(value);

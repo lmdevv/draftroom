@@ -8,7 +8,7 @@ import {
   type LayerId,
   type Sheet,
 } from "./model.ts";
-import { updateLayers } from "./resize.ts";
+import { fixedSizing, updateLayers } from "./resize.ts";
 
 export { Breakpoint, BreakpointId, validLayerBreakpoints };
 
@@ -124,7 +124,7 @@ function withWidth(layer: Layer, width: number): Layer {
     return {
       ...layer,
       width,
-      widthSizing: { ...layer.widthSizing, mode: "fixed" },
+      widthSizing: fixedSizing(layer.widthSizing),
     };
   }
 
