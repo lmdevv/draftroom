@@ -538,7 +538,7 @@ test.describe("canvas comments and comment MCP tools", () => {
     let bobOffline = false;
     const bobSockets = new Set<{ close: () => void }>();
 
-    await pageB.routeWebSocket(/\/ws$/, (ws) => {
+    await pageB.routeWebSocket(/\/ws\?/, (ws) => {
       if (bobOffline) {
         void ws.close();
 

@@ -307,7 +307,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let bobOffline = false;
     const bobSockets = new Set<{ close: () => void }>();
 
-    await pageB.routeWebSocket(/\/ws$/, (ws) => {
+    await pageB.routeWebSocket(/\/ws\?/, (ws) => {
       if (bobOffline) {
         void ws.close();
 
@@ -604,7 +604,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
@@ -703,7 +703,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let aliceOffline = false;
     const aliceSockets = new Set<{ close: () => void }>();
 
-    await pageA.routeWebSocket(/\/ws$/, (ws) => {
+    await pageA.routeWebSocket(/\/ws\?/, (ws) => {
       if (aliceOffline) {
         void ws.close();
 
@@ -855,7 +855,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
