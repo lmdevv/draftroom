@@ -765,6 +765,23 @@ export function descendants(doc: Sheet, ids: ReadonlySet<LayerId>) {
   return result;
 }
 
+/**
+ * Layers from the top of the layer list to the bottom, each parent before its children. Siblings
+ * keep their saved order, but the saved list as a whole may mix branches.
+ */
+export function inTreeOrder(layers: readonly Layer[]): readonly Layer[] {
+  const children = Map.groupBy(layers, (layer) => layer.parent);
+  const pending = children.get(null)?.toReversed() ?? [];
+  const ordered: Layer[] = [];
+
+  for (let layer = pending.pop(); layer !== undefined; layer = pending.pop()) {
+    ordered.push(layer);
+    pending.push(...(children.get(layer.id)?.toReversed() ?? []));
+  }
+
+  return ordered;
+}
+
 /** Returns the source only for a move between editable branches of a validated tree. */
 export function movableLayer(
   layers: ReadonlyMap<LayerId, Layer>,
@@ -902,7 +919,8 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   if (placements.size === 0) return doc;
 
   const ids = new Set(placements.keys());
-  const roots = editableRoots(doc.layers, ids);
+  // Layers from different frames land in the order that the layer list shows.
+  const roots = editableRoots(inTreeOrder(doc.layers), ids);
 
   // A protected, missing or overlapping selection invalidates the entire gesture.
   if (
@@ -1104,17 +1122,10 @@ function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungr
 
   if (frames.size === 0) return doc;
   const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
-  const children = Map.groupBy(doc.layers, (layer) => layer.parent);
-  const pending = children.get(null)?.toReversed() ?? [];
   const layers: Layer[] = [];
 
   // Each child takes the place its frame had among the siblings.
-  while (pending.length > 0) {
-    const layer = pending.pop();
-
-    if (layer === undefined) break;
-    pending.push(...(children.get(layer.id)?.toReversed() ?? []));
-
+  for (const layer of inTreeOrder(doc.layers)) {
     if (frames.has(layer.id)) continue;
     const frame = layer.parent === null ? undefined : frames.get(layer.parent);
 
@@ -1182,16 +1193,30 @@ export function apply(doc: Sheet, command: Command): Sheet {
     case "rename":
       return { ...doc, name: command.name };
     case "add": {
-      const at = doc.layers.findIndex(
-        (item) => item.id === command.before && item.parent === command.layers[0]?.parent,
-      );
+      const at = doc.layers.findIndex((item) => item.id === command.before);
+      const sibling = doc.layers[at];
 
       // The sibling can disappear while someone draws or types.
-      if (at < 0) return { ...doc, layers: [...doc.layers, ...command.layers] };
+      if (sibling === undefined) return { ...doc, layers: [...doc.layers, ...command.layers] };
+
+      // Only branches that enter the sibling's parent go before it. The rest go to the front.
+      const joining = descendants(
+        { ...doc, layers: command.layers },
+        new Set(
+          command.layers
+            .filter((layer) => layer.parent === sibling.parent)
+            .map((layer) => layer.id),
+        ),
+      );
 
       return {
         ...doc,
-        layers: [...doc.layers.slice(0, at), ...command.layers, ...doc.layers.slice(at)],
+        layers: [
+          ...doc.layers.slice(0, at),
+          ...command.layers.filter((layer) => joining.has(layer.id)),
+          ...doc.layers.slice(at),
+          ...command.layers.filter((layer) => !joining.has(layer.id)),
+        ],
       };
     }
 
