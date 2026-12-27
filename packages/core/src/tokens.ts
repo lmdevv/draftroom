@@ -1,5 +1,5 @@
 import { aliasRoots, type Token } from "./aliases.ts";
-import { Effect, Equal, Option, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Equal, Option, Predicate, Schema, Struct } from "effect";
 import {
   editableRoots,
   ColorToken,
@@ -46,7 +46,7 @@ import {
 import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
-import { followShaderTokens } from "./shader-links.ts";
+import { followColorTokens, followPageColorToken } from "./color-links.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
   InvalidNumberVariable,
@@ -176,6 +176,12 @@ type TokenFamily<Id extends string, Value> = {
     tokens: ReadonlyMap<Id, Token<Id, Value>>,
     mode: ThemeModeId | null,
   ) => Layer;
+  /** Bring along page-level links (such as a page background fill). */
+  readonly followPage?: (
+    page: DesignFile["pages"][number],
+    tokens: ReadonlyMap<Id, Token<Id, Value>>,
+    mode: ThemeModeId | null,
+  ) => DesignFile["pages"][number];
   readonly targetError: string;
 };
 
@@ -204,7 +210,7 @@ function saveFamily<Id extends string, Value>(
   const before = new Map(family.items.map((item) => [item.id, item]));
   const after = new Map(resolved.map((item) => [item.id, item]));
 
-  const pages = mapPages(file, (layer, mode) => {
+  const updatedPages = mapPages(file, (layer, mode) => {
     let updated = layer;
 
     for (const target of family.targets) {
@@ -221,6 +227,20 @@ function saveFamily<Id extends string, Value>(
 
     return family.follow?.(updated, after, mode) ?? updated;
   });
+
+  const { followPage } = family;
+  const docMode = file.themeMode ?? null;
+
+  const pagesWithFills =
+    followPage === undefined
+      ? updatedPages
+      : Arr.map(updatedPages, (page) => followPage(page, after, docMode));
+
+  const pages =
+    pagesWithFills === updatedPages ||
+    pagesWithFills.every((page, index) => page === updatedPages[index])
+      ? updatedPages
+      : pagesWithFills;
 
   return Effect.succeed({ ...family.save(resolved), pages });
 }
@@ -413,7 +433,8 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     valid: Schema.is(ColorToken.fields.value),
     save: (colorTokens) =>
       colorTokens.length > 0 ? { ...file, colorTokens } : Struct.omit(file, ["colorTokens"]),
-    follow: followShaderTokens,
+    follow: followColorTokens,
+    followPage: followPageColorToken,
     targetError: "Select a layer with a solid fill.",
   };
 }

@@ -1,4 +1,5 @@
 import { Effect, Schema, SchemaTransformation, Struct } from "effect";
+import { withoutColorLinks } from "./color-links.ts";
 import { migrateLegacyBlur } from "./filters.ts";
 import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
 import { updateLayers } from "./resize.ts";
@@ -107,7 +108,8 @@ const decodeSheet = Schema.decodeEffect(documentSchema);
 
 const sameLayer = Schema.toEquivalence(Layer);
 
-function styleFromLayer(layer: Layer): LayerStyle {
+function styleFromLayer(source: Layer): LayerStyle {
+  const layer = withoutColorLinks(source);
   const base = Struct.pick(layer, paintFields);
   const stroke = layer.kind === "Text" ? layer.textStroke : layer.border;
   const common = stroke === undefined ? base : { ...base, stroke };
@@ -127,7 +129,10 @@ function styleFromLayer(layer: Layer): LayerStyle {
 }
 
 function applyStyle(layer: Layer, style: LayerStyle): Layer {
-  const base = { ...Struct.omit(layer, paintFields), ...Struct.pick(style, paintFields) };
+  const base = {
+    ...Struct.omit(layer, [...paintFields, "fillToken"]),
+    ...Struct.pick(style, paintFields),
+  };
 
   if (layer.kind === "Text") {
     const glyphs = Struct.omit(base, ["textStroke"]);
@@ -138,7 +143,7 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
         : {
             ...glyphs,
             textStroke: {
-              ...Struct.pick(style.stroke, ["width", "color", "opacity", "enabled"]),
+              ...Struct.pick(style.stroke, ["width", "color", "colorToken", "opacity", "enabled"]),
               ...("order" in style.stroke && { order: style.stroke.order }),
             },
           };

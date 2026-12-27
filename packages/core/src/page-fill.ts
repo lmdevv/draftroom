@@ -1,11 +1,13 @@
 import { Schema } from "effect";
 import { Color } from "./color.ts";
+import { ColorTokenId } from "./token-ids.ts";
 
 const pageOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 /** Optional per-page canvas background color and opacity. */
 export const PageFill = Schema.Struct({
   color: Color,
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity: pageOpacity,
 });
 

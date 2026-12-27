@@ -163,6 +163,7 @@ const gradientStop = Schema.Struct({
   color: Color,
   opacity,
   hint: Schema.optionalKey(gradientPosition),
+  colorToken: Schema.optionalKey(ColorTokenId),
 });
 
 /** Single color stop on a gradient, with an optional transition hint before the next stop. */
@@ -287,6 +288,7 @@ export const FillPaint = Schema.Struct({
   fillEnabled: Schema.Boolean,
   fillOpacity: opacity,
   fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
+  fillToken: Schema.optionalKey(ColorTokenId),
 });
 
 /** A paint with explicit visibility and opacity, including the resolved defaults of older layers. */
@@ -784,6 +786,7 @@ export type TextStrokeOrder = (typeof textStrokeOrders)[number];
 const stroke = Schema.Struct({
   width: spacing,
   color: Color,
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity: Schema.optionalKey(opacity),
   enabled: Schema.optionalKey(Schema.Boolean),
   order: Schema.optionalKey(Schema.Literals(textStrokeOrders)),
@@ -797,6 +800,7 @@ export const borderStyles = ["solid", "dashed", "dotted", "double"] as const;
 const edge = Schema.Struct({
   width: spacing,
   color: Color,
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity: Schema.optionalKey(opacity),
   style: Schema.optionalKey(Schema.Literals(borderStyles)),
   visible: Schema.optionalKey(Schema.Boolean),
@@ -822,6 +826,7 @@ const shadow = Schema.Struct({
   blur: spacing,
   spread: Schema.Finite,
   color: Color,
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity,
 });
 

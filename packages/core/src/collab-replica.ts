@@ -46,7 +46,6 @@ import {
   textTokenBindingProperties,
   ThemeToken,
   tokenValue,
-  validFillToken,
   validNumberBinding,
   validTypographyToken,
   type Breakpoint,
@@ -73,7 +72,21 @@ import {
   type VariantId,
 } from "./model.ts";
 import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
-import { followShaderTokens, hasShaderLinks } from "./shader-links.ts";
+import {
+  followColorLinkFields,
+  followColorTokens,
+  followOverrideColorTokens,
+  followPageColorToken,
+  hasBorderColorLinks,
+  hasColorLinks,
+  hasNewColorLinks,
+  hasNewFillColorLinks,
+  hasNewFillPaintColorLinks,
+  hasNewOverrideColorLinks,
+  hasOverrideColorLinks,
+  hasPageColorLink,
+  type ColorLinkFields,
+} from "./color-links.ts";
 import {
   compareByOrderThenId,
   compareOrderKeys,
@@ -1479,6 +1492,22 @@ const asStored: ShownFills = {
   inOverride: (_instance, _slot, set) => set,
 };
 
+function overrideFromSet(set: LayerOverrideFieldSet): SlotOverrides | undefined {
+  if (set.field === "fill") return { fill: set.value };
+
+  if (set.field === "border") return set.value === null ? undefined : { border: set.value };
+
+  if (set.field === "outline") return set.value === null ? undefined : { outline: set.value };
+
+  if (set.field === "textStroke") return set.value === null ? undefined : { textStroke: set.value };
+
+  if (set.field === "shadows") return { shadows: set.value };
+
+  if (set.field === "typography") return { typography: set.value };
+
+  return undefined;
+}
+
 /**
  * Shader colors follow their tokens when documents merge. A token or theme change therefore must
  * not write the fills that use the token, because that would undo what others change in them.
@@ -1492,10 +1521,11 @@ export function shownFills(
 ): ShownFills {
   let context:
     | {
-        readonly follow: <Item extends Pick<Layer, "fill" | "fillStack">>(
-          item: Item,
+        readonly follow: (item: ColorLinkFields, mode: ThemeModeId | null) => ColorLinkFields;
+        readonly followOverride: (
+          override: SlotOverrides,
           mode: ThemeModeId | null,
-        ) => Item;
+        ) => SlotOverrides;
         readonly modes: ReadonlyMap<LayerId, ThemeModeId | null>;
         /** The mode of each layer inside an instance, by the ID an override uses for it. */
         readonly slots: ReadonlyMap<string, ThemeModeId | null>;
@@ -1523,7 +1553,8 @@ export function shownFills(
     }
 
     context = {
-      follow: (item, mode) => followShaderTokens(item, tokens, mode, lost),
+      follow: (item, mode) => followColorLinkFields(item, tokens, mode, lost),
+      followOverride: (override, mode) => followOverrideColorTokens(override, tokens, mode, lost),
       modes,
       slots,
     };
@@ -1533,18 +1564,28 @@ export function shownFills(
 
   return {
     onLayer: (record) => {
-      if (!hasShaderLinks(record.fields)) return record;
+      if (!hasColorLinks(record.fields)) return record;
       const { follow, modes } = read();
+      const next = follow(record.fields, modes.get(record.id) ?? null);
 
-      return { ...record, fields: follow(record.fields, modes.get(record.id) ?? null) };
+      if (next === record.fields) return record;
+
+      const fields: LayerFieldsRecord =
+        next.fillToken === undefined && record.fields.fillToken !== undefined
+          ? { ...Struct.omit(record.fields, ["fillToken"]), ...next }
+          : { ...record.fields, ...next };
+
+      return { ...record, fields };
     },
     inOverride: (instance, slot, set) => {
-      if (set.field !== "fill" || !hasShaderLinks(set.value)) return set;
-      const { follow, modes, slots } = read();
+      const override = overrideFromSet(set);
+
+      if (override === undefined || !hasOverrideColorLinks(override)) return set;
+      const { followOverride, modes, slots } = read();
       // The instance itself is stored under the ID of its main component.
       const mode = slots.get(slotKey(instance, slot)) ?? modes.get(instance) ?? null;
 
-      return { field: "fill", value: follow(set.value, mode) };
+      return readSlotOverrideField(followOverride(override, mode), set.field) ?? set;
     },
   };
 }
@@ -1756,9 +1797,6 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
       if ((prev.icon ?? null) !== (entry.icon ?? null))
         ops.push({ op: "page.icon", id: entry.id, value: entry.icon ?? null });
 
-      if (!equalPageFill(prev.fill, entry.fill))
-        ops.push({ op: "page.fill", id: entry.id, value: entry.fill ?? null });
-
       if (prev.order !== order) ops.push({ op: "page.order", id: entry.id, value: order });
     }
   }
@@ -1820,6 +1858,31 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
   const settledOps = [...ops];
   const settled = () => applyPatch(before, { opId, ops: settledOps });
+
+  // Page fills may follow color tokens, so compare them after token and theme changes settle.
+  const validPageModeIds = new Set((after.themeModes ?? []).map((mode) => mode.id));
+  const afterColorTokens = new Map((after.colorTokens ?? []).map((token) => [token.id, token]));
+  const docMode = after.themeMode ?? null;
+  let lostForPages: ReadonlyMap<ColorTokenId, ColorToken> | undefined;
+
+  for (const page of after.pages) {
+    const prev = before.pages[page.id];
+
+    if (prev === undefined) continue;
+
+    const shownPrev =
+      prev.fill?.colorToken === undefined
+        ? prev
+        : followPageColorToken(
+            prev,
+            afterColorTokens,
+            docMode,
+            (lostForPages ??= lostColorTokens(settled(), validPageModeIds)),
+          );
+
+    if (!equalPageFill(shownPrev.fill, page.fill))
+      ops.push({ op: "page.fill", id: page.id, value: page.fill ?? null });
+  }
 
   // Layers (grouped by pageId and parent for minimal sibling order-key updates)
   const seenLayers = new Set<LayerId>();
@@ -3249,52 +3312,37 @@ function reconcileAllTokens(
   file: DesignFile,
   lostColors: () => ReadonlyMap<ColorTokenId, ColorToken>,
 ): DesignFile {
-  const hasLinkedShader = file.pages.some((page) => page.layers.some(hasShaderLinks));
-
-  const hasAnyBinding = file.pages.some((page) =>
-    page.layers.some(
-      (layer) =>
-        hasLinkedShader ||
-        layer.fillToken !== undefined ||
-        layer.typographyToken !== undefined ||
-        layer.numberBindings !== undefined ||
-        layer.tokenBindings !== undefined,
-    ),
+  const hasLinkedColor = file.pages.some(
+    (page) => hasPageColorLink(page) || page.layers.some(hasColorLinks),
   );
+
+  const hasAnyBinding =
+    hasLinkedColor ||
+    file.pages.some((page) =>
+      page.layers.some(
+        (layer) =>
+          layer.typographyToken !== undefined ||
+          layer.numberBindings !== undefined ||
+          layer.tokenBindings !== undefined,
+      ),
+    );
 
   if (!hasAnyBinding) return file;
 
   const colors = new Map((file.colorTokens ?? []).map((t) => [t.id, t]));
-  const lost = hasLinkedShader ? lostColors() : undefined;
+  const lost = hasLinkedColor ? lostColors() : undefined;
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
   const typed = new Map((file.themeTokens ?? []).map((t) => [t.id, t]));
   const validModes = new Set((file.themeModes ?? []).map((m) => m.id));
+  const docMode = file.themeMode ?? null;
 
   const pages = Arr.map(file.pages, (page) => {
     const modes = layerModes(page.layers, file.themeMode, validModes);
 
     const layers = page.layers.map((layer) => {
       const mode = modes.get(layer.id) ?? null;
-      let next = layer;
-
-      if (next.fillToken !== undefined) {
-        const token = colors.get(next.fillToken);
-
-        if (token === undefined || next.group === true || !Predicate.isString(next.fill)) {
-          next = Struct.omit(next, ["fillToken"]);
-        } else {
-          const resolved = tokenValue(token, mode);
-
-          if (resolved.toLowerCase() !== next.fill.toLowerCase()) {
-            next = { ...next, fill: resolved };
-          }
-
-          if (!validFillToken(next, colors, mode)) next = Struct.omit(next, ["fillToken"]);
-        }
-      }
-
-      next = followShaderTokens(next, colors, mode, lost);
+      let next = followColorTokens(layer, colors, mode, lost);
 
       if (next.typographyToken !== undefined) {
         const token = types.get(next.typographyToken);
@@ -3355,7 +3403,9 @@ function reconcileAllTokens(
       return next;
     });
 
-    return { ...page, layers };
+    const pageWithFill = followPageColorToken(page, colors, docMode, lost);
+
+    return { ...pageWithFill, layers };
   });
 
   return { ...file, pages };
@@ -5462,4 +5512,111 @@ export function withoutDeletedSlots(replica: Replica): Replica {
 /** Whether a room shows a content slot now. A deleted one does not count. */
 export function hasContentSlots(replica: Replica): boolean {
   return Object.values(replica.layers).some(({ alive, fields }) => alive && hasSlotFields(fields));
+}
+
+function patchOpUsesNewColorLinks(op: PatchOp): boolean {
+  if (op.op === "page.create") return op.fill?.colorToken !== undefined;
+
+  if (op.op === "page.fill") return op.value?.colorToken !== undefined;
+
+  if (op.op === "layer.create")
+    return (
+      hasNewColorLinks(op.fields) ||
+      Object.values(op.fields.overrides ?? {}).some(hasNewOverrideColorLinks)
+    );
+
+  if (op.op === "layer.set") {
+    const { set } = op;
+
+    if (set.field === "fill") return hasNewFillColorLinks(set.value);
+
+    if (set.field === "fillStack")
+      return (
+        set.value.above.some(hasNewFillPaintColorLinks) ||
+        set.value.below.some(hasNewFillPaintColorLinks)
+      );
+
+    if (set.field === "border") return hasBorderColorLinks(set.value);
+
+    if (set.field === "outline" || set.field === "textStroke")
+      return set.value.colorToken !== undefined;
+
+    if (set.field === "shadows") return set.value.some((shadow) => shadow.colorToken !== undefined);
+
+    if (set.field === "typography") return set.value.underline?.colorToken !== undefined;
+
+    if (set.field === "runs") return set.value.some((run) => run.colorToken !== undefined);
+
+    if (set.field === "overrides") return Object.values(set.value).some(hasNewOverrideColorLinks);
+
+    return false;
+  }
+
+  if (op.op === "layer.fill.add")
+    return op.paint.fillToken !== undefined || hasNewFillColorLinks(op.paint.fill);
+
+  if (op.op === "layer.fill.set")
+    return (
+      (op.write.field === "fill" && hasNewFillColorLinks(op.write.value)) ||
+      (op.write.field === "fillToken" && op.write.value !== null && op.fill !== firstFill)
+    );
+
+  if (op.op === "layer.fill.restore")
+    return (
+      op.copy !== undefined &&
+      (hasNewFillColorLinks(op.copy.paint.fill) ||
+        (op.copy.primary !== true && op.copy.paint.fillToken !== undefined))
+    );
+
+  if (op.op === "layer.fill.replace")
+    return op.rows.some(
+      (row) =>
+        hasNewFillColorLinks(row.paint.fill) ||
+        (row.id !== op.primary && row.paint.fillToken !== undefined),
+    );
+
+  if (op.op === "layer.override.set") {
+    const { set } = op;
+
+    if (set.field === "fill") return hasNewOverrideColorLinks({ fill: set.value });
+
+    if (set.field === "border") return set.value !== null && hasBorderColorLinks(set.value);
+
+    if (set.field === "outline" || set.field === "textStroke")
+      return set.value?.colorToken !== undefined;
+
+    if (set.field === "shadows")
+      return set.value.shadows.some((shadow) => shadow.colorToken !== undefined);
+
+    if (set.field === "typography")
+      return set.value.typography?.underline?.colorToken !== undefined;
+
+    return false;
+  }
+
+  return false;
+}
+
+/** Whether a patch carries color token links that apps before version 7 cannot read. */
+export function namesNewColorLinks(patch: Pick<SyncPatch, "ops">): boolean {
+  return patch.ops.some(patchOpUsesNewColorLinks);
+}
+
+/** Whether a room holds any live color token link that apps before version 7 cannot read. */
+export function hasNewColorLinksInReplica(replica: Replica): boolean {
+  for (const page of Object.values(replica.pages)) {
+    if (page.alive && page.fill?.colorToken !== undefined) return true;
+  }
+
+  for (const record of Object.values(replica.layers)) {
+    if (!record.alive) continue;
+
+    if (
+      hasNewColorLinks(record.fields) ||
+      Object.values(record.fields.overrides ?? {}).some(hasNewOverrideColorLinks)
+    )
+      return true;
+  }
+
+  return false;
 }

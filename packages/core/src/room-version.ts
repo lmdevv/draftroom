@@ -18,10 +18,16 @@ export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
 export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
 
 /**
+ * First version that understands color token links on borders, outlines, shadows, text strokes,
+ * underlines, gradient stops, extra fills, text runs, and page fills.
+ */
+export const colorLinkVersion = RoomVersion.make(7);
+
+/**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(6);
+export const ROOM_VERSION = RoomVersion.make(7);
 
 /**
  * First version that reads shader colors with a token link and shader values beyond their former

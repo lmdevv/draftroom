@@ -137,13 +137,14 @@ export function readRows(record: LayerRecord): FillRows {
 }
 
 function rowPaint({ paint }: FillRow): FillPaint {
-  const { fill, fillEnabled = true, fillOpacity = 1, fillBlendMode } = paint;
+  const { fill, fillEnabled = true, fillOpacity = 1, fillBlendMode, fillToken } = paint;
 
   return {
     fill,
     fillEnabled,
     fillOpacity,
     ...(fillBlendMode !== undefined && { fillBlendMode }),
+    ...(fillToken !== undefined && { fillToken }),
   };
 }
 
@@ -341,11 +342,8 @@ export function applyFillOp(record: LayerRecord, op: FillOp): LayerRecord {
       if (row !== undefined || source === undefined) return record;
       const lead = state.rows.find((entry) => entry.id === state.primary);
 
-      // Only the layer's own fill can follow tokens, so a paint that does keeps the place.
-      const leads =
-        source.primary === true &&
-        lead?.paint.fillToken === undefined &&
-        lead?.paint.fillOpacityToken === undefined;
+      // Only the layer's own fill can follow an opacity token, so a paint that does keeps the place.
+      const leads = source.primary === true && lead?.paint.fillOpacityToken === undefined;
 
       return writeRows(record, {
         ...state,

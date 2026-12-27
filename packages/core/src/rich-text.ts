@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Color } from "./color.ts";
+import { ColorTokenId } from "./token-ids.ts";
 import { Typography } from "./typography.ts";
 
 /** Only web, mail, phone and local fragment links may reach an exported anchor. */
@@ -15,6 +16,7 @@ const styleFields = {
   italic: Schema.optionalKey(Schema.Boolean),
   weight: Schema.optionalKey(Typography.fields.weight),
   color: Schema.optionalKey(Color),
+  colorToken: Schema.optionalKey(ColorTokenId),
   /** Opacity of `color`. A run without a color of its own follows its layer. */
   colorOpacity: Schema.optionalKey(
     Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
@@ -28,7 +30,12 @@ export const TextRun = Schema.Struct({
   start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   end: Schema.Int,
   ...styleFields,
-}).check(Schema.makeFilter(({ start, end }) => start < end));
+}).check(
+  Schema.makeFilter(
+    ({ start, end, color, colorToken }) =>
+      start < end && (colorToken === undefined || color !== undefined),
+  ),
+);
 
 /** A contiguous override of the layer's typography. */
 export type TextRun = typeof TextRun.Type;
@@ -46,6 +53,7 @@ function same(a: Style, b: Style) {
     a.italic === b.italic &&
     a.weight === b.weight &&
     a.color === b.color &&
+    a.colorToken === b.colorToken &&
     (a.colorOpacity ?? 1) === (b.colorOpacity ?? 1) &&
     a.decoration === b.decoration &&
     a.href === b.href
@@ -141,6 +149,7 @@ export function styleRange(
 
     const styled = {
       ...run,
+      ...(patch.color !== undefined && patch.colorToken === undefined && { colorToken: null }),
       ...patch,
       start: Math.max(start, run.start),
       end: Math.min(end, run.end),
@@ -148,7 +157,10 @@ export function styleRange(
 
     const next = Object.fromEntries(
       Object.entries(styled).filter(
-        ([key, value]) => value != null && (key !== "colorOpacity" || styled.color != null),
+        ([key, value]) =>
+          value != null &&
+          (key !== "colorOpacity" || styled.color != null) &&
+          (key !== "colorToken" || styled.color != null),
       ),
     );
 

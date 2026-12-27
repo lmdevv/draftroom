@@ -9,10 +9,13 @@ import {
   canReadCommentAction,
   canReadPatch,
   ClientMessage,
+  colorLinkVersion,
   CommentSeq,
   CONTENT_SLOTS_ROOM_VERSION,
   hasContentSlots,
+  hasNewColorLinksInReplica,
   namesContentSlots,
+  namesNewColorLinks,
   parseRoomVersion,
   patchForOlderApp,
   replicaForOlderApp,
@@ -34,6 +37,7 @@ import {
   type PatchRejectReason,
   type PeerPresence,
   type PresencePayload,
+  type Replica,
   type RoomVersion,
   type ServerErrorCode,
 } from "@draftroom/core";
@@ -257,6 +261,8 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
+type UpdateReason = "component slots" | "color token links";
+
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
   readonly roomId: RoomId;
@@ -265,7 +271,7 @@ type JoinBacklog = {
   /** A comment changed in a way the joiner's version cannot read, so it needs the comments again. */
   staleComments: boolean;
   /** A design patch used features the joiner's version cannot safely read or normalize. */
-  requiresUpdate: boolean;
+  requiresUpdate: UpdateReason | undefined;
 };
 
 type WsAccessRejection = {
@@ -455,11 +461,49 @@ function toPeerPresence(
   };
 }
 
-/** An app that knows no content slots cannot stay when a patch names one or leaves one behind. */
-function keepsUp(version: RoomVersion, { confirmed, change }: NewCommit): boolean {
+/** Why an app of `version` cannot stay in the room after `committed`, or undefined when it can. */
+function updateReasonForCommit(
+  version: RoomVersion,
+  { confirmed, change }: NewCommit,
+): UpdateReason | undefined {
+  if (
+    version < CONTENT_SLOTS_ROOM_VERSION &&
+    (namesContentSlots(confirmed.patch) || hasContentSlots(change.after))
+  )
+    return "component slots";
+
+  if (
+    version < colorLinkVersion &&
+    (namesNewColorLinks(confirmed.patch) || hasNewColorLinksInReplica(change.after))
+  )
+    return "color token links";
+
+  return undefined;
+}
+
+/** Why an app of `version` cannot open `replica`, or undefined when it can. */
+function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateReason | undefined {
+  if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
+
+  if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  return undefined;
+}
+
+/** Read a backlog's update requirement without narrowing away concurrent async mutations. */
+function backlogUpdateReason(backlog: {
+  readonly requiresUpdate?: UpdateReason | undefined;
+}): UpdateReason | undefined {
+  return backlog.requiresUpdate;
+}
+
+function updateErrorText(
+  reason: UpdateReason,
+  action: "open it" | "continue editing",
+  now = false,
+): string {
   return (
-    version >= CONTENT_SLOTS_ROOM_VERSION ||
-    !(namesContentSlots(confirmed.patch) || hasContentSlots(change.after))
+    "This room" + (now ? " now" : "") + " uses " + reason + ". Update Draftroom to " + action + "."
   );
 }
 
@@ -564,7 +608,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     roomId: RoomId,
     lastSeq: ServerSeq,
   ) {
-    if (version >= CONTENT_SLOTS_ROOM_VERSION) return yield* store.loadRoom(roomId, lastSeq);
+    if (version >= colorLinkVersion) return yield* store.loadRoom(roomId, lastSeq);
     const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
 
     if (loaded.snapshot === null) return loaded;
@@ -574,8 +618,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       loaded.snapshot,
     );
 
-    if (hasContentSlots(replica)) return undefined;
-    const plain = withoutDeletedSlots(replica);
+    const reason = updateReasonForReplica(version, replica);
+
+    if (reason !== undefined) return { requiresUpdate: reason } as const;
+    const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
     const readable = version >= shaderLinkVersion ? plain : replicaForOlderApp(plain);
 
     if (readable === replica && loaded.patches.every(({ patch }) => canReadPatch(version, patch)))
@@ -607,7 +653,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const { serverSeq, patch } = confirmed;
 
     broadcast(roomId, ServerMessage.cases.PatchAccepted.make({ confirmed }), {
-      keeps: (version) => keepsUp(version, committed),
+      updateReason: (version) => updateReasonForCommit(version, committed),
       older: () =>
         ServerMessage.cases.PatchAccepted.make({
           confirmed: { serverSeq, patch: patchForOlderApp(patch, change) },
@@ -617,8 +663,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   type BroadcastOptions = {
     readonly except?: RoomClient;
-    /** An app of a version that this refuses leaves the room, because it would miss a change. */
-    readonly keeps?: (version: RoomVersion) => boolean;
+    /** An app of a version that this flags leaves the room, because it would miss a change. */
+    readonly updateReason?: (version: RoomVersion) => UpdateReason | undefined;
     /** The message for an app from before shader color links, when it differs. */
     readonly older?: () => ServerMessage;
   };
@@ -626,7 +672,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   function broadcast(
     roomId: RoomId,
     message: ServerMessage,
-    { except, keeps = () => true, older }: BroadcastOptions = {},
+    { except, updateReason, older }: BroadcastOptions = {},
   ): void {
     const encoded = encodeServerMessage(message);
     let encodedOlder: string | undefined;
@@ -647,8 +693,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     ) {
       for (const backlog of joinBacklogs) {
         if (backlog.roomId !== roomId) continue;
+        const reason = updateReason?.(backlog.roomVersion);
 
-        if (!keeps(backlog.roomVersion)) backlog.requiresUpdate = true;
+        if (reason !== undefined) backlog.requiresUpdate = reason;
         else if (canReadComment(backlog.roomVersion))
           backlog.messages.push(encodedFor(backlog.roomVersion));
         else backlog.staleComments = true;
@@ -664,13 +711,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         continue;
       }
 
-      if (!keeps(member.roomVersion)) {
+      const reason = updateReason?.(member.roomVersion);
+
+      if (reason !== undefined) {
         member.revoked = true;
         members.delete(member);
         sendServerError(
           member.socket,
           "Unauthorized",
-          "This room now uses component slots. Update Draftroom to continue editing.",
+          updateErrorText(reason, "continue editing", true),
           4403,
         );
         broadcast(roomId, ServerMessage.cases.PeerLeft.make({ clientId: member.clientId }), {
@@ -1080,7 +1129,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               roomVersion,
               messages: [],
               staleComments: false,
-              requiresUpdate: false,
+              requiresUpdate: undefined,
             };
             joinBacklogs.add(joinBacklog);
 
@@ -1114,14 +1163,26 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             const { loaded } = loadedResult;
 
-            const needsUpdate = loaded === undefined || joinBacklog.requiresUpdate;
-
-            if (needsUpdate) {
+            if ("requiresUpdate" in loaded) {
               aborted = true;
               sendServerError(
                 socket,
                 "Unauthorized",
-                "This room uses component slots. Update Draftroom to open it.",
+                updateErrorText(loaded.requiresUpdate, "open it"),
+                4403,
+              );
+
+              return;
+            }
+
+            const backlogReasonBeforeRecheck = backlogUpdateReason(joinBacklog);
+
+            if (backlogReasonBeforeRecheck !== undefined) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                updateErrorText(backlogReasonBeforeRecheck, "open it"),
                 4403,
               );
 
@@ -1310,12 +1371,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             for (const stale of existingSameId) supersedeClient(stale);
 
-            if (joinBacklog.requiresUpdate) {
+            const backlogReason = backlogUpdateReason(joinBacklog);
+
+            if (backlogReason !== undefined) {
               aborted = true;
               sendServerError(
                 socket,
                 "Unauthorized",
-                "This room now uses component slots. Update Draftroom to open it.",
+                updateErrorText(backlogReason, "open it", true),
                 4403,
               );
 
@@ -1412,15 +1475,22 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          if (client.roomVersion < CONTENT_SLOTS_ROOM_VERSION) {
+          if (client.roomVersion < colorLinkVersion) {
             const currentRep = await Effect.runPromise(
               Effect.option(store.currentReplica(client.roomId)),
             );
 
-            if (
-              namesContentSlots(patch) ||
-              (Option.isSome(currentRep) && hasContentSlots(currentRep.value))
-            ) {
+            const reason: UpdateReason | undefined =
+              client.roomVersion < CONTENT_SLOTS_ROOM_VERSION &&
+              (namesContentSlots(patch) ||
+                (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
+                ? "component slots"
+                : namesNewColorLinks(patch) ||
+                    (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value))
+                  ? "color token links"
+                  : undefined;
+
+            if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent
               // edits as a copy, and keeps them for when it is up to date.
               aborted = true;
@@ -1428,7 +1498,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               sendServerError(
                 socket,
                 "Unauthorized",
-                "This room uses component slots. Update Draftroom to continue editing.",
+                updateErrorText(reason, "continue editing"),
                 4403,
               );
 

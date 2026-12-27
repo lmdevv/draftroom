@@ -14,7 +14,7 @@ import {
 import { visibleOutline } from "./outline.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
 import { shaderColors, withShaderColor } from "./shader-colors.ts";
-import type { ShaderFill } from "./shaders.ts";
+import { withShaderColorToken, type ShaderFill } from "./shaders.ts";
 import { isUnderlineVisible, typographyOf, visibleUnderlinePaint } from "./typography.ts";
 
 /** One distinct color used across a selection, with its layer count, owners, shared opacity and bound tokens. */
@@ -24,6 +24,7 @@ export type SelectionColorEntry = {
   readonly opacity: number | undefined;
   readonly layerCount: number;
   readonly layerIds: readonly LayerId[];
+  readonly tokenIds: readonly ColorTokenId[];
   readonly tokenNames: readonly string[];
   /** Every place that has this color. A place keeps its name when its color changes. */
   readonly uses: ReadonlySet<string>;
@@ -128,23 +129,43 @@ export function selectionColorScope(
 
 type Border = NonNullable<Layer["border"]>;
 
-type Paint = { readonly color: Color; readonly opacity: number };
+type Paint = {
+  readonly color: Color;
+  readonly opacity: number;
+  readonly token?: ColorTokenId | null;
+};
 
-/** `token` is the one that a shader color is linked to. */
-type Visit = (paint: Paint, place: string, token?: ColorTokenId) => Paint;
+type Visit = (paint: Paint, place: string) => Paint;
 
-/** Visit an item that holds a color and an opacity, where a missing opacity means opaque. */
-function visitItem<Item extends { readonly color: Color; readonly opacity?: number }>(
-  item: Item,
-  place: string,
-  visit: Visit,
-): Item {
+/** Visit an item that holds a color, optional token link, and opacity, where a missing opacity means opaque. */
+function visitItem<
+  Item extends {
+    readonly color: Color;
+    readonly colorToken?: ColorTokenId;
+    readonly opacity?: number;
+  },
+>(item: Item, place: string, visit: Visit): Item | Omit<Item, "colorToken"> {
   const opacity = item.opacity ?? 1;
-  const next = visit({ color: item.color, opacity }, place);
 
-  if (next.color === item.color && next.opacity === opacity) return item;
+  const before: Paint = {
+    color: item.color,
+    opacity,
+    ...(item.colorToken !== undefined && { token: item.colorToken }),
+  };
 
-  return { ...item, color: next.color, ...(next.opacity !== opacity && { opacity: next.opacity }) };
+  const next = visit(before, place);
+
+  if (next.color === item.color && next.opacity === opacity && next.token === before.token)
+    return item;
+
+  const base = Struct.omit(item, ["colorToken"]);
+
+  return {
+    ...base,
+    color: next.color,
+    ...(next.opacity !== opacity && { opacity: next.opacity }),
+    ...(next.token != null && { colorToken: next.token }),
+  };
 }
 
 /** Visit a list, and keep the list itself when none of its items changed. */
@@ -157,34 +178,69 @@ function visitItems<Item>(
   return next.some((item, index) => item !== items[index]) ? next : items;
 }
 
-/** Visit the colors of a shader. A new color drops the token link that it had. */
+/** Visit the colors of a shader. A new color drops the token link unless `visit` sets one. */
 function visitShader(fill: ShaderFill, place: string, visit: Visit): ShaderFill {
   return shaderColors(fill).reduce((shader, { slot, color: value, token }) => {
     const color = shaderColor(value);
 
     if (color === undefined) return shader;
     const opacity = shaderOpacity(value);
-    const next = visit({ color, opacity }, place + "/shader/" + slot, token);
+
+    const before: Paint = {
+      color,
+      opacity,
+      ...(token !== undefined && { token }),
+    };
+
+    const next = visit(before, place + "/shader/" + slot);
+
+    if (next.color === color && next.opacity === opacity && next.token === before.token)
+      return shader;
     const hex = next.color === color ? color : toSrgbHex(next.color);
 
-    return withShaderColor(
+    let updated = withShaderColor(
       shader,
       slot,
       next.opacity === opacity
         ? hex + value.slice(opaqueLength)
         : withShaderOpacity(hex, next.opacity),
     );
+
+    if (next.token != null) updated = withShaderColorToken(updated, slot, next.token);
+    else if (next.token === null) updated = withShaderColorToken(updated, slot, null);
+
+    return updated;
   }, fill);
 }
 
-type Filling = Pick<FillPaint, "fill" | "fillOpacity">;
+type Filling = {
+  readonly fill: Fill;
+  readonly fillOpacity: number;
+  readonly fillToken?: ColorTokenId | null;
+};
 
-/** Visit the colors of one fill. A solid one shares its opacity with the fill itself. */
-function visitFill(fill: Fill, fillOpacity: number, place: string, visit: Visit): Filling {
+/** Visit the colors of one fill. A solid one shares its opacity and token link with the fill itself. */
+function visitFill(
+  fill: Fill,
+  fillOpacity: number,
+  fillToken: ColorTokenId | undefined,
+  place: string,
+  visit: Visit,
+): Filling {
   if (Predicate.isString(fill)) {
-    const next = visit({ color: fill, opacity: fillOpacity }, place);
+    const before: Paint = {
+      color: fill,
+      opacity: fillOpacity,
+      ...(fillToken !== undefined && { token: fillToken }),
+    };
 
-    return { fill: next.color, fillOpacity: next.opacity };
+    const next = visit(before, place);
+
+    return {
+      fill: next.color,
+      fillOpacity: next.opacity,
+      ...(next.token !== undefined && { fillToken: next.token }),
+    };
   }
 
   if (isGradient(fill)) {
@@ -201,11 +257,32 @@ function visitFill(fill: Fill, fillOpacity: number, place: string, visit: Visit)
 function visitStack(paints: readonly FillPaint[], place: string, visit: Visit) {
   return visitItems(paints, (paint, index) => {
     if (!paint.fillEnabled) return paint;
-    const next = visitFill(paint.fill, paint.fillOpacity, place + "/" + String(index), visit);
 
-    return next.fill === paint.fill && next.fillOpacity === paint.fillOpacity
-      ? paint
-      : { ...paint, ...next };
+    const next = visitFill(
+      paint.fill,
+      paint.fillOpacity,
+      paint.fillToken,
+      place + "/" + String(index),
+      visit,
+    );
+
+    const nextToken = next.fillToken === null ? undefined : next.fillToken;
+
+    if (
+      next.fill === paint.fill &&
+      next.fillOpacity === paint.fillOpacity &&
+      nextToken === paint.fillToken
+    )
+      return paint;
+
+    const base = Struct.omit(paint, ["fillToken"]);
+
+    return {
+      ...base,
+      fill: next.fill,
+      fillOpacity: next.fillOpacity,
+      ...(nextToken !== undefined && { fillToken: nextToken }),
+    };
   });
 }
 
@@ -238,11 +315,27 @@ function visitText(layer: Layer, visit: Visit): Patch {
 
   const runs = visitItems(layer.runs ?? [], (run) => {
     if (run.color === undefined) return run;
-    const before = { color: run.color, opacity: run.colorOpacity ?? 1 };
+
+    const before: Paint = {
+      color: run.color,
+      opacity: run.colorOpacity ?? 1,
+      ...(run.colorToken !== undefined && { token: run.colorToken }),
+    };
+
     const next = visit(before, "run/" + String(run.start) + "-" + String(run.end));
 
-    if (next.color === before.color && next.opacity === before.opacity) return run;
-    const opaque = { ...Struct.omit(run, ["colorOpacity"]), color: next.color };
+    if (
+      next.color === before.color &&
+      next.opacity === before.opacity &&
+      next.token === before.token
+    )
+      return run;
+
+    const opaque = {
+      ...Struct.omit(run, ["colorOpacity", "colorToken"]),
+      color: next.color,
+      ...(next.token != null && { colorToken: next.token }),
+    };
 
     return next.opacity === 1 ? opaque : { ...opaque, colorOpacity: next.opacity };
   });
@@ -252,11 +345,27 @@ function visitText(layer: Layer, visit: Visit): Patch {
   const underline = visibleLayerUnderline(layer);
 
   if (underline !== undefined) {
-    const next = visit(underline, "underline");
+    const type = typographyOf(layer);
+    const currentToken = type.underline?.colorToken;
 
-    if (next.color !== underline.color || next.opacity !== underline.opacity) {
-      const type = typographyOf(layer);
-      const opaque = { ...Struct.omit(type.underline ?? {}, ["opacity"]), color: next.color };
+    const before: Paint = {
+      color: underline.color,
+      opacity: underline.opacity,
+      ...(currentToken !== undefined && { token: currentToken }),
+    };
+
+    const next = visit(before, "underline");
+
+    if (
+      next.color !== underline.color ||
+      next.opacity !== underline.opacity ||
+      next.token !== before.token
+    ) {
+      const opaque = {
+        ...Struct.omit(type.underline ?? {}, ["opacity", "colorToken"]),
+        color: next.color,
+        ...(next.token != null && { colorToken: next.token }),
+      };
 
       patch = {
         ...patch,
@@ -271,18 +380,28 @@ function visitText(layer: Layer, visit: Visit): Patch {
   return patch;
 }
 
+type LayerVisitResult = {
+  readonly patch?: Patch;
+  readonly detachFillToken: boolean;
+};
+
 /** Visit every visible color of a layer in the order they are listed, and collect the changes. */
-function visitLayer(layer: Layer, visit: Visit): Patch | undefined {
-  if (layer.group === true || layer.hidden || layer.locked) return undefined;
+function visitLayer(layer: Layer, visit: Visit): LayerVisitResult {
+  if (layer.group === true || layer.hidden || layer.locked) return { detachFillToken: false };
   let patch: Patch = {};
+  let detachFillToken = false;
 
   if (layer.fillEnabled !== false) {
     const opacity = layer.fillOpacity ?? 1;
-    const next = visitFill(layer.fill, opacity, "fill", visit);
+    const next = visitFill(layer.fill, opacity, layer.fillToken, "fill", visit);
 
     if (next.fill !== layer.fill) patch = { ...patch, fill: next.fill };
 
     if (next.fillOpacity !== opacity) patch = { ...patch, fillOpacity: next.fillOpacity };
+
+    if (next.fillToken === null && layer.fillToken !== undefined) detachFillToken = true;
+    else if (next.fillToken != null && next.fillToken !== layer.fillToken)
+      patch = { ...patch, fillToken: next.fillToken };
   }
 
   if (layer.fillStack !== undefined) {
@@ -318,7 +437,10 @@ function visitLayer(layer: Layer, visit: Visit): Patch | undefined {
     if (shadows !== layer.shadows) patch = { ...patch, shadows };
   }
 
-  return Object.keys(patch).length > 0 ? patch : undefined;
+  return {
+    ...(Object.keys(patch).length > 0 && { patch }),
+    detachFillToken,
+  };
 }
 
 const useKey = (layer: Layer, place: string) => layer.id + "/" + place;
@@ -332,6 +454,7 @@ type Use = {
   readonly key: string;
   readonly layerId: LayerId;
   readonly opacity: number;
+  readonly tokenId: ColorTokenId | undefined;
   readonly token: string | undefined;
 };
 
@@ -346,6 +469,7 @@ function sharedOpacity([first, ...others]: readonly Use[]): number | undefined {
 }
 
 function entryOf(color: Color, uses: readonly Use[], held: boolean): SelectionColorEntry {
+  const tokenIds = uses.flatMap(({ tokenId }) => (tokenId === undefined ? [] : [tokenId]));
   const names = uses.flatMap(({ token }) => (token === undefined ? [] : [token]));
   const layerIds = Array.from(new Set(uses.map(({ layerId }) => layerId)));
 
@@ -354,6 +478,7 @@ function entryOf(color: Color, uses: readonly Use[], held: boolean): SelectionCo
     opacity: sharedOpacity(uses),
     layerCount: layerIds.length,
     layerIds,
+    tokenIds: Array.from(new Set(tokenIds)),
     tokenNames: Array.from(new Set(names)),
     uses: new Set(uses.map(({ key }) => key)),
     held,
@@ -376,23 +501,17 @@ export function collectSelectionColors(
   const buckets = new Map<string, { readonly color: Color; readonly uses: Use[] }>();
 
   for (const layer of layers) {
-    const fillToken = layer.fillToken === undefined ? undefined : tokenById.get(layer.fillToken);
-    const solid = Predicate.isString(layer.fill);
-
-    visitLayer(layer, (paint, place, shaderToken) => {
-      const { color, opacity } = paint;
+    visitLayer(layer, (paint, place) => {
+      const { color, opacity, token } = paint;
       const bucket = buckets.get(colorKey(color)) ?? { color, uses: [] };
       buckets.set(colorKey(color), bucket);
+      const tokenId = token ?? undefined;
       bucket.uses.push({
         key: useKey(layer, place),
         layerId: layer.id,
         opacity: Math.max(0, Math.min(1, opacity)),
-        token:
-          shaderToken !== undefined
-            ? tokenById.get(shaderToken)
-            : solid && place === "fill"
-              ? fillToken
-              : undefined,
+        tokenId,
+        token: tokenId === undefined ? undefined : tokenById.get(tokenId),
       });
 
       return paint;
@@ -413,26 +532,35 @@ export function collectSelectionColors(
     .toSorted((left, right) => right.layerCount - left.layerCount);
 }
 
+/** Atomic change map plus primary fill-token detachments from Selection colors. */
+export type SelectionColorDetach = {
+  readonly edits: ReadonlyMap<LayerId, Patch>;
+  readonly detachFillTokens: ReadonlySet<LayerId>;
+};
+
 function repaintUses(
   layers: readonly Layer[],
   color: Color,
   repaint: (paint: Paint) => Paint,
   uses: ReadonlySet<string> | undefined,
-): ReadonlyMap<LayerId, Patch> {
+): SelectionColorDetach {
   const edits = new Map<LayerId, Patch>();
+  const detachFillTokens = new Set<LayerId>();
   const target = colorKey(color);
 
   for (const layer of layers) {
-    const patch = visitLayer(layer, (paint, place) =>
+    const result = visitLayer(layer, (paint, place) =>
       colorKey(paint.color) === target && uses?.has(useKey(layer, place)) !== false
         ? repaint(paint)
         : paint,
     );
 
-    if (patch !== undefined) edits.set(layer.id, patch);
+    if (result.patch !== undefined) edits.set(layer.id, result.patch);
+
+    if (result.detachFillToken) detachFillTokens.add(layer.id);
   }
 
-  return edits;
+  return { edits, detachFillTokens };
 }
 
 /**
@@ -447,7 +575,43 @@ export function replaceSelectionColor(
 ): ReadonlyMap<LayerId, Patch> {
   if (colorKey(from) === colorKey(to)) return new Map();
 
-  return repaintUses(layers, from, (paint) => ({ ...paint, color: to }), uses);
+  return repaintUses(layers, from, (paint) => ({ ...paint, color: to, token: null }), uses).edits;
+}
+
+/**
+ * Link every visible use of `color` in the selection scope (or only `uses`) to `tokenId`
+ * with resolved color `tokenColor` in one atomic edit.
+ */
+export function bindSelectionColorToken(
+  layers: readonly Layer[],
+  color: Color,
+  tokenId: ColorTokenId,
+  tokenColor: Color,
+  uses?: ReadonlySet<string>,
+): ReadonlyMap<LayerId, Patch> {
+  return repaintUses(
+    layers,
+    color,
+    (paint) => ({ ...paint, color: tokenColor, token: tokenId }),
+    uses,
+  ).edits;
+}
+
+/**
+ * Detach every token-linked visible use of `color` in the selection scope (or only `uses`),
+ * keeping the resolved colors intact.
+ */
+export function detachSelectionColorToken(
+  layers: readonly Layer[],
+  color: Color,
+  uses?: ReadonlySet<string>,
+): SelectionColorDetach {
+  return repaintUses(
+    layers,
+    color,
+    (paint) => (paint.token === undefined ? paint : { ...paint, token: null }),
+    uses,
+  );
 }
 
 /**
@@ -462,5 +626,5 @@ export function replaceSelectionColorOpacity(
 ): ReadonlyMap<LayerId, Patch> {
   const clamped = Math.max(0, Math.min(1, opacity));
 
-  return repaintUses(layers, color, (paint) => ({ ...paint, opacity: clamped }), uses);
+  return repaintUses(layers, color, (paint) => ({ ...paint, opacity: clamped }), uses).edits;
 }

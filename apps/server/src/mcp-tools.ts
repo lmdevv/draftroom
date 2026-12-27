@@ -47,6 +47,7 @@ import {
   PageId,
   pageList,
   parseCssColor,
+  patchLayer,
   patchShaderFill,
   readBreakText,
   savedStyles,
@@ -2756,7 +2757,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       }
 
       const x = style.x ?? nextArtboardX(sheet.layers);
-      const layer = { ...frame, ...style, x, name };
+      const layer = patchLayer(frame, { ...style, x, name });
       commands = [{ kind: "add", layers: [layer] }];
       changed = [layer.id];
       removed = [];
@@ -2801,16 +2802,21 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
         const layer = yield* lookup(id);
         const parent = layer.parent === null ? undefined : byId.get(layer.parent);
-        const outer = parent && { ...parent, ...edits.get(parent.id) };
+        const parentEdit = parent === undefined ? undefined : edits.get(parent.id);
+
+        const outer =
+          parent && (parentEdit === undefined ? parent : patchLayer(parent, parentEdit));
+
+        const currentEdit = edits.get(id);
 
         const patch = yield* serverStylePatch(
           call.name,
-          { ...layer, ...edits.get(id) },
+          currentEdit === undefined ? layer : patchLayer(layer, currentEdit),
           styles,
           outer,
         );
 
-        edits.set(id, { ...edits.get(id), ...patch });
+        edits.set(id, { ...currentEdit, ...patch });
       }
 
       commands = [{ kind: "change", edits }];

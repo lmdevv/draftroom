@@ -77,6 +77,7 @@ export function orderedFills(layer: Layer): FillPaint[] {
     fillEnabled: layer.fillEnabled ?? true,
     fillOpacity: layer.fillOpacity ?? 1,
     ...(layer.fillBlendMode !== undefined && { fillBlendMode: layer.fillBlendMode }),
+    ...(layer.fillToken !== undefined && { fillToken: layer.fillToken }),
   };
 
   return layer.fillStack

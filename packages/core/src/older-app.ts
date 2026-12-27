@@ -3,6 +3,7 @@ import type { FillId, LayerRecord, PatchOp, Replica, SyncPatch } from "./collab-
 import {
   applyPatch,
   namesContentSlots,
+  namesNewColorLinks,
   normalizeReplica,
   shownFills,
   type ShownFills,
@@ -16,7 +17,12 @@ import {
   type PageId,
   type SlotOverrides,
 } from "./model.ts";
-import { CONTENT_SLOTS_ROOM_VERSION, shaderLinkVersion, type RoomVersion } from "./room-version.ts";
+import {
+  CONTENT_SLOTS_ROOM_VERSION,
+  colorLinkVersion,
+  shaderLinkVersion,
+  type RoomVersion,
+} from "./room-version.ts";
 import { fillAt, hasShaderLinks, mapShaderFills, type FillPlace } from "./shader-links.ts";
 import {
   carryShaderLinks,
@@ -300,9 +306,10 @@ function mapOps(patch: SyncPatch, revise: (op: PatchOp) => PatchOp): SyncPatch {
   return ops.every((op, index) => op === patch.ops[index]) ? patch : { ...patch, ops };
 }
 
-/** Whether a side with this version can read every shader and content slot in the patch. */
+/** Whether a side with this version can read every shader, content slot, and color token link in the patch. */
 export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
   return (
+    (version >= colorLinkVersion || !namesNewColorLinks(patch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= shaderLinkVersion ||
       patch.ops.every((op) => mapShaders(op, (fill) => plainShader(fill)) === op))

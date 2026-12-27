@@ -1,4 +1,5 @@
 import { Struct } from "effect";
+import type { Patch } from "./index.ts";
 import type { Layer } from "./model.ts";
 
 type Pins = NonNullable<Layer["pins"]>;
@@ -128,7 +129,7 @@ export type StretchEdit = {
   /** The layer before the command, or undefined for a new one. */
   readonly previous: Layer | undefined;
   /** What the command wrote, in the coordinates on screen. */
-  readonly written: Partial<Layer> | undefined;
+  readonly written: Patch | Partial<Layer> | undefined;
   /** The layer at its size on screen before the command. */
   readonly shown: () => Layer | undefined;
   /** Inner size of the parent before and after the command, along this axis. */

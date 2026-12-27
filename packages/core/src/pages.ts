@@ -26,7 +26,12 @@ import {
   type Sheet,
 } from "./model.ts";
 import { CommentThread } from "./comments.ts";
-import { hasShaderLinks, withoutShaderLinks } from "./shader-links.ts";
+import {
+  hasColorLinks,
+  validColorLinks,
+  validPageColorLink,
+  withoutColorLinks,
+} from "./color-links.ts";
 import type { Shown } from "./resize.ts";
 
 export { PageId };
@@ -151,7 +156,11 @@ function validDesignInvariants({
   themeModes = [],
   themeMode,
 }: {
-  readonly pages: readonly { readonly id: PageId; readonly layers: readonly Layer[] }[];
+  readonly pages: readonly {
+    readonly id: PageId;
+    readonly fill?: PageFill;
+    readonly layers: readonly Layer[];
+  }[];
   readonly activePageId: PageId;
   readonly dividers?: readonly (typeof divider.Type)[];
   readonly colorTokens?: readonly ColorToken[];
@@ -193,9 +202,21 @@ function validDesignInvariants({
     }
   }
 
+  for (const token of typographyTokens) {
+    if (
+      token.value.typography.underline?.colorToken !== undefined ||
+      token.overrides?.some(
+        (entry) => entry.value.typography.underline?.colorToken !== undefined,
+      ) === true
+    )
+      return false;
+  }
+
   for (const item of pages) {
     if (ids.has(item.id)) return false;
     ids.add(item.id);
+
+    if (!validPageColorLink(item, colors, themeMode ?? null)) return false;
 
     const modes = layerModes(item.layers, themeMode);
 
@@ -222,6 +243,7 @@ function validDesignInvariants({
       if (
         !validFillToken(layer, colors, mode) ||
         !validShaderColorTokens(layer, colors, mode) ||
+        !validColorLinks(layer, colors, mode) ||
         !validTypographyToken(layer, types, mode)
       )
         return false;
@@ -303,7 +325,7 @@ function hasBinding(layer: Layer) {
     layer.tokenBindings !== undefined ||
     layer.fillToken !== undefined ||
     layer.typographyToken !== undefined ||
-    hasShaderLinks(layer)
+    hasColorLinks(layer)
   );
 }
 
@@ -314,7 +336,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? withoutShaderLinks(
+          ? withoutColorLinks(
               Struct.omit(layer, [
                 "fillToken",
                 "typographyToken",

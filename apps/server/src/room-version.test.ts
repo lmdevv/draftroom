@@ -509,6 +509,30 @@ describe("apps of different versions in one room", () => {
     ).toBe(true);
     expect(lateMessages.some((raw) => raw.includes("Welcome"))).toBe(false);
   });
+
+  it("asks a version 6 app to update once a room uses version 7 color token links", async () => {
+    const v6 = await join(server, room, "v6-client", "?roomVersion=6");
+    const v7 = await join(server, room, "v7-client", currentVersion);
+    const ink = ColorTokenId.make("ink");
+
+    await editor(
+      v7,
+      "v7-client",
+    )((doc) => ({
+      ...doc,
+      colorTokens: [{ id: ink, name: "Ink", value: "#112233" }],
+      pages: [
+        {
+          ...doc.pages[0],
+          fill: { color: "#112233", colorToken: ink, opacity: 1 },
+        },
+      ],
+    }));
+
+    await v7.until(() => v7.count("PatchAccepted") === 1);
+    await v6.until(() => v6.count("ServerError") === 1);
+    expect(v6.received.at(-1)?.raw).toContain("color token links");
+  });
 });
 
 function shaderIn(replica: Replica): ShaderFill {
