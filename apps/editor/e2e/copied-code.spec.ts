@@ -7,6 +7,7 @@ import {
   ComponentPropId,
   LayerId,
   PageId,
+  isShaderFill,
   newLayer,
   readDesign,
   typographyOf,
@@ -1062,8 +1063,15 @@ const limitsOf = (sizing: Layer["widthSizing"]) => [
   sizing?.max ?? null,
 ];
 
-const paintOf = (fill: Layer["fill"]) =>
-  Predicate.isString(fill) ? fill.toLowerCase() : [fill.kind, "stops" in fill ? fill.stops : null];
+const paintOf = (fill: Layer["fill"]) => {
+  if (Predicate.isString(fill)) return fill.toLowerCase();
+
+  return isShaderFill(fill) ? fill : [fill.kind, "stops" in fill ? fill.stops : null];
+};
+
+const sidesOf = ({ right, bottom, left }: NonNullable<NonNullable<Layer["border"]>["sides"]>) =>
+  // A side without a line has no color to show.
+  [right, bottom, left].map(({ width, color }) => (width === 0 ? 0 : [width, color.toLowerCase()]));
 
 /** What a person would miss when a pasted layer lost it. Names, IDs and defaults may differ. */
 function describeLayer(layer: Layer, parent: Layer | undefined) {
@@ -1098,6 +1106,7 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
             round(border.opacity ?? 1),
             border.style ?? "solid",
             border.placement ?? "inside",
+            border.sides === undefined ? null : sidesOf(border.sides),
           ],
     turn: [round(layer.rotation), layer.flipX === true, layer.flipY === true],
     look: [round(layer.opacity), layer.radius, layer.shadows?.length ?? 0],
@@ -1111,6 +1120,7 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
             layout.justify,
             layout.gap,
             layout.padding,
+            layout.paddingSides ?? null,
             layout.wrap?.enabled === true ? layout.wrap : null,
             layout.grid?.columns ?? null,
           ],
@@ -1162,8 +1172,7 @@ for (const name of boardNames) {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.goto("/");
     const file = codeBoardFile(name);
-    // Pasted shaders become pictures or are named as skipped, which another test covers.
-    const layers = file.pages[0].layers.filter((layer) => !layer.name.startsWith("texture"));
+    const { layers } = file.pages[0];
     const [root] = layers;
 
     if (root === undefined) throw new Error("Missing board");
@@ -1192,6 +1201,32 @@ for (const name of boardNames) {
   });
 }
 
+test("a downloaded HTML file opens with the same shaders under their borders", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openDesign(page, codeBoardFile("BorderPanels"));
+
+  const shaders = async () =>
+    (await savedLayers(page))
+      .filter(({ fill }) => isShaderFill(fill))
+      .map((layer) => describeLayer(layer, layer))
+      .map(({ fills, border, look, styles }) => ({ fills, border, look, styles }));
+
+  const original = await shaders();
+  expect(original).toHaveLength(2);
+  await page.getByRole("button", { name: "BorderPanels", exact: true }).click();
+  await page.getByLabel("Export format").selectOption("html");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download HTML", exact: true }).click();
+  const path = info.outputPath("borders.html");
+  await (await pending).saveAs(path);
+
+  await openDesign(page, blankFile);
+  await page.getByLabel("Open file").setInputFiles(path);
+  await expect.poll(shaders).toEqual(original);
+});
+
 test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas preserves layers", async ({
   page,
   context,
@@ -1216,6 +1251,9 @@ test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas 
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator("output.status")).not.toContainText("Nothing");
   await expect(page.locator("output.status")).not.toContainText("Invalid");
+  await expect
+    .poll(async () => (await savedLayers(page)).length)
+    .toBeGreaterThan(fixture.pages[0].layers.length);
 
   // Copy TypePathBoard as Tailwind, paste onto canvas
   await page.getByRole("button", { name: "TypePathBoard", exact: true }).click();
@@ -1277,22 +1315,30 @@ test("pasted code brings its remote images, and names what it leaves out", async
   await expect(page.locator("output.status")).toContainText("Some HTML omitted");
 });
 
-test("prose and ordinary source files do not paste as layers", async ({ page, context }) => {
+test("prose and ordinary source files paste as words, not as the layers they mention", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await openDesign(page, blankFile);
 
-  await pasteText(page, "If a < b and c > d, use <b>bold</b> text.");
-  await pasteText(page, "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')\n");
-  await pasteText(
-    page,
-    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}\n",
-  );
-  // This one is markup, so its layer shows that the others were read and refused.
+  const sources = [
+    "If a < b and c > d, use <b>bold</b> text.",
+    "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')",
+    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}",
+  ];
+
+  await sources.reduce(async (before, source, index) => {
+    await before;
+    await pasteText(page, source);
+    await expect.poll(async () => (await savedLayers(page)).length).toBe(index + 1);
+  }, Promise.resolve());
+
+  // This one is markup, so its layer holds only what the markup shows.
   await pasteText(page, "<p>Markup</p>");
 
-  await expect(page.locator('[data-kind="Text"]')).toHaveText("Markup");
   await expect
-    .poll(async () => (await savedLayers(page)).map((layer) => layer.text))
-    .toEqual(["Markup"]);
+    .poll(async () => (await savedLayers(page)).map((layer) => [layer.kind, layer.text]))
+    .toEqual([...sources, "Markup"].map((text) => ["Text", text]));
 });

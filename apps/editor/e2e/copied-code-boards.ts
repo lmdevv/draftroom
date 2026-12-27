@@ -110,7 +110,22 @@ const panel =
 
 const pinned = { pins: { horizontal: "start", vertical: "start" } } as const;
 
+const none = { width: 0, color: "#aa0000" };
+
 const flow: readonly Panel[] = [
+  panel(
+    "uneven",
+    {
+      layout: {
+        ...row({ gap: 6, padding: 4 }),
+        paddingSides: { right: 12, bottom: 20, left: 28 },
+      },
+    },
+    [
+      rect("uneven-a", "uneven", { width: 40 }, { heightSizing: size("fill") }),
+      rect("uneven-b", "uneven", {}, { widthSizing: size("fill"), ...green }),
+    ],
+  ),
   panel("shrink", { layout: row() }, [
     rect("shrink-a", "shrink", { width: 120 }),
     frame("shrink-b", "shrink", {}, { widthSizing: size("fill"), layout: row({ padding: 8 }) }),
@@ -210,6 +225,25 @@ const borders: readonly Panel[] = [
       { border: { width: 5, color: "#0000aa" }, radius: 14 },
     ),
     rect("inside-c", "inside-b", { x: 4, y: 4, width: 90 }, green),
+  ]),
+  panel("corners", {}, [
+    // The corners do not fit the box, and only one side has a border.
+    frame("corners-a", "corners", at(10, 10, 80, 60), {
+      border: { width: 12, color: "#aa0000", sides: { right: none, bottom: none, left: none } },
+      radius: 999,
+    }),
+    rect("corners-b", "corners-a", { width: 80, height: 60 }, green),
+    // One corner takes most of a side, so the browser shrinks all four.
+    frame("corners-c", "corners", at(104, 10, 80, 60), {
+      border: { width: 8, color: "#0000aa" },
+      radius: { topLeft: 80, topRight: 10, bottomRight: 10, bottomLeft: 10 },
+    }),
+    rect("corners-d", "corners-c", { width: 80, height: 60 }, green),
+    frame("corners-e", "corners", at(16, 86, 70, 40), {
+      border: { width: 10, color: "#aa0000", placement: "center" },
+      radius: 16,
+    }),
+    rect("corners-f", "corners-e", { width: 70, height: 40 }, green),
   ]),
   panel("photo", {}, [
     rect("photo-a", "photo", at(10, 10, 80, 60), {
@@ -319,6 +353,11 @@ const borders: readonly Panel[] = [
       border: { width: 6, color: "#000000" },
       fill: { ...defaultShaderFill("paper-texture"), speed: 0 },
     }),
+    rect("texture-b", "texture", at(136, 30, 50, 60), {
+      border: { width: 10, color: "#0000aa", placement: "center" },
+      fill: { ...defaultShaderFill("paper-texture"), speed: 0 },
+      radius: 12,
+    }),
   ]),
 ];
 
@@ -335,7 +374,7 @@ const writing: readonly Panel[] = [
     words(
       "cut-a",
       "cut",
-      "first line second line that is long",
+      "first line\nsecond line that is long",
       at(10, 10, 140, 24),
       {},
       {
@@ -416,6 +455,11 @@ const writing: readonly Panel[] = [
     words("spaces-a", "spaces", "a b\tc  d", at(10, 10, 160, 24)),
     words("spaces-b", "spaces", "ends with space ", at(10, 40, 80, 40), {}, { align: "right" }),
     words("spaces-c", "spaces", "C:\\new {x} &nbsp; \u00a0y", at(10, 90, 180, 24)),
+  ]),
+  panel("tabs", {}, [
+    // Tabs of the width that Tailwind sets would end at another place.
+    words("tabs-a", "tabs", "ab\tcd", at(10, 10, 160, 24)),
+    words("tabs-b", "tabs", "one\ttwo\nthree\tfour", at(10, 50, 160, 44)),
   ]),
   panel("styled", { otherStyles: { "word-spacing": "9px" } }, [
     words("styled-a", "styled", "inherits css", at(10, 10, 160, 24)),
