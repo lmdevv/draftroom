@@ -1,6 +1,7 @@
 import { Effect, Result, Schema } from "effect";
 import { ImageFill } from "@draftroom/core";
 import { decodeHeicBytes, isHeicDataUrl, parseHeicDataUrl } from "./heic.ts";
+import { splitCssList } from "./import-code-fills.ts";
 import { isImportTag } from "./html-tags.ts";
 import { readImage } from "./import-image.ts";
 
@@ -86,8 +87,14 @@ function extractHtmlImageUrls(source: string): readonly string[] {
   template.innerHTML = source;
   const urls = new Set<string>();
 
-  function walk(root: DocumentFragment | HTMLElement) {
+  function walk(root: DocumentFragment | Element) {
     for (const child of root.childNodes) {
+      // A drawing paints an image through an element inside its own SVG.
+      if (child instanceof SVGSVGElement) {
+        for (const panel of child.querySelectorAll("foreignObject")) walk(panel);
+        continue;
+      }
+
       if (!(child instanceof HTMLElement) || !isImportTag(child.tagName)) continue;
 
       if (child.tagName === "IMG") {
@@ -98,9 +105,11 @@ function extractHtmlImageUrls(source: string): readonly string[] {
         !child.hasAttribute("data-draftroom-image") &&
         !child.hasAttribute("data-draftroom-fills")
       ) {
-        const bg = extractCssBackgroundUrl(child.style.backgroundImage);
+        for (const layer of splitCssList(child.style.backgroundImage)) {
+          const bg = extractCssBackgroundUrl(layer);
 
-        if (bg !== undefined) urls.add(bg);
+          if (bg !== undefined) urls.add(bg);
+        }
       }
 
       walk(child);

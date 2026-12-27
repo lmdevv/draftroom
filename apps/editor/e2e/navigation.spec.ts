@@ -139,6 +139,8 @@ async function openSwatch(page: Page, width: number) {
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ version: 1, name: "Palette", layers: [swatch] })),
   });
+  // The last swatch has the same name, so wait for the new one.
+  await expect(page.locator('[data-id="sample"]')).toHaveCSS("width", String(width) + "px");
   await button(page, "Apricot").click();
   await page.keyboard.press("Shift+2");
   await page.mouse.move(8, 8);

@@ -4,7 +4,7 @@ import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
   cssDeclarations,
@@ -59,10 +59,11 @@ const fontLoaders = {
   },
 } satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
 
-class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: unique symbol }>()(
-  "HtmlFailure",
-  { reason: Schema.String },
-) {}
+/** Typed failure returned when HTML rendering or font embedding fails. */
+export class HtmlFailure extends Schema.TaggedError<
+  HtmlFailure,
+  { readonly brand: unique symbol }
+>()("HtmlFailure", { reason: Schema.String }) {}
 
 /** Normalize the renderer’s React properties for CSS and Tailwind output. */
 export function declarations(properties: CSSProperties) {
@@ -482,6 +483,7 @@ function render(
           position: "relative",
           borderRadius: "inherit",
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
+          minHeight: innerMinHeight(node),
         });
         element.append(content);
       }

@@ -532,6 +532,15 @@ main[data-interface="hidden"] {
   box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--accent);
   z-index: 1;
 }
+.pin-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  stroke: var(--accent);
+}
 .rotation-grip,
 .grip {
   cursor: var(--grip-cursor);

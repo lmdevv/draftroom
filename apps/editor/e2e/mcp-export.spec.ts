@@ -45,7 +45,7 @@ const poster: Layer = {
 };
 
 const glow: Layer = {
-  ...newLayer(id("glow"), "Frame", { x: 0, y: 900, width: 1280, height: 720 }),
+  ...newLayer(id("glow"), "Frame", { x: 0, y: 900, width: 640, height: 360 }),
   name: "Glow",
   fill: defaultShaderFill("mesh-gradient"),
 };
@@ -183,7 +183,7 @@ test("export uses the rows saved on a layer, or every saved row in the file", as
 
     // Two layers are called Board, so the second set of files gets names of its own.
     const all = await client.callTool({ name: "export", arguments: { savedExports: true } });
-    expect(all.isError).toBe(false);
+    expect(all.isError, JSON.stringify(all.structuredContent)).toBe(false);
     expect(all.content).toHaveLength(6);
     expect(
       exported(all.structuredContent).exports.map(({ nodeId, name, mimeType }) => [

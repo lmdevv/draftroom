@@ -129,6 +129,19 @@ it.effect("persists icons and separators without treating them as canvases", () 
       [top.id, line.id, id, cover, bottom.id],
     );
 
+    const raised = changePage(restored, { kind: "move", id: line.id, index: 0 });
+    assert.deepEqual(
+      pageList(raised).map((item) => item.id),
+      [line.id, top.id, id, cover, bottom.id],
+    );
+
+    const copy = DividerId.make("copy");
+    const doubled = changePage(restored, { kind: "insertDivider", id: copy, after: line.id });
+    assert.deepEqual(
+      pageList(doubled).map((item) => item.id),
+      [top.id, id, line.id, copy, cover, bottom.id],
+    );
+
     const created = changePage(moved, {
       kind: "add",
       id: PageId.make("new"),

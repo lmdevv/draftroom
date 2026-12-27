@@ -239,10 +239,10 @@ export type PageCommand =
   | { readonly kind: "rename"; readonly id: PageId; readonly name: string }
   | { readonly kind: "icon"; readonly id: PageId; readonly icon: PageIcon | null }
   | { readonly kind: "fill"; readonly id: PageId; readonly fill: PageFill | null }
-  | { readonly kind: "insertDivider"; readonly id: DividerId; readonly after: PageId }
+  | { readonly kind: "insertDivider"; readonly id: DividerId; readonly after: PageId | DividerId }
   | { readonly kind: "removeDivider"; readonly id: DividerId }
   | { readonly kind: "select" | "delete"; readonly id: PageId }
-  | { readonly kind: "move"; readonly id: PageId; readonly index: number };
+  | { readonly kind: "move"; readonly id: PageId | DividerId; readonly index: number };
 
 function hasBinding(layer: Layer) {
   return (
@@ -525,7 +525,7 @@ export function changePage(file: DesignFile, command: PageCommand): DesignFile {
   if (command.kind === "insertDivider" || command.kind === "add") {
     if (current !== undefined) return file;
     const after = command.kind === "add" ? file.activePageId : command.after;
-    const at = list.findIndex((entry) => entry.type === "page" && entry.id === after);
+    const at = list.findIndex((entry) => entry.id === after);
 
     if (at < 0) return file;
 
@@ -547,6 +547,21 @@ export function changePage(file: DesignFile, command: PageCommand): DesignFile {
   if (command.kind === "removeDivider") {
     if (current?.type !== "divider") return file;
     list.splice(index, 1);
+
+    return rebuild(file, list);
+  }
+
+  if (command.kind === "move") {
+    if (
+      current === undefined ||
+      !Number.isInteger(command.index) ||
+      command.index === index ||
+      command.index < 0 ||
+      command.index >= list.length
+    )
+      return file;
+    list.splice(index, 1);
+    list.splice(command.index, 0, current);
 
     return rebuild(file, list);
   }
@@ -580,17 +595,6 @@ export function changePage(file: DesignFile, command: PageCommand): DesignFile {
       break;
     }
 
-    case "move":
-      if (
-        !Number.isInteger(command.index) ||
-        command.index === index ||
-        command.index < 0 ||
-        command.index >= list.length
-      )
-        return file;
-      list.splice(index, 1);
-      list.splice(command.index, 0, current);
-      break;
     case "delete": {
       if (file.pages.length === 1) return file;
       list.splice(index, 1);

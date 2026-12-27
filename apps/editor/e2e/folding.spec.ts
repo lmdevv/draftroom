@@ -52,7 +52,7 @@ test.beforeEach(async ({ page }) => {
   await open(page);
 });
 
-test("collapse keeps the canvas selection and marks its nearest visible branch without a document edit", async ({
+test("collapse keeps the selected branch open, and a branch closed by hand marks its selection", async ({
   page,
 }, info) => {
   await button(page, "Sun").click();
@@ -62,20 +62,32 @@ test("collapse keeps the canvas selection and marks its nearest visible branch w
   const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
   const before = await saved();
   await page.keyboard.press("Alt+l");
+  await expect(rows(page)).toHaveText(["Dawn", "Sky", "Sun", "Dusk"]);
+  await button(page, "Collapse").first().click();
   await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
-  await page.keyboard.press("Alt+l");
   await expect(button(page, "Dawn")).toHaveAccessibleDescription("Contains selection");
   await expect(button(page, "Dawn")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByLabel("Layer name")).toHaveValue("Sun");
   expect(await bounds.boundingBox()).toEqual(position);
   await page.screenshot({ path: info.outputPath("fold-closed.png") });
   await button(page, "Expand").first().click();
+  await expect(rows(page)).toHaveText(["Dawn", "Sky", "Sun", "Dusk"]);
+  await page.keyboard.press("Shift+Escape");
+  await expect(bounds).toHaveCount(0);
+  await page.keyboard.press("Alt+l");
+  await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
+
+  // A click on the canvas opens the list as far as the layer it selects.
+  const drawn = await page.locator('[data-id="Sky"]').boundingBox();
+
+  if (drawn === null) throw new Error("Sky is not on the canvas.");
+  await page.mouse.click(drawn.x + 4, drawn.y + 4);
   await expect(rows(page)).toHaveText(["Dawn", "Sky", "Dusk"]);
-  await expect(button(page, "Sky")).toHaveAccessibleDescription("Contains selection");
-  await button(page, "Collapse all layers").click();
+  await expect(button(page, "Sky")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+Escape");
+  await page.keyboard.press("Alt+l");
   await button(page, "Expand all layers").click();
   await expect(rows(page)).toHaveText(expanded);
-  await expect(button(page, "Sun")).toHaveAttribute("aria-pressed", "true");
   expect(await saved()).toBe(before);
   await button(page, "Undo").click();
   await expect(button(page, "FORMA")).toBeVisible();
@@ -89,6 +101,19 @@ test("folds belong to a page and expire when another file reuses its IDs", async
   await button(page, "Switch to Canvas").click();
   await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
   await open(page, "Equinox");
+});
+
+test("each page keeps its own selection until its layers are gone", async ({ page }) => {
+  await button(page, "Sun").click();
+  await addPage(page);
+  await expect(page.locator(".bounds")).toHaveCount(0);
+  await button(page, "Switch to Canvas").click();
+  await expect(button(page, "Sun")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Layer name")).toHaveValue("Sun");
+  await page.keyboard.press("Shift+Escape");
+  await button(page, "Switch to Page 2").click();
+  await button(page, "Switch to Canvas").click();
+  await expect(page.locator(".bounds")).toHaveCount(0);
 });
 
 test("rename a folded child, cancel or commit once, undo, redo and reload", async ({

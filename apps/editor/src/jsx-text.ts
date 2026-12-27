@@ -61,3 +61,33 @@ export function decodeJsxEntities(raw: string): string {
     },
   );
 }
+
+const isGap = (char: string | undefined) => char === " " || char === "\t";
+
+/** Drop spaces around source indentation. Unlike `trim`, this keeps a non-breaking space. */
+function trimGap(line: string, start: boolean, end: boolean): string {
+  let from = 0;
+  let to = line.length;
+
+  if (start) while (from < to && isGap(line[from])) from += 1;
+
+  if (end) while (to > from && isGap(line[to - 1])) to -= 1;
+
+  return line.slice(from, to);
+}
+
+/**
+ * Text of raw JSX children, as a JSX compiler reads it: a line break joins its lines with one space.
+ * Whitespace collapses before entities decode, so an encoded space stays.
+ */
+export function jsxText(raw: string): string {
+  const lines = raw.replaceAll("\t", " ").split(/\r\n?|\n/);
+  const last = lines.length - 1;
+
+  return decodeJsxEntities(
+    lines
+      .map((line, index) => trimGap(line, index > 0, index < last))
+      .filter(Boolean)
+      .join(" "),
+  );
+}
