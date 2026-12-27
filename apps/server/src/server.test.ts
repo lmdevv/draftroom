@@ -6,6 +6,7 @@ import {
   apply,
   applyPatch,
   canonicalDesignJson,
+  changeComponent,
   ClientId,
   ClientMessage,
   designToReplica,
@@ -1199,5 +1200,134 @@ describe("Draftroom collaboration server", () => {
     } finally {
       sock.destroy();
     }
+  });
+
+  it("keeps concurrent different overrides on the same component instance in a shared room", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+    const box = { x: 0, y: 0, width: 220, height: 80 };
+    const cardId = LayerId.make("card");
+    const labelId = LayerId.make("label");
+    const instId = LayerId.make("inst");
+
+    const card = {
+      ...newLayer(cardId, "Frame", box),
+      border: { width: 2, color: "#1f2937" },
+      radius: 12,
+      outline: { width: 1, color: "#475569", enabled: true },
+      layout: {
+        direction: "row" as const,
+        gap: 8,
+        padding: 10,
+        align: "start" as const,
+        justify: "start" as const,
+      },
+    };
+
+    const label = { ...newLayer(labelId, "Text", box, cardId), text: "Badge" };
+
+    const initial = await Effect.runPromise(
+      Effect.gen(function* () {
+        const promoted = yield* changeComponent(
+          fromSheet({ version: 1, name: "Shared Instance", layers: [card, label] }),
+          { kind: "promote", id: cardId },
+        );
+
+        return yield* changeComponent(promoted, {
+          kind: "instantiate",
+          id: instId,
+          source: cardId,
+          parent: null,
+          x: 320,
+          y: 0,
+        });
+      }),
+    );
+
+    const room = await server.createRoom({ design: initial });
+    const pageId = initial.activePageId;
+
+    const alice = connect(server.wsUrl);
+    const bob = connect(server.wsUrl);
+    await Promise.all([alice.open(), bob.open()]);
+
+    alice.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("alice"),
+        token: Redacted.value(room.editorToken),
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice", pageId),
+      }),
+    );
+
+    const welcomeA = await alice.nextWelcome();
+
+    bob.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("bob"),
+        token: Redacted.value(room.editorToken),
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Bob", pageId),
+      }),
+    );
+
+    await bob.nextWelcome();
+    assert.isNotNull(welcomeA.snapshot);
+    const baseReplica = welcomeA.snapshot;
+
+    // Alice removes the border and overrides padding on the instance.
+    const aliceDesign = await Effect.runPromise(
+      changeComponent(initial, {
+        kind: "override",
+        id: instId,
+        slot: cardId,
+        value: { border: null, layout: { padding: { padding: 20 } } },
+      }),
+    );
+
+    // Bob concurrently overrides radius, outline, filters, and gap on the exact same instance.
+    const bobDesign = await Effect.runPromise(
+      changeComponent(initial, {
+        kind: "override",
+        id: instId,
+        slot: cardId,
+        value: {
+          radius: 24,
+          outline: { width: 2, style: "solid", color: "#2563eb", enabled: true },
+          filters: [{ kind: "blur", target: "layer", visible: true, value: 2, unit: "px" }],
+          layout: { gap: 24 },
+        },
+      }),
+    );
+
+    const patchAlice = diffReplica(baseReplica, aliceDesign, makeOpId("alice", 1));
+    const patchBob = diffReplica(baseReplica, bobDesign, makeOpId("bob", 1));
+
+    alice.send(ClientMessage.cases.PushPatch.make({ patch: patchAlice }));
+    bob.send(ClientMessage.cases.PushPatch.make({ patch: patchBob }));
+
+    const a1 = await alice.nextAccepted();
+    const a2 = await alice.nextAccepted();
+    const b1 = await bob.nextAccepted();
+    const b2 = await bob.nextAccepted();
+
+    const aliceFinal = normalizeReplica(applyConfirmed(baseReplica, [a1.confirmed, a2.confirmed]));
+    const bobFinal = normalizeReplica(applyConfirmed(baseReplica, [b1.confirmed, b2.confirmed]));
+
+    assert.isTrue(isDesign(aliceFinal));
+    assert.strictEqual(canonicalDesignJson(aliceFinal), canonicalDesignJson(bobFinal));
+
+    const inst = aliceFinal.pages[0].layers.find((layer) => layer.id === instId);
+    assert.isDefined(inst);
+    assert.isUndefined(inst.border);
+    assert.strictEqual(inst.overrides?.[cardId]?.border, null);
+    assert.strictEqual(inst.radius, 24);
+    assert.deepEqual(inst.outline, { width: 2, style: "solid", color: "#2563eb", enabled: true });
+    assert.deepEqual(inst.filters, [
+      { kind: "blur", target: "layer", visible: true, value: 2, unit: "px" },
+    ]);
+    assert.strictEqual(inst.layout?.padding, 20);
+    assert.strictEqual(inst.layout?.gap, 24);
   });
 });

@@ -343,8 +343,11 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  LayoutOverrides,
+  SlotOverridesSchema,
   VariantId,
   type ComponentProp,
+  type PaddingOverride,
   type SlotOverrides,
   borderStyles,
   type BorderEdge,
@@ -388,11 +391,12 @@ export {
   type NumberVariableCommand,
   changeColorToken,
   changeTypographyToken,
-  reconcileTokens,
   type TokenCommand,
   type ColorTokenCommand,
   type TypographyTokenCommand,
 } from "./tokens.ts";
+
+export { reconcileTokens } from "./token-links.ts";
 
 export {
   identityMatrix,

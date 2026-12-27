@@ -43,6 +43,7 @@ import {
   ThemeModeId,
   TypographyTokenId,
   withSheet,
+  type Layer,
   type ConfirmedPatch,
   type DesignFile,
   type OpId,
@@ -1592,3 +1593,148 @@ it("does not join undo entries that do more than set layer fields", () => {
   const patch = diffReplica(before, { ...base, name: "Renamed" }, makeOpId("a", 1));
   assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch)));
 });
+
+it.effect(
+  "merges concurrent different overrides on the same component instance and isolates undo",
+  () =>
+    Effect.gen(function* () {
+      const box = { x: 0, y: 0, width: 200, height: 80 };
+      const cardId = LayerId.make("card");
+      const labelId = LayerId.make("label");
+      const instId = LayerId.make("inst");
+
+      const card: Layer = {
+        ...newLayer(cardId, "Frame", box),
+        border: { width: 2, color: "#1f2937" },
+        radius: 12,
+        outline: { width: 1, color: "#334155", enabled: true },
+        shadows: [
+          {
+            inset: false,
+            visible: true,
+            x: 0,
+            y: 2,
+            blur: 6,
+            spread: 0,
+            color: "#000000",
+            opacity: 0.2,
+          },
+        ],
+        filters: [{ kind: "blur", target: "layer", visible: true, value: 1, unit: "px" }],
+        layout: { direction: "row", gap: 8, padding: 10, align: "start", justify: "start" },
+      };
+
+      const label: Layer = { ...newLayer(labelId, "Text", box, cardId), text: "Badge" };
+
+      const baseFile = fromSheet({ version: 1, name: "Overrides Room", layers: [card, label] });
+      const promoted = yield* changeComponent(baseFile, { kind: "promote", id: cardId });
+
+      const initial = yield* changeComponent(promoted, {
+        kind: "instantiate",
+        id: instId,
+        source: cardId,
+        parent: null,
+        x: 300,
+        y: 0,
+      });
+
+      const r0 = designToReplica(initial);
+
+      // Peer A removes border (null), overrides padding, and changes child text.
+      const peerA = yield* changeComponent(
+        yield* changeComponent(initial, {
+          kind: "override",
+          id: instId,
+          slot: cardId,
+          value: { border: null, layout: { padding: { padding: 24 } } },
+        }),
+        {
+          kind: "override",
+          id: instId,
+          slot: labelId,
+          value: { text: "Peer A" },
+        },
+      );
+
+      // Peer B concurrently overrides radius, outline, shadows, filters, and gap on the same instance.
+      const peerB = yield* changeComponent(initial, {
+        kind: "override",
+        id: instId,
+        slot: cardId,
+        value: {
+          radius: { topLeft: 20, topRight: 8, bottomRight: 20, bottomLeft: 8 },
+          outline: { width: 2, style: "dashed", color: "#2563eb", enabled: true },
+          shadows: { shadows: [] },
+          filters: [{ kind: "sepia", target: "layer", visible: true, value: 60, unit: "%" }],
+          layout: { gap: 28, align: "baseline" },
+        },
+      });
+
+      const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerA, makeOpId("a", 1))));
+      const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerB, makeOpId("b", 1))));
+      const undoA = captureUndoEntry(r0, patchA);
+
+      assert.isTrue(patchA.ops.some((op) => op.op === "layer.override.set"));
+      assert.isTrue(patchB.ops.some((op) => op.op === "layer.override.set"));
+
+      // Apply in both orders and assert identical convergence with BOTH peers' overrides intact.
+      const mergedAB = applyPatch(
+        applyPatch(r0, patchA, ServerSeq.make(1)),
+        patchB,
+        ServerSeq.make(2),
+      );
+
+      const mergedBA = applyPatch(
+        applyPatch(r0, patchB, ServerSeq.make(1)),
+        patchA,
+        ServerSeq.make(2),
+      );
+
+      const designAB = normalizeReplica(mergedAB);
+      const designBA = normalizeReplica(mergedBA);
+      assert.strictEqual(canonicalDesignJson(designAB), canonicalDesignJson(designBA));
+
+      const inst = designAB.pages[0].layers.find((layer) => layer.id === instId);
+      const child = designAB.pages[0].layers.find((layer) => layer.parent === instId);
+      assert.isDefined(inst);
+      assert.isDefined(child);
+
+      // Peer A's changes survived:
+      assert.isUndefined(inst.border);
+      assert.strictEqual(inst.overrides?.[cardId]?.border, null);
+      assert.strictEqual(inst.layout?.padding, 24);
+      assert.strictEqual(child.text, "Peer A");
+
+      // Peer B's changes survived on the exact same slot and layout object:
+      assert.deepEqual(inst.radius, { topLeft: 20, topRight: 8, bottomRight: 20, bottomLeft: 8 });
+      assert.deepEqual(inst.outline, {
+        width: 2,
+        style: "dashed",
+        color: "#2563eb",
+        enabled: true,
+      });
+      assert.deepEqual(inst.shadows, []);
+      assert.deepEqual(inst.filters, [
+        { kind: "sepia", target: "layer", visible: true, value: 60, unit: "%" },
+      ]);
+      assert.strictEqual(inst.layout?.gap, 28);
+      assert.strictEqual(inst.layout?.align, "baseline");
+
+      // Peer A undoes their edit -> Peer A's overrides revert, Peer B's overrides stay intact!
+      const { patch: undoPatchA } = buildUndoPatch(mergedAB, undoA, makeOpId("a", 2));
+      const afterUndoA = normalizeReplica(applyPatch(mergedAB, undoPatchA, ServerSeq.make(3)));
+      const instAfterUndo = afterUndoA.pages[0].layers.find((layer) => layer.id === instId);
+      const childAfterUndo = afterUndoA.pages[0].layers.find((layer) => layer.parent === instId);
+      assert.deepEqual(instAfterUndo?.border, { width: 2, color: "#1f2937" });
+      assert.strictEqual(instAfterUndo?.layout?.padding, 10);
+      assert.strictEqual(childAfterUndo?.text, "Badge");
+      assert.deepEqual(instAfterUndo?.radius, {
+        topLeft: 20,
+        topRight: 8,
+        bottomRight: 20,
+        bottomLeft: 8,
+      });
+      assert.strictEqual(instAfterUndo?.layout?.gap, 28);
+      assert.strictEqual(instAfterUndo?.layout?.align, "baseline");
+    }),
+);

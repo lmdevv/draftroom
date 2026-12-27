@@ -228,6 +228,12 @@ const keys: readonly (keyof SlotOverrides)[] = [
   "hidden",
   "typography",
   "opacity",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout",
   "exports",
 ];
 

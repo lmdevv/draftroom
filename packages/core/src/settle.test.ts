@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Array as Arr, Effect, Schema } from "effect";
 import {
   activePage,
   apply,
@@ -124,7 +124,33 @@ it.effect("an edited instance in an older file survives being shared", () =>
   Effect.gen(function* () {
     const { before, edited } = yield* editInstance;
     // Earlier versions detached the layer but left the token in its override.
-    const older = reconcileTokens(edited, before);
+    const detached = reconcileTokens(edited, before);
+    const [page, ...others] = detached.pages;
+
+    const older: DesignFile = {
+      ...detached,
+      pages: [
+        {
+          ...page,
+          layers: Arr.map(page.layers, (layer) =>
+            layer.id === copy
+              ? {
+                  ...layer,
+                  overrides: {
+                    [pill]: { fill: { fill: "#ff0000", fillToken: ColorTokenId.make("brand") } },
+                    [label]: {
+                      ...layer.overrides?.[label],
+                      fill: { fill: "#00ff00", fillToken: ColorTokenId.make("brand") },
+                    },
+                  },
+                }
+              : layer,
+          ),
+        },
+        ...others,
+      ],
+    };
+
     assert.isDefined(copied(older).overrides?.[pill]?.fill?.fillToken);
 
     const opened = yield* readDesign(yield* writeDesign(older));

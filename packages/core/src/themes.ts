@@ -1,7 +1,8 @@
 import { Array as Arr, Effect, Schema, Struct } from "effect";
 import { editableRoots, ThemeMode, type ThemeModeId, type LayerId } from "./model.ts";
 import { activePage, type DesignFile } from "./pages.ts";
-import { reconcileTokens, removeOverride } from "./tokens.ts";
+import { reconcileTokens } from "./token-links.ts";
+import { removeOverride } from "./tokens.ts";
 
 class InvalidTheme extends Schema.TaggedError<InvalidTheme, { readonly brand: unique symbol }>()(
   "InvalidTheme",
