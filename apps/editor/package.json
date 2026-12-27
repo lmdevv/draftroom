@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./server/ai-provider": "./server/ai-provider.ts",
     "./server/mcp": "./server/mcp.ts",
     "./server/remote-image": "./server/remote-image.ts",
     "./desktop-protocol": "./src/desktop-protocol.ts",
