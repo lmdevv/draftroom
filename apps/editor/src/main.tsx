@@ -2302,7 +2302,8 @@ function Editor() {
               void addHtml(file, main.current);
             else if (
               !viewer &&
-              (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|gif|svg)$/i.test(file.name))
+              (file.type.startsWith("image/") ||
+                /\.(?:png|webp|jpe?g|gif|svg|heic|heif)$/i.test(file.name))
             )
               void addImages([file]);
             else void openPickedFile(file);
