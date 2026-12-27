@@ -35,12 +35,15 @@ type BrowserSession = {
 
 type Entry = (typeof tools)[number] | (typeof editTools)[number];
 
+/** JSX needs the local server's native parser, which a page cannot reach. */
+const browserEditTools = editTools.filter((entry) => entry.name !== "write_jsx");
+
 function browserEntry(entry: Entry) {
   if (entry.name === "get_font_family_info")
     return {
       ...entry,
       description:
-        "Get styles and weights for one web font family. Installed fonts are not shared.",
+        "Get styles and weights for one or more web font families (`family` or `familyNames`). Installed fonts are not shared.",
     };
 
   if (entry.name === "write_jsx_component") {
@@ -125,10 +128,10 @@ export function registerWebMcp(context: ModelContext, session: BrowserSession): 
         const exit = await Effect.runPromiseExit(session.answer(call.value), { signal });
 
         if (!current() || Exit.isFailure(exit)) return unavailable();
-        const { isError, data, attachment } = exit.value;
+        const { isError, data, attachment, attachments } = exit.value;
 
         // An in-page caller must never acquire mutable references to the editor's live state.
-        return toolResult(isError, structuredClone(data), attachment);
+        return toolResult(isError, structuredClone(data), attachment, attachments);
       },
     };
   }
@@ -138,7 +141,7 @@ export function registerWebMcp(context: ModelContext, session: BrowserSession): 
       const manifest = tools.map((entry) => describe(entry, true));
 
       if (session.mode === "editing")
-        for (const entry of editTools) manifest.push(describe(entry, false));
+        for (const entry of browserEditTools) manifest.push(describe(entry, false));
 
       await Promise.all(
         manifest.map(async (tool) => {

@@ -557,9 +557,20 @@ export {
 export {
   CommentThreadNotFound,
   getCommentThread,
+  listCommentThreadAuthors,
   listCommentThreads,
   UNTRUSTED_COMMENT_NOTICE,
 } from "./mcp-comments.ts";
+
+export { getGuide, GuideTopic } from "./mcp-guides.ts";
+
+export {
+  extractFillImage,
+  FillImageLayerNotFound,
+  NoImageFill,
+  type ExtractedFillImage,
+  type FillImageMimeType,
+} from "./mcp-fill-image.ts";
 
 export {
   defaultDisplayNameFromEmail,
@@ -599,6 +610,8 @@ export {
   describeMcpToolSpec,
   EditCall,
   editTools,
+  ExportFormat,
+  ExportMimeType,
   FileCall,
   FileId,
   fileTools,
@@ -614,6 +627,7 @@ export {
   Query,
   ReadCall,
   Reply,
+  ReplyAttachment,
   sanitizeClientField,
   ToolCall,
   toolResult,
@@ -702,7 +716,10 @@ export type Command =
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
-  /** Place each copied branch directly above the layer it came from, or the frame it left. */
+  /**
+   * Place each copied branch directly above the layer it came from, or the frame it left. A copy
+   * from another page has no source here and goes to the front.
+   */
   | {
       readonly kind: "duplicate";
       readonly layers: readonly Layer[];
@@ -808,19 +825,19 @@ function addDuplicates(
   sources: ReadonlyMap<LayerId, LayerId>,
 ): Sheet {
   const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
+  const copied = new Set(copies.map((copy) => copy.id));
 
   // Someone else may have deleted a source or a target since the copy began. A copy without its
   // source goes to the front, and one without its target has no place left.
   const placed = copies.flatMap((copy) => {
+    if (copy.parent !== null && (copied.has(copy.parent) || !byId.has(copy.parent))) return [];
     const source = sources.get(copy.id);
-
-    if (source === undefined || (copy.parent !== null && !byId.has(copy.parent))) return [];
     const ids = descendants({ ...doc, layers: copies }, new Set([copy.id]));
 
     return [
       {
         branch: copies.filter((layer) => ids.has(layer.id)),
-        above: branchIn(byId, source, copy.parent),
+        above: source === undefined ? undefined : branchIn(byId, source, copy.parent),
       },
     ];
   });

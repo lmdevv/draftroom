@@ -1249,14 +1249,30 @@ function libraryHistory(current: State, directory: Directory) {
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      if (collab.isCollaborative() && call.name !== "list_files")
+      const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
+
+      if (collab.isCollaborative() && !readOnlyLibraryCall)
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
 
       if (current.autosave !== "ready")
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
       const plan = yield* planLibrary(call, current.directory, current.design);
 
-      if (call.name === "list_files") return [plan.data, current] as const;
+      if (readOnlyLibraryCall) return [plan.data, current] as const;
+
+      if (plan.openTarget !== undefined) {
+        const next = yield* persist(
+          { ...current, ...switchTo(current, plan.openTarget), past: [], future: [] },
+          current,
+        );
+
+        if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+
+        return [plan.data, next] as const;
+      }
+
+      if (plan.directory === current.directory && plan.design === current.design)
+        return [plan.data, current] as const;
 
       const next =
         plan.directory === current.directory

@@ -79,6 +79,7 @@ function connectRelayTab(
   );
 
   let latestState: RelayStatePayload | undefined;
+  const cancelled: string[] = [];
 
   const opened = new Promise<void>((done, reject) => {
     ws.once("open", () => {
@@ -104,6 +105,9 @@ function connectRelayTab(
     RelayTabHostMessage.match(parsed.value, {
       RelayState: (state) => {
         latestState = state;
+      },
+      RelayCancel: ({ id }) => {
+        cancelled.push(id);
       },
       RelayCall: (incoming) => {
         void onCall(incoming).then((result) => {
@@ -140,6 +144,7 @@ function connectRelayTab(
 
   return {
     opened,
+    cancelled,
     state: () => latestState,
     sendFileReady: (nextToken: string, nextName: string) => {
       ws.send(
@@ -622,6 +627,67 @@ it("handles closed app, launcher with spaces, approval, editing, port changes, i
   }
   // Starts several real processes, so it needs longer than the default on a busy machine.
 }, 30_000);
+
+it("passes a cancelled call and a closed agent on to the tab", async () => {
+  const profileDir = await tempDir("draftroom-relay-cancel-");
+  const temp = await fixture();
+  const running = await startHost(profileDir, temp.dist);
+  const received: string[] = [];
+
+  const tab = connectRelayTab(running.url, "tab-a", "tok-a", "Poster", (incoming) => {
+    received.push(incoming.id);
+
+    return new Promise(() => undefined);
+  });
+
+  const agent = await connectStdioAgent({
+    command: process.execPath,
+    args: [relayBundlePath, "mcp"],
+    name: "agent-cancel",
+    env: { DRAFTROOM_PROFILE: profileDir, PATH: "/usr/bin:/bin" },
+  });
+
+  try {
+    await tab.opened;
+
+    const session = await waitFor(() =>
+      running.host.relaySessions().find((entry) => entry.client.name === "agent-cancel"),
+    );
+
+    tab.sendAction(RelayControlAction.cases.ApproveReadOnly.make({ sessionId: session.sessionId }));
+    await waitFor(() => running.host.relaySessions().find((entry) => entry.mode === "read-only"));
+
+    const call = (signal?: AbortSignal) =>
+      agent.client
+        .callTool(
+          { name: "get_basic_info", arguments: {} },
+          undefined,
+          signal === undefined ? {} : { signal },
+        )
+        .catch(() => undefined);
+
+    const abort = new AbortController();
+    const dropped = call(abort.signal);
+    await waitFor(() => (received.length === 1 ? true : undefined));
+    abort.abort();
+    await dropped;
+    await waitFor(() => (tab.cancelled.length === 1 ? true : undefined));
+    expect(tab.cancelled).toEqual(received);
+
+    const orphaned = call();
+    await waitFor(() => (received.length === 2 ? true : undefined));
+    await agent.close();
+    await orphaned;
+    await waitFor(() => (tab.cancelled.length === 2 ? true : undefined));
+    expect(tab.cancelled).toEqual(received);
+  } finally {
+    await agent.close();
+    await tab.close();
+    await running.close();
+    await removeTree(profileDir);
+    await temp.remove();
+  }
+});
 
 it("stays away after the user denies or disconnects it, until Draftroom or the agent restarts", async () => {
   const profileDir = await tempDir("draftroom-relay-deny");

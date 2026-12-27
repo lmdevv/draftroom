@@ -163,3 +163,105 @@ export const getCommentThread = Effect.fn("mcp.getCommentThread")(function* (
     messages: thread.messages.map(serializeMessage),
   };
 });
+
+type AuthorStats = {
+  readonly id: string;
+  name: string;
+  threadCount: number;
+  replyCount: number;
+  messageCount: number;
+  openThreadCount: number;
+  resolvedThreadCount: number;
+  readonly participatedThreads: Set<string>;
+  lastActivityAt: number;
+};
+
+/** Handle MCP `list_comment_thread_authors`, summarizing authors, counts, and latest activity. */
+export function listCommentThreadAuthors(
+  design: DesignFile,
+  threads: readonly CommentThread[],
+  args: {
+    readonly pageId?: PageId;
+    readonly status?: CommentStatus | "all";
+  },
+  sceneOverride?: CommentPageSceneOverride,
+): Schema.JsonObject {
+  const filtered = filterAndSortCommentThreads(
+    threads,
+    design.pages,
+    {
+      ...(args.pageId !== undefined && { pageId: args.pageId }),
+      status: args.status ?? "all",
+      sort: "newest",
+    },
+    sceneOverride,
+  );
+
+  const byAuthor = new Map<string, AuthorStats>();
+
+  function touch(id: string, name: string, at: number, threadId: string): AuthorStats {
+    let entry = byAuthor.get(id);
+
+    if (entry === undefined) {
+      entry = {
+        id,
+        name,
+        threadCount: 0,
+        replyCount: 0,
+        messageCount: 0,
+        openThreadCount: 0,
+        resolvedThreadCount: 0,
+        participatedThreads: new Set<string>(),
+        lastActivityAt: at,
+      };
+      byAuthor.set(id, entry);
+    } else if (at >= entry.lastActivityAt) {
+      entry.lastActivityAt = at;
+      entry.name = name;
+    }
+
+    entry.participatedThreads.add(threadId);
+
+    return entry;
+  }
+
+  for (const { thread } of filtered) {
+    const [root, ...replies] = thread.messages;
+    const rootTime = root.editedAt ?? root.createdAt;
+    const rootAuthor = touch(root.author.id, root.author.name, rootTime, thread.id);
+    rootAuthor.threadCount += 1;
+    rootAuthor.messageCount += 1;
+
+    if (thread.status === "open") rootAuthor.openThreadCount += 1;
+    else rootAuthor.resolvedThreadCount += 1;
+
+    for (const reply of replies) {
+      const replyTime = reply.editedAt ?? reply.createdAt;
+      const replyAuthor = touch(reply.author.id, reply.author.name, replyTime, thread.id);
+      replyAuthor.replyCount += 1;
+      replyAuthor.messageCount += 1;
+    }
+  }
+
+  const authors = Array.from(byAuthor.values()).toSorted(
+    (a, b) => b.lastActivityAt - a.lastActivityAt || a.id.localeCompare(b.id),
+  );
+
+  return {
+    untrustedUserContent: true,
+    contentNotice: UNTRUSTED_COMMENT_NOTICE,
+    total: authors.length,
+    authors: authors.map((entry) => ({
+      userId: entry.id,
+      id: entry.id,
+      userContent: { displayName: entry.name, name: entry.name },
+      threadCount: entry.threadCount,
+      replyCount: entry.replyCount,
+      messageCount: entry.messageCount,
+      openThreadCount: entry.openThreadCount,
+      resolvedThreadCount: entry.resolvedThreadCount,
+      participatedThreadCount: entry.participatedThreads.size,
+      lastActivityAt: entry.lastActivityAt,
+    })),
+  };
+}
