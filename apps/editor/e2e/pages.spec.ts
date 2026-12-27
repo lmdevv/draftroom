@@ -194,7 +194,8 @@ test("page icons and dividers support keyboard, undo, switching and reset withou
   await expect(button(page, "Reset page icon")).toBeDisabled();
   await expect(
     page.getByRole("group", { name: "Page icon" }).getByRole("button", { name: /^Use / }),
-  ).toHaveCount(17);
+  ).toHaveCount(18);
+  await expect(button(page, "Use Junk icon")).toBeVisible();
   await button(page, "Use Arrow icon").press("ArrowDown");
   await expect(button(page, "Use Design icon")).toBeFocused();
   await page.keyboard.press("ArrowRight");
@@ -218,6 +219,10 @@ test("page icons and dividers support keyboard, undo, switching and reset withou
   await expect(tab(page, "Page 2")).toHaveAttribute("aria-current", "page");
   await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "vector");
   await canvas.click();
+  await action(page, "Use Junk icon");
+  await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "junk");
+  await page.reload();
+  await expect(tab(page, "Canvas").locator("svg")).toHaveAttribute("data-page-icon", "junk");
   await action(page, "Reset page icon");
   await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "default");
   await divider.hover();
