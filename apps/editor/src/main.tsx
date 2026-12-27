@@ -78,6 +78,7 @@ import {
   shaderDefinition,
   sizingWithMode,
   swapPaints,
+  classifyCssTokenPaste,
   themeClipboardMarker,
   toWorld,
   zoomAt,
@@ -101,6 +102,8 @@ import {
   type Box,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
+import { shaderSampleImage } from "./shader-sample.ts";
+import type { PreviewEdits } from "./inspector-selection.ts";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -111,7 +114,7 @@ import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
 import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
-import { Canvas, fresh, type ResizePreview } from "./canvas.tsx";
+import { Canvas, fresh, type PanelPreview } from "./canvas.tsx";
 import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
   isOpenLinksInDesktopEnabled,
@@ -963,58 +966,25 @@ function Editor() {
     if (!stage || hasActiveGesture() || sample !== null) return;
     setShaderMenuOpen(false);
     const def = shaderDefinition(kind);
-
-    if (
-      selection.size === 1 &&
-      first !== undefined &&
-      first.group !== true &&
-      def.image !== "none" &&
-      !Predicate.isString(first.fill) &&
-      first.fill.kind === "image"
-    ) {
-      const fill = defaultShaderFill(kind, { image: first.fill.src });
-      session.dispatch({
-        kind: "change",
-        edits: new Map([[first.id, { fill, fillEnabled: true }]]),
-      });
-      choose("Select");
-
-      return;
-    }
-
-    const parentFrame =
-      selection.size === 1 && first !== undefined && first.kind === "Frame" && first.group !== true
-        ? first
-        : undefined;
-
-    const width = 320;
-    const height = 240;
+    const width = 800;
+    const height = 600;
 
     const midpoint = toWorld(camera, {
       x: stage.clientWidth / 2,
       y: stage.clientHeight / 2,
     });
 
-    const origin =
-      parentFrame !== undefined
-        ? {
-            x: Math.round((parentFrame.width - width) / 2),
-            y: Math.round((parentFrame.height - height) / 2),
-          }
-        : {
-            x: Math.round(midpoint.x - width / 2),
-            y: Math.round(midpoint.y - height / 2),
-          };
+    const origin = {
+      x: Math.round(midpoint.x - width / 2),
+      y: Math.round(midpoint.y - height / 2),
+    };
+
+    const sampleSrc = shaderSampleImage(kind);
 
     const layer: Layer = {
-      ...newLayer(
-        fresh(),
-        "Rectangle",
-        { x: origin.x, y: origin.y, width, height },
-        parentFrame?.id ?? null,
-      ),
+      ...newLayer(fresh(), "Rectangle", { x: origin.x, y: origin.y, width, height }, null),
       name: def.label,
-      fill: defaultShaderFill(kind),
+      fill: defaultShaderFill(kind, sampleSrc !== undefined ? { image: sampleSrc } : undefined),
     };
 
     session.dispatch({ kind: "add", layers: [layer] });
@@ -1216,6 +1186,7 @@ function Editor() {
       scene: indexScene(sheet, stage),
       rect: stage.getBoundingClientRect(),
       background: getComputedStyle(surface).backgroundColor,
+      stage,
     });
   }
 
@@ -1384,7 +1355,7 @@ function Editor() {
 
   /** The scene at the start of a label drag. After that the canvas shows the preview. */
   const resizingFrom = useRef<Scene | null>(null);
-  const [resizing, setResizing] = useState<ResizePreview | null>(null);
+  const [panelPreview, setPanelPreview] = useState<PanelPreview | null>(null);
 
   function setSize(layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) {
     const scene = resizingFrom.current ?? indexScene(sheet, main.current ?? undefined);
@@ -1402,15 +1373,19 @@ function Editor() {
   ) {
     if (next === null) {
       resizingFrom.current = null;
-      setResizing(null);
+      setPanelPreview(null);
 
       return;
     }
 
     const scene = (resizingFrom.current ??= indexScene(sheet, main.current ?? undefined));
     const edits = sizeEdits(scene, layers, field, next);
-    setResizing({ command: { kind: "change", edits }, scene });
+    setPanelPreview({ command: { kind: "change", edits }, scene });
   }
+
+  /** Show other edits of the panel while they are dragged. */
+  const previewEdits: PreviewEdits = (edits) =>
+    setPanelPreview(edits === null ? null : { command: { kind: "change", edits } });
 
   function arrange(action: Arrangement) {
     if (!canAlign || (action.mode === "distribute" && !canDistribute) || hasActiveGesture()) return;
@@ -1996,6 +1971,12 @@ function Editor() {
 
     if (plain.startsWith(themeClipboardMarker)) {
       session.pasteThemeText(plain);
+
+      return true;
+    }
+
+    if (classifyCssTokenPaste(plain) !== "not-tokens") {
+      session.pasteCssTokensText(plain);
 
       return true;
     }
@@ -3366,7 +3347,6 @@ function Editor() {
       <LeftPanel
         tab={leftTab}
         choose={setLeftTab}
-        readOnly={viewer}
         components={
           <ComponentsPanel
             design={design}
@@ -3390,6 +3370,8 @@ function Editor() {
             target={inspected}
             editable={first !== undefined}
             googleFontsEnabled={googleFonts.enabled}
+            visible={leftTab === "theme" && interfaceMode === "full" && !dashboard}
+            readOnly={viewer}
           />
         }
         design={
@@ -3463,7 +3445,7 @@ function Editor() {
           readOnly={viewer}
           lastText={lastText}
           previewSelection={previewSelection}
-          resizing={resizing}
+          panelPreview={panelPreview}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
@@ -3841,6 +3823,7 @@ function Editor() {
             setSizing={setSizing}
             setSize={setSize}
             previewSize={previewSize}
+            previewEdits={previewEdits}
             scene={tree}
             layers={members}
             selection={selection}

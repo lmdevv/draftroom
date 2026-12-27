@@ -12,6 +12,7 @@ import {
   type TypographyToken,
   type Layer,
   type Typography,
+  mergeTypeStyle,
 } from "@draftroom/core";
 import { Predicate } from "effect";
 import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
@@ -374,6 +375,7 @@ export function TypographyControls({
           tokens={tokens}
           identify={(id) => TypographyTokenId.make(id)}
           dispatch={session.typographyToken}
+          merge={mergeTypeStyle}
           renderFields={(value, change) => (
             <TypeFields
               value={value}

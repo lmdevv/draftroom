@@ -26,6 +26,8 @@ import {
   type ShaderKind,
 } from "@draftroom/core";
 
+import { shaderSampleImage } from "./shader-sample.ts";
+
 export { gradientCss, isGradient, isSizedRadial, type Gradient } from "@draftroom/core";
 
 export type ColorStop = Gradient["stops"][number];
@@ -233,6 +235,8 @@ export function changeFill(
   size?: GradientBox,
 ): Layer["fill"] {
   if (isShaderKind(kind)) {
+    const sampleSrc = shaderSampleImage(kind);
+
     if (isShaderFill(fill)) {
       if (fill.kind === kind) return fill;
 
@@ -241,6 +245,7 @@ export function changeFill(
       if (fill.colors !== undefined) seed = { ...seed, colors: fill.colors };
 
       if (fill.image !== undefined) seed = { ...seed, image: fill.image };
+      else if (sampleSrc !== undefined) seed = { ...seed, image: sampleSrc };
 
       return defaultShaderFill(kind, seed);
     }
@@ -252,16 +257,22 @@ export function changeFill(
       const hex = toSrgbHex(fill);
       const light = isLightColor(fill);
 
-      return defaultShaderFill(kind, { colors: [hex, light ? "#1f2430" : "#f4e8c1"] });
+      return defaultShaderFill(kind, {
+        colors: [hex, light ? "#1f2430" : "#f4e8c1"],
+        ...(sampleSrc !== undefined && { image: sampleSrc }),
+      });
     }
 
     if (isGradient(fill)) {
       const colors = fill.stops.slice(0, 4).map((stop) => toSrgbHex(stop.color));
 
-      return defaultShaderFill(kind, { colors });
+      return defaultShaderFill(kind, {
+        colors,
+        ...(sampleSrc !== undefined && { image: sampleSrc }),
+      });
     }
 
-    return defaultShaderFill(kind);
+    return defaultShaderFill(kind, sampleSrc !== undefined ? { image: sampleSrc } : undefined);
   }
 
   if (isShaderFill(fill)) {

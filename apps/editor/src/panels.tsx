@@ -1,3 +1,4 @@
+import { stopActivationKeys } from "./activation-keys.ts";
 import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
@@ -69,7 +70,7 @@ import {
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, shared, type PreviewEdits } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
@@ -82,7 +83,7 @@ import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import type { RowClick } from "./selection.ts";
-import { hasImage } from "./fill-stack.ts";
+import { hasImage, hasShader } from "./fill-stack.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { PageFillControls } from "./page-fill-controls.tsx";
 import { SelectionColorsControls } from "./selection-colors.tsx";
@@ -177,6 +178,7 @@ export function Toolbar({
           aria-pressed={shadersOpen}
           aria-expanded={shadersOpen}
           title="Shaders (S)"
+          onKeyDown={stopActivationKeys}
           onClick={onToggleShaders}
         >
           <Sparkles size={19} />
@@ -222,6 +224,8 @@ function rowIcon(layer: Layer) {
   if (layer.instanceOf) return Hexagon;
 
   if (layer.group === true) return Group;
+
+  if (hasShader(layer)) return Sparkles;
 
   if (hasImage(layer)) return ImageIcon;
 
@@ -537,7 +541,10 @@ export const Layers = memo(function Layers({
                 onDragEnd={endDrag}
                 style={{ opacity: hidden || isDragging ? 0.45 : isDimmed ? 0.58 : 1 }}
               >
-                <Icon className={iconClass} />
+                <Icon
+                  className={iconClass}
+                  data-layer-icon={hasShader(layer) ? "shader" : undefined}
+                />
                 <span>{layer.name}</span>
                 {layer.contentSlot !== undefined ? (
                   <span className="slot-badge" title={"Slot: " + layer.contentSlot}>
@@ -1179,6 +1186,7 @@ type Details = {
     field: "width" | "height",
     next: SizeFieldValue | null,
   ) => void;
+  previewEdits: PreviewEdits;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1219,6 +1227,7 @@ export function Inspector({
   setSizing,
   setSize,
   previewSize,
+  previewEdits,
   group,
   ungroup,
   wrap,
@@ -1862,6 +1871,7 @@ export function Inspector({
           paintMode={paintMode}
           styles={styles}
           sample={sample}
+          previewEdits={previewEdits}
           layers={layers}
           selection={selection}
           swap={swap}

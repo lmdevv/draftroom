@@ -39,6 +39,7 @@ import {
 } from "@paper-design/shaders";
 import {
   isShaderFill,
+  legacyShaderDefaultFit,
   shaderDefinition,
   type Layer,
   type ShaderFill,
@@ -946,11 +947,7 @@ function ensureImageTexture(
 }
 
 function defaultFitFor(kind: ShaderKind): number {
-  const def = shaderDefinition(kind);
-
-  if (def.image !== "none" && def.imageProcessor === undefined) return ShaderFitOptions.cover;
-
-  return def.sizingMode === "object" ? ShaderFitOptions.contain : ShaderFitOptions.none;
+  return ShaderFitOptions[legacyShaderDefaultFit(kind)];
 }
 
 function setFloat(

@@ -17,6 +17,7 @@ import {
   MigratedLayer,
   validTree,
   validFillToken,
+  validShaderColorTokens,
   TypographyToken,
   validTypographyToken,
   Layer,
@@ -25,6 +26,7 @@ import {
   type Sheet,
 } from "./model.ts";
 import { CommentThread } from "./comments.ts";
+import { hasShaderLinks, withoutShaderLinks } from "./shader-links.ts";
 import type { Shown } from "./resize.ts";
 
 export { PageId };
@@ -217,7 +219,11 @@ function validDesignInvariants({
       )
         return false;
 
-      if (!validFillToken(layer, colors, mode) || !validTypographyToken(layer, types, mode))
+      if (
+        !validFillToken(layer, colors, mode) ||
+        !validShaderColorTokens(layer, colors, mode) ||
+        !validTypographyToken(layer, types, mode)
+      )
         return false;
     }
   }
@@ -296,7 +302,8 @@ function hasBinding(layer: Layer) {
     layer.numberBindings !== undefined ||
     layer.tokenBindings !== undefined ||
     layer.fillToken !== undefined ||
-    layer.typographyToken !== undefined
+    layer.typographyToken !== undefined ||
+    hasShaderLinks(layer)
   );
 }
 
@@ -307,13 +314,15 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? Struct.omit(layer, [
-              "fillToken",
-              "typographyToken",
-              "numberBindings",
-              "tokenBindings",
-              "themeMode",
-            ])
+          ? withoutShaderLinks(
+              Struct.omit(layer, [
+                "fillToken",
+                "typographyToken",
+                "numberBindings",
+                "tokenBindings",
+                "themeMode",
+              ]),
+            )
           : layer,
       )
     : sheet.layers;

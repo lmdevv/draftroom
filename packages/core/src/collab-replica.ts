@@ -28,13 +28,13 @@ import {
 } from "./collab-styles.ts";
 import {
   dropImpossibleOverrides,
+  dropLostOverrideShaderLinks,
   isOwnContentSlot,
   propagateComponents,
   reachableComponents,
   rescueStrandedLayers,
   validComponents,
 } from "./components.ts";
-import { CONTENT_SLOTS_ROOM_VERSION, type RoomVersion } from "./room-version.ts";
 import {
   canSize,
   clearThemeTokenOverrides,
@@ -73,6 +73,7 @@ import {
   type VariantId,
 } from "./model.ts";
 import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
+import { followShaderTokens, hasShaderLinks } from "./shader-links.ts";
 import {
   compareByOrderThenId,
   compareOrderKeys,
@@ -1446,6 +1447,110 @@ function unsetLayerOverrideField(
   return { ...fields, overrides: { ...fields.overrides, [slot]: nextSlot } };
 }
 
+/** Color tokens that a room deleted, with the value they would have now. */
+function lostColorTokens(
+  replica: Replica,
+  validModeIds: ReadonlySet<ThemeModeId>,
+): ReadonlyMap<ColorTokenId, ColorToken> {
+  const records = Object.values(replica.colorTokens);
+
+  if (records.every((record) => record.alive)) return new Map();
+  const gone = new Set(records.filter((record) => !record.alive).map((record) => record.id));
+
+  const restored = (record: (typeof records)[number]) => ({ ...record, alive: true });
+  const every = normalizeTokenFamily(records.map(restored), validModeIds);
+
+  return new Map(every.filter(({ id }) => gone.has(id)).map((token) => [token.id, token]));
+}
+
+/** Reads stored fills the way a room shows them. */
+export type ShownFills = {
+  readonly onLayer: (record: LayerRecord) => LayerRecord;
+  readonly inOverride: (
+    instance: LayerId,
+    slot: LayerId,
+    set: LayerOverrideFieldSet,
+  ) => LayerOverrideFieldSet;
+};
+
+/** For values that both come from what the room stores. */
+const asStored: ShownFills = {
+  onLayer: (record) => record,
+  inOverride: (_instance, _slot, set) => set,
+};
+
+/**
+ * Shader colors follow their tokens when documents merge. A token or theme change therefore must
+ * not write the fills that use the token, because that would undo what others change in them.
+ *
+ * @param settled - The room with the token and theme changes of the same patch.
+ */
+export function shownFills(
+  settled: () => Replica,
+  after: DesignFile,
+  layers: readonly Layer[],
+): ShownFills {
+  let context:
+    | {
+        readonly follow: <Item extends Pick<Layer, "fill" | "fillStack">>(
+          item: Item,
+          mode: ThemeModeId | null,
+        ) => Item;
+        readonly modes: ReadonlyMap<LayerId, ThemeModeId | null>;
+        /** The mode of each layer inside an instance, by the ID an override uses for it. */
+        readonly slots: ReadonlyMap<string, ThemeModeId | null>;
+      }
+    | undefined;
+
+  function read() {
+    if (context !== undefined) return context;
+    const validModeIds = new Set((after.themeModes ?? []).map((mode) => mode.id));
+    const tokens = new Map((after.colorTokens ?? []).map((token) => [token.id, token]));
+    const lost = lostColorTokens(settled(), validModeIds);
+    const modes = layerModes(layers, after.themeMode, validModeIds);
+    const slots = new Map<string, ThemeModeId | null>();
+    const instances = new Map<LayerId, LayerId>();
+
+    for (const layer of layers) {
+      const outer = layer.parent === null ? undefined : instances.get(layer.parent);
+      const instance = outer ?? (layer.instanceOf === undefined ? undefined : layer.id);
+
+      if (instance === undefined) continue;
+      instances.set(layer.id, instance);
+
+      if (layer.sourceNodeId !== undefined)
+        slots.set(slotKey(instance, layer.sourceNodeId), modes.get(layer.id) ?? null);
+    }
+
+    context = {
+      follow: (item, mode) => followShaderTokens(item, tokens, mode, lost),
+      modes,
+      slots,
+    };
+
+    return context;
+  }
+
+  return {
+    onLayer: (record) => {
+      if (!hasShaderLinks(record.fields)) return record;
+      const { follow, modes } = read();
+
+      return { ...record, fields: follow(record.fields, modes.get(record.id) ?? null) };
+    },
+    inOverride: (instance, slot, set) => {
+      if (set.field !== "fill" || !hasShaderLinks(set.value)) return set;
+      const { follow, modes, slots } = read();
+      // The instance itself is stored under the ID of its main component.
+      const mode = slots.get(slotKey(instance, slot)) ?? modes.get(instance) ?? null;
+
+      return { field: "fill", value: follow(set.value, mode) };
+    },
+  };
+}
+
+const slotKey = (instance: LayerId, slot: LayerId) => instance + "\n" + slot;
+
 const fillOpacityLink = "tokenBindings.fillOpacity";
 
 function equalOptionalOverride(
@@ -1459,6 +1564,7 @@ function diffLayerOverrides(
   id: LayerId,
   prev: LayerFieldsRecord["overrides"],
   next: LayerFieldsRecord["overrides"],
+  shown: ShownFills,
   ops: PatchOp[],
 ): void {
   if (prev === undefined && next === undefined) return;
@@ -1472,13 +1578,15 @@ function diffLayerOverrides(
     const prevSlot = prev?.[slot];
     const nextSlot = next?.[slot];
 
+    const shownField = (override: SlotOverrides | undefined, field: LayerOverrideFieldKey) => {
+      const set = readSlotOverrideField(override, field);
+
+      return set === undefined ? undefined : shown.inOverride(id, slot, set);
+    };
+
     const changed = new Set(
       allLayerOverrideFields.filter(
-        (field) =>
-          !equalOptionalOverride(
-            readSlotOverrideField(prevSlot, field),
-            readSlotOverrideField(nextSlot, field),
-          ),
+        (field) => !equalOptionalOverride(shownField(prevSlot, field), shownField(nextSlot, field)),
       ),
     );
 
@@ -1508,6 +1616,68 @@ const optionalLayerFieldSet: ReadonlySet<string> = new Set(optionalLayerFields);
 
 function isOptionalLayerField(field: LayerFieldSet["field"]): field is OptionalLayerField {
   return optionalLayerFieldSet.has(field);
+}
+
+/** Write the operations that give a stored layer these fields. Where the layer sits is separate. */
+function diffLayerContent(
+  prev: LayerRecord,
+  nextFields: LayerFieldsRecord,
+  shown: ShownFills,
+  opId: OpId,
+  ops: PatchOp[],
+): void {
+  const { id } = prev;
+  const fillOps = diffFills(id, prev, nextFields, opId);
+  ops.push(...fillOps, ...planStyleOps(id, prev.fields, nextFields));
+  // The own fill fields may hold another paint now, so compare them after the stack changes.
+  const filled = fillOps.reduce(applyFillOp, prev);
+  const ownFill = primaryFill(filled);
+
+  for (const field of allLayerFields) {
+    // Paints, token links and extra styles have their own registers.
+    if (
+      field === "fillStack" ||
+      field === "tokenBindings" ||
+      field === "numberBindings" ||
+      field === "otherStyles" ||
+      field === "otherStylesDisabled"
+    )
+      continue;
+
+    if (field === "overrides") {
+      diffLayerOverrides(id, prev.fields.overrides, nextFields.overrides, shown, ops);
+      continue;
+    }
+
+    const prevVal = readLayerField(filled.fields, field);
+    const nextVal = readLayerField(nextFields, field);
+
+    if (prevVal === undefined && nextVal === undefined) continue;
+
+    if (nextVal === undefined) {
+      const write = ownFill === firstFill ? undefined : ownFillUnset(field);
+
+      if (write !== undefined) ops.push({ op: "layer.fill.set", id, fill: ownFill, write });
+      else if (isOptionalLayerField(field)) ops.push({ op: "layer.unset", id, field });
+      continue;
+    }
+
+    if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
+      const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
+
+      ops.push(
+        write === undefined
+          ? { op: "layer.set", id, set: nextVal }
+          : { op: "layer.fill.set", id, fill: ownFill, write },
+      );
+    }
+  }
+
+  for (const link of diffLinks(filled.fields, nextFields)) ops.push({ op: "layer.link", id, link });
+  const opacityLink = diffOpacityLink(filled.fields, nextFields);
+
+  if (opacityLink !== undefined)
+    ops.push({ op: "layer.fill.set", id, fill: ownFill, write: opacityLink });
 }
 
 /**
@@ -1645,10 +1815,14 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
   diffTokenFamily(before.numberVariables, after.numberVariables, numberVariableOps, ops);
   diffThemeTokens(before.themeTokens, after.themeTokens, ops);
 
+  const settledOps = [...ops];
+  const settled = () => applyPatch(before, { opId, ops: settledOps });
+
   // Layers (grouped by pageId and parent for minimal sibling order-key updates)
   const seenLayers = new Set<LayerId>();
 
   for (const page of after.pages) {
+    const shown = shownFills(settled, after, page.layers);
     const byParent = new Map<LayerId | null, Layer[]>();
     const filledSlots = filledContentSlots(page.layers);
 
@@ -1680,7 +1854,8 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (order === undefined) continue;
         const nextFields = layerToFields(layer, filledSlots);
-        const prev = before.layers[layer.id];
+        const stored = before.layers[layer.id];
+        const prev = stored === undefined ? undefined : shown.onLayer(stored);
 
         if (prev === undefined) {
           ops.push({
@@ -1702,60 +1877,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        const fillOps = diffFills(layer.id, prev, nextFields, opId);
-        ops.push(...fillOps, ...planStyleOps(layer.id, prev.fields, nextFields));
-        // The own fill fields may hold another paint now, so compare them after the stack changes.
-        const filled = fillOps.reduce(applyFillOp, prev);
-        const ownFill = primaryFill(filled);
-
-        for (const field of allLayerFields) {
-          // Paints, token links and extra styles have their own registers.
-          if (
-            field === "fillStack" ||
-            field === "tokenBindings" ||
-            field === "numberBindings" ||
-            field === "otherStyles" ||
-            field === "otherStylesDisabled"
-          )
-            continue;
-
-          if (field === "overrides") {
-            diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
-            continue;
-          }
-
-          const prevVal = readLayerField(filled.fields, field);
-          const nextVal = readLayerField(nextFields, field);
-
-          if (prevVal === undefined && nextVal === undefined) continue;
-
-          if (nextVal === undefined) {
-            const write = ownFill === firstFill ? undefined : ownFillUnset(field);
-
-            if (write !== undefined)
-              ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write });
-            else if (isOptionalLayerField(field))
-              ops.push({ op: "layer.unset", id: layer.id, field });
-            continue;
-          }
-
-          if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
-            const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
-
-            ops.push(
-              write === undefined
-                ? { op: "layer.set", id: layer.id, set: nextVal }
-                : { op: "layer.fill.set", id: layer.id, fill: ownFill, write },
-            );
-          }
-        }
-
-        for (const link of diffLinks(filled.fields, nextFields))
-          ops.push({ op: "layer.link", id: layer.id, link });
-        const opacityLink = diffOpacityLink(filled.fields, nextFields);
-
-        if (opacityLink !== undefined)
-          ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write: opacityLink });
+        diffLayerContent(prev, nextFields, shown, opId, ops);
       }
     }
   }
@@ -3083,10 +3205,16 @@ function variantSignature(main: Layer, frame: Layer): string {
     .join("|");
 }
 
-function reconcileAllTokens(file: DesignFile): DesignFile {
+function reconcileAllTokens(
+  file: DesignFile,
+  lostColors: () => ReadonlyMap<ColorTokenId, ColorToken>,
+): DesignFile {
+  const hasLinkedShader = file.pages.some((page) => page.layers.some(hasShaderLinks));
+
   const hasAnyBinding = file.pages.some((page) =>
     page.layers.some(
       (layer) =>
+        hasLinkedShader ||
         layer.fillToken !== undefined ||
         layer.typographyToken !== undefined ||
         layer.numberBindings !== undefined ||
@@ -3097,6 +3225,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
   if (!hasAnyBinding) return file;
 
   const colors = new Map((file.colorTokens ?? []).map((t) => [t.id, t]));
+  const lost = hasLinkedShader ? lostColors() : undefined;
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
   const typed = new Map((file.themeTokens ?? []).map((t) => [t.id, t]));
@@ -3124,6 +3253,8 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
           if (!validFillToken(next, colors, mode)) next = Struct.omit(next, ["fillToken"]);
         }
       }
+
+      next = followShaderTokens(next, colors, mode, lost);
 
       if (next.typographyToken !== undefined) {
         const token = types.get(next.typographyToken);
@@ -3553,7 +3684,12 @@ export function normalizeReplica(
     ...(themeTokens.length > 0 && { themeTokens }),
   };
 
-  return reconcileAllTokens(sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }));
+  const settled = reconcileAllTokens(
+    sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }),
+    () => lostColorTokens(replica, validModeIds),
+  );
+
+  return dropLostOverrideShaderLinks(settled);
 }
 
 /** Alias for `normalizeReplica` when projecting a replica to a `DesignFile`. */
@@ -5233,7 +5369,7 @@ export function buildUndoPatch(
 
   for (const [id, overrides] of links.overrides) {
     const writes: PatchOp[] = [];
-    diffLayerOverrides(id, current.layers[id]?.fields.overrides, overrides, writes);
+    diffLayerOverrides(id, current.layers[id]?.fields.overrides, overrides, asStored, writes);
     ops.push(...writes);
     inverse.push(...captureDeltas(current, { opId, ops: writes }));
   }
@@ -5263,14 +5399,12 @@ function patchOpUsesContentSlots(op: PatchOp): boolean {
   return false;
 }
 
-/** True when a room side at `version` can safely read and normalize `patch`. */
-export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
-  if (version >= CONTENT_SLOTS_ROOM_VERSION) return true;
-
-  return !patch.ops.some(patchOpUsesContentSlots);
+/** Whether a patch names a content slot, which apps before {@link CONTENT_SLOTS_ROOM_VERSION} cannot read. */
+export function namesContentSlots(patch: SyncPatch): boolean {
+  return patch.ops.some(patchOpUsesContentSlots);
 }
 
-/** Leave out what an older app cannot read. Only for a replica that {@link canReadReplica} accepts. */
+/** Leave out what an older app cannot read. Only for a room without {@link hasContentSlots}. */
 export function withoutDeletedSlots(replica: Replica): Replica {
   const slots = Object.values(replica.layers).filter(({ fields }) => hasSlotFields(fields));
 
@@ -5285,9 +5419,7 @@ export function withoutDeletedSlots(replica: Replica): Replica {
   return { ...replica, layers };
 }
 
-/** True when a room side at `version` can safely read and normalize `replica`. */
-export function canReadReplica(version: RoomVersion, replica: Replica): boolean {
-  if (version >= CONTENT_SLOTS_ROOM_VERSION) return true;
-
-  return !Object.values(replica.layers).some(({ alive, fields }) => alive && hasSlotFields(fields));
+/** Whether a room shows a content slot now. A deleted one does not count. */
+export function hasContentSlots(replica: Replica): boolean {
+  return Object.values(replica.layers).some(({ alive, fields }) => alive && hasSlotFields(fields));
 }

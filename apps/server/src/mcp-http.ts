@@ -165,6 +165,7 @@ export interface McpHttpContext {
   readonly parseBearer: (header: string | undefined) => Redacted.Redacted | undefined;
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly broadcastRoomMessage: (roomId: RoomId, message: ServerMessage) => void;
+  /** Send a new change to everyone in the room, in the form that each app can read. */
   readonly broadcastPatch: (roomId: RoomId, committed: NewCommit) => void;
   readonly setRemoteAgentPresence: (
     roomId: RoomId,
@@ -716,10 +717,8 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
             const patch = diffReplica(replica, plan.design, { clientId: opClientId, seq: opSeq });
 
             if (patch.ops.length > 0) {
-              const committed = yield* ctx.store.commitPatch(
-                authResult.roomId,
-                patch,
-                (confirmed) =>
+              const committed = yield* ctx.store.commitPatch(authResult.roomId, patch, {
+                alongside: (confirmed) =>
                   ctx.agentCredentials.recordIdempotency({
                     roomId: authResult.roomId,
                     credentialId: authResult.credentialId,
@@ -730,7 +729,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                     serverSeq: confirmed.serverSeq,
                     responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
                   }),
-              );
+              });
 
               ctx.onAfterCommitBeforeBroadcast?.(committed.confirmed);
 

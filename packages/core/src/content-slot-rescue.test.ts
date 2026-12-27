@@ -5,7 +5,7 @@ import {
   apply,
   applyPatch,
   buildUndoPatch,
-  canReadReplica,
+  canReadPatch,
   captureUndoEntry,
   changeComponent,
   ClientId,
@@ -15,6 +15,7 @@ import {
   designToReplica,
   diffReplica,
   fromSheet,
+  hasContentSlots,
   isDesign,
   LayerId,
   newLayer,
@@ -22,9 +23,11 @@ import {
   PageId,
   readDesign,
   replicaToDesign,
+  ROOM_VERSION,
   RoomVersion,
   ServerSeq,
   settleEdit,
+  withoutDeletedSlots,
   writeDesign,
   type Command,
   type ComponentCommand,
@@ -499,12 +502,27 @@ describe("a shared room with content slots", () => {
   });
 
   it("opens for an older app again once its last slot is gone", () => {
-    const older = RoomVersion.make(5);
     const start = designToReplica(cards());
     const none = together(start, [[(file) => edit(file, remove("card", "one"))]]);
 
-    assert.isFalse(canReadReplica(older, start));
-    assert.isTrue(canReadReplica(older, none));
+    assert.isTrue(hasContentSlots(start));
+    assert.isFalse(hasContentSlots(none));
+    assert.isFalse(hasContentSlots(withoutDeletedSlots(none)));
+  });
+
+  it("holds an edit back from an older server only when it names a slot", () => {
+    const older = RoomVersion.make(5);
+    const start = designToReplica(cards());
+    const edited = (step: Edit) => diffReplica(start, step(replicaToDesign(start)), opId("me"));
+
+    assert.isFalse(canReadPatch(older, edited(stopSlot)));
+    assert.isTrue(canReadPatch(ROOM_VERSION, edited(stopSlot)));
+    assert.isTrue(
+      canReadPatch(
+        older,
+        edited((file) => edit(file, add(mark("mine", "card")))),
+      ),
+    );
   });
 });
 

@@ -8,16 +8,20 @@ import {
   canEditRole,
   canReadCommentAction,
   canReadPatch,
-  canReadReplica,
   ClientMessage,
   CommentSeq,
   CONTENT_SLOTS_ROOM_VERSION,
+  hasContentSlots,
+  namesContentSlots,
   parseRoomVersion,
+  patchForOlderApp,
+  replicaForOlderApp,
   ROOM_VERSION,
   RoomId,
   roomVersionParameter,
   ServerMessage,
   ServerSeq,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedSlots,
   type AccessRole,
@@ -58,13 +62,7 @@ import { clientAddress, createRateLimiter } from "./rate-limit.ts";
 import { makeSignInCodes } from "./sign-in-codes.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
-import {
-  openRoomStore,
-  type LoadedRoom,
-  type NewCommit,
-  type RoomStore,
-  type StorageError,
-} from "./storage.ts";
+import { openRoomStore, type NewCommit, type RoomStore, type StorageError } from "./storage.ts";
 
 const decodeClientMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ClientMessage), {
   onExcessProperty: "error",
@@ -457,6 +455,14 @@ function toPeerPresence(
   };
 }
 
+/** An app that knows no content slots cannot stay when a patch names one or leaves one behind. */
+function keepsUp(version: RoomVersion, { confirmed, change }: NewCommit): boolean {
+  return (
+    version >= CONTENT_SLOTS_ROOM_VERSION ||
+    !(namesContentSlots(confirmed.patch) || hasContentSlots(change.after))
+  );
+}
+
 /**
  * Start a self-hostable Draftroom collaboration server backed by SQLite and WebSockets.
  * Binds to `127.0.0.1` by default, checks `Origin` on upgrade, enforces `Access` roles on every
@@ -547,6 +553,39 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     return set;
   }
 
+  /**
+   * Load a room in the form that an app of this version can read.
+   *
+   * @returns The room, or `undefined` when it has content slots that the app cannot read. An older
+   *   app gets a room without its deleted slots and shader color links, as a full copy.
+   */
+  const loadRoomFor = Effect.fn("server.loadRoomFor")(function* (
+    version: RoomVersion,
+    roomId: RoomId,
+    lastSeq: ServerSeq,
+  ) {
+    if (version >= CONTENT_SLOTS_ROOM_VERSION) return yield* store.loadRoom(roomId, lastSeq);
+    const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
+
+    if (loaded.snapshot === null) return loaded;
+
+    const replica = loaded.patches.reduce(
+      (state, { patch, serverSeq }) => applyPatch(state, patch, serverSeq),
+      loaded.snapshot,
+    );
+
+    if (hasContentSlots(replica)) return undefined;
+    const plain = withoutDeletedSlots(replica);
+    const readable = version >= shaderLinkVersion ? plain : replicaForOlderApp(plain);
+
+    if (readable === replica && loaded.patches.every(({ patch }) => canReadPatch(version, patch)))
+      return yield* store.loadRoom(roomId, lastSeq);
+
+    // The changes since its last visit can name what it cannot read, and do not say which linked
+    // colors they gave a new value.
+    return { ...loaded, snapshot: readable, patches: [] };
+  });
+
   /** Send every comment again to a client that cannot read a single change. */
   async function resendComments(client: RoomClient): Promise<void> {
     const message = await loadRoomCommentsMessage(
@@ -562,14 +601,40 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     } else if (!client.revoked) sendJson(client.socket, message);
   }
 
-  /** An app that `canReadDesign` refuses leaves the room, because it would miss a change. */
+  /** Send a patch to the room. An app from before shader color links gets the colors instead. */
+  function broadcastPatch(roomId: RoomId, committed: NewCommit): void {
+    const { confirmed, change } = committed;
+    const { serverSeq, patch } = confirmed;
+
+    broadcast(roomId, ServerMessage.cases.PatchAccepted.make({ confirmed }), {
+      keeps: (version) => keepsUp(version, committed),
+      older: () =>
+        ServerMessage.cases.PatchAccepted.make({
+          confirmed: { serverSeq, patch: patchForOlderApp(patch, change) },
+        }),
+    });
+  }
+
+  type BroadcastOptions = {
+    readonly except?: RoomClient;
+    /** An app of a version that this refuses leaves the room, because it would miss a change. */
+    readonly keeps?: (version: RoomVersion) => boolean;
+    /** The message for an app from before shader color links, when it differs. */
+    readonly older?: () => ServerMessage;
+  };
+
   function broadcast(
     roomId: RoomId,
     message: ServerMessage,
-    except?: RoomClient,
-    canReadDesign: (version: RoomVersion) => boolean = () => true,
+    { except, keeps = () => true, older }: BroadcastOptions = {},
   ): void {
     const encoded = encodeServerMessage(message);
+    let encodedOlder: string | undefined;
+
+    const encodedFor = (version: RoomVersion): string =>
+      older === undefined || version >= shaderLinkVersion
+        ? encoded
+        : (encodedOlder ??= encodeServerMessage(older()));
 
     const canReadComment = (version: RoomVersion): boolean =>
       !Predicate.isTagged(message, "CommentAccepted") ||
@@ -583,8 +648,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       for (const backlog of joinBacklogs) {
         if (backlog.roomId !== roomId) continue;
 
-        if (!canReadDesign(backlog.roomVersion)) backlog.requiresUpdate = true;
-        else if (canReadComment(backlog.roomVersion)) backlog.messages.push(encoded);
+        if (!keeps(backlog.roomVersion)) backlog.requiresUpdate = true;
+        else if (canReadComment(backlog.roomVersion))
+          backlog.messages.push(encodedFor(backlog.roomVersion));
         else backlog.staleComments = true;
       }
     }
@@ -598,7 +664,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         continue;
       }
 
-      if (!canReadDesign(member.roomVersion)) {
+      if (!keeps(member.roomVersion)) {
         member.revoked = true;
         members.delete(member);
         sendServerError(
@@ -607,61 +673,16 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           "This room now uses component slots. Update Draftroom to continue editing.",
           4403,
         );
-        broadcast(roomId, ServerMessage.cases.PeerLeft.make({ clientId: member.clientId }), member);
+        broadcast(roomId, ServerMessage.cases.PeerLeft.make({ clientId: member.clientId }), {
+          except: member,
+        });
         continue;
       }
 
-      if (canReadComment(member.roomVersion)) member.socket.send(encoded);
+      if (canReadComment(member.roomVersion)) member.socket.send(encodedFor(member.roomVersion));
       else void resendComments(member);
     }
   }
-
-  /** A patch can bring back a slot without naming one, so the room as it is now decides, too. */
-  function broadcastPatch(roomId: RoomId, { confirmed, slots }: NewCommit): void {
-    broadcast(
-      roomId,
-      ServerMessage.cases.PatchAccepted.make({ confirmed }),
-      undefined,
-      (version) =>
-        canReadPatch(version, confirmed.patch) && (version >= CONTENT_SLOTS_ROOM_VERSION || !slots),
-    );
-  }
-
-  /**
-   * Prepare a room for an app that may not know content slots.
-   *
-   * @returns The room, or `undefined` when it has slots that the app cannot read. An older app gets
-   *   a room without its deleted slots, as a full copy when a change it missed names one.
-   */
-  const makeReadable = Effect.fn("server.makeReadable")(function* (
-    loaded: LoadedRoom,
-    roomVersion: RoomVersion,
-  ) {
-    if (roomVersion >= CONTENT_SLOTS_ROOM_VERSION) return loaded;
-    const current = yield* store.currentReplica(loaded.roomId);
-
-    if (!canReadReplica(roomVersion, current)) return undefined;
-
-    if (
-      (loaded.snapshot === null || withoutDeletedSlots(loaded.snapshot) === loaded.snapshot) &&
-      loaded.patches.every((entry) => canReadPatch(roomVersion, entry.patch))
-    )
-      return loaded;
-
-    const full =
-      loaded.snapshot === null ? yield* store.loadRoom(loaded.roomId, ServerSeq.make(0)) : loaded;
-
-    if (full.snapshot === null) return undefined;
-
-    const replica = full.patches.reduce(
-      (state, entry) => applyPatch(state, entry.patch, entry.serverSeq),
-      full.snapshot,
-    );
-
-    return canReadReplica(roomVersion, replica)
-      ? { ...full, snapshot: withoutDeletedSlots(replica), patches: [] }
-      : undefined;
-  });
 
   function listPeers(roomId: RoomId, except?: RoomClient): PeerPresence[] {
     const members = rooms.get(roomId);
@@ -719,15 +740,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (!client.pendingJoin) {
       for (const agentId of client.agents.keys()) {
-        broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), client);
+        broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), {
+          except: client,
+        });
       }
 
       client.agents.clear();
-      broadcast(
-        client.roomId,
-        ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }),
-        client,
-      );
+      broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }), {
+        except: client,
+      });
     }
 
     if (members.size === 0) {
@@ -792,11 +813,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     members?.delete(existing);
 
     for (const agentId of existing.agents.keys()) {
-      broadcast(
-        existing.roomId,
-        ServerMessage.cases.PeerLeft.make({ clientId: agentId }),
-        existing,
-      );
+      broadcast(existing.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), {
+        except: existing,
+      });
     }
 
     existing.agents.clear();
@@ -1066,8 +1085,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
-              store.loadRoom(roomId, lastSeq).pipe(
-                Effect.flatMap((room) => makeReadable(room, roomVersion)),
+              loadRoomFor(roomVersion, roomId, lastSeq).pipe(
                 Effect.match({
                   onFailure: (error) => ({ ok: false as const, error }),
                   onSuccess: (room) => ({ ok: true as const, loaded: room }),
@@ -1336,7 +1354,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             broadcast(
               roomId,
               ServerMessage.cases.PresenceBroadcast.make({ peer: client.presence }),
-              client,
+              { except: client },
             );
           },
           PushPatch: async () => {
@@ -1400,8 +1418,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             );
 
             if (
-              !canReadPatch(client.roomVersion, patch) ||
-              (Option.isSome(currentRep) && !canReadReplica(client.roomVersion, currentRep.value))
+              namesContentSlots(patch) ||
+              (Option.isSome(currentRep) && hasContentSlots(currentRep.value))
             ) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent
               // edits as a copy, and keeps them for when it is up to date.
@@ -1443,7 +1461,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             : Option.none();
 
           const committed = await Effect.runPromise(
-            store.commitPatch(client.roomId, patch).pipe(
+            store.commitPatch(client.roomId, patch, { sender: client.roomVersion }).pipe(
               Effect.match({
                 onFailure: (error) => ({ ok: false as const, error }),
                 onSuccess: (result) => ({ ok: true as const, result }),
@@ -1606,7 +1624,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           broadcast(
             client.roomId,
             ServerMessage.cases.PresenceBroadcast.make({ peer: client.presence }),
-            client,
+            { except: client },
           );
         },
         AgentPresence: async ({ agentId, presence }) => {
@@ -1616,11 +1634,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
           if (presence === null) {
             if (client.agents.delete(agentId)) {
-              broadcast(
-                client.roomId,
-                ServerMessage.cases.PeerLeft.make({ clientId: agentId }),
-                client,
-              );
+              broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), {
+                except: client,
+              });
             }
 
             return;
@@ -1639,7 +1655,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           broadcast(
             client.roomId,
             ServerMessage.cases.PresenceBroadcast.make({ peer: agentPeer }),
-            client,
+            { except: client },
           );
         },
         Ping: async ({ t }) => {

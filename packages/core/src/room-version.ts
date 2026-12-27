@@ -13,7 +13,7 @@ export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
 
 /**
  * First version that understands component content slots (`contentSlot` / `contentSlotCleared`).
- * Versions 4 and 5 are reserved for parallel branches.
+ * Version 5 is reserved for a parallel branch.
  */
 export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
 
@@ -22,6 +22,12 @@ export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
  * operation, and send those only to a side that states at least that version.
  */
 export const ROOM_VERSION = RoomVersion.make(6);
+
+/**
+ * First version that reads shader colors with a token link and shader values beyond their former
+ * ranges, such as a speed above 4 or below 0. See `older-app.ts`.
+ */
+export const shaderLinkVersion = RoomVersion.make(4);
 
 /** Address parameter in which an app states its version. */
 export const roomVersionParameter = "roomVersion";
