@@ -251,3 +251,25 @@ export function webFontFor(name: string) {
     (family) => family.toLowerCase() === key || webFonts[family].label.toLowerCase() === key,
   );
 }
+
+const isLocalFamily = Schema.is(LocalFamily);
+
+/** Resolve a family name from CSS or another design tool. Other names become Google Fonts. */
+export function fontFamilyFor(value: string): Typography["family"] | undefined {
+  const name = value
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
+
+  if (name === "") return undefined;
+  const generic = genericFontFamilies.find((family) => family === name.toLowerCase());
+
+  return webFontFor(name) ?? generic ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
+}
+
+/** The family name that other tools know, without Draftroom's prefix for its source. */
+export function plainFamilyName(family: Typography["family"]): string {
+  const web = webFontFor(family);
+
+  return web === undefined ? family.replace(/^(?:local|google):/, "") : webFonts[web].label;
+}

@@ -18,7 +18,7 @@ const secondProbe = "#040506";
 /** Extract the fallback paint from `var(--color-..., fallback)` or `color-mix(..., var(...), transparent)`. */
 function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
   const mixMatch =
-    /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-[a-z0-9-]+\s*,\s*([^)]+)\s*\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i.exec(
+    /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-[a-z0-9-]+\s*,([^)]+)\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i.exec(
       value,
     );
 
@@ -31,7 +31,7 @@ function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
     }
   }
 
-  const varMatch = /^var\(\s*--color-[a-z0-9-]+\s*,\s*(.+)\s*\)$/i.exec(value);
+  const varMatch = /^var\(\s*--color-[a-z0-9-]+\s*,(.+)\)$/i.exec(value);
 
   if (varMatch?.[1] !== undefined) return parseCssColor(varMatch[1].trim());
 

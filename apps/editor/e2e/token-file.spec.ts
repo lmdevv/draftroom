@@ -155,3 +155,24 @@ test("a bad reference rejects the entire external file without adding an undo st
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual(empty);
 });
+
+test("an import names the tokens it could not read and keeps the rest", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await showTab(page, "Theme");
+  await field(page, "Token JSON file").setInputFiles({
+    name: "brand.tokens.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        heading: { $type: "fontWeight", $value: 700 },
+        brand: { $type: "gradient", $value: [] },
+      }),
+    ),
+  });
+  await expect(page.locator("output.status")).toHaveText("Imported tokens. Could not read brand");
+  const { themeTokens } = await saved(page);
+  expect(themeTokens?.map(({ kind, name, value }) => ({ kind, name, value }))).toEqual([
+    { kind: "fontWeight", name: "heading", value: 700 },
+  ]);
+});

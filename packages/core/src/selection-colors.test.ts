@@ -175,3 +175,44 @@ it("lists and replaces shader settings and underline colors", () => {
   assert.strictEqual(fill.params.colorStroke, "#abcdef");
   assert.strictEqual(edits.get(underlined.id)?.typography?.underline?.color, "#00ff00");
 });
+
+const edge = (color: string, visible: boolean) =>
+  visible ? { color, width: 2 } : { color, width: 2, visible };
+
+const bordered = (shown: string): Layer => ({
+  ...newLayer(LayerId.make("box-" + shown), "Rectangle", { x: 0, y: 0, width: 80, height: 60 }),
+  fill: "#ffffff",
+  border: {
+    ...edge("#000001", shown === "top"),
+    sides: {
+      right: edge("#000002", shown === "right"),
+      bottom: edge("#000003", shown === "bottom"),
+      left: edge("#000004", shown === "left"),
+    },
+  },
+});
+
+it("leaves hidden border sides out of the selection colors and of a replacement", () => {
+  const colors = new Map([
+    ["top", "#000001"],
+    ["right", "#000002"],
+    ["bottom", "#000003"],
+    ["left", "#000004"],
+  ]);
+
+  for (const [shown, visibleColor] of colors) {
+    const layer = bordered(shown);
+    assert.sameMembers(
+      collectSelectionColors([layer]).map((item) => item.color),
+      ["#ffffff", visibleColor],
+      shown,
+    );
+
+    for (const color of colors.values())
+      assert.strictEqual(
+        replaceSelectionColor([layer], color, "#ff0000").size,
+        color === visibleColor ? 1 : 0,
+        shown + " " + color,
+      );
+  }
+});

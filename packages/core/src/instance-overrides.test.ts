@@ -26,6 +26,7 @@ import {
   ServerSeq,
   settleEdit,
   ThemeModeId,
+  ThemeTokenId,
   TypographyTokenId,
   typeStyleOf,
   withSheet,
@@ -57,6 +58,13 @@ const size = NumberVariableId.make("size");
 const ink = ColorTokenId.make("ink");
 
 const head = TypographyTokenId.make("head");
+
+const tokens = {
+  soft: ThemeTokenId.make("soft"),
+  round: ThemeTokenId.make("round"),
+  space: ThemeTokenId.make("space"),
+  large: ThemeTokenId.make("large"),
+};
 
 const heading = typeStyleOf(newLayer(caption, "Text", box));
 
@@ -91,6 +99,36 @@ const start = Effect.gen(function* () {
           name: "Head",
           value: heading,
           overrides: [{ modeId: dark, value: { ...heading, fontSize: 40 } }],
+        },
+      ],
+      themeTokens: [
+        {
+          id: tokens.soft,
+          kind: "opacity",
+          name: "soft",
+          value: 40,
+          overrides: [{ modeId: dark, value: 80 }],
+        },
+        {
+          id: tokens.round,
+          kind: "radius",
+          name: "round",
+          value: 8,
+          overrides: [{ modeId: dark, value: 24 }],
+        },
+        {
+          id: tokens.space,
+          kind: "spacing",
+          name: "space",
+          value: 8,
+          overrides: [{ modeId: dark, value: 24 }],
+        },
+        {
+          id: tokens.large,
+          kind: "fontSize",
+          name: "large",
+          value: 30,
+          overrides: [{ modeId: dark, value: 40 }],
         },
       ],
       pages: [
@@ -254,6 +292,7 @@ const everyOverride: Required<SlotOverrides> = {
   filters: [{ kind: "blur", target: "layer", visible: true, value: 2, unit: "px" }],
   layout: { direction: "grid", gap: 2, align: "baseline", wrap: null, grid: null },
   numberBindings: { topLeft: size, gap: size },
+  tokenBindings: { opacity: tokens.soft, topRight: tokens.round, fontSize: tokens.large },
 };
 
 const slots: readonly Partial<Layer>[] = [
@@ -371,10 +410,45 @@ const bound: readonly Bound[] = [
     read: (layer) => layer.fontSize,
     values: [heading.fontSize, 40],
   },
+  {
+    name: "opacity token",
+    main: { opacity: 0.4, tokenBindings: { opacity: tokens.soft } },
+    slot: caption,
+    read: (layer) => layer.opacity,
+    values: [0.4, 0.8],
+  },
+  {
+    name: "fill opacity token",
+    main: { fill: "#ff0000", fillOpacity: 0.4, tokenBindings: { fillOpacity: tokens.soft } },
+    slot: dot,
+    read: (layer) => layer.fillOpacity,
+    values: [0.4, 0.8],
+  },
+  {
+    name: "radius token",
+    main: { radius: 8, tokenBindings: { radius: tokens.round } },
+    slot: undefined,
+    read: (layer) => layer.radius,
+    values: [8, 24],
+  },
+  {
+    name: "gap token",
+    main: { layout: { ...flex, gap: 8 }, tokenBindings: { gap: tokens.space } },
+    slot: undefined,
+    read: (layer) => layer.layout?.gap,
+    values: [8, 24],
+  },
+  {
+    name: "font size token",
+    main: { fontSize: 30, tokenBindings: { fontSize: tokens.large } },
+    slot: caption,
+    read: (layer) => layer.fontSize,
+    values: [30, 40],
+  },
 ];
 
 const links = (layer: Layer) =>
-  Struct.pick(layer, ["fillToken", "typographyToken", "numberBindings"]);
+  Struct.pick(layer, ["fillToken", "typographyToken", "numberBindings", "tokenBindings"]);
 
 /** Finish a change the way the editor does, and check that a peer in a room ends up with the same. */
 function settled(before: DesignFile, after: DesignFile): DesignFile {
@@ -411,7 +485,7 @@ for (const { name, main, slot, read, values } of bound)
       }
 
       // An unrelated edit to the main leaves the instance in its own mode.
-      const faded = patch(current, slot ?? card, { opacity: 0.5 });
+      const faded = patch(current, slot ?? card, { rotation: 5 });
       assert.equal(read(get(faded, one, slot)), values[1]);
       assert.deepEqual(links(get(faded, one, slot)), linked);
       yield* assertShared(faded);
@@ -647,6 +721,11 @@ it.effect("reports an edit an instance drops, but not one that already shows", (
 
     for (const change of nothing) assert.isUndefined(lost({ ...change, radius: 20 }));
     assert.equal(lost({ width: 900, numberBindings: { width: size } }), one);
+    assert.isUndefined(lost({ opacity: 0.4, tokenBindings: { opacity: tokens.soft } }));
+    assert.isUndefined(lost({ radius: 8, tokenBindings: { radius: tokens.round } }));
+
+    for (const property of ["width", "minWidth", "maxWidth"] as const)
+      assert.equal(lost({ tokenBindings: { [property]: tokens.space } }), one);
   }),
 );
 
@@ -733,6 +812,10 @@ it.effect("refuses a variable link that the slot cannot follow", () =>
       [card, { numberBindings: { radius: missing } }],
       [card, { numberBindings: { topLeft: size } }],
       [dot, { numberBindings: { gap: size } }],
+      [card, { tokenBindings: { radius: ThemeTokenId.make("missing") } }],
+      [card, { tokenBindings: { radius: tokens.soft } }],
+      [card, { tokenBindings: { topLeft: tokens.round } }],
+      [dot, { tokenBindings: { fontSize: tokens.large } }],
     ] as const)
       assert.isTrue(yield* Effect.isFailure(override(base, slot, value)));
   }),

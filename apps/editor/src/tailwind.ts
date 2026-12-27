@@ -98,6 +98,16 @@ export function tailwindClass(property: string, value: string): string {
 
   if (keyword !== undefined) return keyword;
 
+  if (trimmed.startsWith("var(")) {
+    const encoded = encode(trimmed).replaceAll('"', "'");
+
+    if (property === "font-family") return "font-[family-name:" + encoded + "]";
+
+    if (property === "font-weight") return "font-[number:" + encoded + "]";
+
+    if (property === "font-size") return "text-[length:" + encoded + "]";
+  }
+
   if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
 
   if (property === "font-variation-settings" || property === "font-feature-settings") {

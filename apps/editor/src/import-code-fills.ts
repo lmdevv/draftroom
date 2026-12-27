@@ -63,6 +63,15 @@ function wrapperNumber(markup: string, pattern: RegExp): number {
   return Number(pattern.exec(markup)?.[1]);
 }
 
+/** Pasted text can hold an escape that stands for no character. */
+function decodeMarkup(encoded: string): string | undefined {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Read back the SVG that crops or fades an image fill. It counts only when the same fill writes the
  * same CSS again, so no other SVG passes.
@@ -72,7 +81,9 @@ export function importWrappedImage(css: string, size: string): ImportedImage | u
   const [, encoded, src] = match ?? [];
 
   if (encoded === undefined || src === undefined) return undefined;
-  const markup = decodeURIComponent(encoded);
+  const markup = decodeMarkup(encoded);
+
+  if (markup === undefined) return undefined;
   const image = markup.slice(markup.indexOf("<image "));
   const opacity = wrapperNumber(image, / opacity="([\d.e-]+)"/);
 
