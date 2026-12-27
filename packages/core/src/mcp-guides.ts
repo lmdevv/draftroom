@@ -92,7 +92,7 @@ const guides: Readonly<Record<GuideTopic, GuideEntry>> = {
       '  - `text`: `{ kind: "text", name, slotName }` (targets a text layer by `layer-name` or `slot` ID)',
       '  - `boolean`: `{ kind: "boolean", name, slotName }` (toggles visibility of a named slot layer)',
       '  - `slot`: `{ kind: "slot", name, slotName }` (marks a frame inside the component as a content slot; `"children"` is the default slot)',
-      '- You can also declare content slots directly in JSX with `{props.children}` or `{props.header}` (or `{props.header ?? (<p>Default</p>)}` for default slot content), or with `data-content-slot="header"` in HTML.',
+      '- You can also declare content slots directly in JSX with `{props.children}` or `{props.header}` (or `{props.header === undefined ? (<p>Default</p>) : props.header}` for default slot content; `??` works too), or with `data-content-slot="header"` in HTML. Give each slot an element of its own inside the outermost element.',
       "- Give every editable child layer a clear `layer-name` attribute so slot bindings stay stable across updates.",
       "",
       "## Updating an existing component",

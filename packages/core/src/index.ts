@@ -55,6 +55,7 @@ export {
   canBeContentSlot,
   canResetContentSlots,
   contentSlotFrames,
+  contentSlotProblem,
   defaultContentSlot,
   dropLostOverrideTokens,
   enclosingInstanceOf,
@@ -1348,7 +1349,19 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
       ? next.layers
       : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
 
-  return { ...next, layers: settleFitted(placed, doc.layers, shown) };
+  return { ...next, layers: dropRootSlots(settleFitted(placed, doc.layers, shown)) };
+}
+
+/** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */
+function dropRootSlots(layers: readonly Layer[]): readonly Layer[] {
+  if (!layers.some((layer) => layer.parent === null && layer.contentSlot !== undefined))
+    return layers;
+
+  return layers.map((layer) =>
+    layer.parent === null && layer.contentSlot !== undefined
+      ? Struct.omit(layer, ["contentSlot", "contentSlotCleared"])
+      : layer,
+  );
 }
 
 function run(doc: Sheet, command: Command, shown: Shown): Sheet {

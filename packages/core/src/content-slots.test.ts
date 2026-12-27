@@ -386,6 +386,7 @@ describe("component content slots", () => {
         assert.isDefined(rescued);
         assert.strictEqual(rescued.parent, null);
         assert.strictEqual(rescued.fill, "#16a34a");
+        assert.deepEqual([rescued.x, rescued.y], [340 + 16 + 4, 150 + 4]);
       }),
   );
 
@@ -520,6 +521,7 @@ describe("component content slots", () => {
         assert.isDefined(rescuedOnStop);
         assert.strictEqual(rescuedOnStop.parent, null);
         assert.strictEqual(rescuedOnStop.text, "Keep me");
+        assert.deepEqual([rescuedOnStop.x, rescuedOnStop.y], [340 + 16 + 14, 64 + 18]);
         assert.strictEqual(resolveCommentAnchor(stopped.pages, anchor).orphaned, false);
 
         // 3. Deleting the slot frame layer in main also rescues `note` without dropping it!
@@ -537,6 +539,7 @@ describe("component content slots", () => {
         assert.isDefined(rescuedOnDelete);
         assert.strictEqual(rescuedOnDelete.parent, null);
         assert.strictEqual(rescuedOnDelete.text, "Keep me");
+        assert.deepEqual([rescuedOnDelete.x, rescuedOnDelete.y], [340 + 16 + 14, 64 + 18]);
         assert.strictEqual(resolveCommentAnchor(deletedSlotFrame.pages, anchor).orphaned, false);
       }),
   );
@@ -562,6 +565,12 @@ describe("component content slots", () => {
 
         assert.isTrue(directFailure);
 
+        // Somebody's own layer sits in the slot that both people below edit around.
+        const ownNote: Layer = {
+          ...newLayer(id("own-note"), "Text", { x: 9, y: 7, width: 90, height: 20 }, slotFrame.id),
+          text: "Mine",
+        };
+
         // Multi-step cycle: Component B contains a Card instance; placing a B instance into Card's slot must fail!
         const boxB: Layer = {
           ...newLayer(id("comp-b"), "Frame", { x: 0, y: 260, width: 320, height: 240 }),
@@ -569,7 +578,7 @@ describe("component content slots", () => {
         };
 
         const withB = yield* changeComponent(
-          withSheet(base, apply(sheetOf(base), { kind: "add", layers: [boxB] })),
+          withSheet(base, apply(sheetOf(base), { kind: "add", layers: [boxB, ownNote] })),
           { kind: "promote", id: boxB.id },
         );
 
@@ -628,6 +637,19 @@ describe("component content slots", () => {
         assert.isTrue(isDesign(designAB));
         assert.isTrue(isDesign(designBA));
         assert.strictEqual(canonicalDesignJson(designAB), canonicalDesignJson(designBA));
+
+        // Breaking the cycle costs a link at most. Everybody's layers are still there, once.
+        const { layers } = activePage(designAB);
+
+        for (const kept of ["own-note", "b-in-slot", "card-inside-b", "card-inst"]) {
+          assert.strictEqual(layers.filter((layer) => layer.id === kept).length, 1, kept);
+        }
+
+        const note = layers.find((layer) => layer.id === ownNote.id);
+        assert.isDefined(note);
+        assert.strictEqual(note.parent, slotFrame.id);
+        assert.deepEqual([note.x, note.y], [9, 7]);
+        assert.isDefined(layers.find((layer) => layer.id === "card-inst")?.instanceOf);
       }),
   );
 

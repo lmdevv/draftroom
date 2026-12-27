@@ -979,9 +979,24 @@ function hasControlChar(value: string) {
   return false;
 }
 
+/** React keeps these props for itself, so a component never receives them. */
+const reactProps = new Set(["key", "ref", "dangerouslysetinnerhtml"]);
+
+/** Every object has these, so code could not tell a filled slot from an empty one. */
+const objectMembers = new Set(
+  ["prototype", ...Object.getOwnPropertyNames(Object.prototype)].map((name) => name.toLowerCase()),
+);
+
+/** Whether a component in code can take a prop with this name. */
+export function isUsablePropName(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return !reactProps.has(lower) && !objectMembers.has(lower);
+}
+
 /** Non-empty trimmed name of a content slot inside a component (e.g. "children", "header"). */
 export const ContentSlotName = tokenName.check(
-  Schema.makeFilter((value) => !hasControlChar(value)),
+  Schema.makeFilter((value) => !hasControlChar(value) && isUsablePropName(value)),
 );
 
 /** Validated content slot name. */

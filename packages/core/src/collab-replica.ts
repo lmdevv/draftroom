@@ -31,6 +31,7 @@ import {
   isOwnContentSlot,
   propagateComponents,
   reachableComponents,
+  rescueStrandedLayers,
   validComponents,
 } from "./components.ts";
 import { CONTENT_SLOTS_ROOM_VERSION, type RoomVersion } from "./room-version.ts";
@@ -620,8 +621,29 @@ function equalPageFill(a: PageRecord["fill"] | null, b: PageRecord["fill"] | nul
   return samePageFill(a, b);
 }
 
-function layerToFields(layer: Layer): LayerFieldsRecord {
-  return Struct.omit(layer, ["id", "parent"]);
+/** The slots of a page that hold layers of their own instead of the content of the main component. */
+function filledContentSlots(layers: readonly Layer[]): ReadonlySet<LayerId> {
+  const slots = new Set<LayerId>();
+  const filled = new Set<LayerId>();
+
+  for (const { id, parent, contentSlot, sourceNodeId } of layers) {
+    if (contentSlot !== undefined && sourceNodeId !== undefined) slots.add(id);
+    else if (parent !== null && sourceNodeId === undefined && slots.has(parent)) filled.add(parent);
+  }
+
+  return filled;
+}
+
+/**
+ * Read the fields that a room stores for a layer.
+ *
+ * A room marks a slot as emptied from its first own layer on, although a file marks it only once it
+ * is empty. Two people can delete its last two layers at once, and neither of them sees it empty.
+ */
+function layerToFields(layer: Layer, filledSlots: ReadonlySet<LayerId>): LayerFieldsRecord {
+  const fields = Struct.omit(layer, ["id", "parent"]);
+
+  return filledSlots.has(layer.id) ? { ...fields, contentSlotCleared: true } : fields;
 }
 
 function fieldsToLayer(id: LayerId, parent: LayerId | null, fields: LayerFieldsRecord): Layer {
@@ -655,6 +677,7 @@ export function designToReplica(design: DesignFile): Replica {
     };
 
     const byParent = new Map<LayerId | null, Layer[]>();
+    const filledSlots = filledContentSlots(entry.layers);
 
     for (const layer of entry.layers) {
       const list = byParent.get(layer.parent) ?? [];
@@ -676,7 +699,7 @@ export function designToReplica(design: DesignFile): Replica {
           parent: layer.parent,
           order: sOrder,
           parentSeq: ServerSeq.make(0),
-          fields: layerToFields(layer),
+          fields: layerToFields(layer, filledSlots),
         };
       }
     }
@@ -1627,6 +1650,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
   for (const page of after.pages) {
     const byParent = new Map<LayerId | null, Layer[]>();
+    const filledSlots = filledContentSlots(page.layers);
 
     for (const layer of page.layers) {
       const group = byParent.get(layer.parent) ?? [];
@@ -1655,7 +1679,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         const order = planned.get(layer.id);
 
         if (order === undefined) continue;
-        const nextFields = layerToFields(layer);
+        const nextFields = layerToFields(layer, filledSlots);
         const prev = before.layers[layer.id];
 
         if (prev === undefined) {
@@ -2732,28 +2756,18 @@ function sanitizeComponents(file: DesignFile): DesignFile {
 
   if (!hasAnyComponent) return file;
 
-  // 1. Deduplicate main componentIds and variantIds deterministically, and fix stray sourceNodeIds
-  //    while allowing ordinary layers inside projected content slot frames.
+  // 1. Deduplicate main componentIds and variantIds deterministically, and fix stray sourceNodeIds.
   const seenMains = new Map<ComponentId, Layer>();
   const seenVariants = new Set<VariantId>();
 
   let pages = Arr.map(file.pages, (page) => {
     const inInstanceStructure = new Set<LayerId>();
-    const instanceSlotFrames = new Set<LayerId>();
     const layers: Layer[] = [];
 
     for (let node of page.layers) {
       const parentInInstance = node.parent !== null && inInstanceStructure.has(node.parent);
-      const parentIsInstanceSlot = node.parent !== null && instanceSlotFrames.has(node.parent);
 
-      if (parentInInstance && !parentIsInstanceSlot && node.sourceNodeId === undefined) {
-        // A layer concurrently moved into a non-slot part of an instance cannot stay there; reattach to root.
-        const root = Struct.omit({ ...node, parent: null }, ["pins"]);
-        node =
-          root.widthSizing?.mode === "relative" || root.heightSizing?.mode === "relative"
-            ? { ...root, ...freezeFill(root) }
-            : root;
-      } else if (!parentInInstance && node.sourceNodeId !== undefined) {
+      if (!parentInInstance && node.sourceNodeId !== undefined) {
         node = Struct.omit(node, ["sourceNodeId", "contentSlotCleared"]);
       }
 
@@ -2776,13 +2790,7 @@ function sanitizeComponents(file: DesignFile): DesignFile {
       const entersInstanceStructure =
         node.instanceOf !== undefined || (parentInInstance && node.sourceNodeId !== undefined);
 
-      if (entersInstanceStructure) {
-        inInstanceStructure.add(node.id);
-
-        if (node.sourceNodeId !== undefined && node.contentSlot !== undefined) {
-          instanceSlotFrames.add(node.id);
-        }
-      }
+      if (entersInstanceStructure) inInstanceStructure.add(node.id);
 
       layers.push(node);
     }
@@ -2988,7 +2996,8 @@ function sanitizeComponents(file: DesignFile): DesignFile {
       if (node.parent !== null && detachedVariants.has(node.parent)) {
         detachedVariants.add(node.id);
 
-        return Struct.omit(node, ["slotId", "contentSlot"]);
+        // The slots of instances inside the variant keep their content.
+        return Struct.omit(node, isOwnContentSlot(node) ? ["slotId", "contentSlot"] : ["slotId"]);
       }
 
       const target = node.variantOf ?? node.instanceOf;
@@ -3344,19 +3353,24 @@ export function normalizeReplica(
   const resolvedPage = new Map<LayerId, PageId>();
   const resolvedParent = new Map<LayerId, LayerId | null>();
 
+  // Deleted frames that still have content. They tell where that content was.
+  const emptiedFrames = new Set<LayerId>();
+  let followsParentPage = false;
+
   for (const rec of aliveLayers.values()) {
     const onValidPage = pageIdSet.has(rec.pageId);
     const targetPage = onValidPage ? rec.pageId : firstPage.id;
     resolvedPage.set(rec.id, targetPage);
 
-    if (!onValidPage || rec.parent === null) {
+    if (rec.parent === null) {
       resolvedParent.set(rec.id, null);
       continue;
     }
 
     const visited = new Set<LayerId>([rec.id]);
+    const deleted: LayerRecord[] = [];
     let cursor: LayerId | null = rec.parent;
-    let found: LayerId | null = null;
+    let found: LayerRecord | undefined;
 
     while (cursor !== null) {
       if (visited.has(cursor)) break;
@@ -3365,20 +3379,54 @@ export function normalizeReplica(
 
       if (ancestor === undefined) break;
 
-      if (ancestor.alive && ancestor.fields.kind === "Frame" && ancestor.pageId === targetPage) {
-        found = ancestor.id;
-        break;
+      if (ancestor.fields.kind === "Frame") {
+        if (!ancestor.alive) deleted.push(ancestor);
+        else if (pageIdSet.has(ancestor.pageId)) {
+          found = ancestor;
+          break;
+        }
       }
 
       // Walk through tombstoned ancestors to find the nearest surviving ancestor frame.
       cursor = ancestor.parent;
     }
 
-    resolvedParent.set(rec.id, found);
+    // Someone moved the frame to another page. A layer that another person put in it goes along.
+    followsParentPage ||= found !== undefined && found.pageId !== targetPage;
+
+    // Parts of a living instance follow the main component, so nothing has to keep their place.
+    const isPart =
+      rec.fields.sourceNodeId !== undefined &&
+      (found?.fields.instanceOf !== undefined || found?.fields.sourceNodeId !== undefined);
+
+    if (isPart || deleted.length === 0) {
+      resolvedParent.set(rec.id, found?.id ?? null);
+      continue;
+    }
+
+    // Keep the deleted frames until their content is safe.
+    let inner = rec.id;
+
+    for (const frame of deleted) {
+      resolvedParent.set(inner, frame.id);
+      emptiedFrames.add(frame.id);
+      resolvedPage.set(frame.id, found?.pageId ?? targetPage);
+      inner = frame.id;
+    }
+
+    resolvedParent.set(inner, found?.id ?? null);
+  }
+
+  const placedLayers = new Map(aliveLayers);
+
+  for (const id of emptiedFrames) {
+    const record = replica.layers[id];
+
+    if (record !== undefined) placedLayers.set(id, record);
   }
 
   // Break any residual parent cycles deterministically by breaking the highest (parentSeq, id).
-  const sortedLayerIds = [...aliveLayers.keys()].toSorted(stableCompare);
+  const sortedLayerIds = [...placedLayers.keys()].toSorted(stableCompare);
 
   for (const startId of sortedLayerIds) {
     const path: LayerId[] = [];
@@ -3398,8 +3446,8 @@ export function normalizeReplica(
             continue;
           }
 
-          const a = aliveLayers.get(candidate);
-          const b = aliveLayers.get(victim);
+          const a = placedLayers.get(candidate);
+          const b = placedLayers.get(victim);
           const seqA = a?.parentSeq ?? 0;
           const seqB = b?.parentSeq ?? 0;
 
@@ -3418,12 +3466,26 @@ export function normalizeReplica(
     }
   }
 
+  if (followsParentPage) {
+    for (const id of placedLayers.keys()) {
+      let page = resolvedPage.get(id);
+      let parent = resolvedParent.get(id) ?? null;
+
+      while (parent !== null) {
+        page = resolvedPage.get(parent) ?? page;
+        parent = resolvedParent.get(parent) ?? null;
+      }
+
+      resolvedPage.set(id, page ?? firstPage.id);
+    }
+  }
+
   // 5. Build pre-order DFS layer arrays per page.
   const pageChildren = new Map<PageId, Map<LayerId | null, LayerRecord[]>>();
 
   for (const entry of pageEntries) pageChildren.set(entry.id, new Map());
 
-  for (const rec of aliveLayers.values()) {
+  for (const rec of placedLayers.values()) {
     const pageId = resolvedPage.get(rec.id) ?? firstPage.id;
     const parent = resolvedParent.get(rec.id) ?? null;
     const map = pageChildren.get(pageId);
@@ -3449,8 +3511,11 @@ export function normalizeReplica(
       if (siblings === undefined) return;
 
       for (const rec of siblings) {
+        // A design does not show that a filled slot counts as emptied once its layers are gone.
         const cachedLayer =
-          reuseUnchanged && previous.replica.layers[rec.id] === rec
+          reuseUnchanged &&
+          rec.fields.contentSlotCleared === undefined &&
+          previous.replica.layers[rec.id] === rec
             ? previous.layers.get(rec.id)
             : undefined;
 
@@ -3466,7 +3531,7 @@ export function normalizeReplica(
     visit(null);
 
     return Object.assign({ id: entry.id, name: entry.name }, pageExtras(entry), {
-      layers: ordered,
+      layers: rescueStrandedLayers(ordered, emptiedFrames),
     });
   });
 
@@ -4482,6 +4547,12 @@ function overrideUnchanged(fields: LayerFieldsRecord, delta: OverrideDelta): boo
 
 function planInstanceLinks(current: Replica, deltas: readonly RegisterDelta[]): RelinkPlan {
   const relinks: Relink[] = [];
+  const contentSlots = new Set<LayerId>();
+
+  for (const delta of deltas) {
+    if (delta.kind === "layer.field" && delta.restore?.field === "contentSlot")
+      contentSlots.add(delta.id);
+  }
 
   for (const delta of deltas) {
     if (!linksAgain(delta) || delta.shown === undefined) continue;
@@ -4491,7 +4562,11 @@ function planInstanceLinks(current: Replica, deltas: readonly RegisterDelta[]): 
       relinks.push({ id, link: { kind: "instance", component: restore.value }, shown });
 
     if (restore?.field === "sourceNodeId")
-      relinks.push({ id, link: { kind: "slot", slot: restore.value }, shown });
+      relinks.push({
+        id,
+        link: { kind: "slot", slot: restore.value, holdsContent: contentSlots.has(id) },
+        shown,
+      });
   }
 
   if (relinks.length === 0) return { independent: new Set(), overrides: new Map() };
@@ -5170,10 +5245,12 @@ export function buildUndoPatch(
   return { patch, inverse: withShownLayers(current, patch, noted) };
 }
 
+function hasSlotFields(fields: LayerFieldsRecord): boolean {
+  return fields.contentSlot !== undefined || fields.contentSlotCleared !== undefined;
+}
+
 function patchOpUsesContentSlots(op: PatchOp): boolean {
-  if (op.op === "layer.create") {
-    return op.fields.contentSlot !== undefined || op.fields.contentSlotCleared !== undefined;
-  }
+  if (op.op === "layer.create") return hasSlotFields(op.fields);
 
   if (op.op === "layer.set") {
     return op.set.field === "contentSlot" || op.set.field === "contentSlotCleared";
@@ -5197,8 +5274,5 @@ export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
 export function canReadReplica(version: RoomVersion, replica: Replica): boolean {
   if (version >= CONTENT_SLOTS_ROOM_VERSION) return true;
 
-  return !Object.values(replica.layers).some(
-    (record) =>
-      record.fields.contentSlot !== undefined || record.fields.contentSlotCleared !== undefined,
-  );
+  return !Object.values(replica.layers).some(({ alive, fields }) => alive && hasSlotFields(fields));
 }

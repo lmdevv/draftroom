@@ -7,6 +7,7 @@ import {
   changeComponent,
   commit,
   contentSlotFrames,
+  contentSlotProblem,
   indexBranches,
   instanceStructure,
   isDesign,
@@ -250,6 +251,9 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
       resolvedProps.length > 0 ? { ...baseRoot, componentProps: resolvedProps } : baseRoot;
 
     const layers: readonly Layer[] = [rootLayer, ...childrenWithSlots];
+    const problem = contentSlotProblem(layers);
+
+    if (problem !== undefined) return yield* reject(problem);
     const nextSheet = yield* commit(sheet, { kind: "add", layers }, shown);
     const edited = replaceLayers(file, page.id, nextSheet.layers);
     const design = propagateComponents(edited, file, shown);
@@ -373,6 +377,9 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
     resolvedProps.length > 0 ? { ...baseRoot, componentProps: resolvedProps } : baseRoot;
 
   const updatedBranch: readonly Layer[] = [updatedRoot, ...finalChildren];
+  const problem = contentSlotProblem(updatedBranch);
+
+  if (problem !== undefined) return yield* reject(problem);
   const isLayer = Schema.is(Layer);
 
   for (const item of updatedBranch) {
