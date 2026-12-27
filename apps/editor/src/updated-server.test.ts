@@ -418,7 +418,7 @@ describe("a room whose server is updated to one that names fills", () => {
     app.client.stop();
 
     const saved = await storage.loadRoom(address);
-    assert.strictEqual(saved?.copyVersion, 2);
+    assert.strictEqual(saved?.copyVersion, ROOM_VERSION);
   });
 
   it("puts edits that an older app saved without their server on the right fills", async () => {

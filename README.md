@@ -147,6 +147,8 @@ Choose **Detach** from the token list to keep the current color on just that lay
 
 The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. An empty **Theme** tab offers a small starter set of tokens. In small windows, open the tabs from **Left panel** in the zoom menu.
 
+The **Components** tab lists every component in the file. Click a row, or press Enter, to add an instance in the middle of the visible canvas. Drag a row to place it in a frame or stack. Escape cancels the drag. Press Shift+Enter, or choose **Add to selected frame** from the row’s menu, to add it to the selected frame. F2 renames a component. **Delete** keeps the main frame and its instances as ordinary layers.
+
 In the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
 
 With a mode active, the pencil beside a linked color, number or type style edits its value for that mode across pages. **Reset to Base** removes that override. Names and token deletion apply across modes. Use the pencil beside **Theme** to rename or delete the active mode. Deleting a mode returns its frames to inheritance.

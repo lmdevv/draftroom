@@ -1536,7 +1536,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27."
+      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27. The Components tab adds instances by click, drag, Enter or Shift+Enter, refuses frames that would contain themselves, and draws small still pictures (apps/editor/e2e/component-placing.spec.ts, component-pictures.spec.ts)."
     },
     {
       "id": "components.instance-overrides",
@@ -1553,7 +1553,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27. Text typed in a nested component inside a variant survives when that component is deleted or detached (packages/core/src/component-removal.test.ts)."
     },
     {
       "id": "components.variants-and-props",
@@ -1587,7 +1587,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27."
+      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27. In a shared room, undoing Detach or Delete links the instance again and keeps what other people changed meanwhile. An instance stays independent when overrides cannot hold the change."
     },
     {
       "id": "collaboration.live-presence",

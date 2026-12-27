@@ -169,6 +169,7 @@ import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
+import type { ComponentDropTarget } from "./component-drop.ts";
 import { useExportMemory } from "./export-memory.ts";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
@@ -447,6 +448,7 @@ function Editor() {
   const [menu, setMenu] = useState<EditorMenu | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
+  const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(
@@ -1601,7 +1603,9 @@ function Editor() {
     if (first === undefined) return;
 
     if (first.kind === "Frame") {
-      session.component({ kind: "promote", id: first.id });
+      const error = session.component({ kind: "promote", id: first.id });
+
+      if (error === undefined) session.reportNotice("Created component " + first.name + ".");
 
       return;
     }
@@ -1613,9 +1617,14 @@ function Editor() {
       : wrapLayers(indexScene(sheet, main.current ?? undefined), members, fresh(), "frame");
 
     const id = framing.kind === "wrap" ? framing.frame.id : first.id;
-    session.promoteAs({ kind: "promote", framing, id });
+    const error = session.promoteAs({ kind: "promote", framing, id });
     setSelection(new Set([id]));
     choose("Select");
+
+    if (error === undefined) {
+      const created = session.get().sheet.layers.find((layer) => layer.id === id);
+      session.reportNotice("Created component " + (created?.name ?? first.name) + ".");
+    }
   }
 
   function removeLayout() {
@@ -3315,7 +3324,14 @@ function Editor() {
             scene={tree}
             target={inspected}
             editable={first !== undefined}
+            readOnly={viewer}
+            open={leftTab === "components" && interfaceMode === "full"}
+            camera={camera}
+            stage={main}
+            snapPixels={snapPixels}
             focusLayer={focusLayer}
+            selectLayer={(id) => setSelection(new Set([id]))}
+            onDropPreview={setComponentDrop}
           />
         }
         theme={
@@ -3405,6 +3421,7 @@ function Editor() {
           fillIndex={fillIndex}
           gradientEditing={!viewer && gradientEditing && sample === null}
           commitCopies={commitCopies}
+          componentDrop={viewer ? null : componentDrop}
           key={design.activePageId}
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
