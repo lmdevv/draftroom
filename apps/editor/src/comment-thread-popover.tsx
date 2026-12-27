@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactElement } fr
 import {
   AlertTriangle,
   CheckCircle2,
+  Ellipsis,
   ImagePlus,
   Pencil,
   RotateCcw,
@@ -26,6 +27,7 @@ import {
 } from "@draftroom/core";
 import { useCommentAttachmentUrl } from "./comment-attachments.ts";
 import { readCommentImageFile } from "./comment-geometry.ts";
+import type { MenuAnchor } from "./menu.tsx";
 
 function LazyAttachmentThumb({
   attachment,
@@ -61,6 +63,9 @@ type ThreadPopoverProps = {
   readonly selfAuthorId: CommentAuthorId;
   readonly role: AccessRole;
   readonly canComment: boolean;
+  readonly threadMenuOpen: boolean;
+  readonly suppressEscape: boolean;
+  readonly onOpenThreadMenu: (threadId: CommentThreadId, anchor: MenuAnchor) => void;
   readonly onReply: (
     threadId: CommentThreadId,
     body: string,
@@ -165,6 +170,9 @@ export function CommentThreadPopover({
   selfAuthorId,
   role,
   canComment,
+  threadMenuOpen,
+  suppressEscape,
+  onOpenThreadMenu,
   onReply,
   onEditMessage,
   onDeleteMessage,
@@ -193,7 +201,7 @@ export function CommentThreadPopover({
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && !suppressEscape) {
         event.preventDefault();
         onClose();
       }
@@ -204,7 +212,7 @@ export function CommentThreadPopover({
     return () => {
       window.removeEventListener("keydown", handleKey);
     };
-  }, [onClose]);
+  }, [onClose, suppressEscape]);
 
   const canReply = replyBody.trim().length > 0 || replyAttachments.length > 0;
 
@@ -294,6 +302,20 @@ export function CommentThreadPopover({
             <RotateCcw size={15} aria-hidden="true" />
           </button>
         )}
+        <button
+          type="button"
+          className="comment-icon-btn"
+          aria-label="Comment thread actions"
+          aria-haspopup="menu"
+          aria-expanded={threadMenuOpen}
+          title="Comment thread actions"
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            onOpenThreadMenu(thread.id, { x: box.right, y: box.bottom + 4, align: "end" });
+          }}
+        >
+          <Ellipsis size={15} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="comment-icon-btn"

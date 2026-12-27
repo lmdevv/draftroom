@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebSocket } from "ws";
 import {
   applyCommentAction,
@@ -2044,6 +2046,642 @@ describe("Draftroom server comments", () => {
       await Promise.all([alice.close(), bob.close()]);
     } finally {
       await server.close();
+      await tmp.remove();
+    }
+  });
+
+  it("enforces DeleteThread permissions (author, admin, demoted offline, non-author replier, viewer, anonymous) and keeps unrelated data", async () => {
+    const tmp = await createTempDb();
+    const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+    try {
+      const team = await createTeamMemberRoom(server);
+
+      // Add a second editor (Carol) and a second admin (Dana) who will later be demoted.
+      const extras = await Effect.runPromise(
+        Effect.gen(function* () {
+          const carol = yield* server.store.exclusive(
+            server.members.upsertMemberAndIssueSessionTx({
+              teamId: team.teamId,
+              email: EmailAddress.make("carol@example.test"),
+              displayName: "Carol",
+              role: "editor",
+            }),
+          );
+
+          const dana = yield* server.store.exclusive(
+            server.members.upsertMemberAndIssueSessionTx({
+              teamId: team.teamId,
+              email: EmailAddress.make("dana@example.test"),
+              displayName: "Dana",
+              role: "admin",
+            }),
+          );
+
+          return {
+            carol: { member: carol.member, token: Redacted.value(carol.sessionToken) },
+            dana: { member: dana.member, token: Redacted.value(dana.sessionToken) },
+          };
+        }),
+      );
+
+      const { client: alice } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-del",
+        team.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      const { client: bob } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-del",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+      );
+
+      const { client: carol } = await joinRoom(
+        server,
+        team.roomId,
+        "carol-del",
+        extras.carol.token,
+        "Carol",
+        "#0f9d7a",
+      );
+
+      const { client: admin } = await joinRoom(
+        server,
+        team.roomId,
+        "admin-del",
+        team.admin.token,
+        "Ada",
+        "#2563eb",
+      );
+
+      const { client: anon } = await joinRoom(
+        server,
+        team.roomId,
+        "anon-del",
+        team.shareToken,
+        "Guest",
+        "#d97706",
+      );
+
+      const tAlice = CommentThreadId.make("t-alice-owned");
+      const tBobViewer = CommentThreadId.make("t-bob-viewer-owned");
+      const tKeep = CommentThreadId.make("t-keep-intact");
+      const attAlice = CommentAttachmentId.make("att-alice-del");
+      const attKeep = CommentAttachmentId.make("att-keep-intact");
+
+      // Alice creates tAlice with an attachment; Carol (editor) and Bob (viewer) reply to it.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-del",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: tAlice,
+              messageId: CommentMessageId.make("m-alice-1"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 20 },
+              body: "Alice's thread to test delete",
+              attachments: [
+                {
+                  id: attAlice,
+                  name: "delete-me.png",
+                  mimeType: "image/png",
+                  dataUrl: VALID_PNG_DATA_URL,
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      carol.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "carol-del",
+            1,
+            CommentAction.cases.AddReply.make({
+              threadId: tAlice,
+              messageId: CommentMessageId.make("m-carol-reply"),
+              body: "Carol's reply",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      // Bob (viewer) creates his own thread tBobViewer.
+      bob.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-del",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: tBobViewer,
+              messageId: CommentMessageId.make("m-bob-1"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 30, y: 40 },
+              body: "Bob viewer's own thread",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      // Carol creates tKeep with an attachment that must survive all deletions.
+      carol.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "carol-del",
+            2,
+            CommentAction.cases.CreateThread.make({
+              threadId: tKeep,
+              messageId: CommentMessageId.make("m-keep-1"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 60, y: 70 },
+              body: "Keep this thread",
+              attachments: [
+                {
+                  id: attKeep,
+                  name: "keep-me.png",
+                  mimeType: "image/png",
+                  dataUrl: VALID_PNG_DATA_URL,
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      // 1. Non-author editor/replier (Carol) cannot delete Alice's thread.
+      carol.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "carol-del",
+            3,
+            CommentAction.cases.DeleteThread.make({ threadId: tAlice }),
+          ),
+        }),
+      );
+
+      const carolReject = await carol.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"));
+      expect(Predicate.isTagged(carolReject, "CommentRejected") && carolReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      // 2. Non-author viewer (Bob) cannot delete Alice's thread.
+      bob.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-del",
+            2,
+            CommentAction.cases.DeleteThread.make({ threadId: tAlice }),
+          ),
+        }),
+      );
+
+      const bobReject = await bob.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"));
+      expect(Predicate.isTagged(bobReject, "CommentRejected") && bobReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      // 3. Anonymous share-link visitor cannot delete any thread.
+      anon.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "anon-del",
+            1,
+            CommentAction.cases.DeleteThread.make({ threadId: tAlice }),
+          ),
+        }),
+      );
+
+      const anonReject = await anon.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"));
+      expect(Predicate.isTagged(anonReject, "CommentRejected") && anonReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      // 4. Demoted former admin (Dana) replaying an offline-queued DeleteThread is rejected!
+      await Effect.runPromise(
+        server.members.updateMemberRole({
+          teamId: team.teamId,
+          memberId: extras.dana.member.memberId,
+          role: "viewer",
+        }),
+      );
+
+      const { client: dana } = await joinRoom(
+        server,
+        team.roomId,
+        "dana-offline-del",
+        extras.dana.token,
+        "Dana",
+        "#9333ea",
+      );
+
+      dana.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "dana-offline-del",
+            1,
+            CommentAction.cases.DeleteThread.make({ threadId: tAlice }),
+          ),
+        }),
+      );
+
+      const danaReject = await dana.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"));
+      expect(Predicate.isTagged(danaReject, "CommentRejected") && danaReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      // 5. Viewer Bob CAN delete his own thread (first-message author), broadcast live to everyone!
+      bob.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-del",
+            3,
+            CommentAction.cases.DeleteThread.make({ threadId: tBobViewer }),
+          ),
+        }),
+      );
+
+      const bobDeleteEvents = await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        dana.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      for (const msg of bobDeleteEvents) {
+        expect(
+          Predicate.isTagged(msg, "CommentAccepted") &&
+            Predicate.isTagged(msg.event.action, "DeleteThread") &&
+            msg.event.action.threadId,
+        ).toBe(tBobViewer);
+      }
+
+      // 6. Admin Ada (not author) CAN delete Alice's thread (including Carol's reply & Alice's attachment)!
+      admin.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "admin-del",
+            1,
+            CommentAction.cases.DeleteThread.make({ threadId: tAlice }),
+          ),
+        }),
+      );
+
+      await Promise.all([
+        alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        carol.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        anon.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        dana.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+      ]);
+
+      // Deleted thread's attachment is erased, while unrelated thread and its attachment stay intact.
+      const deletedAtt = await Effect.runPromise(
+        server.commentStore.getAttachment(team.roomId, attAlice),
+      );
+
+      expect(deletedAtt).toBeUndefined();
+
+      const keptAtt = await Effect.runPromise(
+        server.commentStore.getAttachment(team.roomId, attKeep),
+      );
+
+      expect(keptAtt?.id).toBe(attKeep);
+
+      const remaining = await Effect.runPromise(server.commentStore.listThreads(team.roomId));
+      expect(remaining.map((t) => t.id)).toEqual([tKeep]);
+
+      await Promise.all([
+        alice.close(),
+        bob.close(),
+        carol.close(),
+        admin.close(),
+        anon.close(),
+        dana.close(),
+      ]);
+    } finally {
+      await server.close();
+      await tmp.remove();
+    }
+  });
+
+  it("rejects late replies after DeleteThread, survives reconnect/reopen, keeps old clients/DBs working, and hides deleted threads from remote MCP", async () => {
+    const tmp = await createTempDb();
+
+    // Simulate an older database created before comment_deleted_threads existed by dropping it after first open.
+    const firstServer = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    let roomId: RoomId;
+    let aliceToken: string;
+    let bobToken: string;
+    let agentToken: string;
+    const tDeleted = CommentThreadId.make("t-late-reply-target");
+    const tSurviving = CommentThreadId.make("t-surviving");
+
+    try {
+      const team = await createTeamMemberRoom(firstServer);
+      roomId = team.roomId;
+      aliceToken = team.alice.token;
+      bobToken = team.bob.token;
+
+      const createdCred = await Effect.runPromise(
+        firstServer.agentCredentials.createCredential({
+          roomId,
+          teamId: team.teamId,
+          name: "Comments MCP Agent",
+          role: "editor",
+          createdByMemberId: team.admin.member.memberId,
+        }),
+      );
+
+      agentToken = Redacted.value(createdCred.token);
+
+      const { client: alice } = await joinRoom(
+        firstServer,
+        roomId,
+        "alice-race",
+        aliceToken,
+        "Alice",
+        "#6346ed",
+      );
+
+      // Seq 1: Alice creates tDeleted.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-race",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: tDeleted,
+              messageId: CommentMessageId.make("m-del-root"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 20, y: 20 },
+              body: "Soon deleted",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 2: Alice creates tSurviving.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-race",
+            2,
+            CommentAction.cases.CreateThread.make({
+              threadId: tSurviving,
+              messageId: CommentMessageId.make("m-surv-root"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 80, y: 80 },
+              body: "Still here",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 3: Alice deletes tDeleted.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-race",
+            3,
+            CommentAction.cases.DeleteThread.make({ threadId: tDeleted }),
+          ),
+        }),
+      );
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Retrying the DeleteThread opId deduplicates cleanly with ackedOpId and full sanitized snapshot.
+      const retryDeleteOp = makeMutation(
+        "alice-race",
+        3,
+        CommentAction.cases.DeleteThread.make({ threadId: tDeleted }),
+      );
+
+      alice.send(ClientMessage.cases.PushComment.make({ mutation: retryDeleteOp }));
+      const retrySync = await alice.nextMessage((m) => Predicate.isTagged(m, "CommentsSync"));
+      expect(Predicate.isTagged(retrySync, "CommentsSync")).toBe(true);
+
+      if (Predicate.isTagged(retrySync, "CommentsSync")) {
+        expect(retrySync.ackedOpId).toEqual(retryDeleteOp.opId);
+        expect(retrySync.threads?.map((t) => t.id)).toEqual([tSurviving]);
+        expect(retrySync.events).toEqual([]);
+      }
+
+      // Bob reconnects from seq 2 (before deletion) -> receives a full snapshot with NO DeleteThread event
+      // (so even an older client that does not understand DeleteThread decodes cleanly!).
+      const { client: bob, sync: bobSync } = await joinRoom(
+        firstServer,
+        roomId,
+        "bob-race",
+        bobToken,
+        "Bob",
+        "#e04f5f",
+        2,
+      );
+
+      expect(bobSync.threads?.map((t) => t.id)).toEqual([tSurviving]);
+      expect(bobSync.events).toEqual([]);
+
+      // Bob's late/offline reply to tDeleted is rejected with NotFound and clear deleted message.
+      bob.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-race",
+            1,
+            CommentAction.cases.AddReply.make({
+              threadId: tDeleted,
+              messageId: CommentMessageId.make("m-late-reply"),
+              body: "Late reply after delete",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const lateReject = await bob.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"));
+      expect(Predicate.isTagged(lateReject, "CommentRejected")).toBe(true);
+
+      if (Predicate.isTagged(lateReject, "CommentRejected")) {
+        expect(lateReject.reason).toBe("NotFound");
+        expect(lateReject.message).toMatch(/deleted/i);
+      }
+
+      // Replaying the original CreateThread opId (seq 1) must NOT resurrect the deleted thread.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-race",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: tDeleted,
+              messageId: CommentMessageId.make("m-del-root"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 20, y: 20 },
+              body: "Soon deleted",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const createReplaySync = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentsSync"),
+      );
+
+      expect(
+        Predicate.isTagged(createReplaySync, "CommentsSync") &&
+          createReplaySync.threads?.map((t) => t.id),
+      ).toEqual([tSurviving]);
+
+      // A brand-new CreateThread attempting to reuse the deleted threadId is also rejected.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-race",
+            99,
+            CommentAction.cases.CreateThread.make({
+              threadId: tDeleted,
+              messageId: CommentMessageId.make("m-resurrect"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 20, y: 20 },
+              body: "Trying to resurrect",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const resurrectReject = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(resurrectReject, "CommentRejected") && resurrectReject.reason).toBe(
+        "InvalidComment",
+      );
+
+      await Promise.all([alice.close(), bob.close()]);
+    } finally {
+      await firstServer.close();
+    }
+
+    // Reopen server on the same SQLite DB: deletion and tombstone persist across restarts,
+    // and remote MCP tools must never list or return the deleted thread.
+    const reopened = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+    try {
+      const threadsAfterReopen = await Effect.runPromise(reopened.commentStore.listThreads(roomId));
+      expect(threadsAfterReopen.map((t) => t.id)).toEqual([tSurviving]);
+
+      const transport = new StreamableHTTPClientTransport(new URL(reopened.mcpUrl), {
+        requestInit: {
+          headers: { Authorization: "Bearer " + agentToken },
+        },
+      });
+
+      const mcpClient = new Client({ name: "comments-delete-test", version: "1.0.0" });
+      await mcpClient.connect(transport);
+
+      try {
+        const listed = await mcpClient.callTool({ name: "list_comment_threads", arguments: {} });
+        expect(listed.isError).not.toBe(true);
+        const listText = JSON.stringify(listed.content);
+        expect(listText).toContain(tSurviving);
+        expect(listText).not.toContain(tDeleted);
+
+        const authorsRes = await mcpClient.callTool({
+          name: "list_comment_thread_authors",
+          arguments: {},
+        });
+
+        expect(authorsRes.isError).not.toBe(true);
+
+        const authorsData = Schema.decodeUnknownSync(
+          Schema.Struct({
+            total: Schema.Int,
+            authors: Schema.Array(Schema.Struct({ threadCount: Schema.Int })),
+          }),
+        )(authorsRes.structuredContent);
+
+        expect(authorsData.total).toBe(1);
+        expect(authorsData.authors[0]?.threadCount).toBe(1);
+
+        const fetched = await mcpClient.callTool({
+          name: "get_comment_thread",
+          arguments: { threadId: tDeleted },
+        });
+
+        expect(fetched.isError).toBe(true);
+        expect(JSON.stringify(fetched.content)).toContain("CommentThreadNotFound");
+
+        const statusRes = await mcpClient.callTool({
+          name: "set_comment_thread_status",
+          arguments: { threadId: tDeleted, status: "resolved" },
+        });
+
+        expect(statusRes.isError).toBe(true);
+        expect(JSON.stringify(statusRes.content)).toContain("CommentThreadNotFound");
+      } finally {
+        await mcpClient.close();
+      }
+
+      // Legacy DB upgrade: dropping comment_deleted_threads simulates an older room DB; reopening recreates it cleanly.
+      reopened.store.database.exec("DROP TABLE comment_deleted_threads");
+    } finally {
+      await reopened.close();
+    }
+
+    const upgraded = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+    try {
+      const threadsAfterUpgrade = await Effect.runPromise(
+        upgraded.commentStore.listThreads(roomId),
+      );
+
+      expect(threadsAfterUpgrade.map((t) => t.id)).toEqual([tSurviving]);
+    } finally {
+      await upgraded.close();
       await tmp.remove();
     }
   });

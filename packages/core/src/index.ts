@@ -504,6 +504,7 @@ export {
 export {
   applyCommentAction,
   authorizeCommentAction,
+  canDeleteCommentThread,
   CommentAction,
   CommentAnchor,
   CommentAttachment,
@@ -554,6 +555,7 @@ export {
   type CommentPageSceneOverride,
   type CommentPoint,
   type CommentThreadFilter,
+  type CommentThreadReadState,
   type ResolvedCommentAnchor,
   type ResolvedCommentThread,
 } from "./comments.ts";

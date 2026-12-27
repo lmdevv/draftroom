@@ -17,6 +17,7 @@ import { CommentPins } from "./comment-pins.tsx";
 import { commentStore, type CommentStoreSnapshot } from "./comment-store.ts";
 import { CommentThreadPopover } from "./comment-thread-popover.tsx";
 import { indexScene } from "./geometry.ts";
+import type { MenuAnchor } from "./menu.tsx";
 
 /** Draft composer anchor created when clicking the canvas with the Comment tool. */
 export interface PendingCommentComposer {
@@ -38,9 +39,12 @@ type CommentOverlayProps = {
   readonly commentsHidden: boolean;
   readonly showResolved: boolean;
   readonly activeThreadId: CommentThreadId | null;
+  readonly openMenuThreadId: CommentThreadId | null;
+  readonly suppressPopoverEscape: boolean;
   readonly pendingComposer: PendingCommentComposer | null;
   readonly resolvedToast: ResolvedCommentToast | null;
   readonly onSelectThread: (threadId: CommentThreadId) => void;
+  readonly onOpenThreadMenu: (threadId: CommentThreadId, anchor: MenuAnchor) => void;
   readonly onCloseThread: () => void;
   readonly onSubmitComposer: (
     anchor: CommentAnchor,
@@ -66,9 +70,12 @@ export function CommentOverlay({
   commentsHidden,
   showResolved,
   activeThreadId,
+  openMenuThreadId,
+  suppressPopoverEscape,
   pendingComposer,
   resolvedToast,
   onSelectThread,
+  onOpenThreadMenu,
   onCloseThread,
   onSubmitComposer,
   onCancelComposer,
@@ -153,7 +160,9 @@ export function CommentOverlay({
       return;
     }
 
-    commentStore.markThreadRead(activeId, activeUpdatedAt);
+    if (commentStore.getSnapshot().readState.get(activeId)?.markedUnread !== true) {
+      commentStore.markThreadRead(activeId, activeUpdatedAt);
+    }
   }, [activeId, activeStatus, activeUpdatedAt, showResolved, onCloseThread]);
 
   const stageWidth = stage?.clientWidth ?? 960;
@@ -169,7 +178,7 @@ export function CommentOverlay({
         showResolved={showResolved}
         activeThreadId={activeThreadId}
         selfAuthorId={commentsState.selfAuthorId}
-        readTimestamps={commentsState.readTimestamps}
+        readState={commentsState.readState}
         onSelectThread={onSelectThread}
       />
 
@@ -199,6 +208,9 @@ export function CommentOverlay({
           selfAuthorId={commentsState.selfAuthorId}
           role={commentsState.role}
           canComment={commentsState.canComment}
+          threadMenuOpen={openMenuThreadId === activeItem.thread.id}
+          suppressEscape={suppressPopoverEscape}
+          onOpenThreadMenu={onOpenThreadMenu}
           onReply={(threadId, body, attachments) =>
             commentStore.addReply(threadId, body, attachments)
           }

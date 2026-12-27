@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import {
   ClientId,
   CommentAuthorId,
@@ -7,6 +7,7 @@ import {
   CommentThread,
   CommentThreadId,
   RoomId,
+  type CommentThreadReadState,
 } from "@draftroom/core";
 import type { FileId } from "./file-directory.ts";
 import { type StorageResult, type TabLockProvider } from "./collab-storage.ts";
@@ -50,11 +51,20 @@ const LocalCommentsMapSchema = Schema.fromJsonString(
   Schema.Record(Schema.NonEmptyString, Schema.Array(CommentThread)),
 );
 
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const StoredReadEntrySchema = Schema.Union([
+  NonNegativeInt,
+  Schema.Struct({
+    lastReadAt: NonNegativeInt,
+    markedUnread: Schema.Boolean,
+  }),
+]);
+
+type StoredReadEntry = typeof StoredReadEntrySchema.Type;
+
 const ReadStateMapSchema = Schema.fromJsonString(
-  Schema.Record(
-    Schema.NonEmptyString,
-    Schema.Record(Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  ),
+  Schema.Record(Schema.NonEmptyString, Schema.Record(Schema.NonEmptyString, StoredReadEntrySchema)),
 );
 
 const decodeRoomComments = Schema.decodeUnknownOption(RoomCommentsRecordSchema, {
@@ -605,8 +615,10 @@ export function saveLocalFileComments(
   }
 }
 
-/** Load per-thread last-read timestamps for a room or local file scope. */
-export function loadCommentReadState(scope: string): ReadonlyMap<CommentThreadId, number> {
+/** Load per-thread read state (last-read timestamp + manual unread mark) for a room or local file scope. */
+export function loadCommentReadState(
+  scope: string,
+): ReadonlyMap<CommentThreadId, CommentThreadReadState> {
   if (!("localStorage" in globalThis)) return new Map();
 
   try {
@@ -619,10 +631,15 @@ export function loadCommentReadState(scope: string): ReadonlyMap<CommentThreadId
     const entries = parsed.value[scope];
 
     if (entries === undefined) return new Map();
-    const map = new Map<CommentThreadId, number>();
+    const map = new Map<CommentThreadId, CommentThreadReadState>();
 
-    for (const [id, ts] of Object.entries(entries)) {
-      map.set(CommentThreadId.make(id), ts);
+    for (const [id, entry] of Object.entries(entries)) {
+      map.set(
+        CommentThreadId.make(id),
+        Predicate.isNumber(entry)
+          ? { lastReadAt: entry, markedUnread: false }
+          : { lastReadAt: entry.lastReadAt, markedUnread: entry.markedUnread },
+      );
     }
 
     return map;
@@ -631,10 +648,10 @@ export function loadCommentReadState(scope: string): ReadonlyMap<CommentThreadId
   }
 }
 
-/** Save per-thread last-read timestamps for a room or local file scope. */
+/** Save per-thread read state for a room or local file scope while keeping old numeric entries compatible. */
 export function saveCommentReadState(
   scope: string,
-  map: ReadonlyMap<CommentThreadId, number>,
+  map: ReadonlyMap<CommentThreadId, CommentThreadReadState>,
 ): void {
   if (!("localStorage" in globalThis)) return;
 
@@ -642,13 +659,17 @@ export function saveCommentReadState(
     const raw = globalThis.localStorage.getItem(READ_STATE_KEY);
     const parsed = raw === null ? Option.none() : decodeReadStateMap(raw);
 
-    const existing: Record<string, Record<string, number>> = Option.isSome(parsed)
+    const existing: Record<string, Record<string, StoredReadEntry>> = Option.isSome(parsed)
       ? { ...parsed.value }
       : {};
 
-    const nextScope: Record<string, number> = {};
+    const nextScope: Record<string, StoredReadEntry> = {};
 
-    for (const [id, ts] of map.entries()) nextScope[id] = Math.max(0, Math.floor(ts));
+    for (const [id, entry] of map.entries()) {
+      const safeTs = Math.max(0, Math.floor(entry.lastReadAt));
+      nextScope[id] = entry.markedUnread ? { lastReadAt: safeTs, markedUnread: true } : safeTs;
+    }
+
     existing[scope] = nextScope;
     globalThis.localStorage.setItem(READ_STATE_KEY, encodeReadStateMap(existing));
   } catch {
