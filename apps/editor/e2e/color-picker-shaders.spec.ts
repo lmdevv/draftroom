@@ -169,3 +169,12 @@ test("a shader color parameter of several layers keeps each opacity", async ({ p
     .poll(async () => (await savedShader(page, "Two")).params["colorFront"])
     .toBe("#00ff0080");
 });
+
+test("the picker closes when its shader becomes another one", async ({ page }) => {
+  await openDesign(page, designOf(rectangle("One", 0, noise("#ff0000"))));
+  await selectLayer(page, "One");
+  await openPicker(page, "Shader background");
+  await page.getByLabel("Fill type", { exact: true }).selectOption("dithering");
+  await expect(button(page, "Shader background")).toBeVisible();
+  await expect(picker(page)).toHaveCount(0);
+});

@@ -42,11 +42,12 @@ function pickedColor(current: string, { color, opacity }: ColorPanelChange): str
 
 /** What the picker needs to edit one color of the selected shaders. */
 export function shaderColorTarget(
-  { slot, shaders, layers, update, preview }: ShaderEditing,
+  editing: ShaderEditing,
   color: string,
   label: string,
-  id = shaderColorId(slot, color),
+  id = shaderColorId(editing, color),
 ): ColorPanelTarget {
+  const { slot, shaders, layers, update, preview } = editing;
   const values = shaders.map((shader) => shaderColorSlotValue(shader, color) ?? "#000000");
   const parts = values.map(splitShaderHex);
   const first = parts[0] ?? { rgb: "#000000", alphaPercent: 100 };
@@ -101,8 +102,9 @@ export function shaderColorTarget(
   };
 }
 
-function shaderColorId(slot: PaintSlot, color: string): string {
-  return slot.id + ":shader:" + color;
+/** Another kind of shader has other colors, even where their names are the same. */
+function shaderColorId({ slot, shaders }: ShaderEditing, color: string): string {
+  return [slot.id, shaders[0]?.kind, color].join(":");
 }
 
 /** The color of a list that the picker was opened for. */
@@ -163,7 +165,7 @@ export function useShaderColorTargets(
   if (followed !== opened) setOpened(followed);
 
   return (color, label) => {
-    const own = shaderColorId(editing.slot, color);
+    const own = shaderColorId(editing, color);
 
     const id =
       followed !== null && followed.slot === color
