@@ -9,6 +9,7 @@ import {
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
+import { transitionPageView, type PageView } from "./page-views.ts";
 import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
@@ -248,9 +249,6 @@ import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./vi
 import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
 import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
-
-/** What a page looked like when it was left. */
-type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
 
 const initialFolds: FoldState = new Map();
 
@@ -538,33 +536,37 @@ function Editor() {
     pages: new Map<PageId, PageView>(),
   });
 
-  const restoredSelection = useRef<Set<LayerId> | null>(null);
+  const restoredSelection = useRef<{
+    readonly restored: Set<LayerId>;
+    readonly departing: ReadonlySet<LayerId>;
+  } | null>(null);
 
   const restoreView = useEffectEvent(() => {
-    const previous = views.current;
+    const pendingRestore = restoredSelection.current;
 
-    if (previous.file !== activeFile) {
-      previous.pages.clear();
-      fold({ kind: "reset" });
-    } else if (previous.page !== design.activePageId)
-      previous.pages.set(previous.page, { camera, selection });
-    views.current = { file: activeFile, page: design.activePageId, pages: previous.pages };
-    const saved = previous.pages.get(design.activePageId);
+    const transition = transitionPageView(views.current, {
+      file: activeFile,
+      page: design.activePageId,
+      camera,
+      selection,
+      layers: sheet.layers,
+      restoredSelection: pendingRestore?.restored,
+      departingSelection: pendingRestore?.departing,
+    });
+
+    views.current = transition.memory;
+
+    if (transition.resetFolds) fold({ kind: "reset" });
 
     if (followingId === null) {
-      if (saved === undefined) center("page");
-      else setCameraRaw(saved.camera);
+      if (transition.camera === undefined) center("page");
+      else setCameraRaw(transition.camera);
     }
 
     setBreakpointPreview(new Set());
     clear();
 
-    // Undo can return to another page or file and brings its selection along.
-    if (restoredSelection.current !== null) setSelection(restoredSelection.current);
-    else if (saved !== undefined) {
-      const present = new Set(sheet.layers.map((layer) => layer.id));
-      setSelection(new Set([...saved.selection].filter((id) => present.has(id))));
-    }
+    if (transition.selection.size > 0) setSelection(transition.selection);
   });
 
   useLayoutEffect(() => {
@@ -996,6 +998,7 @@ function Editor() {
   }
 
   function step(forward: boolean) {
+    const departing = selection;
     const restored = forward ? session.redo() : session.undo();
 
     if (restored === undefined) return;
@@ -1003,7 +1006,7 @@ function Editor() {
     const kept = new Set(restored.filter((id) => present.has(id)));
     clear();
     setSelection(kept);
-    restoredSelection.current = kept;
+    restoredSelection.current = { restored: kept, departing };
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
