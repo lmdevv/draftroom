@@ -1,8 +1,15 @@
-import { orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
+import { isShaderFill, orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
 import { Equal, Predicate, Struct } from "effect";
 import { changeFill } from "./gradients.ts";
 
 export { orderedFills, primaryIndex } from "@draftroom/core";
+
+/** Whether the layer's top fill is a procedural shader. */
+export function hasShader(layer: Layer): boolean {
+  const top = orderedFills(layer)[0]?.fill;
+
+  return top !== undefined && isShaderFill(top);
+}
 
 /** Whether any paint of the layer is a picture. */
 export function hasImage(layer: Layer) {

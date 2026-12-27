@@ -75,7 +75,7 @@ import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import type { RowClick } from "./selection.ts";
-import { hasImage } from "./fill-stack.ts";
+import { hasImage, hasShader } from "./fill-stack.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { PageFillControls } from "./page-fill-controls.tsx";
 import { SelectionColorsControls } from "./selection-colors.tsx";
@@ -189,6 +189,8 @@ function rowIcon(layer: Layer) {
   if (layer.instanceOf) return Diamond;
 
   if (layer.group === true) return Group;
+
+  if (hasShader(layer)) return Sparkles;
 
   if (hasImage(layer)) return ImageIcon;
 
@@ -349,6 +351,7 @@ export const Layers = memo(function Layers({
               style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
             >
               <Icon
+                data-layer-icon={hasShader(layer) ? "shader" : undefined}
                 className={
                   layer.componentId || layer.variantOf || layer.instanceOf
                     ? "component-icon"

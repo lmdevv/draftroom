@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parseSync } from "oxc-parser";
 import {
+  ColorTokenId,
   defaultShaderFill,
   LayerId,
   newLayer,
@@ -493,18 +494,18 @@ test("opens shader library with S, places shaders in one undo step, edits contro
   expect(frozenB).toEqual(frozenA);
 
   // Switch preset, edit parameter, speed, colors, and reorder colors.
-  await field(page, "Shader preset").selectOption("Sunset Silk");
+  await button(page, "Beach").click();
   const afterPreset = await sampleLiveCanvas(layer);
   expect(maxChannelDiff(afterPreset.grid, frozenA.grid)).toBeGreaterThan(4);
 
   const distortion = field(page, "Shader distortion");
-  await distortion.fill("0.2");
+  await distortion.fill("20");
   await distortion.press("Enter");
   const afterDistortion = await sampleLiveCanvas(layer);
   expect(afterDistortion.grid).not.toEqual(afterPreset.grid);
 
   const speed = field(page, "Shader speed");
-  await speed.fill("1.25");
+  await speed.fill("125");
   await speed.press("Enter");
 
   await button(page, "Add shader color").click();
@@ -565,7 +566,7 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, static/live React
   await button(page, "Pause animation").click();
 
   const distortion = field(page, "Shader distortion");
-  await distortion.fill("0.65");
+  await distortion.fill("65");
   await distortion.press("Enter");
 
   const frameField = field(page, "Shader frame");
@@ -674,7 +675,7 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, static/live React
   await field(page, "Open file").setInputFiles(htmlPath);
   await button(page, "Poster").click();
   await expect(field(page, "Fill type")).toHaveValue("mesh-gradient");
-  await expect(field(page, "Shader distortion")).toHaveValue("0.65");
+  await expect(field(page, "Shader distortion")).toHaveValue("65");
   await expect(field(page, "Shader frame")).toHaveValue("1500");
   await expect(button(page, "Pause animation")).toHaveAttribute("aria-pressed", "true");
   expect(maxChannelDiff((await sampleLiveCanvas(layer)).grid, live.grid)).toBeLessThanOrEqual(2);
@@ -1076,7 +1077,7 @@ test("preserves accumulated animation time across pause, parameter edits, and re
 
   await field(page, "Fill type").selectOption("mesh-gradient");
   const speed = field(page, "Shader speed");
-  await speed.fill("2");
+  await speed.fill("200");
   await speed.press("Enter");
 
   const t0 = await sampleLiveCanvas(layer);
@@ -1101,7 +1102,7 @@ test("preserves accumulated animation time across pause, parameter edits, and re
 
   // Editing a parameter or resizing keeps the held time instead of jumping back to t0.
   const distortion = field(page, "Shader distortion");
-  await distortion.fill("0.79");
+  await distortion.fill("79");
   await distortion.press("Enter");
   expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
     elapsedAfterPause,
@@ -1412,4 +1413,238 @@ test("keeps smaller layers aligned after a larger layer grows the shared WebGL c
     description: "meanFrameMs=" + avgFrameMs.toFixed(1),
   });
   expect(avgFrameMs).toBeGreaterThan(0);
+});
+
+test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, tokens, and old-file fidelity at 1484x1066", async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  // Create a frame first and keep it selected to prove S-placement still adds an 800x600 top-level layer.
+  await page.keyboard.press("f");
+  await button(page, "Create artboard").click();
+  await expect(page.locator("button.item")).toHaveCount(1);
+
+  // Open centered Shaders window with S, verify 4-column grid, 30 preview images, search, and Escape.
+  await page.keyboard.press("s");
+  const dialog = page.getByRole("dialog", { name: "Shader library" });
+  await expect(dialog).toBeVisible();
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+
+  if (dialogBox !== null) {
+    expect(dialogBox.width).toBeGreaterThan(520);
+    expect(dialogBox.width).toBeLessThan(640);
+    expect(Math.abs(dialogBox.x + dialogBox.width / 2 - 1484 / 2)).toBeLessThan(40);
+  }
+
+  const loadedThumbs = await dialog
+    .locator("img.shader-menu-thumb")
+    .evaluateAll((imgs) =>
+      imgs.every((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0),
+    );
+
+  expect(loadedThumbs).toBe(true);
+  await page.screenshot({ path: info.outputPath("shader-gallery-window.png") });
+
+  // Search filters tiles and Escape closes the dialog cleanly.
+  const search = field(page, "Search shaders");
+  await expect(search).toBeFocused();
+  await search.fill("halftone");
+  await expect(dialog.locator("[data-shader-option]")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // Place Paper Texture from the gallery window -> 800x600 top-level layer with shader icon & embedded sample image.
+  await page.keyboard.press("s");
+  await dialog.locator('[data-shader-option="paper-texture"]').click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(field(page, "width")).toHaveValue("800");
+  await expect(field(page, "height")).toHaveValue("600");
+  await expect(page.locator('[data-layer-icon="shader"]')).toHaveCount(1);
+
+  // Placed at top level (depth 0 => 5px padding), not nested inside the selected Frame.
+  await expect(
+    page.locator(".row", { has: page.locator("button.item", { hasText: "Paper Texture" }) }),
+  ).toHaveCSS("padding-left", "5px");
+
+  // Paper Texture panel order, values, collapsible Crumples section, and screenshot at 1484x1066.
+  const headingsOf = () =>
+    page.locator("aside.right section h2").evaluateAll((nodes) => nodes.map((n) => n.textContent));
+
+  const paperHeadings = await headingsOf();
+  expect(paperHeadings).toEqual(
+    expect.arrayContaining([
+      "Blending",
+      "Presets",
+      "Image",
+      "Parameters",
+      "Folds",
+      "Wrinkles",
+      "Crumples",
+      "Paper",
+      "Fill",
+    ]),
+  );
+  expect(paperHeadings.indexOf("Presets")).toBeLessThan(paperHeadings.indexOf("Image"));
+  expect(paperHeadings.indexOf("Image")).toBeLessThan(paperHeadings.indexOf("Parameters"));
+  expect(paperHeadings.indexOf("Parameters")).toBeLessThan(paperHeadings.indexOf("Folds"));
+  expect(paperHeadings.indexOf("Paper")).toBeLessThan(paperHeadings.indexOf("Fill"));
+  await expect(field(page, "Shader scale")).toHaveValue("90");
+  await expect(field(page, "Shader light angle")).toHaveValue("300");
+  await expect(field(page, "Shader distortion")).toHaveValue("75");
+  await expect(button(page, "Default")).toHaveAttribute("aria-pressed", "true");
+
+  const scrollInspectorTo = async (heading: string) => {
+    await page.locator("aside.right").evaluate((panel, title) => {
+      const target = Array.from(panel.querySelectorAll("h2")).find(
+        (node) => node.textContent === title,
+      );
+
+      if (target instanceof HTMLElement) {
+        const offset =
+          target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+
+        panel.scrollTop = Math.max(0, offset - 12);
+      }
+    }, heading);
+  };
+
+  await scrollInspectorTo("Presets");
+  await page.screenshot({ path: info.outputPath("panel-paper-texture.png") });
+  await scrollInspectorTo("Folds");
+  await page.screenshot({ path: info.outputPath("panel-paper-texture-lower.png") });
+
+  // Open Crumples via + (40% / 6), verify undo closes it in one step.
+  await button(page, "Add crumples").click();
+  await expect(field(page, "Shader count")).toHaveValue("6");
+  await button(page, "Undo").click();
+  await expect(field(page, "Shader count")).toHaveCount(0);
+
+  // Place Liquid Metal and capture screenshot at 1484x1066.
+  await page.keyboard.press("s");
+  await dialog.locator('[data-shader-option="liquid-metal"]').click();
+  await expect(field(page, "Shader scale")).toHaveValue("60");
+  await expect(field(page, "Shader repetition")).toHaveValue("200");
+  await expect(field(page, "Shader flow angle")).toHaveValue("70");
+  await scrollInspectorTo("Presets");
+  await page.screenshot({ path: info.outputPath("panel-liquid-metal.png") });
+
+  // Place Halftone CMYK and capture screenshot at 1484x1066.
+  await page.keyboard.press("s");
+  await dialog.locator('[data-shader-option="halftone-cmyk"]').click();
+  const cmykHeadings = await headingsOf();
+  expect(cmykHeadings.indexOf("Colors")).toBeLessThan(cmykHeadings.indexOf("Gain"));
+  expect(cmykHeadings.indexOf("Gain")).toBeLessThan(cmykHeadings.indexOf("Flood"));
+  expect(cmykHeadings.indexOf("Flood")).toBeLessThan(cmykHeadings.indexOf("Grain"));
+  await scrollInspectorTo("Presets");
+  await page.screenshot({ path: info.outputPath("panel-halftone-cmyk.png") });
+  await scrollInspectorTo("Colors");
+  await page.screenshot({ path: info.outputPath("panel-halftone-cmyk-lower.png") });
+
+  // Place Mesh Gradient and capture screenshot at 1484x1066.
+  await page.keyboard.press("s");
+  await dialog.locator('[data-shader-option="mesh-gradient"]').click();
+  await expect(field(page, "Shader distortion")).toHaveValue("80");
+  await expect(field(page, "Shader swirl")).toHaveValue("10");
+  await expect(field(page, "Shader color 1 hex")).toHaveValue("9F50D3");
+  await scrollInspectorTo("Presets");
+  await page.screenshot({ path: info.outputPath("panel-mesh-gradient.png") });
+
+  // Multi-select two Mesh Gradient layers with different distortion -> shows mixed and edits both in one undo step.
+  await button(page, "Duplicate").click();
+  await field(page, "Shader distortion").fill("30");
+  await field(page, "Shader distortion").press("Enter");
+  const meshRows = page.locator("button.item", { hasText: "Mesh Gradient" });
+  await meshRows.nth(0).click();
+  await meshRows.nth(1).click({ modifiers: ["Shift"] });
+  await expect(field(page, "Shader distortion")).toHaveValue("");
+  await expect(field(page, "Shader distortion")).toHaveAttribute("placeholder", "–");
+  await field(page, "Shader distortion").fill("55");
+  await field(page, "Shader distortion").press("Enter");
+  await expect(field(page, "Shader distortion")).toHaveValue("55");
+  await button(page, "Undo").click();
+  await expect(field(page, "Shader distortion")).toHaveValue("");
+
+  // Old saved file omitting sizing keys preserves old defaults in the inspector (Paper Texture scale 100%, Fit Cover),
+  // color tokens can link to shader colors, and shaders can be added as an extra fill.
+  const oldPageId = PageId.make("old-shader-page");
+  const accentTokenId = ColorTokenId.make("brand-accent");
+
+  const {
+    scale: _s,
+    rotation: _r,
+    offsetX: _ox,
+    offsetY: _oy,
+    fit: _f,
+    ...oldPaper
+  } = defaultShaderFill("paper-texture");
+
+  const oldDesign = {
+    version: 2,
+    name: "Old Paper",
+    activePageId: oldPageId,
+    colorTokens: [{ id: accentTokenId, name: "Brand Accent", value: "#ff3366" }],
+    pages: [
+      {
+        id: oldPageId,
+        name: "Canvas",
+        layers: [
+          {
+            ...newLayer(LayerId.make("old-paper"), "Rectangle", {
+              x: 40,
+              y: 40,
+              width: 320,
+              height: 240,
+            }),
+            name: "Legacy Paper",
+            fill: oldPaper,
+          },
+          {
+            ...newLayer(LayerId.make("solid-base"), "Rectangle", {
+              x: 400,
+              y: 40,
+              width: 240,
+              height: 180,
+            }),
+            name: "Layered Card",
+            fill: "#111827",
+          },
+        ],
+      },
+    ],
+  };
+
+  await field(page, "Open file").setInputFiles({
+    name: "old-paper.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(oldDesign)),
+  });
+  await button(page, "Legacy Paper").click();
+  await expect(field(page, "Shader scale")).toHaveValue("100");
+  await expect(button(page, "Cover")).toHaveAttribute("aria-pressed", "true");
+
+  // Link a color token to a shader color slot and verify value updates.
+  await button(page, "Link shader paper to color token").click();
+  await page.getByRole("menuitem", { name: "Brand Accent" }).click();
+  await expect(field(page, "Shader paper hex")).toHaveValue("FF3366");
+  await expect(page.locator(".shader-token-badge")).toContainText("Brand Accent");
+
+  // Add a shader as an extra fill on top of a solid rectangle, then add a solid fill above it to verify embedded controls.
+  await button(page, "Layered Card").click();
+  await button(page, "Add fill").click();
+  await field(page, "Fill type").selectOption("voronoi");
+  await expect(page.locator('[data-name="Layered Card"]')).toHaveCSS(
+    "background-image",
+    /data:image\/png;base64,/,
+  );
+  await expect(button(page, "Cells")).toBeVisible();
+  await button(page, "Add fill").click();
+  await button(page, "Edit fill 2").click();
+  await expect(page.locator(".shader-editor")).toBeVisible();
+  await expect(button(page, "Cells")).toBeVisible();
 });

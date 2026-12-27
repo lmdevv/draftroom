@@ -2,6 +2,7 @@ import "./shader-menu.css";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { Sparkles, X } from "lucide-react";
 import { shaderGroupLabels, shaderGroups, shaderRegistry, type ShaderKind } from "@draftroom/core";
+import { shaderThumbs } from "./shader-thumbs.ts";
 
 /** Grouped shader library menu opened with S or the toolbar button. */
 export function ShaderMenu({
@@ -109,6 +110,15 @@ export function ShaderMenu({
                         data-shader-option={entry.kind}
                         onClick={() => onSelect(entry.kind)}
                       >
+                        <img
+                          className="shader-menu-thumb"
+                          src={shaderThumbs[entry.kind]}
+                          alt=""
+                          width={128}
+                          height={96}
+                          loading="eager"
+                          decoding="async"
+                        />
                         <span>{entry.label}</span>
                       </button>
                     </li>
