@@ -88,6 +88,7 @@ import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
+import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
 const icons = {
@@ -170,6 +171,9 @@ type LayerProps = {
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, click: RowClick) => void;
   reparent: (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => void;
+  renamingId: LayerId | null;
+  startRename: (id: LayerId) => void;
+  stopRename: () => void;
   /** Open the layer menu at a point after making the row part of the selection. */
   openMenu: (at: { readonly x: number; readonly y: number }) => void;
 };
@@ -206,6 +210,9 @@ export const Layers = memo(function Layers({
   folded,
   toggleFold,
   openFolds,
+  renamingId,
+  startRename,
+  stopRename,
   openMenu,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
@@ -330,17 +337,21 @@ export const Layers = memo(function Layers({
 
       const closed = folded.has(id);
       const blockedBranch = ancestorBlocked || locked || hidden;
+      const isRenaming = !readOnly && !blockedBranch && renamingId === id;
       const isDragging = dragging?.has(id) === true;
       const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
       const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
+
+      const iconClass =
+        layer.componentId || layer.variantOf || layer.instanceOf ? "component-icon" : undefined;
 
       return (
         <div key={id}>
           <div
             className={"row" + (selected.has(id) ? " chosen" : "")}
             style={{ paddingLeft: depth * LAYER_INDENT + 5 }}
-            {...(readOnly ? {} : rowDropEvents(id, depth))}
+            {...(readOnly || renamingId !== null ? {} : rowDropEvents(id, depth))}
           >
             {activeDrop !== undefined && activeDrop.indicator !== "inside" ? (
               <div
@@ -362,67 +373,89 @@ export const Layers = memo(function Layers({
             ) : (
               <span className="spacer" />
             )}
-            <button
-              className={
-                "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
-              }
-              aria-pressed={selected.has(id)}
-              data-row={id}
-              title={containsSelection.has(id) ? "Contains selection" : undefined}
-              draggable={!readOnly && !blockedBranch}
-              data-edge={edge}
-              data-dragging={isDragging ? "true" : undefined}
-              data-drop-target={isDropTarget ? "true" : undefined}
-              onClick={(e) =>
-                select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
-              }
-              onContextMenu={(event) => {
-                event.preventDefault();
+            {isRenaming ? (
+              <div className="item renaming" data-row={id}>
+                <Icon className={iconClass} />
+                <RowName
+                  key={id}
+                  layer={layer}
+                  onFinish={stopRename}
+                  onStep={(step) => {
+                    const next = nextRenameTarget(scene, folded, id, step);
 
-                if (!selected.has(id)) select(layer, "only");
-                openMenu({ x: event.clientX, y: event.clientY });
-              }}
-              onDragStart={(e) => {
-                if (readOnly || blockedBranch) {
-                  e.preventDefault();
-
-                  return;
-                }
-
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", id);
-
-                if (selected.has(id)) {
-                  const chosen = new Set(
-                    editableRoots([...scene.byId.values()], selected).map((item) => item.id),
-                  );
-
-                  setDragging(chosen.has(id) ? chosen : new Set([id]));
-                } else {
-                  select(layer, "only");
-                  setDragging(new Set([id]));
-                }
-              }}
-              onDragEnd={endDrag}
-              style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
-            >
-              <Icon
+                    if (next === null) stopRename();
+                    else startRename(next);
+                  }}
+                />
+              </div>
+            ) : (
+              <button
                 className={
-                  layer.componentId || layer.variantOf || layer.instanceOf
-                    ? "component-icon"
-                    : undefined
+                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
                 }
-              />
-              <span>{layer.name}</span>
-              {containsSelection.has(id) ? (
-                <span className="selection-dot" aria-hidden="true" />
-              ) : null}
-              {layer.pins != null ? (
-                <span className="pin" title="Absolute position">
-                  <PinIcon aria-hidden="true" />
-                </span>
-              ) : null}
-            </button>
+                aria-pressed={selected.has(id)}
+                data-row={id}
+                title={containsSelection.has(id) ? "Contains selection" : undefined}
+                draggable={!readOnly && !blockedBranch && renamingId === null}
+                data-edge={edge}
+                data-dragging={isDragging ? "true" : undefined}
+                data-drop-target={isDropTarget ? "true" : undefined}
+                onClick={(e) =>
+                  select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+                }
+                onDoubleClick={(e) => {
+                  if (
+                    !readOnly &&
+                    !blockedBranch &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey
+                  )
+                    startRename(id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  if (!selected.has(id)) select(layer, "only");
+                  openMenu({ x: event.clientX, y: event.clientY });
+                }}
+                onDragStart={(e) => {
+                  if (readOnly || blockedBranch || renamingId !== null) {
+                    e.preventDefault();
+
+                    return;
+                  }
+
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", id);
+
+                  if (selected.has(id)) {
+                    const chosen = new Set(
+                      editableRoots([...scene.byId.values()], selected).map((item) => item.id),
+                    );
+
+                    setDragging(chosen.has(id) ? chosen : new Set([id]));
+                  } else {
+                    select(layer, "only");
+                    setDragging(new Set([id]));
+                  }
+                }}
+                onDragEnd={endDrag}
+                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+              >
+                <Icon className={iconClass} />
+                <span>{layer.name}</span>
+                {containsSelection.has(id) ? (
+                  <span className="selection-dot" aria-hidden="true" />
+                ) : null}
+                {layer.pins != null ? (
+                  <span className="pin" title="Absolute position">
+                    <PinIcon aria-hidden="true" />
+                  </span>
+                ) : null}
+              </button>
+            )}
             {readOnly ? null : (
               <>
                 <button
@@ -953,7 +986,6 @@ type Details = {
   resizeSelection: (action: ResizeAction) => void;
   sample: (channel: SampleTarget, layers?: readonly Layer[]) => void;
   swap: () => void;
-  nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
@@ -995,7 +1027,6 @@ export function Inspector({
   resizeSelection,
   swap,
   sample,
-  nameRef,
   order,
   arrangement,
   exportControls,
@@ -1415,7 +1446,7 @@ export function Inspector({
             : String(layers.length) + " layers"}
         </h2>
         {layers.length === 1 ? (
-          <LayerName key={first.name} layer={first} field={{ kind: "inspector", input: nameRef }} />
+          <LayerName key={first.name} layer={first} field={{ kind: "inspector" }} />
         ) : null}
         <div className="actions">
           <button title="Duplicate" aria-label="Duplicate" onClick={duplicate}>

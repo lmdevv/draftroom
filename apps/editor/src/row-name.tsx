@@ -1,0 +1,119 @@
+import { useLayoutEffect, useRef } from "react";
+import type { Layer, LayerId } from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { update } from "./inspector-fields.tsx";
+
+/** Visible editable layer rows in top-to-bottom tree order, skipping folded and blocked branches. */
+export function visibleEditableRows(
+  scene: Scene,
+  folded: ReadonlySet<LayerId>,
+): readonly LayerId[] {
+  const rows: LayerId[] = [];
+
+  function walk(parent: LayerId | null, ancestorBlocked: boolean) {
+    for (const layer of scene.children.get(parent) ?? []) {
+      const blocked = ancestorBlocked || layer.locked || layer.hidden;
+
+      if (!blocked) rows.push(layer.id);
+
+      if (!folded.has(layer.id)) walk(layer.id, blocked);
+    }
+  }
+
+  walk(null, false);
+
+  return rows;
+}
+
+/** Next or previous visible editable row to rename with Tab or Shift+Tab, or null if none. */
+export function nextRenameTarget(
+  scene: Scene,
+  folded: ReadonlySet<LayerId>,
+  current: LayerId,
+  step: 1 | -1,
+): LayerId | null {
+  const rows = visibleEditableRows(scene, folded);
+
+  if (rows.length <= 1) return null;
+  const index = rows.indexOf(current);
+
+  if (index < 0) return null;
+
+  return rows[(index + step + rows.length) % rows.length] ?? null;
+}
+
+/**
+ * Inline layer rename field inside the layer list. Enter, Escape and blur all keep the typed name
+ * (falling back to the old name when empty), and Tab / Shift+Tab advances to the adjacent visible
+ * editable row without changing the selection.
+ */
+export function RowName({
+  layer,
+  onStep,
+  onFinish,
+}: {
+  readonly layer: Layer;
+  readonly onStep: (step: 1 | -1) => void;
+  readonly onFinish: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const handledRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+
+    if (input === null) return;
+    input.scrollIntoView({ block: "nearest" });
+    input.focus({ preventScroll: true });
+    input.select();
+  }, []);
+
+  function commit(raw: string) {
+    const name = raw === layer.name ? raw : raw.trim() || layer.name;
+
+    if (name !== layer.name) update(layer.id, { name });
+  }
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      className="row-name-input"
+      aria-label="Rename layer"
+      defaultValue={layer.name}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+
+        if (event.nativeEvent.isComposing) return;
+
+        if (event.key === "Enter" || event.key === "Escape") {
+          event.preventDefault();
+
+          if (handledRef.current) return;
+          handledRef.current = true;
+          commit(event.currentTarget.value);
+          onFinish();
+
+          return;
+        }
+
+        if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault();
+
+          if (handledRef.current) return;
+          handledRef.current = true;
+          commit(event.currentTarget.value);
+          onStep(event.shiftKey ? -1 : 1);
+        }
+      }}
+      onBlur={(event) => {
+        if (handledRef.current) return;
+        handledRef.current = true;
+        commit(event.currentTarget.value);
+        onFinish();
+      }}
+    />
+  );
+}

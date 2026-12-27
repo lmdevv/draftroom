@@ -416,7 +416,7 @@ function Editor() {
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
   const offline = useRef<GenerateHandle>(null);
-  const layerName = useRef<HTMLInputElement>(null);
+  const [renamingId, setRenamingId] = useState<LayerId | null>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
@@ -985,6 +985,11 @@ function Editor() {
     (ids: readonly LayerId[]) => fold({ kind: "open", page, ids }),
     [page],
   );
+
+  const stopRename = useCallback(() => setRenamingId(null), []);
+
+  const effectiveRenamingId =
+    viewer || renamingId === null || !tree.byId.has(renamingId) ? null : renamingId;
 
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
 
@@ -1761,10 +1766,13 @@ function Editor() {
   }
 
   function renameLayer() {
-    if (hasActiveGesture() || selection.size !== 1 || layerName.current === null) return;
+    if (hasActiveGesture() || selection.size !== 1 || first === undefined) return;
     showInterface("full");
-    layerName.current.focus();
-    layerName.current.select();
+    setLeftTab("design");
+    const parents = ancestry(tree, first.parent).map((layer) => layer.id);
+
+    if (parents.some((id) => folded.has(id))) openFolds(parents);
+    setRenamingId(first.id);
   }
 
   const desktopActionsRef = useRef<Pick<
@@ -2996,6 +3004,9 @@ function Editor() {
                 selected={marked ?? selection}
                 select={selectRow}
                 reparent={reparent}
+                renamingId={effectiveRenamingId}
+                startRename={setRenamingId}
+                stopRename={stopRename}
                 openMenu={openTreeMenu}
               />
             )}
@@ -3345,7 +3356,6 @@ function Editor() {
             stage={main}
             resizeSelection={resizeSelection}
             sample={beginSample}
-            nameRef={layerName}
             styles={(action) => {
               void transfer(action);
             }}
