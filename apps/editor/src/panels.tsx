@@ -1,3 +1,4 @@
+import { stopActivationKeys } from "./activation-keys.ts";
 import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
@@ -66,7 +67,7 @@ import {
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, shared, type PreviewEdits } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
@@ -168,6 +169,7 @@ export function Toolbar({
           aria-pressed={shadersOpen}
           aria-expanded={shadersOpen}
           title="Shaders (S)"
+          onKeyDown={stopActivationKeys}
           onClick={onToggleShaders}
         >
           <Sparkles size={19} />
@@ -1076,6 +1078,7 @@ type Details = {
     field: "width" | "height",
     next: SizeFieldValue | null,
   ) => void;
+  previewEdits: PreviewEdits;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1115,6 +1118,7 @@ export function Inspector({
   setSizing,
   setSize,
   previewSize,
+  previewEdits,
   group,
   ungroup,
   wrap,
@@ -1761,6 +1765,7 @@ export function Inspector({
           paintMode={paintMode}
           styles={styles}
           sample={sample}
+          previewEdits={previewEdits}
           layers={layers}
           selection={selection}
           swap={swap}

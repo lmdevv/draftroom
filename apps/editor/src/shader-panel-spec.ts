@@ -29,6 +29,8 @@ export type ShaderColorSection =
       readonly title: string;
       readonly key: string;
       readonly optional?: boolean;
+      /** Another color at the end of the section. It stays when the first one is removed. */
+      readonly last?: string;
     };
 
 /** Transform field rendered in the Transform section. */
@@ -156,7 +158,13 @@ export const shaderPanelSpecs: Readonly<Record<ShaderKind, ShaderPanelSpec>> = {
       },
       {
         type: "colors",
-        section: { kind: "single", title: "Paper", key: "colorPaper", optional: true },
+        section: {
+          kind: "single",
+          title: "Paper",
+          key: "colorPaper",
+          optional: true,
+          last: "colorShadow",
+        },
       },
     ],
   },
@@ -182,7 +190,13 @@ export const shaderPanelSpecs: Readonly<Record<ShaderKind, ShaderPanelSpec>> = {
       { type: "collapsible", section: marginsSection(0.1) },
       {
         type: "colors",
-        section: { kind: "single", title: "Highlight", key: "colorHighlight", optional: true },
+        section: {
+          kind: "single",
+          title: "Highlight",
+          key: "colorHighlight",
+          optional: true,
+          last: "colorShadow",
+        },
       },
     ],
   },

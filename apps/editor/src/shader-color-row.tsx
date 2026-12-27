@@ -49,6 +49,8 @@ type Props = {
   readonly boundTokenId?: ColorTokenId | undefined;
   readonly colorTokens: readonly ColorToken[];
   readonly onCommit: (hex: string) => void;
+  /** Mixed colors keep their own hue, so the opacity comes without one. */
+  readonly onCommitOpacity: (percent: number) => void;
   readonly onBindToken?: (tokenId: ColorTokenId | null, resolvedRgbHex?: string) => void;
   readonly onRemove?: () => void;
   readonly removeLabel?: string;
@@ -71,6 +73,7 @@ export function ShaderColorRow({
   boundTokenId,
   colorTokens,
   onCommit,
+  onCommitOpacity,
   onBindToken,
   onRemove,
   removeLabel,
@@ -153,9 +156,8 @@ export function ShaderColorRow({
             max={100}
             decimals={1}
             onCommit={(nextAlpha) => {
-              const nextHex = joinShaderHex(rgb, nextAlpha);
-
-              if (nextHex.toLowerCase() !== value?.toLowerCase()) onCommit(nextHex);
+              if (joinShaderHex(rgb, nextAlpha) !== value?.toLowerCase())
+                onCommitOpacity(nextAlpha);
             }}
           />
           <span className="shader-unit">%</span>

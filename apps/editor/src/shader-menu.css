@@ -22,6 +22,11 @@
   overflow: hidden;
 }
 
+/* It takes the focus only when someone clicks between the tiles. */
+.shader-menu:focus {
+  outline: none;
+}
+
 .shader-menu-head {
   display: flex;
   align-items: center;

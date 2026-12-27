@@ -1,4 +1,4 @@
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, layerEdits, shared, type PreviewEdits } from "./inspector-selection.ts";
 import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
@@ -113,6 +113,7 @@ export function PaintControls({
   selection,
   swap,
   sample,
+  previewEdits,
   focusLayer,
   rendered,
   hasChildren,
@@ -127,6 +128,7 @@ export function PaintControls({
   selection: ReadonlySet<LayerId>;
   swap: () => void;
   sample: (channel: PaintChannel, layers?: readonly Layer[]) => void;
+  previewEdits: PreviewEdits;
   focusLayer: (id: LayerId) => void;
   /** Layers with the size they have on the canvas. */
   rendered: ReadonlyMap<LayerId, Layer>;
@@ -247,6 +249,7 @@ export function PaintControls({
             }}
             onAddFill={add}
             onCommitFillOpacity={(fillOpacity) => edit({ fillOpacity })}
+            previewEdits={previewEdits}
             fillOpacityToken={fillOpacityToken}
             paintIndex={paintMode.index}
             selectPaint={paintMode.select}
@@ -404,8 +407,20 @@ export function PaintControls({
             {common && isShaderFill(first.fill) ? (
               <ShaderControls
                 shader={first.fill}
+                layers={surfaces}
+                index={paintMode.index}
                 colorTokens={colorTokens ?? []}
                 apply={(shader) => edit({ fill: shader, fillEnabled: true })}
+                preview={(shader) =>
+                  previewEdits(
+                    shader === null
+                      ? null
+                      : layerEdits(surfaces, (item) =>
+                          paintPatch(item, paintMode.index, { fill: shader, fillEnabled: true }),
+                        ),
+                  )
+                }
+                sample={() => sample("fill")}
               />
             ) : null}
             {common && isGradient(first.fill) ? (

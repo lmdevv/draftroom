@@ -1,10 +1,43 @@
 import "./shader-menu.css";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactElement } from "react";
 import { Sparkles, X } from "lucide-react";
 import { shaderGroupLabels, shaderGroups, shaderRegistry, type ShaderKind } from "@draftroom/core";
 import { shaderThumbs } from "./shader-thumbs.ts";
 
-/** Grouped shader library menu opened with S or the toolbar button. */
+/** Commands that the editor or the browser would run on the page behind the gallery. */
+const pageCommands = new Set(["a", "c", "d", "s", "v", "x", "z"]);
+
+const fieldCommands = new Set(["d", "s"]);
+
+/** The tile that an arrow key leads to. Up and down keep to the column that is on screen. */
+function neighbor(tiles: readonly HTMLElement[], from: number, key: string) {
+  const current = tiles[from];
+
+  if (current === undefined) return undefined;
+
+  if (key === "ArrowLeft") return tiles[from - 1];
+
+  if (key === "ArrowRight") return tiles[from + 1];
+  const box = current.getBoundingClientRect();
+  const down = key === "ArrowDown";
+  const candidates = down ? tiles.slice(from + 1) : tiles.slice(0, from).toReversed();
+  const beyond = candidates.map((tile) => ({ tile, box: tile.getBoundingClientRect() }));
+
+  // The next row starts at the first tile that lies wholly above or below this one.
+  const next = beyond.find((item) =>
+    down ? item.box.top >= box.bottom : item.box.bottom <= box.top,
+  );
+
+  const row = beyond.filter((item) => Math.abs(item.box.top - (next?.box.top ?? NaN)) < 1);
+  const distance = (item: (typeof beyond)[number]) => Math.abs(item.box.left - box.left);
+
+  return row.toSorted((left, right) => distance(left) - distance(right))[0]?.tile;
+}
+
+/**
+ * Grouped shader library menu opened with S or the toolbar button. While it is open it takes every
+ * key, so nothing that is pressed here changes the canvas behind it.
+ */
 export function ShaderMenu({
   onSelect,
   onClose,
@@ -14,39 +47,11 @@ export function ShaderMenu({
 }): ReactElement {
   const id = useId();
   const [query, setQuery] = useState("");
+  /** The one tile that Tab reaches. */
+  const [current, setCurrent] = useState<ShaderKind | null>(null);
   const containerRef = useRef<HTMLDialogElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    searchRef.current?.focus();
-
-    function handlePointerDown(event: PointerEvent) {
-      const container = containerRef.current;
-
-      if (container !== null && event.target instanceof Node && !container.contains(event.target)) {
-        const trigger =
-          event.target instanceof Element ? event.target.closest("[data-shader-trigger]") : null;
-
-        if (trigger === null) onClose();
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.isComposing) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    }
-
-    window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKeyDown, true);
-
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [onClose]);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const normalized = query.trim().toLowerCase();
 
@@ -62,10 +67,109 @@ export function ShaderMenu({
     return items.length > 0 ? [{ group, label: shaderGroupLabels[group], items }] : [];
   });
 
+  const kinds = grouped.flatMap(({ items }) => items.map((entry) => entry.kind));
+  const reachable = current !== null && kinds.includes(current) ? current : kinds[0];
+
+  function leave() {
+    onClose();
+    document.querySelector<HTMLElement>("[data-shader-trigger]")?.focus();
+  }
+
+  const press = useEffectEvent((event: KeyboardEvent) => {
+    event.stopPropagation();
+
+    if (event.isComposing) return;
+    const { key, target } = event;
+    const searching = target === searchRef.current;
+
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      const commands = searching ? fieldCommands : pageCommands;
+
+      if (commands.has(key.toLowerCase())) event.preventDefault();
+
+      return;
+    }
+
+    const tiles = [
+      ...(containerRef.current?.querySelectorAll<HTMLElement>("[data-shader-option]") ?? []),
+    ];
+
+    const index = tiles.findIndex((tile) => tile === target);
+
+    const move = (to: HTMLElement | null | undefined) => {
+      event.preventDefault();
+      to?.focus();
+    };
+
+    switch (key) {
+      case "Escape":
+        event.preventDefault();
+        leave();
+        break;
+      case "Enter": {
+        const [only] = kinds;
+
+        if (!searching) break;
+        event.preventDefault();
+
+        if (only !== undefined && kinds.length === 1) onSelect(only);
+        break;
+      }
+
+      case "Tab": {
+        // The window holds the focus: search, one tile, close button and around again.
+        const reach = tiles.find((tile) => tile.dataset.shaderOption === reachable);
+        const stops = [closeRef.current, searchRef.current, reach].filter((stop) => stop != null);
+        const at = index >= 0 ? stops.length - 1 : stops.findIndex((stop) => stop === target);
+        const step = event.shiftKey ? -1 : 1;
+        move(stops[(Math.max(at, 0) + step + stops.length) % stops.length]);
+        break;
+      }
+
+      case "Home":
+      case "End":
+        if (index >= 0) move(key === "Home" ? tiles[0] : tiles.at(-1));
+        break;
+      case "ArrowLeft":
+      case "ArrowRight":
+        if (index >= 0) move(neighbor(tiles, index, key));
+        break;
+      case "ArrowDown":
+        move(index >= 0 ? neighbor(tiles, index, key) : tiles[0]);
+        break;
+      case "ArrowUp":
+        if (index >= 0) move(neighbor(tiles, index, key) ?? searchRef.current);
+        else if (searching) event.preventDefault();
+        break;
+    }
+  });
+
+  const pressOutside = useEffectEvent((event: PointerEvent) => {
+    const { target } = event;
+
+    if (!(target instanceof Element) || containerRef.current?.contains(target) === true) return;
+
+    if (target.closest("[data-shader-trigger]") === null) onClose();
+  });
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => press(event);
+    const onPointer = (event: PointerEvent) => pressOutside(event);
+    searchRef.current?.focus();
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+
   return (
     <dialog
       ref={containerRef}
       open
+      tabIndex={-1}
       className="shader-menu"
       aria-label="Shader library"
       data-shader-menu="true"
@@ -75,7 +179,13 @@ export function ShaderMenu({
           <Sparkles aria-hidden="true" />
           Shaders
         </h2>
-        <button type="button" aria-label="Close shader menu" title="Close (Esc)" onClick={onClose}>
+        <button
+          ref={closeRef}
+          type="button"
+          aria-label="Close shader menu"
+          title="Close (Esc)"
+          onClick={leave}
+        >
           <X aria-hidden="true" />
         </button>
       </div>
@@ -108,6 +218,8 @@ export function ShaderMenu({
                         type="button"
                         className="shader-menu-item"
                         data-shader-option={entry.kind}
+                        tabIndex={entry.kind === reachable ? 0 : -1}
+                        onFocus={() => setCurrent(entry.kind)}
                         onClick={() => onSelect(entry.kind)}
                       >
                         <img

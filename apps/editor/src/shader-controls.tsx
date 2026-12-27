@@ -7,9 +7,11 @@ import {
   legacyShaderDefaultFit,
   orderedFills,
   setShaderColorSlot,
+  shaderColorSlotValue,
   shaderDefinition,
   shaderFrameBounds,
   shaderRotationBounds,
+  withShaderColor,
   withShaderColorToken,
   type ColorToken,
   type ColorTokenId,
@@ -25,10 +27,9 @@ import { FillRows } from "./fill-rows.tsx";
 import { paintPatch } from "./fill-stack.ts";
 import { imageTypes, readImage } from "./import-image.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, layerEdits, shared, type PreviewEdits } from "./inspector-selection.ts";
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { ReplaceMixed } from "./mixed-controls.tsx";
-import { extractImagePalette } from "./shader-color-extract.ts";
 import { joinShaderHex, ShaderColorRow, splitShaderHex } from "./shader-color-row.tsx";
 import {
   shaderPanelSpecs,
@@ -36,6 +37,14 @@ import {
   type ShaderColorSection,
   type ShaderTransformField,
 } from "./shader-panel-spec.ts";
+import {
+  editSeenShaders,
+  frontColorSlot,
+  seenShaders,
+  takePalette,
+  takesPalette,
+  type SeenShader,
+} from "./shader-palette.ts";
 import { onShaderAssetReady, shaderImageError } from "./shader-gl.ts";
 import { ShaderSliderField } from "./shader-slider.tsx";
 import "./segments.css";
@@ -249,59 +258,77 @@ function useImageDimensions(
     : undefined;
 }
 
-function extractTargetKeys(kind: ShaderKind): readonly string[] {
-  const def = shaderDefinition(kind);
-  const keys: string[] = [];
+/** The commands of one color row, for every selected shader. */
+function colorEdits(slot: string, updateShaders: UpdateShaders) {
+  return {
+    onCommit: (hex: string) => updateShaders((shader) => withShaderColor(shader, slot, hex)),
+    onCommitOpacity: (percent: number) =>
+      updateShaders((shader) => {
+        const current = shaderColorSlotValue(shader, slot);
 
-  for (const param of def.params) {
-    if (param.type === "color" && param.key !== "colorBack" && param.key !== "colorShadow") {
-      keys.push(param.key);
-    }
-  }
+        return current === undefined
+          ? shader
+          : withShaderColor(shader, slot, joinShaderHex(current, percent));
+      }),
+    onBindToken: (tokenId: ColorTokenId | null, resolvedRgb?: string) =>
+      updateShaders((shader) => {
+        const updated =
+          tokenId !== null && resolvedRgb !== undefined
+            ? setShaderColorSlot(shader, slot, resolvedRgb)
+            : shader;
 
-  return keys;
+        return withShaderColorToken(updated, slot, tokenId);
+      }),
+  };
 }
 
-function applyPaletteToShader(shader: ShaderFill, palette: readonly string[]): ShaderFill {
-  if (palette.length === 0) return shader;
-  const def = shaderDefinition(shader.kind);
+/** Give a shader the color list of another one, with its token links. */
+function withColorsOf(shader: ShaderFill, source: ShaderFill): ShaderFill {
+  if (source.colors === undefined) return shader;
+  let next: ShaderFill = { ...shader, colors: source.colors };
 
-  if (def.colors !== undefined && shader.colors !== undefined) {
-    const count = Math.min(def.colors.max, Math.max(def.colors.min, palette.length));
-    const colors = palette.slice(0, count);
-    let next: ShaderFill = { ...shader, colors };
+  for (const slot of Object.keys(shader.colorTokens ?? {}))
+    if (slot.startsWith("colors.")) next = withShaderColorToken(next, slot, null);
 
-    if (next.colorTokens !== undefined) {
-      for (const slot of Object.keys(next.colorTokens)) {
-        if (slot.startsWith("colors.")) next = withShaderColorToken(next, slot, null);
-      }
-    }
-
-    return next;
-  }
-
-  const keys = extractTargetKeys(shader.kind);
-
-  if (keys.length === 0) return shader;
-  let next = shader;
-
-  for (const [index, key] of keys.entries()) {
-    const picked = palette[index % palette.length];
-
-    if (picked !== undefined) {
-      next = withShaderColorToken(setShaderColorSlot(next, key, picked), key, null);
-    }
-  }
+  for (const [slot, id] of Object.entries(source.colorTokens ?? {}))
+    if (slot.startsWith("colors.")) next = withShaderColorToken(next, slot, id);
 
   return next;
 }
 
+/** Whether a color section holds the color that the dropper changes. */
+function hasFrontColor(section: ShaderColorSection, shader: ShaderFill): boolean {
+  const slot = frontColorSlot(shader);
+
+  if (slot === undefined) return false;
+
+  if (section.kind === "list") return true;
+
+  return section.kind === "group" ? section.keys.includes(slot) : section.key === slot;
+}
+
+function DropperButton({ sample }: { readonly sample: () => void }): ReactElement {
+  const label = "Pick shader colors from the canvas";
+
+  return (
+    <button type="button" className="fill-toggle" aria-label={label} title={label} onClick={sample}>
+      <Pipette aria-hidden="true" />
+    </button>
+  );
+}
+
+type UpdateShaders = (transform: (shader: ShaderFill) => ShaderFill) => void;
+
 type SectionsProps = {
   readonly shaders: readonly ShaderFill[];
   readonly colorTokens: readonly ColorToken[];
-  readonly updateShaders: (transform: (shader: ShaderFill) => ShaderFill) => void;
+  readonly updateShaders: UpdateShaders;
+  /** Shows a change on the canvas without saving it. Null goes back to the saved shaders. */
+  readonly previewShaders: (transform: ((shader: ShaderFill) => ShaderFill) | null) => void;
+  /** The shaders as they are now, for changes that take a while. */
+  readonly seen: () => readonly SeenShader[];
   readonly standaloneSections: boolean;
-  readonly sampleColor?: () => void;
+  readonly sample: () => void;
   readonly firstLayerName?: string;
 };
 
@@ -325,18 +352,27 @@ function SectionShell({
   );
 }
 
+const withParam = (key: string, value: ShaderParamValue) => (shader: ShaderFill) => ({
+  ...shader,
+  params: { ...shader.params, [key]: value },
+});
+
 function ShaderSections({
   shaders,
   colorTokens,
   updateShaders,
+  previewShaders,
+  seen,
   standaloneSections,
-  sampleColor,
+  sample,
   firstLayerName,
 }: SectionsProps): ReactElement | null {
   const imageInput = useRef<HTMLInputElement>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [forcedOpen, setForcedOpen] = useState<Readonly<Record<string, boolean>>>({});
+  /** Sections that stay open at zero. This lasts as long as the same layers stay selected. */
+  const [keptOpen, setKeptOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const imageLoads = useRef(0);
   const [, setAssetVersion] = useState(0);
 
   useEffect(() => onShaderAssetReady(() => setAssetVersion((count) => count + 1)), []);
@@ -373,13 +409,30 @@ function ShaderSections({
   const sharedFit = shared(shaders, effectiveFit);
   const sharedFrame = shared(shaders, (item) => item.frame ?? 0);
 
-  function setParam(key: string, value: ShaderParamValue) {
-    updateShaders((shader) => {
-      const next: ShaderFill = { ...shader, params: { ...shader.params, [key]: value } };
+  function keepOpen(id: string, open: boolean) {
+    setKeptOpen((previous) => {
+      const next = new Set(previous);
 
-      return shader.colorTokens?.[key] !== undefined ? withShaderColorToken(next, key, null) : next;
+      if (open) next.add(id);
+      else next.delete(id);
+
+      return next;
     });
   }
+
+  function setParam(key: string, value: ShaderParamValue) {
+    for (const block of spec.blocks)
+      if (block.type === "collapsible" && block.section.params.includes(key))
+        keepOpen(block.section.id, true);
+
+    updateShaders(withParam(key, value));
+  }
+
+  /** Save and preview one slider. */
+  const slides = (change: (value: number) => (shader: ShaderFill) => ShaderFill) => ({
+    onCommit: (value: number) => updateShaders(change(value)),
+    onPreview: (value: number | null) => previewShaders(value === null ? null : change(value)),
+  });
 
   function setParams(entries: Readonly<Record<string, ShaderParamValue>>) {
     updateShaders((shader) => ({
@@ -390,15 +443,21 @@ function ShaderSections({
 
   function loadShaderImage(file: File) {
     setImageError(null);
+    const targets = seen();
+    const load = ++imageLoads.current;
 
     Effect.runFork(
       readImage(file).pipe(
         Effect.match({
-          onSuccess: (loaded) => {
-            updateShaders((shader) => ({ ...shader, image: loaded.src }));
+          onSuccess: ({ src }) => {
+            // Another picture that was chosen or removed meanwhile is the newer wish.
+            if (load !== imageLoads.current) return;
+            editSeenShaders(targets, (current, before) =>
+              current.image === before.image ? { ...current, image: src } : current,
+            );
           },
           onFailure: (error) => {
-            setImageError(error.reason);
+            if (load === imageLoads.current) setImageError(error.reason);
           },
         }),
       ),
@@ -407,20 +466,11 @@ function ShaderSections({
 
   function handleExtractColors() {
     if (anyImage === undefined) return;
-    const src = anyImage;
+    setImageError(null);
 
-    const count =
-      def.colors !== undefined
-        ? Math.min(def.colors.max, Math.max(def.colors.min, lead.colors?.length ?? 4))
-        : Math.max(1, extractTargetKeys(lead.kind).length);
-
-    void (async () => {
-      const palette = await extractImagePalette(src, count);
-
-      if (palette.length > 0) {
-        updateShaders((shader) => applyPaletteToShader(shader, palette));
-      }
-    })();
+    takePalette(seen(), anyImage, (current, before) => current.image === before.image).catch(() =>
+      setImageError("Could not read the colors of this picture"),
+    );
   }
 
   function renderParamControl(key: string): ReactElement | null {
@@ -453,6 +503,7 @@ function ShaderSections({
             neutral={neutral}
             value={value}
             onCommit={(next) => setParam(param.key, next)}
+            onPreview={(next) => previewShaders(next === null ? null : withParam(param.key, next))}
           />
         );
       }
@@ -543,8 +594,7 @@ function ShaderSections({
   }
 
   function renderCollapsible(section: ShaderCollapsibleSection): ReactElement {
-    const open =
-      forcedOpen[section.id] === true || shaders.some((item) => section.isOpen(item.params));
+    const open = keptOpen.has(section.id) || shaders.some((item) => section.isOpen(item.params));
 
     return (
       <SectionShell key={section.id} standalone={standaloneSections} className="shader-section">
@@ -557,7 +607,7 @@ function ShaderSections({
               aria-label={"Remove " + section.title.toLowerCase()}
               title={"Remove " + section.title.toLowerCase()}
               onClick={() => {
-                setForcedOpen((prev) => ({ ...prev, [section.id]: false }));
+                keepOpen(section.id, false);
                 setParams(section.closeValues);
               }}
             >
@@ -570,10 +620,7 @@ function ShaderSections({
               aria-label={"Add " + section.title.toLowerCase()}
               title={"Add " + section.title.toLowerCase()}
               onClick={() => {
-                if (section.zeroOnOpen === true) {
-                  setForcedOpen((prev) => ({ ...prev, [section.id]: true }));
-                }
-
+                if (section.zeroOnOpen === true) keepOpen(section.id, true);
                 setParams(section.openValues);
               }}
             >
@@ -600,7 +647,7 @@ function ShaderSections({
             step={1}
             neutral={0}
             value={sharedRotation}
-            onCommit={(rotation) => updateShaders((shader) => ({ ...shader, rotation }))}
+            {...slides((rotation) => (shader) => ({ ...shader, rotation }))}
           />
         );
       case "offsetX":
@@ -615,7 +662,7 @@ function ShaderSections({
             step={0.01}
             neutral={0}
             value={sharedOffsetX}
-            onCommit={(offsetX) => updateShaders((shader) => ({ ...shader, offsetX }))}
+            {...slides((offsetX) => (shader) => ({ ...shader, offsetX }))}
           />
         );
       case "offsetY":
@@ -630,7 +677,7 @@ function ShaderSections({
             step={0.01}
             neutral={0}
             value={sharedOffsetY}
-            onCommit={(offsetY) => updateShaders((shader) => ({ ...shader, offsetY }))}
+            {...slides((offsetY) => (shader) => ({ ...shader, offsetY }))}
           />
         );
     }
@@ -661,7 +708,7 @@ function ShaderSections({
               step={def.scaleRange.step}
               neutral={1}
               value={sharedScale}
-              onCommit={(scale) => updateShaders((shader) => ({ ...shader, scale }))}
+              {...slides((scale) => (shader) => ({ ...shader, scale }))}
             />
           ) : null}
           {extraFields.map(renderTransformField)}
@@ -720,6 +767,27 @@ function ShaderSections({
     );
   }
 
+  function renderColorParam(key: string): ReactElement | null {
+    const param = paramsByKey.get(key);
+
+    if (param === undefined || param.type !== "color") return null;
+
+    return (
+      <ShaderColorRow
+        key={key}
+        ariaLabel={"Shader " + param.label.toLowerCase()}
+        value={shared(shaders, (item) => {
+          const raw = item.params[key];
+
+          return Predicate.isString(raw) ? raw : param.default;
+        })}
+        boundTokenId={shared(shaders, (item) => item.colorTokens?.[key])}
+        colorTokens={colorTokens}
+        {...colorEdits(key, updateShaders)}
+      />
+    );
+  }
+
   function renderColorSection(section: ShaderColorSection): ReactElement | null {
     if (section.kind === "list") {
       const colorLimits = def.colors;
@@ -735,17 +803,7 @@ function ShaderSections({
         >
           <div className="fill-head">
             <h2>{section.title}</h2>
-            {sampleColor !== undefined ? (
-              <button
-                type="button"
-                className="fill-toggle"
-                aria-label={"Sample " + section.title.toLowerCase()}
-                title={"Sample " + section.title.toLowerCase()}
-                onClick={sampleColor}
-              >
-                <Pipette aria-hidden="true" />
-              </button>
-            ) : null}
+            <DropperButton sample={sample} />
             <button
               type="button"
               className="fill-toggle"
@@ -769,12 +827,7 @@ function ShaderSections({
             <ReplaceMixed
               name="colors"
               source={firstLayerName ?? def.label}
-              replace={() =>
-                updateShaders((shader) => ({
-                  ...shader,
-                  colors: [...(lead.colors ?? colorLimits.default)],
-                }))
-              }
+              replace={() => updateShaders((shader) => withColorsOf(shader, lead))}
             />
           ) : (
             <div className="shader-color-list">
@@ -812,24 +865,7 @@ function ShaderSections({
                       value={value}
                       boundTokenId={boundTokenId}
                       colorTokens={colorTokens}
-                      onCommit={(hex) =>
-                        updateShaders((shader) => {
-                          if (shader.colors === undefined) return shader;
-                          const next = { ...shader, colors: shader.colors.with(realIdx, hex) };
-
-                          return withShaderColorToken(next, slot, null);
-                        })
-                      }
-                      onBindToken={(tokenId, resolvedRgb) =>
-                        updateShaders((shader) => {
-                          const updated =
-                            tokenId !== null && resolvedRgb !== undefined
-                              ? setShaderColorSlot(shader, slot, resolvedRgb)
-                              : shader;
-
-                          return withShaderColorToken(updated, slot, tokenId);
-                        })
-                      }
+                      {...colorEdits(slot, updateShaders)}
                       onMoveUp={() =>
                         updateShaders((shader) => reorderShaderColors(shader, realIdx, realIdx + 1))
                       }
@@ -862,43 +898,9 @@ function ShaderSections({
         >
           <div className="fill-head">
             <h2>{section.title}</h2>
+            {hasFrontColor(section, lead) ? <DropperButton sample={sample} /> : null}
           </div>
-          <div className="shader-color-list">
-            {section.keys.map((key) => {
-              const param = paramsByKey.get(key);
-
-              if (param === undefined || param.type !== "color") return null;
-
-              const value = shared(shaders, (item) => {
-                const raw = item.params[key];
-
-                return Predicate.isString(raw) ? raw : param.default;
-              });
-
-              const boundTokenId = shared(shaders, (item) => item.colorTokens?.[key]);
-
-              return (
-                <ShaderColorRow
-                  key={key}
-                  ariaLabel={"Shader " + param.label.toLowerCase()}
-                  value={value}
-                  boundTokenId={boundTokenId}
-                  colorTokens={colorTokens}
-                  onCommit={(hex) => setParam(key, hex)}
-                  onBindToken={(tokenId, resolvedRgb) =>
-                    updateShaders((shader) => {
-                      const updated =
-                        tokenId !== null && resolvedRgb !== undefined
-                          ? setShaderColorSlot(shader, key, resolvedRgb)
-                          : shader;
-
-                      return withShaderColorToken(updated, key, tokenId);
-                    })
-                  }
-                />
-              );
-            })}
-          </div>
+          <div className="shader-color-list">{section.keys.map(renderColorParam)}</div>
         </SectionShell>
       );
     }
@@ -932,6 +934,7 @@ function ShaderSections({
       >
         <div className="fill-head">
           <h2>{section.title}</h2>
+          {open && hasFrontColor(section, lead) ? <DropperButton sample={sample} /> : null}
           {section.optional === true ? (
             open ? (
               <button
@@ -965,7 +968,7 @@ function ShaderSections({
                     ? "#ffffff"
                     : colorParam.default;
 
-                  setParam(colorParam.key, restored);
+                  updateShaders((shader) => withShaderColor(shader, colorParam.key, restored));
                 }}
               >
                 <Plus aria-hidden="true" />
@@ -979,19 +982,10 @@ function ShaderSections({
             value={value}
             boundTokenId={boundTokenId}
             colorTokens={colorTokens}
-            onCommit={(hex) => setParam(colorParam.key, hex)}
-            onBindToken={(tokenId, resolvedRgb) =>
-              updateShaders((shader) => {
-                const updated =
-                  tokenId !== null && resolvedRgb !== undefined
-                    ? setShaderColorSlot(shader, colorParam.key, resolvedRgb)
-                    : shader;
-
-                return withShaderColorToken(updated, colorParam.key, tokenId);
-              })
-            }
+            {...colorEdits(colorParam.key, updateShaders)}
           />
         ) : null}
+        {section.last === undefined ? null : renderColorParam(section.last)}
       </SectionShell>
     );
   }
@@ -1024,7 +1018,7 @@ function ShaderSections({
         <SectionShell standalone={standaloneSections} className="shader-section">
           <div className="fill-head">
             <h2>{spec.media.kind === "image" ? "Image" : "Shape"}</h2>
-            {spec.media.kind === "image" && anyImage !== undefined ? (
+            {spec.media.kind === "image" && anyImage !== undefined && takesPalette(lead.kind) ? (
               <button
                 type="button"
                 className="fill-toggle"
@@ -1162,7 +1156,7 @@ function ShaderSections({
               step={speedRange.step}
               neutral={speedRange.min < 0 ? 0 : 1}
               value={sharedSpeed}
-              onCommit={(speed) => updateShaders((shader) => ({ ...shader, speed }))}
+              {...slides((speed) => (shader) => ({ ...shader, speed }))}
             />
           ) : null}
           {spec.showScaleInParameters ? (
@@ -1175,7 +1169,7 @@ function ShaderSections({
               step={def.scaleRange.step}
               neutral={1}
               value={sharedScale}
-              onCommit={(scale) => updateShaders((shader) => ({ ...shader, scale }))}
+              {...slides((scale) => (shader) => ({ ...shader, scale }))}
             />
           ) : null}
           {spec.parameterOrder.map(renderParamControl)}
@@ -1239,12 +1233,23 @@ type ShaderInspectorProps = {
   readonly onToggleFill: () => void;
   readonly onAddFill: () => void;
   readonly onCommitFillOpacity: (opacity: number) => void;
+  /** Shows edits on the canvas without saving them. Null ends the preview. */
+  readonly previewEdits: PreviewEdits;
   readonly fillOpacityToken: ReactNode;
   readonly paintIndex: number;
   readonly selectPaint: (index: number) => void;
   readonly sample: () => void;
   readonly styles: (action: StyleAction) => void;
   readonly singleSelection: boolean;
+};
+
+/** The edit that changes the top paint of a layer while it is a shader. */
+const topShaderEdit = (transform: (shader: ShaderFill) => ShaderFill) => (item: Layer) => {
+  const top = orderedFills(item)[0]?.fill;
+
+  if (top === undefined || !isShaderFill(top)) return {};
+
+  return paintPatch(item, 0, { fill: transform(top), fillEnabled: true });
 };
 
 /**
@@ -1266,6 +1271,7 @@ export function ShaderInspector({
   onToggleFill,
   onAddFill,
   onCommitFillOpacity,
+  previewEdits,
   fillOpacityToken,
   paintIndex,
   selectPaint,
@@ -1291,15 +1297,8 @@ export function ShaderInspector({
     (param): param is ShaderColorParam => param.type === "color" && param.key === "colorBack",
   );
 
-  function updateShaders(transform: (shader: ShaderFill) => ShaderFill) {
-    editLayers(surfaces, (item) => {
-      const top = orderedFills(item)[0]?.fill;
-
-      if (top === undefined || !isShaderFill(top)) return {};
-
-      return paintPatch(item, 0, { fill: transform(top), fillEnabled: true });
-    });
-  }
+  const updateShaders: UpdateShaders = (transform) =>
+    editLayers(surfaces, topShaderEdit(transform));
 
   const backValue =
     backParam === undefined
@@ -1324,11 +1323,16 @@ export function ShaderInspector({
   return (
     <>
       <ShaderSections
+        key={[first.kind, ...surfaces.map((item) => item.id)].join(" ")}
         shaders={shaders}
         colorTokens={colorTokens}
         updateShaders={updateShaders}
+        previewShaders={(transform) =>
+          previewEdits(transform === null ? null : layerEdits(surfaces, topShaderEdit(transform)))
+        }
+        seen={() => seenShaders(surfaces, 0)}
         standaloneSections
-        sampleColor={sample}
+        sample={sample}
         firstLayerName={layer.name}
       />
       <section className="shader-section shader-fill-section">
@@ -1368,25 +1372,7 @@ export function ShaderInspector({
               value={backValue}
               boundTokenId={backTokenId}
               colorTokens={colorTokens}
-              onCommit={(hex) =>
-                updateShaders((shader) =>
-                  withShaderColorToken(
-                    { ...shader, params: { ...shader.params, colorBack: hex } },
-                    "colorBack",
-                    null,
-                  ),
-                )
-              }
-              onBindToken={(tokenId, resolvedRgb) =>
-                updateShaders((shader) => {
-                  const updated =
-                    tokenId !== null && resolvedRgb !== undefined
-                      ? setShaderColorSlot(shader, "colorBack", resolvedRgb)
-                      : shader;
-
-                  return withShaderColorToken(updated, "colorBack", tokenId);
-                })
-              }
+              {...colorEdits("colorBack", updateShaders)}
               {...(!backCleared && {
                 onRemove: () =>
                   updateShaders((shader) => {
@@ -1449,12 +1435,22 @@ export function ShaderInspector({
  */
 export function ShaderControls({
   shader,
+  layers,
+  index,
   colorTokens = emptyColorTokens,
   apply,
+  preview,
+  sample,
 }: {
   readonly shader: ShaderFill;
+  /** The layers that have this shader, and which of their fills it is. */
+  readonly layers: readonly Layer[];
+  readonly index: number;
   readonly colorTokens?: readonly ColorToken[];
   readonly apply: (next: ShaderFill) => void;
+  /** Shows a shader on the canvas without saving it. Null ends the preview. */
+  readonly preview: (next: ShaderFill | null) => void;
+  readonly sample: () => void;
 }): ReactElement {
   const def = shaderDefinition(shader.kind);
 
@@ -1470,10 +1466,14 @@ export function ShaderControls({
   return (
     <div className="shader-editor">
       <ShaderSections
+        key={[shader.kind, index, ...layers.map((item) => item.id)].join(" ")}
         shaders={[shader]}
         colorTokens={colorTokens}
         updateShaders={(transform) => apply(transform(shader))}
+        previewShaders={(transform) => preview(transform === null ? null : transform(shader))}
+        seen={() => seenShaders(layers, index)}
         standaloneSections={false}
+        sample={sample}
       />
       {backParam !== undefined ? (
         <div className="shader-inline-section">
@@ -1485,23 +1485,7 @@ export function ShaderControls({
             value={backValue}
             boundTokenId={shader.colorTokens?.colorBack}
             colorTokens={colorTokens}
-            onCommit={(hex) =>
-              apply(
-                withShaderColorToken(
-                  { ...shader, params: { ...shader.params, colorBack: hex } },
-                  "colorBack",
-                  null,
-                ),
-              )
-            }
-            onBindToken={(tokenId, resolvedRgb) => {
-              const updated =
-                tokenId !== null && resolvedRgb !== undefined
-                  ? setShaderColorSlot(shader, "colorBack", resolvedRgb)
-                  : shader;
-
-              apply(withShaderColorToken(updated, "colorBack", tokenId));
-            }}
+            {...colorEdits("colorBack", (transform) => apply(transform(shader)))}
           />
         </div>
       ) : null}

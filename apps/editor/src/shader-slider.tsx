@@ -1,29 +1,34 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
 import type { ShaderNumberUnit } from "@draftroom/core";
 import { NumberInput } from "./number-input.tsx";
 
-const snapFraction = 0.025;
+/** A dragged slider sticks to its mark within this many screen pixels. */
+const snapPixels = 4;
 
-/** Compute a clean precision step-rounded value with snapping to the neutral mark. */
+/** Remove the noise that adding steps leaves in a decimal number, and a negative zero. */
+export function cleanSliderValue(raw: number, min: number, max: number): number {
+  const clamped = Math.min(max, Math.max(min, raw));
+
+  return Math.round(clamped * 1e6) / 1e6 + 0;
+}
+
+/**
+ * The value of a slider under a dragging pointer, which sticks to the mark when it is right at it.
+ *
+ * @param width - Width of the track on screen, so that the sticky part does not grow with the range.
+ */
 export function snapSliderValue(
   raw: number,
   min: number,
   max: number,
-  step: number,
-  neutral?: number,
+  width: number,
+  mark?: number,
 ): number {
-  const clamped = Math.min(max, Math.max(min, raw));
+  const value = cleanSliderValue(raw, min, max);
 
-  if (neutral !== undefined && max > min) {
-    const threshold = (max - min) * snapFraction;
+  if (mark === undefined || width <= 0) return value;
 
-    if (Math.abs(clamped - neutral) <= threshold) return neutral;
-  }
-
-  const decimals = step < 0.01 ? 4 : step < 0.1 ? 2 : step < 1 ? 1 : 0;
-  const factor = 10 ** decimals;
-
-  return Math.round(clamped * factor) / factor + 0;
+  return (Math.abs(value - mark) / (max - min)) * width <= snapPixels ? mark : value;
 }
 
 /** Determine the neutral dot position on a shader slider track, if strictly inside (min, max). */
@@ -50,6 +55,8 @@ type Props = {
   readonly neutral?: number;
   readonly value: number | undefined;
   readonly onCommit: (next: number) => void;
+  /** Shows a value while the slider is dragged, and null when the drag ends. Nothing is saved. */
+  readonly onPreview: (next: number | null) => void;
 };
 
 /**
@@ -67,8 +74,11 @@ export function ShaderSliderField({
   neutral,
   value,
   onCommit,
+  onPreview,
 }: Props): ReactElement {
   const dragging = useRef(false);
+  /** The dragged value. The state shows it, and the ref has it when the pointer goes up at once. */
+  const latest = useRef<number | null>(null);
   const [draft, setDraft] = useState<number | null>(null);
   const mark = neutralMarkFor(min, max, neutral);
   const displayed = draft ?? value;
@@ -92,9 +102,31 @@ export function ShaderSliderField({
         ? [step, step * 10]
         : [1, 10];
 
+  const integral = (next: number) => (integer ? Math.round(next) : next);
+
+  /** End a drag. Without a value, everything goes back to how it was. */
+  function finish(commit: boolean) {
+    const moved = latest.current;
+    dragging.current = false;
+    latest.current = null;
+
+    if (moved === null) return;
+    setDraft(null);
+    onPreview(null);
+
+    if (commit) commitRaw(moved);
+  }
+
+  const abandon = useEffectEvent(() => {
+    if (latest.current !== null) onPreview(null);
+  });
+
+  // The panel can go away during a drag, for example when someone else deletes the layer.
+  useEffect(() => () => abandon(), []);
+
   function commitRaw(next: number) {
     const clamped = Math.min(max, Math.max(min, next));
-    const settled = integer ? Math.round(clamped) : clamped;
+    const settled = integral(clamped);
 
     if (settled !== value) onCommit(settled);
   }
@@ -129,35 +161,24 @@ export function ShaderSliderField({
               const raw = Number(event.currentTarget.value);
 
               if (!Number.isFinite(raw)) return;
-              const snapped = snapSliderValue(raw, min, max, step, mark);
 
-              if (dragging.current) {
-                setDraft(snapped);
-              } else {
-                commitRaw(snapped);
-              }
-            }}
-            onPointerUp={() => {
-              dragging.current = false;
+              if (!dragging.current) {
+                commitRaw(cleanSliderValue(raw, min, max));
 
-              if (draft !== null) {
-                commitRaw(draft);
-                setDraft(null);
+                return;
               }
-            }}
-            onBlur={() => {
-              dragging.current = false;
 
-              if (draft !== null) {
-                commitRaw(draft);
-                setDraft(null);
-              }
+              const { width } = event.currentTarget.getBoundingClientRect();
+              const next = integral(snapSliderValue(raw, min, max, width, mark));
+              latest.current = next;
+              setDraft(next);
+              onPreview(next);
             }}
+            onPointerUp={() => finish(true)}
+            onPointerCancel={() => finish(false)}
+            onBlur={() => finish(true)}
             onDoubleClick={() => {
-              if (mark !== undefined) {
-                setDraft(null);
-                commitRaw(mark);
-              }
+              if (mark !== undefined) commitRaw(mark);
             }}
           />
         </div>
