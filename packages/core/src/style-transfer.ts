@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaTransformation, Struct } from "effect";
 import { migrateLegacyBlur } from "./filters.ts";
 import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
+import { updateLayers } from "./resize.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
 const paintFields = [
@@ -172,18 +173,20 @@ export const pasteStyles = Effect.fn("style.paste")(function* (
   text: string,
 ) {
   const style = yield* decode(text);
-  const edits = new Map<LayerId, Layer>();
+  const styled = new Set<LayerId>();
 
   for (const layer of editableRoots(sheet.layers, selection)) {
     if (layer.group === true) continue;
-    const next = applyStyle(layer, style);
 
-    if (!sameLayer(layer, next)) edits.set(layer.id, next);
+    if (!sameLayer(layer, applyStyle(layer, style))) styled.add(layer.id);
   }
 
-  if (edits.size === 0) return sheet;
+  if (styled.size === 0) return sheet;
 
-  const layers = sheet.layers.map((layer) => edits.get(layer.id) ?? layer);
+  // A new border leaves Relative and Stretch layers another inner size to be a part of.
+  const layers = updateLayers(sheet.layers, (layer) =>
+    styled.has(layer.id) ? applyStyle(layer, style) : layer,
+  );
 
   return yield* decodeSheet({ ...sheet, layers });
 });

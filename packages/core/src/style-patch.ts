@@ -34,8 +34,9 @@ import {
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { strokeOf } from "./paints.ts";
-import { fixedDimensions } from "./resize.ts";
+import { fixedDimensions, fixedSizing, parentContentBox, relativeSizing } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
+import { axisFields, stretchShares, withShares, type PinAxis } from "./stretch.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
 import {
@@ -60,7 +61,9 @@ type StyleProperty =
   | "width"
   | "height"
   | "left"
+  | "right"
   | "top"
+  | "bottom"
   | "fontSize"
   | "opacity"
   | "backgroundColor"
@@ -90,7 +93,9 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["width", "width"],
   ["height", "height"],
   ["left", "left"],
+  ["right", "right"],
   ["top", "top"],
+  ["bottom", "bottom"],
   ["fontSize", "fontSize"],
   ["font-size", "fontSize"],
   ["opacity", "opacity"],
@@ -378,6 +383,10 @@ const defaultFreeLayout: FrameLayout = {
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 
+const percentPattern = /^(\d+(?:\.\d+)?|\.\d+)%$/;
+
+const signedPercentPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/;
+
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
@@ -399,6 +408,26 @@ function normalizeZero(value: number): number {
 function parsePixel(value: StyleValue): number | undefined {
   if (Predicate.isNumber(value)) return Number.isFinite(value) ? normalizeZero(value) : undefined;
   const match = pixelPattern.exec(value.trim());
+
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseFloat(match[1]);
+
+  return Number.isFinite(parsed) ? normalizeZero(parsed) : undefined;
+}
+
+function parsePercent(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const match = percentPattern.exec(value.trim());
+
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseFloat(match[1]);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? normalizeZero(parsed) : undefined;
+}
+
+function parseSignedPercent(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const match = signedPercentPattern.exec(value.trim());
 
   if (match?.[1] === undefined) return undefined;
   const parsed = Number.parseFloat(match[1]);
@@ -940,6 +969,27 @@ function propertyPatch(
     return { textStroke: withTextStrokeOrder(currentTextStroke(layer), order) };
   }
 
+  if (key === "width" || key === "height") {
+    const pct = parsePercent(value);
+
+    if (pct !== undefined) {
+      if (layer.parent === null) return undefined;
+      const pinAxis = key === "width" ? "horizontal" : "vertical";
+
+      const clearedPin =
+        layer.pins?.[pinAxis] === "scale"
+          ? { pins: { ...layer.pins, [pinAxis]: "start" as const } }
+          : undefined;
+
+      const sized =
+        key === "width"
+          ? { widthSizing: relativeSizing(pct, layer.widthSizing) }
+          : { heightSizing: relativeSizing(pct, layer.heightSizing) };
+
+      return clearedPin === undefined ? sized : { ...sized, ...clearedPin };
+    }
+  }
+
   const px = parsePixel(value);
 
   if (px === undefined) return undefined;
@@ -953,6 +1003,9 @@ function propertyPatch(
       return { x: px };
     case "top":
       return { y: px };
+    case "right":
+    case "bottom":
+      return undefined;
     case "fontSize":
       return layer.kind === "Text" && px > 0 ? { fontSize: px } : undefined;
   }
@@ -1583,6 +1636,66 @@ function applyLayoutUpdates(
   return Effect.succeed(layout);
 }
 
+type InsetKey = "left" | "right" | "top" | "bottom";
+
+type ScaleInsetEntry = { readonly property: string; readonly value: number };
+
+type ScaleInsets = Partial<Record<InsetKey, ScaleInsetEntry>>;
+
+const defaultPins = { horizontal: "start", vertical: "start" } as const;
+
+function applyScaleInsetAxis(
+  layer: Layer,
+  parent: Layer | undefined,
+  axis: PinAxis,
+  startEntry: ScaleInsetEntry | undefined,
+  endEntry: ScaleInsetEntry | undefined,
+  seen: ReadonlySet<StyleProperty>,
+  patch: Patch,
+): string | undefined {
+  if (startEntry === undefined && endEntry === undefined) return undefined;
+  const firstProp = (startEntry ?? endEntry)?.property ?? "left";
+
+  if (layer.parent === null || parent === undefined) return firstProp;
+  const lengthKey = axisFields[axis].length;
+
+  if (seen.has(lengthKey)) return firstProp;
+  const inner = parentContentBox(parent, false)[lengthKey];
+
+  if (inner <= 0) return firstProp;
+  const currentPin = (patch.pins ?? layer.pins)?.[axis];
+  const both = startEntry !== undefined && endEntry !== undefined;
+
+  if (!both && currentPin !== "scale") return firstProp;
+  const { origin, sizing } = axisFields[axis];
+  const kept = stretchShares(layer, axis, inner);
+
+  // A pixel start in the same update replaces the old one. Its share depends on the parent, which
+  // the same call can still resize, so the edit itself turns it into one.
+  const start = startEntry?.value ?? kept?.start;
+  const end = endEntry?.value ?? kept?.end;
+  const at = patch[origin];
+
+  if (start === undefined || end === undefined) return firstProp;
+
+  if ((startEntry === undefined && at !== undefined ? (at / inner) * 100 : start) + end >= 100)
+    return firstProp;
+  const currentSizing = patch[sizing] ?? layer[sizing];
+
+  Object.assign(patch, {
+    pins: withShares({ ...(patch.pins ?? layer.pins ?? defaultPins), [axis]: "scale" }, axis, {
+      start,
+      end,
+    }),
+  });
+
+  if (currentSizing !== undefined && currentSizing.mode !== "fixed") {
+    Object.assign(patch, { [sizing]: fixedSizing(currentSizing) });
+  }
+
+  return undefined;
+}
+
 function withBlendMode(paint: FillPaint, mode: BlendMode): FillPaint {
   const base = Struct.omit(paint, ["fillBlendMode"]);
 
@@ -1595,11 +1708,13 @@ function withBlendMode(paint: FillPaint, mode: BlendMode): FillPaint {
  * The whole update fails if any property is invalid or two names address the same field.
  *
  * @param parseColor - Reads outline colors. Other paints accept only document color syntax.
+ * @param parent - Immediate parent layer, needed to check percentage insets.
  */
 export function stylePatch(
   layer: Layer,
   styles: Readonly<Record<string, StyleValue>>,
   parseColor: (value: string) => ParsedCssColor | undefined,
+  parent?: Layer,
 ): Effect.Effect<Patch, InvalidStyle> {
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
@@ -1614,6 +1729,7 @@ export function stylePatch(
 
   const otherPropsSeen = new Set<string>();
   const shadowUpdate: ParsedShadows = {};
+  const scaleInsets: ScaleInsets = {};
   let backgroundImage: { readonly property: string; readonly value: string } | undefined;
   let backgroundBlendMode: { readonly property: string; readonly value: string } | undefined;
   const patch: Patch = {};
@@ -1867,12 +1983,48 @@ export function stylePatch(
     }
 
     if (seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
+
+    if (key === "left" || key === "right" || key === "top" || key === "bottom") {
+      const pct = parseSignedPercent(raw);
+
+      if (pct !== undefined) {
+        scaleInsets[key] = { property, value: pct };
+        seen.add(key);
+        continue;
+      }
+    }
+
     const change = propertyPatch({ ...layer, ...patch }, key, raw, parseColor);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);
     seen.add(key);
   }
+
+  const badHorizontal = applyScaleInsetAxis(
+    layer,
+    parent,
+    "horizontal",
+    scaleInsets.left,
+    scaleInsets.right,
+    seen,
+    patch,
+  );
+
+  if (badHorizontal !== undefined)
+    return Effect.fail(new InvalidStyle({ property: badHorizontal }));
+
+  const badVertical = applyScaleInsetAxis(
+    layer,
+    parent,
+    "vertical",
+    scaleInsets.top,
+    scaleInsets.bottom,
+    seen,
+    patch,
+  );
+
+  if (badVertical !== undefined) return Effect.fail(new InvalidStyle({ property: badVertical }));
 
   let parsedBlendModes: readonly BlendMode[] | undefined;
 

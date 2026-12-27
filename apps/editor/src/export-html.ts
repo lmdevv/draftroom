@@ -171,7 +171,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
   let targetIndex = 0;
 
   for (const item of baseSheet.layers.slice(1)) {
-    if (item.pins == null) continue;
+    if (item.pins == null || item.pins.horizontal === "scale") continue;
     let varyX = false;
     let varyWidth = false;
 
@@ -182,7 +182,8 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
 
       if (next.x !== item.x) varyX = true;
 
-      if (next.width !== item.width) varyWidth = true;
+      // The percentage of a Relative side covers every width.
+      if (next.width !== item.width && item.widthSizing?.mode !== "relative") varyWidth = true;
     }
 
     if (varyX || varyWidth) {
@@ -660,6 +661,7 @@ function render(
       pixelRatio,
       liveShader: emitLiveShader,
       hollow: isHollow(node, activeScene.children.get(node.id)),
+      roundRelative: target === "image",
       ...(time !== undefined && { time }),
     });
 

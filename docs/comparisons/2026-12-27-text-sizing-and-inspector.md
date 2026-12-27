@@ -29,13 +29,10 @@ This comparison continues [clipboard and layer list](2026-12-27-clipboard-and-la
 - Shift+F wraps a rectangle with a picture, a frame, and any selection of several layers.
 - Both offer the same nine filters for a layer and for its backdrop.
 
-## Different, still being built
+## Built since
 
 - Width and height can be relative, as a percentage of the parent.
 - A pin can stretch a layer in proportion to its frame.
-
-## Built since
-
 - Every fill except the lowest has its own blend mode.
 - One side of a border can be hidden without losing its settings.
 

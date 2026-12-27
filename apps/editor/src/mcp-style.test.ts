@@ -863,6 +863,32 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(group, { alignItems: "baseline" }).property, "alignItems");
   });
 
+  it("parses percentage width and height as relative sizing on child layers and rejects on roots", () => {
+    const child: Layer = {
+      ...newLayer(
+        LayerId.make("child"),
+        "Rectangle",
+        { x: 0, y: 0, width: 120, height: 80 },
+        frame.id,
+      ),
+      widthSizing: { mode: "fixed", min: 30, max: 300 },
+    };
+
+    assert.deepEqual(succeedPatch(child, { width: "50%", height: "33.5%" }), {
+      widthSizing: { mode: "relative", percent: 50, min: 30, max: 300 },
+      heightSizing: { mode: "relative", percent: 33.5, min: null, max: null },
+    });
+
+    assert.deepEqual(succeedPatch(child, { width: "0%", height: "150%" }), {
+      widthSizing: { mode: "relative", percent: 0, min: 30, max: 300 },
+      heightSizing: { mode: "relative", percent: 150, min: null, max: null },
+    });
+
+    assert.equal(failStyle(child, { width: "-5%" }).property, "width");
+    assert.equal(failStyle(frame, { width: "50%" }).property, "width");
+    assert.equal(failStyle(rect, { height: "50%" }).property, "height");
+  });
+
   it("updates multi-layer backgroundImage, backgroundBlendMode, and per-side border visibility", () => {
     const stacked = succeedPatch(rect, {
       backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",

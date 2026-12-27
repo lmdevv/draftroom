@@ -83,9 +83,14 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
       const style = getComputedStyle(element);
       const width = Number.parseFloat(style.width);
       const height = Number.parseFloat(style.height);
+      const left = Number.parseFloat(style.left);
+      const top = Number.parseFloat(style.top);
 
-      if (Number.isFinite(width) && Number.isFinite(height))
-        byId.set(layer.id, { ...layer, width, height });
+      if (Number.isFinite(width) && Number.isFinite(height)) {
+        const x = layer.pins?.horizontal === "scale" && Number.isFinite(left) ? left : layer.x;
+        const y = layer.pins?.vertical === "scale" && Number.isFinite(top) ? top : layer.y;
+        byId.set(layer.id, { ...layer, x, y, width, height });
+      }
     }
 
     for (const element of stage.querySelectorAll<HTMLElement>(

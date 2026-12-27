@@ -1,3 +1,4 @@
+import { Equal } from "effect";
 import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { Expand, Shrink } from "lucide-react";
 import type { Layer } from "@draftroom/core";
@@ -9,8 +10,12 @@ const actions = [
   { action: "fill", name: "Fill container", key: "F", icon: Expand },
 ] as const;
 
+function stretches(layer: Layer): boolean {
+  return layer.pins?.horizontal === "scale" || layer.pins?.vertical === "scale";
+}
+
 function isResponsive(layer: Layer): boolean {
-  return layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+  return layer.widthSizing !== undefined || layer.heightSizing !== undefined || stretches(layer);
 }
 
 export function ResizeControls({
@@ -43,33 +48,53 @@ export function ResizeControls({
 
 type Size = Pick<Layer, "width" | "height">;
 
-/** Layers at their rendered size, measured in local coordinates, apart from zoom and rotation. */
+/** The position on screen along each axis with a Stretch pin. Its saved pixels can be older. */
+function stretchedPosition({ pins }: Layer, element: Element): Partial<Pick<Layer, "x" | "y">> {
+  const { left, top } = getComputedStyle(element);
+  const x = Number.parseFloat(left);
+  const y = Number.parseFloat(top);
+
+  return {
+    ...(pins?.horizontal === "scale" && Number.isFinite(x) && { x }),
+    ...(pins?.vertical === "scale" && Number.isFinite(y) && { y }),
+  };
+}
+
+type Rendered = Size & Partial<Pick<Layer, "x" | "y">>;
+
+/** Layers at their rendered box, measured in local coordinates, apart from zoom and rotation. */
 export function useRenderedLayers(
   layers: readonly Layer[],
   stage: RefObject<HTMLElement | null>,
 ): readonly Layer[] {
-  const [sizes, setSizes] = useState<ReadonlyMap<string, Size>>(new Map());
+  const [boxes, setBoxes] = useState<ReadonlyMap<string, Rendered>>(new Map());
 
   useLayoutEffect(() => {
+    const elements = new Map<Element, Layer>();
+    const sizes = new Map<Element, Size>();
+
     const observer = new ResizeObserver((entries) => {
-      setSizes((current) => {
+      for (const { target, borderBoxSize } of entries) {
+        const box = borderBoxSize[0];
+
+        if (box !== undefined && box.inlineSize > 0 && box.blockSize > 0)
+          sizes.set(target, { width: box.inlineSize, height: box.blockSize });
+      }
+
+      setBoxes((current) => {
         const next = new Map(current);
 
-        for (const { target, borderBoxSize } of entries) {
-          const id = target instanceof HTMLElement ? target.dataset.id : undefined;
-          const box = borderBoxSize[0];
+        for (const [element, layer] of elements) {
+          const size = sizes.get(element);
 
-          if (id === undefined || box === undefined) continue;
-          const { inlineSize: width, blockSize: height } = box;
-          const known = next.get(id);
+          if (size === undefined) continue;
+          const box = { ...size, ...stretchedPosition(layer, element) };
 
-          if (width <= 0 || height <= 0) continue;
-
-          if (known?.width !== width || known.height !== height) next.set(id, { width, height });
+          if (!Equal.equals(current.get(layer.id), box)) next.set(layer.id, box);
         }
 
         // Keep the old map when nothing moved, so measuring again cannot cause another render.
-        return [...next].every(([id, size]) => current.get(id) === size) ? current : next;
+        return [...next].every(([id, box]) => current.get(id) === box) ? current : next;
       });
     });
 
@@ -80,16 +105,22 @@ export function useRenderedLayers(
         '.stage [data-id="' + CSS.escape(layer.id) + '"]',
       );
 
-      if (element) observer.observe(element, { box: "border-box" });
+      if (element == null) continue;
+      elements.set(element, layer);
+      observer.observe(element, { box: "border-box" });
+
+      // A limit can keep the size of a Stretch layer while its parent moves it.
+      if (stretches(layer) && element.parentElement !== null)
+        observer.observe(element.parentElement, { box: "border-box" });
     }
 
     return () => observer.disconnect();
   }, [layers, stage]);
 
   return layers.map((layer) => {
-    const size = isResponsive(layer) ? sizes.get(layer.id) : undefined;
+    const box = isResponsive(layer) ? boxes.get(layer.id) : undefined;
 
-    return size === undefined ? layer : { ...layer, ...size };
+    return box === undefined ? layer : { ...layer, ...box };
   });
 }
 

@@ -748,11 +748,7 @@ function rowAlignment(value: string | undefined, omitted: Omissions): RowAlign {
 function pin(value: string | undefined, omitted: Omissions) {
   if (value === "LEFT_RIGHT" || value === "TOP_BOTTOM" || value === "STRETCH") return "stretch";
 
-  if (value === "SCALE") {
-    omitted.add("scale constraints");
-
-    return "stretch";
-  }
+  if (value === "SCALE") return "scale";
 
   return alignment(value, omitted);
 }

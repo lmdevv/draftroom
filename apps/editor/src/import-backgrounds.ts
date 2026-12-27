@@ -58,8 +58,8 @@ function sizeOn(size: string, axis: Axis): string {
   return axis === "x" ? width : height;
 }
 
-/** Whether a size is the full side of the box, as a percentage or in pixels. */
-function fillsSide(size: string, axis: Axis, box: GradientBox | undefined): boolean {
+/** Whether a paint is stretched to the box on this axis, by a percentage or by the same length. */
+function stretches(size: string, axis: Axis, box: GradientBox | undefined): boolean {
   const value = sizeOn(size, axis);
 
   if (value === "100%") return true;
@@ -72,9 +72,9 @@ function fillsSide(size: string, axis: Axis, box: GradientBox | undefined): bool
 
 /** Whether a paint without its own size spans the box on this axis. */
 function spans(size: string, axis: Axis, box: GradientBox | undefined): boolean {
-  if (size === "cover" || size === "contain" || sizeOn(size, axis) === "auto") return true;
+  if (size === "cover" || size === "contain") return true;
 
-  return fillsSide(size, axis, box);
+  return sizeOn(size, axis) === "auto" || stretches(size, axis, box);
 }
 
 function repeatsOn(repeat: string, axis: Axis): boolean {
@@ -125,7 +125,7 @@ function placeImage(
   image: ImageFill,
   box: GradientBox | undefined,
 ): ImagePlacement {
-  if (axes.every((axis) => fillsSide(size, axis, box)))
+  if (axes.every((axis) => stretches(size, axis, box)))
     return { fit: "fill", exact: !hasOffset(position) };
 
   if (axes.every((axis) => sizeOn(size, axis) === "auto") && size !== "cover")

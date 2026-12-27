@@ -99,7 +99,7 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
     ];
 
     for (const item of resized.layers.slice(1)) {
-      if (item.pins == null) continue;
+      if (item.pins == null || item.pins.horizontal === "scale") continue;
       const base = baseById.get(item.id);
 
       if (base === undefined) continue;
@@ -110,7 +110,9 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
 
       if (item.x !== base.x) changes.push("    left: " + formatPx(item.x) + ";");
 
-      if (item.width !== base.width) changes.push("    width: " + formatPx(item.width) + ";");
+      // The percentage of a Relative side covers every width.
+      if (item.width !== base.width && item.widthSizing?.mode !== "relative")
+        changes.push("    width: " + formatPx(item.width) + ";");
 
       if (changes.length > 0) {
         inner.push("  " + rootSelector + " .layer-" + slug + " {", ...changes, "  }");
