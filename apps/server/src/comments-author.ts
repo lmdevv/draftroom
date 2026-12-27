@@ -5,6 +5,7 @@ import {
   mapThreadMessages,
   type AccessRole,
   type CommentAuthorSnapshot,
+  type CommentIdentity,
   type CommentMessage,
   type CommentThread,
 } from "@draftroom/core";
@@ -24,12 +25,18 @@ export interface CommentAuthor {
   readonly role: AccessRole;
   /** True for team members and legacy room-token holders; false for all `shareLink` visitors. */
   readonly canComment: boolean;
+  readonly identity: CommentIdentity;
 }
 
 /** Inputs available on a joined WebSocket connection to build a `CommentAuthor`. */
 export interface CommentAuthorContext {
   readonly grant: AccessGrant;
   readonly presenceColor: string;
+}
+
+/** Everyone who joins with the same room token gets the same principal. */
+export function commentIdentityOf(grant: AccessGrant): CommentIdentity {
+  return grant.authSource.kind === "roomToken" ? "shared" : "personal";
 }
 
 /** Resolve the current connection's `CommentAuthor` from its own verified `AccessGrant`. */
@@ -43,6 +50,7 @@ export function resolveCommentAuthor(ctx: CommentAuthorContext): CommentAuthor {
     color: ctx.presenceColor,
     role: ctx.grant.role,
     canComment,
+    identity: commentIdentityOf(ctx.grant),
   };
 }
 

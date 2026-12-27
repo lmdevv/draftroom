@@ -1,5 +1,5 @@
 import { ChevronDown, GalleryVerticalEnd, Menu as MenuIcon } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { MenuAnchor } from "./menu.tsx";
 
 type MenuButtonProps = {
@@ -24,6 +24,34 @@ function onMenuKey(event: KeyboardEvent<HTMLButtonElement>, open: MenuButtonProp
   event.stopPropagation();
 }
 
+/** A button that opens a menu below itself with a click, Enter, Space or the down arrow. */
+export function MenuButton({
+  label,
+  className,
+  expanded,
+  open,
+  children,
+}: MenuButtonProps & {
+  readonly label: string;
+  readonly className: string | undefined;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      title={label}
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={expanded}
+      onKeyDown={(event) => onMenuKey(event, open)}
+      onClick={(event) => open(below(event.currentTarget))}
+    >
+      {children}
+    </button>
+  );
+}
+
 /** The logo opens the main menu. Beside the desktop app's own menu it is only an icon. */
 export function MainMenuButton({
   compact,
@@ -31,15 +59,11 @@ export function MainMenuButton({
   open,
 }: MenuButtonProps & { readonly compact: boolean }) {
   return (
-    <button
-      type="button"
+    <MenuButton
       className={compact ? undefined : "brand"}
-      title="Main menu"
-      aria-label="Main menu"
-      aria-haspopup="menu"
-      aria-expanded={expanded}
-      onKeyDown={(event) => onMenuKey(event, open)}
-      onClick={(event) => open(below(event.currentTarget))}
+      label="Main menu"
+      expanded={expanded}
+      open={open}
     >
       {compact ? (
         <MenuIcon />
@@ -49,24 +73,15 @@ export function MainMenuButton({
           Draftroom
         </>
       )}
-    </button>
+    </MenuButton>
   );
 }
 
 /** Zoom commands and settings, next to the current zoom. */
 export function ZoomMenuButton({ expanded, open }: MenuButtonProps) {
   return (
-    <button
-      type="button"
-      className="zoom-menu"
-      title="Zoom options"
-      aria-label="Zoom options"
-      aria-haspopup="menu"
-      aria-expanded={expanded}
-      onKeyDown={(event) => onMenuKey(event, open)}
-      onClick={(event) => open(below(event.currentTarget))}
-    >
+    <MenuButton className="zoom-menu" label="Zoom options" expanded={expanded} open={open}>
       <ChevronDown />
-    </button>
+    </MenuButton>
   );
 }

@@ -11,12 +11,14 @@ import {
   ClientMessage,
   designToReplica,
   diffReplica,
+  FillId,
   fromSheet,
   isDesign,
   LayerId,
   newLayer,
   normalizeReplica,
   OperationSeq,
+  OrderKey,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -25,6 +27,7 @@ import {
   type DesignFile,
   type OpId,
   type PageId,
+  type PatchOp,
   type PresencePayload,
   type Replica,
   type SyncPatch,
@@ -394,15 +397,31 @@ describe("Draftroom collaboration server", () => {
     assert.strictEqual(rejected.reason, "Unauthorized");
     assert.deepEqual(rejected.opId, viewerPatch.opId);
 
-    // Invalid patch targeting unknown layer -> rejected with InvalidPatch.
-    const badPatch: SyncPatch = {
-      opId: makeOpId("alice", 2),
-      ops: [{ op: "layer.set", id: LayerId.make("missing-layer"), set: { field: "x", value: 10 } }],
-    };
+    // Invalid patches targeting an unknown layer -> rejected with InvalidPatch.
+    const id = LayerId.make("missing-layer");
+    const fill = FillId.make("base");
+    const order = OrderKey.make("V");
 
-    alice.send(ClientMessage.cases.PushPatch.make({ patch: badPatch }));
-    const badRejected = await alice.nextRejected();
-    assert.strictEqual(badRejected.reason, "InvalidPatch");
+    const badOps: readonly PatchOp[] = [
+      { op: "layer.set", id, set: { field: "x", value: 10 } },
+      { op: "layer.fill.add", id, fill, order, paint: { fill: "#ff0000" } },
+      { op: "layer.fill.remove", id, fill },
+      { op: "layer.fill.restore", id, fill },
+      { op: "layer.fill.order", id, fill, value: order },
+      { op: "layer.fill.set", id, fill, write: { field: "fill", value: "#ff0000" } },
+    ];
+
+    const badPatches = badOps.map((op, index): SyncPatch => {
+      return { opId: makeOpId("alice", index + 2), ops: [op] };
+    });
+
+    for (const patch of badPatches) alice.send(ClientMessage.cases.PushPatch.make({ patch }));
+    const badRejected = await Promise.all(badPatches.map(() => alice.nextRejected()));
+
+    assert.deepEqual(
+      badRejected.map(({ reason, opId }) => ({ reason, opId })),
+      badPatches.map(({ opId }) => ({ reason: "InvalidPatch", opId })),
+    );
   });
 
   it("persists compacted snapshots and op deduplication across real SQLite server restarts", async () => {

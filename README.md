@@ -210,6 +210,16 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
+### Comments
+
+Press **C** or pick the **Comment** tool, then click the canvas or a layer to leave a pinned comment thread. Open **Comments** in the top bar to browse, search, filter, sort, or resolve threads across pages.
+
+Each thread card and each row in the **Comments** panel has a **Comment thread actions** menu (`⋯`) with **Mark as unread**, **Copy link**, and **Delete comment**, and each panel row also has its own resolve button. **Mark as unread** marks the thread unread for you only (updating its pin ring, panel row dot, and toolbar unread count) and persists across reloads until you open the thread again; marking from an open card leaves the card open without marking it read again. **Copy link** copies a secret-free link (`#...&page=...&comment=...`) that opens the file, switches to the thread’s page, centers its pin, and opens the card (or opens the page with a notice if the thread was deleted). **Delete comment** asks for confirmation and permanently removes the whole thread for everyone outside design undo history; only the author of the thread’s first message or a room admin can delete a thread. People who share one room token count as the same author, so they can delete a thread only until someone replies to it.
+
+If someone deletes a thread while you are writing a reply, a notice gives your text back to copy.
+
+Rooms keep working when the app and the server are different versions. If the server is older and cannot read a change, the app says which kind of change it cannot share. A comment change is refused, and design edits stay in this browser until the server is updated.
+
 ### Personal files
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
@@ -267,7 +277,7 @@ In browsers with local font access, enable **Allow local font lookup** in the co
 
 ### Read design tokens
 
-Call `get_tokens` without arguments to read `colorTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
+Call `get_tokens` without arguments to read `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
 
 `get_tokens`, `get_basic_info` and `get_node_info` return `document.themeModes` with the available IDs and names. `document.themeMode` gives the file default. The ID is `null` for Base.
 
@@ -316,7 +326,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `delete_nodes`            | `nodeIds` identifying branches to remove                                                                                                  |
 | `finish_working_on_nodes` | Optional `nodeIds` with 1 to 100 artboard or descendant IDs. Unknown IDs have no effect.                                                  |
 
-Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
+Both token tools return the resulting `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` lists. A list without tokens is empty. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`. The `themeTokens` list holds the typed kinds `opacity`, `radius`, `spacing`, `container`, `breakpoint`, `fontFamily`, `fontWeight`, `fontSize`, `lineHeight` and `letterSpacing`.
 
 Update each token once per batch. A value changes Base unless you supply a `modeId`. Rename an alias without changing its target. To change its value, edit the source token. Deleting a token keeps each layer’s current appearance. An edit that would modify a hidden or locked layer on any page rejects the entire batch.
 

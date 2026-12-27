@@ -49,6 +49,7 @@ export {
 } from "./color-input.ts";
 
 export {
+  dropLostOverrideTokens,
   changeComponent,
   detachInstance,
   propagateComponents,
@@ -180,7 +181,12 @@ export {
   imageStyle,
   orderedFills,
   paintSurface,
+  addBackdropFill,
+  fillBlendModes,
+  lowestVisibleFill,
+  parseBackgroundBlendMode,
   primaryIndex,
+  solidFromGradient,
   stackStyle,
   stackSurface,
   type PaintSurface,
@@ -228,9 +234,11 @@ export {
   normalizeOtherStyleProperty,
   otherStyleReactKey,
   parseOtherStyleDeclaration,
+  splitTopLevel,
 } from "./other-styles.ts";
 
 export {
+  edgeVisible,
   paintEdits,
   type PaintChannel,
   visibleStroke,
@@ -349,10 +357,12 @@ export {
   type ComponentProp,
   type PaddingOverride,
   type SlotOverrides,
+  type SlotTokenProperty,
   borderStyles,
   type BorderEdge,
   type Border,
   blendModes,
+  type BlendMode,
   gradientMixes,
   gradientReach,
   type GradientMix,
@@ -373,6 +383,27 @@ export {
   numberProperties,
   numberValue,
   type NumberProperty,
+  ThemeToken,
+  ThemeTokenId,
+  themeTokenKinds,
+  numericThemeTokenKinds,
+  themeTokenCssPrefix,
+  themeTokenValueSchemas,
+  themeTokenValue,
+  opacityFromPercent,
+  percentFromOpacity,
+  tokenBindingProperties,
+  textTokenBindingProperties,
+  tokenBindingKind,
+  tokenBindingValue,
+  canBindTokenProperty,
+  validTokenBinding,
+  type ThemeTokenKind,
+  type NumericThemeTokenKind,
+  type ThemeTokenOf,
+  type ThemeTokenValue,
+  type TokenBindingProperty,
+  type TextTokenBindingProperty,
   ColorToken,
   ColorTokenId,
   TypographyTokenId,
@@ -391,9 +422,15 @@ export {
   type NumberVariableCommand,
   changeColorToken,
   changeTypographyToken,
+  changeThemeToken,
+  convertNumberVariableKind,
+  type NumberConversionEdit,
+  InvalidThemeToken,
+  isValidThemeTokenValue,
   type TokenCommand,
   type ColorTokenCommand,
   type TypographyTokenCommand,
+  type ThemeTokenCommand,
 } from "./tokens.ts";
 
 export { reconcileTokens } from "./token-links.ts";
@@ -468,6 +505,7 @@ export {
   InvitationId,
   LayerFieldSet,
   LayerFieldsRecord,
+  FillId,
   LayerRecord,
   LinkAccess,
   MemberId,
@@ -502,8 +540,19 @@ export {
 } from "./collab-schema.ts";
 
 export {
+  addRoomVersion,
+  canReadCommentAction,
+  parseRoomVersion,
+  ROOM_VERSION,
+  roomVersionParameter,
+  RoomVersion,
+  UNSTATED_ROOM_VERSION,
+} from "./room-version.ts";
+
+export {
   applyCommentAction,
   authorizeCommentAction,
+  canDeleteCommentThread,
   CommentAction,
   CommentAnchor,
   CommentAttachment,
@@ -513,6 +562,7 @@ export {
   LOCAL_COMMENT_AUTHOR_ID,
   mapThreadMessages,
   CommentAuthorSnapshot,
+  CommentIdentity,
   CommentInvalidError,
   CommentLimitExceededError,
   CommentMessage,
@@ -554,6 +604,7 @@ export {
   type CommentPageSceneOverride,
   type CommentPoint,
   type CommentThreadFilter,
+  type CommentThreadReadState,
   type ResolvedCommentAnchor,
   type ResolvedCommentThread,
 } from "./comments.ts";
@@ -1195,16 +1246,32 @@ export function apply(doc: Sheet, command: Command): Sheet {
           if (own === undefined) return layer;
           const edit = followText(layer, own);
 
-          if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
-            return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+          let base = layer;
+          let restEdit = edit;
 
-          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
-            const { otherStyles: _cleared, ...restEdit } = edit;
-
-            return { ...Struct.omit(layer, ["otherStyles"]), ...restEdit };
+          if (
+            restEdit.otherStyles !== undefined &&
+            Object.keys(restEdit.otherStyles).length === 0
+          ) {
+            const { otherStyles: _cleared, ...withoutOther } = restEdit;
+            base = Struct.omit(base, ["otherStyles"]);
+            restEdit = withoutOther;
           }
 
-          return { ...layer, ...edit };
+          if (restEdit.fillBlendMode === "normal") {
+            const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
+            base = Struct.omit(base, ["fillBlendMode"]);
+            restEdit = withoutBlend;
+          }
+
+          if (restEdit.text !== undefined && restEdit.runs === undefined && base.runs !== undefined)
+            return {
+              ...base,
+              ...restEdit,
+              runs: applyTextEdit(base.text, restEdit.text, base.runs),
+            };
+
+          return { ...base, ...restEdit };
         }),
       };
 

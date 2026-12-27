@@ -1,4 +1,11 @@
-import { fromSheet, LayerId, newLayer, writeDesign, type ImageFill } from "@draftroom/core";
+import {
+  fromSheet,
+  LayerId,
+  newLayer,
+  writeDesign,
+  type ImageFill,
+  type Layer,
+} from "@draftroom/core";
 import { Effect, Predicate, Redacted, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -171,6 +178,35 @@ describe("figma missing-image fetcher", () => {
       expect(unauthorized.failure.code).toBe("Unauthorized");
       expect(unauthorized.failure.reason).not.toContain(secret);
     }
+  });
+
+  it("gives a downloaded image the blend mode of its Figma paint", () => {
+    const box = { x: 0, y: 0, width: 80, height: 60 };
+    const painted = newLayer(LayerId.make("painted"), "Rectangle", box);
+
+    const empty: Layer = {
+      ...newLayer(LayerId.make("empty"), "Rectangle", box),
+      fillEnabled: false,
+      fillBlendMode: "darken",
+    };
+
+    const image = {
+      fill: { kind: "image", src: "data:image/png;base64,AAAA", width: 8, height: 8, fit: "cover" },
+      opacity: 1,
+      visible: true,
+    } as const;
+
+    const { design } = applyResolvedFigmaImages(
+      fromSheet({ version: 1, name: "Images", layers: [painted, empty] }),
+      new Map([
+        [painted.id, { ...image, blendMode: "multiply" }],
+        [empty.id, { ...image, blendMode: "screen" }],
+      ]),
+    );
+
+    const [first, second] = design.pages[0].layers;
+    expect(first?.fillStack?.above[0]?.fillBlendMode).toBe("multiply");
+    expect(second?.fillBlendMode).toBe("screen");
   });
 
   it("remaps layer IDs and manages the in-memory session token cleanly", () => {

@@ -49,6 +49,9 @@
   font-size: 11px;
   font-weight: 500;
 }
+.theme-controls .theme-transfer .theme-tailwind {
+  grid-column: 1 / -1;
+}
 .theme-controls .theme-transfer button:hover:not(:disabled) {
   background: #e9ecf5;
 }

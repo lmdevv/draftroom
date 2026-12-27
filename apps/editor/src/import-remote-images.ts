@@ -71,6 +71,8 @@ export function failedImagesText(names: readonly string[]): string {
 
 /** Derive a concise human-readable label for a failed image URL. */
 export function imageUrlLabel(url: string): string {
+  if (url.toLowerCase().startsWith("data:")) return "embedded image";
+
   try {
     const parsed = new URL(url);
     const segment = parsed.pathname.split("/").findLast((part) => part.length > 0);
