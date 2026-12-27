@@ -418,6 +418,12 @@ Click **Share** in any desktop tab to upload the open document to a collaboratio
 - **Approved server management**: Remembered servers are stored in `<profile>/window.json` and can be removed from the **Approved collaboration servers** list in the Share dialog, which immediately revokes that server's CSP allowance on open tabs.
 - **Room tab files and restart**: Entering a room detaches any previously opened `.draftroom` file so remote edits never silently overwrite local files on disk. Use **Save copy** (`Save` / `Save As`) to export a standalone `.draftroom` snapshot without binding the room to disk. Quitting and reopening the app restores open room tabs and replays offline edits saved in IndexedDB. Two desktop tabs, or a desktop tab and a browser, can collaborate in the same room with separate identities, and local MCP works in room tabs just like in local tabs.
 
+### Open shared files in the desktop app
+
+From the browser’s main menu, **Open in desktop app** opens the active shared room in Draftroom Desktop using a `draftroom://` link, carrying the current page and selected layer when there is one. Files stored only in this browser cannot be handed off, so the entry stays disabled with a short note.
+
+**Open links in desktop app** is a per-browser setting (off by default). When enabled, opening a shared room link in the browser asks your computer to launch Draftroom Desktop and displays **Opened in the desktop app** with a **Continue here** button so you can still load the room in the browser without connecting in both places at once. View-only links keep their access level, and Draftroom Desktop asks before connecting to a collaboration server you have not approved.
+
 See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design.
 
 ## Verify a change
