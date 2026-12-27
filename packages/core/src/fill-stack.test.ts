@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import {
+  blendModes,
+  changeComponent,
   ColorTokenId,
   commit,
   decodeLayers,
@@ -10,11 +12,16 @@ import {
   fromSheet,
   layerClipboardMarker,
   LayerId,
+  layerStyle,
   newLayer,
   pasteStyles,
   readDesign,
+  savedStyles,
+  stackStyle,
+  stackSurface,
   writeDesign,
   type DesignFile,
+  type ShaderSurface,
   type Sheet,
 } from "./index.ts";
 
@@ -96,4 +103,181 @@ it.effect("rejects missing or invalid stack fields and any fill stack on a group
       assert.isTrue(yield* Effect.isFailure(commit(sheet, { kind: "change", edits })));
     }
   }),
+);
+
+const stubShader: ShaderSurface = () => ({
+  backgroundImage: "none",
+  backgroundSize: "auto",
+  backgroundOrigin: "border-box",
+});
+
+it.effect(
+  "round-trips per-fill blend modes, ignores bottom mode, and normalizes normal on commit",
+  () =>
+    Effect.gen(function* () {
+      assert.deepEqual(blendModes, [
+        "normal",
+        "darken",
+        "multiply",
+        "color-burn",
+        "lighten",
+        "screen",
+        "plus-lighter",
+        "color-dodge",
+        "overlay",
+        "soft-light",
+        "hard-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+      ]);
+
+      const legacy = yield* readDesign(JSON.stringify(sheet));
+      assert.isFalse("fillBlendMode" in (legacy.pages[0].layers[0] ?? {}));
+
+      const blendedStack = {
+        above: [
+          FillPaint.make({
+            fill: "#ff8080",
+            fillEnabled: true,
+            fillOpacity: 1,
+            fillBlendMode: "multiply",
+          }),
+          FillPaint.make({
+            fill: "#00aa66",
+            fillEnabled: false,
+            fillOpacity: 0.7,
+            fillBlendMode: "screen",
+          }),
+        ],
+        below: [
+          FillPaint.make({
+            fill: "#80c0ff",
+            fillEnabled: true,
+            fillOpacity: 1,
+            fillBlendMode: "difference",
+          }),
+        ],
+      };
+
+      const card = {
+        ...newLayer(LayerId.make("blended"), "Rectangle", box),
+        fill: "#224466",
+        fillBlendMode: "overlay" as const,
+        fillStack: blendedStack,
+      };
+
+      const doc: DesignFile = {
+        ...fromSheet(sheet),
+        pages: [{ ...fromSheet(sheet).pages[0], layers: [card, label] }],
+      };
+
+      assert.deepEqual(yield* readDesign(yield* writeDesign(doc)), doc);
+      assert.deepEqual(yield* decodeLayers(yield* encodeLayers([card])), [card]);
+
+      // Visible fills are: #ff8080 (multiply), #224466 (overlay), #80c0ff (stored difference -> bottom = normal).
+      const style = stackStyle(card, stubShader);
+      assert.strictEqual(
+        "backgroundBlendMode" in style ? style.backgroundBlendMode : undefined,
+        "multiply, overlay, normal",
+      );
+
+      const layerStyles = layerStyle(card, undefined, stubShader);
+      assert.strictEqual(
+        "backgroundBlendMode" in layerStyles ? layerStyles.backgroundBlendMode : undefined,
+        "multiply, overlay, normal",
+      );
+
+      const saved = savedStyles(card, undefined, undefined, {
+        shader: stubShader,
+        fontFamily: () => "sans-serif",
+      });
+
+      assert.strictEqual(saved.get("background-blend-mode"), "multiply, overlay, normal");
+
+      // When only the bottom fill stores a blend mode, no background-blend-mode is emitted.
+      const bottomOnly = stackSurface(
+        [
+          { fill: "#ff8080", fillEnabled: true, fillOpacity: 1 },
+          { fill: "#80c0ff", fillEnabled: true, fillOpacity: 1, fillBlendMode: "multiply" },
+        ],
+        stubShader,
+      );
+
+      assert.isFalse("backgroundBlendMode" in bottomOnly);
+
+      // Style transfer carries fillBlendMode and fillStack modes, and clears them on plain paste.
+      const pasted = yield* pasteStyles(
+        { version: 1, name: "Banner", layers: [label] },
+        new Set([label.id]),
+        yield* encodeStyles(card),
+      );
+
+      assert.strictEqual(pasted.layers[0]?.fillBlendMode, "overlay");
+      assert.deepEqual(pasted.layers[0]?.fillStack, blendedStack);
+      const textStyle = stackStyle(pasted.layers[0] ?? label, stubShader);
+      assert.strictEqual(
+        "backgroundBlendMode" in textStyle ? textStyle.backgroundBlendMode : undefined,
+        "multiply, overlay, normal",
+      );
+      assert.strictEqual(
+        "backgroundClip" in textStyle ? textStyle.backgroundClip : undefined,
+        "text",
+      );
+
+      const cleared = yield* pasteStyles(pasted, new Set([label.id]), yield* encodeStyles(plain));
+      assert.isFalse("fillBlendMode" in (cleared.layers[0] ?? {}));
+
+      // Setting fillBlendMode to normal through commit strips the optional field cleanly.
+      const committed = yield* commit(
+        { version: 1, name: "Banner", layers: [card] },
+        { kind: "change", edits: new Map([[card.id, { fillBlendMode: "normal" }]]) },
+      );
+
+      assert.isFalse("fillBlendMode" in (committed.layers[0] ?? {}));
+
+      // Reject invalid fillBlendMode values and fillBlendMode on groups.
+      assert.isTrue(
+        yield* Effect.isFailure(
+          readDesign(JSON.stringify({ ...sheet, layers: [{ ...plain, fillBlendMode: "bogus" }] })),
+        ),
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          readDesign(
+            JSON.stringify({ ...sheet, layers: [{ ...group, fillBlendMode: "multiply" }] }),
+          ),
+        ),
+      );
+
+      // Component overrides preserve and propagate fillBlendMode.
+      const mainFrame = newLayer(LayerId.make("comp"), "Frame", box);
+
+      const compSheet: DesignFile = fromSheet({
+        version: 1,
+        name: "Comp",
+        layers: [mainFrame, { ...card, parent: mainFrame.id }],
+      });
+
+      const promoted = yield* changeComponent(compSheet, { kind: "promote", id: mainFrame.id });
+
+      const withInstance = yield* changeComponent(promoted, {
+        kind: "instantiate",
+        id: LayerId.make("inst"),
+        source: mainFrame.id,
+        parent: null,
+        x: 120,
+        y: 0,
+      });
+
+      const instanceChild = withInstance.pages[0].layers.find(
+        (item) => item.sourceNodeId === card.id,
+      );
+
+      assert.strictEqual(instanceChild?.fillBlendMode, "overlay");
+      assert.deepEqual(instanceChild?.fillStack, blendedStack);
+    }),
 );

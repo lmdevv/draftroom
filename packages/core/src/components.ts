@@ -183,7 +183,14 @@ export function validComponents(pages: Pages): boolean {
   return true;
 }
 
-const paints = ["fill", "fillToken", "fillStack", "fillEnabled", "fillOpacity"] as const;
+const paints = [
+  "fill",
+  "fillToken",
+  "fillStack",
+  "fillEnabled",
+  "fillOpacity",
+  "fillBlendMode",
+] as const;
 
 const typeFields = [
   "typography",

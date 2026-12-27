@@ -3,17 +3,25 @@ import { borderInsets } from "./borders.ts";
 import { Color } from "./color.ts";
 import { expandedCorners, parseRadius } from "./corners.ts";
 import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
+import {
+  orderedFills,
+  parseBackgroundBlendMode,
+  primaryIndex,
+  solidFromGradient,
+} from "./fill-css.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
 import { parseGradientCss } from "./gradient-css.ts";
 import type { Patch } from "./index.ts";
 import { setLayoutAlign, type RowAlign } from "./layout.ts";
-import type { Layer } from "./model.ts";
+import type { BlendMode, Border, BorderEdge, FillPaint, Layer } from "./model.ts";
 import {
   normalizeOtherStyleProperty,
   OtherStyles,
   parseOtherStyleDeclaration,
+  splitTopLevel,
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
+import { strokeOf } from "./paints.ts";
 import { fixedDimensions } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
@@ -161,6 +169,25 @@ type ShadowProperty = "boxShadow" | "dropShadow";
 const boxShadowNames: ReadonlySet<string> = new Set(["boxShadow", "box-shadow"]);
 
 const backgroundImageNames: ReadonlySet<string> = new Set(["backgroundImage", "background-image"]);
+
+const backgroundBlendModeNames: ReadonlySet<string> = new Set([
+  "backgroundBlendMode",
+  "background-blend-mode",
+]);
+
+type BorderSideTarget = "all" | "top" | "right" | "bottom" | "left";
+
+const borderProperties: ReadonlyMap<string, BorderSideTarget> = new Map([
+  ["border", "all"],
+  ["borderTop", "top"],
+  ["border-top", "top"],
+  ["borderRight", "right"],
+  ["border-right", "right"],
+  ["borderBottom", "bottom"],
+  ["border-bottom", "bottom"],
+  ["borderLeft", "left"],
+  ["border-left", "left"],
+]);
 
 const wrapValues: ReadonlyMap<string, NonNullable<TextLayout["textWrap"]>> = new Map([
   ["wrap", "normal"],
@@ -705,6 +732,68 @@ function shadowPatch(
   return { shadows: [...drops, ...inner] };
 }
 
+function withBlendMode(paint: FillPaint, mode: BlendMode): FillPaint {
+  const base = Struct.omit(paint, ["fillBlendMode"]);
+
+  return mode === "normal" ? base : { ...base, fillBlendMode: mode };
+}
+
+function emptyEdge(color: string): BorderEdge {
+  return { width: 0, color };
+}
+
+type ExpandedBorderSides = {
+  readonly top: BorderEdge;
+  readonly right: BorderEdge;
+  readonly bottom: BorderEdge;
+  readonly left: BorderEdge;
+  readonly placement?: Border["placement"];
+};
+
+function expandBorderSides(current: Border | undefined): ExpandedBorderSides {
+  if (current === undefined) {
+    const blank = emptyEdge("#000000");
+
+    return { top: blank, right: blank, bottom: blank, left: blank };
+  }
+
+  const top: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style", "visible"]);
+  const uniform = Struct.omit(top, ["visible"]);
+
+  return {
+    top,
+    right: current.sides?.right ?? uniform,
+    bottom: current.sides?.bottom ?? uniform,
+    left: current.sides?.left ?? uniform,
+    ...(current.placement !== undefined && { placement: current.placement }),
+  };
+}
+
+function updateBorderSide(
+  current: Border | undefined,
+  side: Exclude<BorderSideTarget, "all">,
+  parsed: Outline | null,
+): Border {
+  const expanded = expandBorderSides(current);
+  const existing = expanded[side];
+
+  const nextEdge: BorderEdge =
+    parsed === null
+      ? existing.width > 0
+        ? { ...existing, visible: false }
+        : { ...Struct.omit(existing, ["visible"]), width: 0 }
+      : Struct.omit(parsed, ["enabled"]);
+
+  const edges = { ...expanded, [side]: nextEdge };
+
+  return {
+    ...edges.top,
+    enabled: parsed === null ? (current?.enabled ?? true) : true,
+    ...(expanded.placement !== undefined && { placement: expanded.placement }),
+    sides: { right: edges.right, bottom: edges.bottom, left: edges.left },
+  };
+}
+
 /**
  * Translate an `update_styles` payload into a layer patch.
  *
@@ -721,9 +810,11 @@ export function stylePatch(
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
   const outlinePropsSeen = new Set<OutlineProperty>();
+  const borderSidesSeen = new Set<BorderSideTarget>();
   const otherPropsSeen = new Set<string>();
   const shadowUpdate: ParsedShadows = {};
   let backgroundImage: { readonly property: string; readonly value: string } | undefined;
+  let backgroundBlendMode: { readonly property: string; readonly value: string } | undefined;
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
@@ -731,6 +822,53 @@ export function stylePatch(
       if (layer.group === true || backgroundImage !== undefined || Predicate.isNumber(raw))
         return Effect.fail(new InvalidStyle({ property }));
       backgroundImage = { property, value: raw };
+      continue;
+    }
+
+    if (backgroundBlendModeNames.has(property)) {
+      if (layer.group === true || backgroundBlendMode !== undefined || Predicate.isNumber(raw))
+        return Effect.fail(new InvalidStyle({ property }));
+      backgroundBlendMode = { property, value: raw };
+      continue;
+    }
+
+    const borderTarget = borderProperties.get(property);
+
+    if (borderTarget !== undefined) {
+      if (
+        layer.group === true ||
+        Predicate.isNumber(raw) ||
+        borderSidesSeen.has("all") ||
+        borderSidesSeen.has(borderTarget) ||
+        (borderTarget === "all" && borderSidesSeen.size > 0) ||
+        (borderTarget !== "all" && layer.kind === "Path")
+      )
+        return Effect.fail(new InvalidStyle({ property }));
+
+      const parsed = parseOutlineShorthand(raw, parseColor);
+
+      if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+
+      const current = patch.border ?? layer.border;
+
+      if (borderTarget === "all") {
+        const base = current ?? strokeOf(layer);
+
+        const next: Border =
+          parsed === null
+            ? { ...base, enabled: false }
+            : {
+                ...Struct.omit(parsed, ["enabled"]),
+                enabled: true,
+                ...(base.placement !== undefined && { placement: base.placement }),
+              };
+
+        Object.assign(patch, { border: next });
+      } else {
+        Object.assign(patch, { border: updateBorderSide(current, borderTarget, parsed) });
+      }
+
+      borderSidesSeen.add(borderTarget);
       continue;
     }
 
@@ -919,23 +1057,100 @@ export function stylePatch(
     seen.add(key);
   }
 
+  let parsedBlendModes: readonly BlendMode[] | undefined;
+
+  if (backgroundBlendMode !== undefined) {
+    parsedBlendModes = parseBackgroundBlendMode(backgroundBlendMode.value);
+
+    if (parsedBlendModes === undefined)
+      return Effect.fail(new InvalidStyle({ property: backgroundBlendMode.property }));
+  }
+
   if (backgroundImage !== undefined) {
     if (seen.has("backgroundColor") || (layer.kind === "Text" && seen.has("color")))
       return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
     const effective = { ...layer, ...patch };
     const inset = borderInsets(effective.border);
 
-    const parsed = parseGradientCss(backgroundImage.value, parseColor, {
+    const box = {
       width: Math.max(0, effective.width - inset.left - inset.right),
       height: Math.max(0, effective.height - inset.top - inset.bottom),
+    };
+
+    const parts = splitTopLevel(backgroundImage.value, ",");
+
+    if (parts === undefined || parts.length === 0)
+      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+
+    if (parts.length === 1) {
+      const parsed = parseGradientCss(backgroundImage.value, parseColor, box);
+
+      if (parsed === undefined)
+        return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+      const mode = parsedBlendModes?.[0];
+      Object.assign(
+        patch,
+        layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
+      );
+
+      if (mode !== undefined) Object.assign(patch, { fillBlendMode: mode });
+    } else {
+      const paints: FillPaint[] = [];
+
+      for (const [index, part] of parts.entries()) {
+        const parsed = parseGradientCss(part, parseColor, box);
+
+        if (parsed === undefined)
+          return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+        const solid = solidFromGradient(parsed);
+
+        const basePaint: FillPaint =
+          solid === undefined
+            ? { fill: parsed, fillEnabled: true, fillOpacity: 1 }
+            : { fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity };
+
+        const mode = parsedBlendModes?.[index % parsedBlendModes.length] ?? "normal";
+        paints.push(withBlendMode(basePaint, mode));
+      }
+
+      const [first, ...below] = paints;
+
+      if (first === undefined)
+        return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+
+      Object.assign(patch, {
+        fill: first.fill,
+        fillEnabled: first.fillEnabled,
+        fillOpacity: first.fillOpacity,
+        fillBlendMode: first.fillBlendMode ?? "normal",
+        fillStack: { above: [], below },
+      });
+    }
+  } else if (parsedBlendModes !== undefined) {
+    const effective = { ...layer, ...patch };
+    const rows = orderedFills(effective);
+    const primary = primaryIndex(effective);
+    let visibleIndex = 0;
+
+    const updated = rows.map((row) => {
+      if (!row.fillEnabled) return row;
+      const mode = parsedBlendModes[visibleIndex % parsedBlendModes.length] ?? "normal";
+      visibleIndex += 1;
+
+      return withBlendMode(row, mode);
     });
 
-    if (parsed === undefined)
-      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
-    Object.assign(
-      patch,
-      layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
-    );
+    const primaryRow = updated[primary];
+
+    if (primaryRow !== undefined) {
+      Object.assign(patch, { fillBlendMode: primaryRow.fillBlendMode ?? "normal" });
+    }
+
+    if (effective.fillStack !== undefined) {
+      Object.assign(patch, {
+        fillStack: { above: updated.slice(0, primary), below: updated.slice(primary + 1) },
+      });
+    }
   }
 
   if (shadowUpdate.boxShadow !== undefined || shadowUpdate.dropShadow !== undefined) {
@@ -949,9 +1164,11 @@ export function stylePatch(
     seen.size === 0 &&
     corners.size === 0 &&
     backgroundImage === undefined &&
+    backgroundBlendMode === undefined &&
     shadowUpdate.boxShadow === undefined &&
     filterTargetsSeen.size === 0 &&
     outlinePropsSeen.size === 0 &&
+    borderSidesSeen.size === 0 &&
     otherPropsSeen.size === 0
   )
     return Effect.fail(new InvalidStyle({ property: "styles" }));
