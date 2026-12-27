@@ -2,6 +2,7 @@ import { LayerId, newLayer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const samplePngBase64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -60,7 +61,7 @@ const duplicateResult = Schema.decodeUnknownSync(
 const jsxOutput = Schema.decodeUnknownSync(Schema.Struct({ jsx: Schema.NonEmptyString }));
 
 function saved(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return savedText(page);
 }
 
 async function openFixture(page: Page) {

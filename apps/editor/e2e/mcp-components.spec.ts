@@ -15,10 +15,10 @@ import {
 } from "@draftroom/core";
 import { transformWithOxc } from "vite";
 import { button, enable, invoke } from "./mcp-client.ts";
-import { chooseLayer } from "./menu.ts";
+import { chooseLayer, savedText } from "./menu.ts";
 
 function saved(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return savedText(page);
 }
 
 function field(page: Page, name: string) {

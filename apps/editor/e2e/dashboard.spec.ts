@@ -1,11 +1,20 @@
-import { LayerId, newLayer, readDesign, writeDesign } from "@draftroom/core";
+import { designSchema, LayerId, newLayer, readDesign, writeDesign } from "@draftroom/core";
 import { startCollabServer } from "@draftroom/server";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect, Redacted, Schema } from "effect";
 import { directory, FileId } from "../src/file-directory.ts";
 import { FolderId } from "../src/file-folders.ts";
 import { createE2eDb } from "./collab-fixture.ts";
-import { addPage, expectItems, menuItem, openFiles, pick } from "./menu.ts";
+import {
+  addPage,
+  expectItems,
+  fillStorage,
+  menuItem,
+  openFiles,
+  pick,
+  savedFiles,
+  savedText,
+} from "./menu.ts";
 
 function frame(name: string, x: number, fill: string) {
   return {
@@ -15,21 +24,16 @@ function frame(name: string, x: number, fill: string) {
   };
 }
 
-const harbor = JSON.stringify({
+const harborSheet = {
   version: 1,
   name: "Harbor Book",
   layers: [frame("Bay", 0, "#145061"), frame("Pier", 340, "#f7ba70")],
-});
+};
+
+const harbor = JSON.stringify(harborSheet);
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
-}
-
-function saved(page: Page) {
-  return page.evaluate(() => [
-    localStorage.getItem("draftroom.document.v1"),
-    localStorage.getItem("draftroom.files.v1"),
-  ]);
 }
 
 async function openHarbor(page: Page) {
@@ -47,7 +51,7 @@ test("Harbor moves independent copies through nested folders and finds them from
   await page.keyboard.press("Control+Shift+d");
   const search = page.getByRole("searchbox", { name: "Search files" });
   await expect(search).toBeFocused();
-  expect(await saved(page)).toEqual([harbor, null]);
+  expect(await savedFiles(page)).toEqual([["draftroom.document.v1", harbor]]);
   await button(page, "Select Harbor Book").click();
   await button(page, "Duplicate files").click();
   await button(page, "Select Harbor Book").click();
@@ -106,7 +110,7 @@ test("a selected artboard stays on the cover through reload, new file and reopen
     "background-color",
     "rgb(247, 186, 112)",
   );
-  expect((await saved(page))[0]).toBe(harbor);
+  expect(await savedText(page)).toBe(harbor);
   await button(page, "New file").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
   await page.reload();
@@ -122,22 +126,19 @@ test("a selected artboard stays on the cover through reload, new file and reopen
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("a failed working slot write restores the prior directory and file", async ({ page }) => {
+test("a failed write while another file opens leaves the files and the open one as they were", async ({
+  page,
+}) => {
   await openHarbor(page);
   await openFiles(page);
   await button(page, "Select Harbor Book").click();
   await button(page, "Duplicate files").click();
-  const before = await saved(page);
-  await page.evaluate(() => {
-    const save = localStorage.setItem.bind(localStorage);
-    Storage.prototype.setItem = function (key, value) {
-      if (key === "draftroom.document.v1") throw new DOMException("Full", "QuotaExceededError");
-      save(key, value);
-    };
-  });
+  const before = await savedFiles(page);
+  // The last of several writes fails, so the earlier ones have to be taken back.
+  await fillStorage(page, ".last");
   await button(page, "Open Harbor Book copy").click();
   await expect(page.getByRole("alert")).toContainText("Save failed");
-  expect(await saved(page)).toEqual(before);
+  expect(await savedFiles(page)).toEqual(before);
   await page.reload();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
   await openFiles(page);
@@ -154,47 +155,70 @@ test("an unreadable file directory is preserved along with the working document"
   await expect(page.locator("output.status")).toContainText("Autosave paused");
   await expect(button(page, "Bay")).toBeVisible();
   await button(page, "New document").click();
-  expect(await saved(page)).toEqual([harbor, "broken"]);
+  expect(await savedFiles(page)).toEqual([
+    ["draftroom.document.v1", harbor],
+    ["draftroom.files.v1", "broken"],
+  ]);
 });
 
-test("an interrupted file switch resumes from the working document commit point", async ({
-  page,
-}) => {
-  await openHarbor(page);
-  await openFiles(page);
-  await button(page, "Select Harbor Book").click();
-  await button(page, "Duplicate files").click();
-  await page.evaluate(() => {
-    const save = localStorage.setItem.bind(localStorage);
-    let writes = 0;
-    Storage.prototype.setItem = function (key, value) {
-      if (key === "draftroom.files.v1" && ++writes === 2)
-        throw new DOMException("Interrupted", "QuotaExceededError");
-      save(key, value);
-    };
+const [first, copy] = ["Harbor Book", "Harbor Book copy"].map((name) =>
+  Effect.runSync(readDesign(JSON.stringify({ ...harborSheet, name }))),
+);
+
+/** What an earlier version left in `draftroom.files.v1` when it stopped while it opened a file. */
+function unfinishedSwitch() {
+  if (first === undefined || copy === undefined) throw new Error("Missing designs");
+
+  const contents = Schema.Struct({
+    directory,
+    switching: Schema.Struct({ previous: FileId, target: designSchema }),
   });
-  await button(page, "Open Harbor Book copy").click();
-  await expect(page.getByRole("alert")).toContainText("Save failed");
-  const staged = await saved(page);
-  await page.reload();
-  await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book copy");
-  await openFiles(page);
-  await expect(button(page, "Open Harbor Book")).toBeVisible();
-  await page.evaluate(
-    ({ raw, archive }) => {
-      if (archive == null) throw new Error("Missing switch");
-      localStorage.setItem("draftroom.document.v1", raw);
-      localStorage.setItem("draftroom.files.v1", archive);
-    },
-    { raw: harbor, archive: staged[1] },
-  );
-  await page.reload();
-  await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
-  await openFiles(page);
-  await expect(button(page, "Open Harbor Book copy")).toBeVisible();
-});
 
-test("undo and redo across New preserve both file identities, even after a stale tab edits", async ({
+  const files = Schema.encodeSync(Schema.fromJsonString(contents))({
+    directory: {
+      current: { id: FileId.make("copy"), folder: null },
+      files: [{ id: FileId.make("first"), folder: null, design: first }],
+      folders: [],
+    },
+    switching: { previous: FileId.make("first"), target: copy },
+  });
+
+  return { first, copy, files };
+}
+
+for (const finished of [true, false]) {
+  test(`a file switch of an earlier version is ${finished ? "finished" : "undone"} when it stopped ${finished ? "after" : "before"} the design`, async ({
+    page,
+  }) => {
+    const { files, ...designs } = unfinishedSwitch();
+    const open = finished ? designs.copy : designs.first;
+    const other = finished ? designs.first : designs.copy;
+    await page.goto("/");
+    await page.evaluate(
+      ([design, list]) => {
+        localStorage.setItem("draftroom.document.v1", design);
+        localStorage.setItem("draftroom.files.v1", list);
+      },
+      [Effect.runSync(writeDesign(open)), files] as const,
+    );
+    // Without the address of the first visit, which names a file.
+    await page.goto("about:blank");
+    await page.goto("/");
+    await expect(page.getByLabel("Document name")).toHaveValue(open.name);
+    await addPage(page);
+    await expect(page.locator("output.status")).toHaveText("Saved locally");
+    await page.reload();
+    await expect(page.getByLabel("Document name")).toHaveValue(open.name);
+    await expect(button(page, "Switch to Page 2")).toBeVisible();
+    await openFiles(page);
+    await button(page, "Open " + other.name).click();
+    await expect(page.getByLabel("Document name")).toHaveValue(other.name);
+    await expect(button(page, "Bay")).toBeVisible();
+    await expect(button(page, "Switch to Page 2")).toHaveCount(0);
+  });
+}
+
+test("undo and redo across New keep both files, also after another tab edits one", async ({
   page,
   context,
 }) => {
@@ -207,13 +231,26 @@ test("undo and redo across New preserve both file identities, even after a stale
   await expect(button(page, "Bay")).toBeVisible();
   await button(page, "Redo").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
-  const before = await saved(page);
+  const untitled = await savedText(page);
+  // Each tab saves the file it shows.
   await addPage(other);
-  await expect(other.locator("output.status")).toContainText("Files changed in another tab");
-  expect(await saved(page)).toEqual(before);
+  await expect(other.locator("output.status")).toHaveText("Saved locally");
+  await addPage(page);
+  await expect(page.locator("output.status")).toHaveText("Saved locally");
+  await button(page, "Undo").click();
+  expect(await savedText(page)).toBe(untitled);
+  // Undo goes back to the file as the other tab left it, not as it was.
+  await button(page, "Undo").click();
+  await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
+  await expect(button(page, "Switch to Page 2")).toBeVisible();
+  await expect(button(page, "Undo")).toBeDisabled();
+  await button(page, "Redo").click();
+  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
   await page.reload();
   await openFiles(page);
   await button(page, "Open Harbor Book").click();
+  await expect(button(page, "Switch to Page 2")).toBeVisible();
+  await button(page, "Switch to Canvas").click();
   await expect(button(page, "Bay")).toBeVisible();
 });
 
@@ -393,15 +430,14 @@ test("multi-selection menu actions apply once to all selected files and support 
   await page.getByLabel("File name", { exact: true }).fill("Pier");
   await page.getByLabel("File name", { exact: true }).press("Enter");
 
-  // Instrument directory writes to verify each multi-file menu command saves once.
+  // Every file has a record of its own. Each multi-file menu command writes each record once.
   await page.evaluate(() => {
     const save = localStorage.setItem.bind(localStorage);
-    document.documentElement.dataset.fileWrites = "0";
     Storage.prototype.setItem = function (key, value) {
-      if (key === "draftroom.files.v1") {
-        const current = Number(document.documentElement.dataset.fileWrites ?? "0");
-        document.documentElement.dataset.fileWrites = String(current + 1);
-      }
+      const { dataset } = document.documentElement;
+
+      if (key.startsWith("draftroom.files.v2.file:"))
+        dataset.fileWrites = (dataset.fileWrites ?? "") + key + " ";
 
       save(key, value);
     };
@@ -409,11 +445,16 @@ test("multi-selection menu actions apply once to all selected files and support 
 
   const resetWrites = () =>
     page.evaluate(() => {
-      document.documentElement.dataset.fileWrites = "0";
+      document.documentElement.dataset.fileWrites = "";
     });
 
-  const readWrites = () =>
-    page.evaluate(() => Number(document.documentElement.dataset.fileWrites ?? "0"));
+  const readWrites = async () => {
+    const writes = await page.evaluate(() => document.documentElement.dataset.fileWrites ?? "");
+    const keys = writes.trim().split(" ");
+    expect(new Set(keys).size).toBe(keys.length);
+
+    return keys.length;
+  };
 
   // Duplicate both selected files in one saved change.
   await button(page, "Select Dock").click();
@@ -423,7 +464,7 @@ test("multi-selection menu actions apply once to all selected files and support 
   await pick(page, "Duplicate");
   await expect(button(page, "Open Dock copy")).toBeVisible();
   await expect(button(page, "Open Pier copy")).toBeVisible();
-  expect(await readWrites()).toBe(1);
+  expect(await readWrites()).toBe(2);
 
   // Move both selected copies into a new folder in one saved change.
   await button(page, "Select Dock copy").click();
@@ -436,7 +477,7 @@ test("multi-selection menu actions apply once to all selected files and support 
   await button(page, "Create and move").click();
   await expect(button(page, "Open Dock copy")).toBeVisible();
   await expect(button(page, "Open Pier copy")).toBeVisible();
-  expect(await readWrites()).toBe(1);
+  expect(await readWrites()).toBe(2);
 
   // Archive both selected copies in one saved change, then restore one.
   await button(page, "Select Dock copy").click();
@@ -446,7 +487,7 @@ test("multi-selection menu actions apply once to all selected files and support 
   await pick(page, "Archive");
   await expect(button(page, "Open Dock copy")).toHaveCount(0);
   await expect(button(page, "Open Pier copy")).toHaveCount(0);
-  expect(await readWrites()).toBe(1);
+  expect(await readWrites()).toBe(2);
 
   await page.getByText("Archived items (2)").click();
   await button(page, "Restore file Dock copy").click();
@@ -546,18 +587,9 @@ test("a failed storage write on rename or archive keeps the previous state", asy
   await page.locator(".file-card", { hasText: "Harbor Book" }).click({ button: "right" });
   await pick(page, "Duplicate");
   await expect(button(page, "Open Harbor Book copy")).toBeVisible();
-  const before = await saved(page);
+  const before = await savedFiles(page);
 
-  await page.evaluate(() => {
-    const save = localStorage.setItem.bind(localStorage);
-    Storage.prototype.setItem = function (key, value) {
-      if (key === "draftroom.document.v1" || key === "draftroom.files.v1") {
-        throw new DOMException("Full", "QuotaExceededError");
-      }
-
-      save(key, value);
-    };
-  });
+  await fillStorage(page);
 
   // Failing to rename the current file keeps its old name.
   await page.locator(".file-card", { hasText: /^Harbor BookCurrent/ }).click({ button: "right" });
@@ -581,7 +613,7 @@ test("a failed storage write on rename or archive keeps the previous state", asy
   await pick(page, "Archive");
   await expect(page.getByRole("alert")).toContainText("Save failed");
   await expect(button(page, "Open Harbor Book copy")).toBeVisible();
-  expect(await saved(page)).toEqual(before);
+  expect(await savedFiles(page)).toEqual(before);
 
   await page.reload();
   await openFiles(page);
@@ -648,7 +680,7 @@ test("the time of the last edit survives a reload and a switch to another file",
     const save = localStorage.setItem.bind(localStorage);
     document.documentElement.dataset.fileWrites = "0";
     Storage.prototype.setItem = function (key, value) {
-      if (key === "draftroom.files.v1") {
+      if (key.startsWith("draftroom.files.v2.file:")) {
         const count = Number(document.documentElement.dataset.fileWrites ?? "0");
         document.documentElement.dataset.fileWrites = String(count + 1);
       }
@@ -659,7 +691,7 @@ test("the time of the last edit survives a reload and a switch to another file",
   await addPage(page);
   await addPage(page);
   await addPage(page);
-  // Edits within a minute share one write of the file list.
+  // Edits within a minute share one write of the time in the file list.
   await expect(page.locator("html")).toHaveAttribute("data-file-writes", "1");
 
   await page.reload();
@@ -731,24 +763,35 @@ test("Move to and its messages stay in view and take the focus in a long list", 
   await expect(button(page, "Sheet 48")).toBeFocused();
 });
 
-test("a change in another tab is named as the reason when Rename and Archive fail", async ({
+test("a change in another tab only stops commands on the file that it changed", async ({
   page,
   context,
 }) => {
-  await openLibrary(page, ["Pier One"]);
+  await openLibrary(page, ["Pier One", "Pier Three"]);
   const other = await context.newPage();
   await other.goto("/");
   await expect(button(other, "Bay")).toBeVisible();
   await addPage(other);
+  await expect(other.locator("output.status")).toHaveText("Saved locally");
 
   await renameFile(page, "Pier One", "Pier Two");
-  await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
+  await expect(button(page, "Open Pier Two")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // This tab has the older version of Harbor Book open, which must not replace the newer one.
   await renameFile(page, "Harbor Book", "Harbor Two");
   await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
-  await chooseFor(page, "Pier One", "Archive");
-  await expect(page.getByRole("alert")).toContainText("Files changed in another tab");
-  await expect(button(page, "Open Pier One")).toBeVisible();
   await expect(button(page, "Open Harbor Book")).toBeVisible();
+  await chooseFor(page, "Pier Three", "Archive");
+  await expect(button(page, "Open Pier Three")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await openFiles(other);
+  await expect(button(other, "Open Pier Two")).toBeVisible();
+  await expect(button(other, "Open Harbor Book")).toBeVisible();
+  await expect(other.getByText("Archived items (1)")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
+  await expect(button(page, "Switch to Page 2")).toBeVisible();
 });
 
 test("focus moves to the next file when a command removes the focused one", async ({ page }) => {

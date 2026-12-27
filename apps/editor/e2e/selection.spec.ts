@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const leaf = {
   ...newLayer(LayerId.make("mint"), "Rectangle", { x: 0, y: 0, width: 90, height: 80 }),
@@ -542,7 +543,7 @@ test("the nearest shared frame exposes its children and deep selection persists 
   await mint.click();
   await expect(chosen(page)).toHaveText(["Palette"]);
   await page.keyboard.press("Shift+Escape");
-  const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const before = await savedText(page);
   const toggle = deepSelection(page);
   await expect(toggle).not.toBeChecked();
   await toggle.check();
@@ -559,7 +560,7 @@ test("the nearest shared frame exposes its children and deep selection persists 
   await toggle.uncheck();
   await mint.click();
   await expect(chosen(page)).toHaveText(["Card"]);
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+  expect(await savedText(page)).toBe(before);
   await expect(item(page, "Undo")).toBeDisabled();
 });
 

@@ -3,6 +3,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { readDesign, type DesignFile } from "@draftroom/core";
 import { expect, type Page } from "@playwright/test";
 import { Effect, Redacted, type Schema } from "effect";
+import { savedText } from "./menu.ts";
+
+export { savedText } from "./menu.ts";
 
 export function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -69,10 +72,6 @@ export function inOrder<T>(items: readonly T[], step: (item: T) => Promise<void>
   return Effect.runPromise(
     Effect.forEach(items, (item) => Effect.promise(() => step(item)), { discard: true }),
   );
-}
-
-export function savedText(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
 }
 
 /** Read the saved document through the same decoder as the editor. */

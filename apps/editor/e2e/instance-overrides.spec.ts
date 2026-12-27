@@ -17,7 +17,7 @@ import {
 import { startCollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
 import { enable, invoke } from "./mcp-client.ts";
-import { chooseLayer } from "./menu.ts";
+import { chooseLayer, savedText } from "./menu.ts";
 
 const card = LayerId.make("card");
 
@@ -107,7 +107,7 @@ async function open(page: Page, file: DesignFile) {
 }
 
 async function instance(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Expected a saved design");
   const file = Effect.runSync(readDesign(raw));

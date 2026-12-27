@@ -2,6 +2,7 @@ import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } fro
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const card = {
   ...newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 420, height: 220 }),
@@ -39,7 +40,7 @@ const node = (page: Page, id: string) => page.locator('[data-id="' + id + '"]');
 const grip = (page: Page, id: string) =>
   page.locator('[data-resize="' + id + '"][data-handle="se"]');
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 const fit = "Control+Alt+Shift+r";
 

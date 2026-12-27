@@ -219,7 +219,7 @@ export function useDeepLink({
           return;
         }
 
-        session.manageFiles(directory, entry);
+        session.openStored(entry);
 
         return;
       }

@@ -5,7 +5,7 @@ import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { build, transformWithOxc } from "vite";
 import { zoomBy } from "./zoom.ts";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 import { compileTailwind4 } from "./tailwind-helper.ts";
 
 const card = {
@@ -297,7 +297,7 @@ test("export rejects a browser format fallback and recovers without history chan
   page,
 }) => {
   await open(page);
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
   const files: string[] = [];
   page.on("download", (file) => files.push(file.suggestedFilename()));
   await page.evaluate(() => {
@@ -318,7 +318,7 @@ test("export rejects a browser format fallback and recovers without history chan
   await save(page, "PNG", "Canal pass.png");
   await expect(page.locator("output.status")).toHaveText("Downloaded Canal pass.png");
   expect(files).toEqual(["Canal pass.png"]);
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  expect(await savedText(page)).toBe(saved);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.locator('[data-id="label"]')).toHaveCount(0);
 });
@@ -340,7 +340,7 @@ test("copy React and PNG preserve the live selection, layout and history", async
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
   const status = page.locator("output.status");
   const react = page.getByRole("button", { name: "Copy React", exact: true });
   const png = page.getByRole("button", { name: "Copy PNG", exact: true });
@@ -390,7 +390,7 @@ test("copy React and PNG preserve the live selection, layout and history", async
     "aria-pressed",
     "true",
   );
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  expect(await savedText(page)).toBe(saved);
   await page.getByRole("button", { name: title.name, exact: true }).click();
   await page.keyboard.press("Alt+r");
   await expect(status).toHaveText("Copied React");
@@ -421,7 +421,7 @@ test("right-click copies the selected frame exactly like the inspector", async (
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
   const status = page.locator("output.status");
   const stampLayer = page.locator('[data-id="stamp"]');
   const menu = page.getByRole("menu", { name: "Layer menu" });
@@ -474,7 +474,7 @@ test("right-click copies the selected frame exactly like the inspector", async (
     "aria-pressed",
     "true",
   );
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  expect(await savedText(page)).toBe(saved);
   await page.keyboard.press("Control+z");
   await expect(stampLayer).toHaveCount(0);
 });
@@ -560,7 +560,7 @@ test("PNG copy shortcut uses the selected scale on canvas and from the copy menu
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
   const status = page.locator("output.status");
   const stampLayer = page.locator('[data-id="stamp"]');
   const menu = page.getByRole("menu", { name: "Layer menu" });
@@ -612,7 +612,7 @@ test("PNG copy shortcut uses the selected scale on canvas and from the copy menu
     "aria-pressed",
     "true",
   );
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  expect(await savedText(page)).toBe(saved);
 
   await page.evaluate(() => navigator.clipboard.writeText("editing guard"));
   const nameInput = page.getByLabel("Layer name");

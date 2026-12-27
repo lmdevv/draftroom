@@ -4,40 +4,19 @@ import { expect, test, type Page } from "@playwright/test";
 import { Redacted } from "effect";
 import { createE2eDb } from "./collab-fixture.ts";
 import {
-  address,
   board,
   fileNames,
+  join,
+  leave,
   openFromDisk,
   openFromLibrary,
+  openLink,
   row,
+  shareFile,
   status,
+  synced,
 } from "./file-library.ts";
-import { addPage } from "./menu.ts";
-
-const synced = (page: Page) =>
-  expect(page.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
-
-async function leave(page: Page) {
-  await page.getByTestId("share-button").click();
-  await page.getByTestId("leave-room-button").click();
-  await expect(page.getByTestId("share-dialog")).toHaveCount(0);
-}
-
-async function join(page: Page, url: string) {
-  await page.getByTestId("share-button").click();
-  const dialog = page.getByTestId("share-dialog");
-  await dialog.getByRole("tab", { name: "Open shared link" }).click();
-  await dialog.getByLabel("Room or invitation link").fill(url);
-  await page.keyboard.press("Enter");
-  await synced(page);
-  await expect(dialog).toHaveCount(0);
-}
-
-async function openLink(page: Page, url: string) {
-  await page.goto("about:blank");
-  await page.goto(url);
-  await synced(page);
-}
+import { addPage, fillStorage } from "./menu.ts";
 
 async function removeLayer(page: Page, name: string) {
   await row(page, name).click();
@@ -102,21 +81,7 @@ test.describe("files after leaving a room", () => {
       },
     );
 
-  /** Share the open file, and return the link to its room. */
-  async function share(page: Page): Promise<string> {
-    if (server.adminToken === null) throw new Error("Expected the server admin credential");
-    await page.getByTestId("share-button").click();
-    const dialog = page.getByTestId("share-dialog");
-    await dialog.getByLabel("Collaboration server").fill(server.url);
-    await dialog.getByLabel("Server admin credential").fill(Redacted.value(server.adminToken));
-    await dialog.getByTestId("confirm-upload-share").click();
-    await expect(dialog.getByTestId("leave-room-button")).toBeVisible({ timeout: 10_000 });
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await synced(page);
-    await expect.poll(async () => (await address(page)).room).not.toBe(undefined);
-
-    return page.url();
-  }
+  const share = (page: Page) => shareFile(page, server);
 
   test("a shared file stays the same file, also after a reload and a second visit", async ({
     page,
@@ -218,6 +183,28 @@ test.describe("files after leaving a room", () => {
     expect(await fileNames(page)).toEqual(expect.arrayContaining(["Mine", "Room"]));
     await openFromLibrary(page, "Mine");
     await expect(row(page, "m1")).toBeVisible();
+  });
+
+  test("joining a room asks first when the open file has changes that are not saved", async ({
+    page,
+  }) => {
+    const room = await createRoom("Room", [board("r1")]);
+    await page.goto("/");
+    await openFromDisk(page, "Mine", [board("m1"), board("m2", 1)]);
+    await fillStorage(page);
+    await removeLayer(page, "m2");
+    await expect(status(page)).toContainText("Save failed");
+
+    await page.getByTestId("share-button").click();
+    const dialog = page.getByTestId("share-dialog");
+    await dialog.getByRole("tab", { name: "Open shared link" }).click();
+    await dialog.getByLabel("Room or invitation link").fill(page.url().split("/#")[0] + link(room));
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("“Mine” has changes that are not saved.");
+    await expect(row(page, "m1")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await synced(page);
+    await expect(row(page, "r1")).toBeVisible();
   });
 
   test("a guest who can only view keeps the file, and loses it with the access", async ({

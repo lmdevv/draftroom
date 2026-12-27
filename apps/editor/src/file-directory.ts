@@ -22,10 +22,11 @@ export const fileLocation = Schema.Struct(location);
 /** What the dashboard knows about any other file besides its content. */
 export const storedLocation = Schema.Struct({ ...location, archived });
 
-const entry = Schema.Struct({ ...storedLocation.fields, design: designSchema });
+/** A stored design and its dashboard metadata. */
+export const fileEntry = Schema.Struct({ ...storedLocation.fields, design: designSchema });
 
 /** A stored design and its dashboard metadata. */
-export type FileEntry = typeof entry.Type;
+export type FileEntry = typeof fileEntry.Type;
 
 type Placed = Pick<typeof fileLocation.Type, "id" | "folder">;
 
@@ -53,11 +54,11 @@ export function everyFileReachable({
 /** The files and folders of the dashboard. */
 export const directory = Schema.Struct({
   current: fileLocation,
-  files: Schema.Array(entry),
+  files: Schema.Array(fileEntry),
   folders: Folders,
 }).check(Schema.makeFilter(everyFileReachable));
 
-/** The working document stays in its own autosave slot. */
+/** The files as one tab sees them. `current` is the file open in it, whose design is on the canvas. */
 export type Directory = typeof directory.Type;
 
 /** Give an existing single-document session a stable identity without writing to storage. */
@@ -65,7 +66,7 @@ export function firstFile(): Directory {
   return { current: { id: FileId.make("first"), folder: null }, files: [], folders: [] };
 }
 
-/** Archive the outgoing design and promote the chosen file to the working slot. */
+/** Put the outgoing design first in the list and open the chosen file. */
 export function changeFile(before: Directory, design: DesignFile, target: FileEntry): Directory {
   return {
     current: Struct.omit(target, ["design", "archived"]),

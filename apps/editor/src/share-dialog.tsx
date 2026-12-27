@@ -321,6 +321,28 @@ export function ShareDialog({
   );
 }
 
+/**
+ * Ask once before a room takes the place of changes that the browser could not save. Joining again
+ * leaves them. The desktop app asks in a window of its own.
+ */
+function useLeaveFile(show: (problem: string) => void): () => boolean {
+  const asked = useRef(false);
+
+  return () => {
+    const name = session.unsavedFile();
+
+    if (name === null || asked.current) return true;
+    asked.current = true;
+    show(
+      "“" +
+        name +
+        "” has changes that are not saved. Download a copy first, or join again to lose them.",
+    );
+
+    return false;
+  };
+}
+
 function LocalShareContent({
   titleId,
   design,
@@ -362,6 +384,7 @@ function LocalShareContent({
   const [joinLink, setJoinLink] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const leaveFile = useLeaveFile(setError);
   const autoSubmittedRef = useRef(false);
 
   const serverValidation = useMemo(() => validateServerUrl(serverInput), [serverInput]);
@@ -649,6 +672,8 @@ function LocalShareContent({
 
       return;
     }
+
+    if (!leaveFile()) return;
 
     if (desktopPreload !== undefined) {
       if (desktop?.dirty === true) {
@@ -2282,6 +2307,7 @@ export function AcceptInviteDialog({
   const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const leaveFile = useLeaveFile(setError);
 
   useLayoutEffect(() => {
     const node = dialogRef.current;
@@ -2323,6 +2349,8 @@ export function AcceptInviteDialog({
     event.preventDefault();
 
     if (submitting || preview === null) return;
+
+    if (!leaveFile()) return;
 
     if (desktopPreload !== undefined && desktop?.dirty === true && !collab.isCollaborative()) {
       const discard = await desktopPreload.confirm({

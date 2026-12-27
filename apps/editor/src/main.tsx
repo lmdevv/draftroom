@@ -2565,7 +2565,10 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
+        session.manageFiles(directory, {
+          ...directory,
+          current: { ...directory.current, cover: first.id },
+        });
       }),
       // Only My files has thumbnails.
       shown: () =>

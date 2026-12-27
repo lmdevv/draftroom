@@ -221,6 +221,18 @@ export function startedFromOwnAddress(start: PageStart): boolean {
   return start.marked || (start.reload && leftFor(start) !== null);
 }
 
+/** The local file that the tab showed before a reload, or that its address names. */
+export function fileAtStart(start: PageStart): string | undefined {
+  const left = startedFromOwnAddress(start) ? leftFor(start) : null;
+
+  if (left !== null)
+    return left.document.startsWith("local:") ? left.document.slice("local:".length) : undefined;
+
+  const params = hashParams(start.hash);
+
+  return param(params, "room") === undefined ? param(params, "file") : undefined;
+}
+
 /**
  * The page and layer to open when the page loads. A link says what to open. An address that the
  * editor wrote opens the stored document, because that address can be a moment older.

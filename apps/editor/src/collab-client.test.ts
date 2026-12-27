@@ -663,7 +663,7 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(session.get().design.name).toBe("BFS Valid");
     expect(session.get().message).toContain("Leave the collaborative room");
 
-    const problem = session.manageFiles(session.get().directory);
+    const problem = session.manageFiles(session.get().directory, session.get().directory);
     expect(problem).toContain("Leave the collaborative room");
     expect(session.get().design.name).toBe("BFS Valid");
   });

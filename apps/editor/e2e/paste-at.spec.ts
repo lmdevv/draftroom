@@ -2,7 +2,7 @@ import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } fro
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 
 const seal = {
   ...newLayer(LayerId.make("seal"), "Frame", { x: 0, y: 65, width: 80, height: 60 }),
@@ -70,7 +70,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 
 const node = (page: Page, id: string) => page.locator('[data-id="' + id + '"]');
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 const status = (page: Page) => page.locator("output.status");
 

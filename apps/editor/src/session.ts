@@ -132,8 +132,19 @@ import { LibraryFailure, planLibrary } from "./mcp-files.ts";
 import type { FileCall } from "./mcp-protocol.ts";
 import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
+import { fileAtStart } from "./address-sync.ts";
+import { readPageStart } from "./address-storage.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
-import { StorageFailure, loadFiles, saveFiles, type FilesChanged } from "./local-files.ts";
+import {
+  changesList,
+  loadFiles,
+  openFileReplaced,
+  refreshFiles,
+  sameContent,
+  saveFiles,
+  StorageFailure,
+  type FilesChanged,
+} from "./local-files.ts";
 import { collab } from "./collab-client.ts";
 import {
   accessEnded,
@@ -328,7 +339,7 @@ const initial = desktopKey
         message: "",
       }
     : Effect.runSync(
-        loadFiles().pipe(
+        loadFiles(typeof window === "undefined" ? undefined : fileAtStart(readPageStart())).pipe(
           Effect.match({
             onFailure: (error) => ({
               design: fromSheet(sample),
@@ -380,8 +391,8 @@ function libraryProblem({ autosave }: State): LibraryFailure | undefined {
 
 const persist = Effect.fn("document.persist")(function* (
   next: State,
-  before?: State,
-  saveDirectory: boolean = before !== undefined && before.directory !== next.directory,
+  before: State,
+  saveDirectory: boolean = before.directory !== next.directory,
 ) {
   if (desktopKey || collab.isCollaborative()) return { ...next, message: "" };
 
@@ -394,16 +405,17 @@ const persist = Effect.fn("document.persist")(function* (
     return { ...next, autosave: "failed" as const, message };
   }
 
-  return yield* saveFiles(next.design, next.directory, saveDirectory).pipe(
+  return yield* saveFiles(before, next).pipe(
     Effect.match({
-      onSuccess: (): State => ({
+      onSuccess: (directory): State => ({
         ...next,
+        directory,
         autosave: "ready",
         localFileOpen: true,
         message: "Saved locally",
       }),
       onFailure: (error): State => ({
-        ...(saveDirectory && before ? before : next),
+        ...(saveDirectory ? before : next),
         autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
         message: saveProblem(error) + ". Download a copy.",
       }),
@@ -422,6 +434,117 @@ function switchTo(current: State, target: FileEntry) {
   };
 }
 
+// A historical file switch must never reopen an archived or missing file or roll back a rename.
+function libraryHistory(current: State, directory: Directory) {
+  const hidden = archivedFolders(directory.folders);
+  const names = new Map(current.directory.files.map((file) => [file.id, file.design.name]));
+  const usable = new Set<FileId>([directory.current.id]);
+
+  for (const file of directory.files) {
+    const stale =
+      file.archived === true ||
+      (file.folder !== null && hidden.has(file.folder)) ||
+      (names.get(file.id) ?? file.design.name) !== file.design.name;
+
+    if (!stale) usable.add(file.id);
+  }
+
+  function trim(history: readonly HistoryEntry[]) {
+    const last = history.findLastIndex((item) => !usable.has(item.fileId));
+
+    return last < 0 ? history : history.slice(last + 1);
+  }
+
+  return { past: trim(current.past), future: trim(current.future) };
+}
+
+function renameSteps(history: readonly HistoryEntry[], fileId: FileId, from: string, name: string) {
+  return history.map((entry) =>
+    entry.kind === "snapshot" && entry.fileId === fileId && entry.design.name === from
+      ? { ...entry, design: { ...entry.design, name } }
+      : entry,
+  );
+}
+
+/** Bring in what other tabs did to the files. The open design stays as it is, except for its name. */
+const withNews = Effect.fn("document.withNews")(function* (current: State) {
+  const { directory, name, replaced, archived } = yield* refreshFiles(current);
+  let next = current;
+
+  if (directory !== current.directory)
+    next = { ...current, directory, ...libraryHistory(current, directory) };
+
+  if (name !== current.design.name) {
+    const from = current.design.name;
+    const design = { ...current.design, name };
+
+    next = {
+      ...next,
+      design,
+      sheet: project(design),
+      past: renameSteps(next.past, directory.current.id, from, name),
+      future: renameSteps(next.future, directory.current.id, from, name),
+    };
+  }
+
+  if (replaced && current.autosave === "ready")
+    next = {
+      ...next,
+      autosave: "outdated",
+      message: "Files changed in another tab. Download a copy.",
+    };
+
+  return { next, archived };
+});
+
+function followsFiles(current: State): boolean {
+  return (
+    desktopKey === undefined &&
+    !collab.isCollaborative() &&
+    current.localFileOpen &&
+    current.autosave !== "paused"
+  );
+}
+
+/** The latest files, for a change to the list. Problems show up when that change is saved. */
+function withLatestFiles(current: State): Effect.Effect<State> {
+  if (!followsFiles(current)) return Effect.succeed(current);
+
+  return withNews(current).pipe(
+    Effect.map(({ next }) => next),
+    Effect.orElseSucceed(() => current),
+  );
+}
+
+/** Open a design as a new file. Undo goes back to the file before it. */
+function openNewFile(current: State, design: DesignFile) {
+  const entry: HistoryEntry = {
+    ...mark(undefined),
+    kind: "snapshot",
+    design: current.design,
+    fileId: current.directory.current.id,
+    returnPage: design.activePageId,
+  };
+
+  const now = Date.now();
+
+  return persist(
+    {
+      ...current,
+      ...switchTo(current, {
+        id: FileId.make(crypto.randomUUID()),
+        folder: null,
+        design,
+        createdAt: now,
+        updatedAt: now,
+      }),
+      past: [...current.past.slice(-99), entry],
+      future: [],
+    },
+    current,
+  );
+}
+
 function record(
   current: State,
   design: DesignFile,
@@ -434,31 +557,7 @@ function record(
       return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
     }
 
-    const entry: HistoryEntry = {
-      ...mark(undefined),
-      kind: "snapshot",
-      design: current.design,
-      fileId: current.directory.current.id,
-      returnPage: design.activePageId,
-    };
-
-    const now = Date.now();
-
-    return persist(
-      {
-        ...current,
-        ...switchTo(current, {
-          id: FileId.make(crypto.randomUUID()),
-          folder: null,
-          design,
-          createdAt: now,
-          updatedAt: now,
-        }),
-        past: [...current.past.slice(-99), entry],
-        future: [],
-      },
-      current,
-    );
+    return withLatestFiles(current).pipe(Effect.flatMap((fresh) => openNewFile(fresh, design)));
   }
 
   // Outside a collaborative room, keep exact document snapshots without running diffReplica or normalizeReplica.
@@ -641,7 +740,7 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
           if (revertPatch.ops.length > 0) collab.enqueueLocalPatch(revertPatch);
         }
 
-        after = yield* persist(before);
+        after = yield* persist(before, current);
       }
 
       const pending =
@@ -711,7 +810,8 @@ function pageCommand(command: PageCommand, merge?: string) {
 
       if (design === current.design) return Effect.succeed(current);
 
-      if (command.kind === "select") return persist({ ...current, design, sheet: project(design) });
+      if (command.kind === "select")
+        return persist({ ...current, design, sheet: project(design) }, current);
 
       return record(current, design, false, undefined, merge);
     }),
@@ -731,6 +831,43 @@ function viewPage(id: PageId) {
   );
 }
 
+/** Undo or redo opening a file. The file opens as storage has it, also after a change in another tab. */
+const stepToFile = Effect.fn("document.stepToFile")(function* (shown: State, forward: boolean) {
+  const current = yield* withLatestFiles(shown);
+  const from = forward ? current.future : current.past;
+  const entry = from.at(-1);
+  const target = current.directory.files.find((file) => file.id === entry?.fileId);
+
+  if (entry?.kind !== "snapshot" || target === undefined)
+    return { ...current, message: "The file of this step is no longer in My files." };
+
+  const previous: HistoryEntry = {
+    ...mark(undefined),
+    kind: "snapshot",
+    design: changePage(current.design, { kind: "select", id: entry.returnPage }),
+    fileId: current.directory.current.id,
+    returnPage: entry.design.activePageId,
+  };
+
+  const unchanged = yield* Effect.orElseSucceed(
+    sameContent(entry.design, target.design),
+    () => false,
+  );
+
+  // Older steps of a file that another tab changed would take that change back.
+  const rest = unchanged ? from.slice(0, -1) : [];
+
+  return yield* persist(
+    {
+      ...current,
+      ...switchTo(current, unchanged ? { ...target, design: entry.design } : target),
+      past: forward ? [...current.past, previous] : rest,
+      future: forward ? rest : [...current.future, previous],
+    },
+    current,
+  );
+});
+
 /** Returns the layers to select again, or undefined when nothing was undone or redone. */
 function step(forward: boolean): readonly LayerId[] | undefined {
   const before = Effect.runSync(SubscriptionRef.get(state));
@@ -743,6 +880,9 @@ function step(forward: boolean): readonly LayerId[] | undefined {
 
       if (entry === undefined) return Effect.succeed(current);
 
+      if (entry.kind === "snapshot" && entry.fileId !== current.directory.current.id)
+        return stepToFile(current, forward);
+
       if (entry.kind === "snapshot") {
         const previous: HistoryEntry = {
           ...mark(undefined),
@@ -752,21 +892,12 @@ function step(forward: boolean): readonly LayerId[] | undefined {
           returnPage: entry.design.activePageId,
         };
 
-        const target =
-          entry.fileId === current.directory.current.id
-            ? undefined
-            : current.directory.files.find((file) => file.id === entry.fileId);
-
         return persist(
           {
             ...current,
-            ...(target
-              ? switchTo(current, { ...target, design: entry.design })
-              : {
-                  design: entry.design,
-                  replica: null,
-                  sheet: project(entry.design),
-                }),
+            design: entry.design,
+            replica: null,
+            sheet: project(entry.design),
             past: forward ? [...current.past, previous] : from.slice(0, -1),
             future: forward ? from.slice(0, -1) : [...current.future, previous],
           },
@@ -1425,36 +1556,13 @@ const applyStyles = Effect.fn("document.applyStyles")(function* (
   );
 });
 
-// A historical file switch must never reopen an archived file or roll back an external rename.
-function libraryHistory(current: State, directory: Directory) {
-  const hidden = archivedFolders(directory.folders);
-  const names = new Map(current.directory.files.map((file) => [file.id, file.design.name]));
-  const stale = new Set<FileId>();
-
-  for (const file of directory.files) {
-    if (
-      file.archived === true ||
-      (file.folder !== null && hidden.has(file.folder)) ||
-      names.get(file.id) !== file.design.name
-    )
-      stale.add(file.id);
-  }
-
-  function trim(history: readonly HistoryEntry[]) {
-    const last = history.findLastIndex((item) => stale.has(item.fileId));
-
-    return last < 0 ? history : history.slice(last + 1);
-  }
-
-  return { past: trim(current.past), future: trim(current.future) };
-}
-
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   if (call.name !== "list_files" && call.name !== "list_resources")
     yield* Effect.sync(saveOpenEdit);
 
-  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+  return yield* SubscriptionRef.modifyEffect(state, (shown) =>
     Effect.gen(function* () {
+      const current = yield* withLatestFiles(shown);
       const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
 
       if (collab.isCollaborative() && !readOnlyLibraryCall)
@@ -1656,10 +1764,11 @@ const keepRoomContent = Effect.fn("session.keepRoomContent")(function* (
   const others =
     before.id === target.id ? "" : " “" + design.name + "” is unchanged. Open it from My files.";
 
-  return yield* saveFiles(next.design, next.directory, target.id !== before.id).pipe(
+  return yield* saveFiles(stored, next).pipe(
     Effect.match({
-      onSuccess: (): State => ({
+      onSuccess: (saved): State => ({
         ...next,
+        directory: saved,
         autosave: "ready",
         localFileOpen: true,
         message:
@@ -1758,6 +1867,78 @@ const closeRoom = Effect.fn("session.closeRoom")(function* () {
 
   if (!kept) commentStore.dropRoomComments();
 });
+
+/** Run a change to the files on what storage has now. Returns the problem, or null. */
+function changeFiles(
+  change: (current: State) => Effect.Effect<State, StorageFailure>,
+): string | null {
+  return Effect.runSync(
+    SubscriptionRef.modifyEffect(
+      state,
+      Effect.fnUntraced(function* (shown): Effect.fn.Return<readonly [string | null, State]> {
+        if (collab.isCollaborative())
+          return [ROOM_FILE_SWITCH_NOTICE, { ...shown, message: ROOM_FILE_SWITCH_NOTICE }];
+        const current = yield* withLatestFiles(shown);
+
+        if (current.autosave !== "ready") return [current.message, current];
+
+        return yield* change(current).pipe(
+          Effect.match({
+            onSuccess: (next) => [next.autosave === "ready" ? null : next.message, next] as const,
+            onFailure: ({ reason }) => [reason, current] as const,
+          }),
+        );
+      }),
+    ),
+  );
+}
+
+/** The open file that the last look at storage found in the archive. */
+let archivedFile: FileId | null = null;
+
+/** Take over what other tabs changed. This never writes. */
+function followOtherTabs() {
+  Effect.runSync(
+    SubscriptionRef.updateEffect(state, (current) => {
+      if (!followsFiles(current)) return Effect.succeed(current);
+
+      return withNews(current).pipe(
+        Effect.map(({ next, archived }) => {
+          const { id } = next.directory.current;
+          const known = archivedFile === id;
+          archivedFile = archived ? id : null;
+
+          return archived && !known && next.autosave === "ready"
+            ? {
+                ...next,
+                message:
+                  "“" +
+                  next.design.name +
+                  "” was moved to the archive in another tab. Your changes are still saved in it.",
+              }
+            : next;
+        }),
+        // Unreadable files stop the next change to the list, which says so.
+        Effect.orElseSucceed(() => current),
+      );
+    }),
+  );
+}
+
+/** Another tab makes several small writes for one change. */
+const otherTabDelayMs = 100;
+
+if (desktopKey === undefined && typeof window !== "undefined") {
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+
+  window.addEventListener("storage", ({ key, oldValue }) => {
+    const replaced = Effect.runSync(openFileReplaced(key, oldValue));
+
+    if (!replaced && !changesList(key)) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(followOtherTabs, otherTabDelayMs);
+  });
+}
 
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
@@ -2370,62 +2551,87 @@ export const session = {
         );
       }),
     ),
-  manageFiles: (directory: Directory, target?: FileEntry) => {
-    if (target !== undefined) saveOpenEdit();
+  /**
+   * Save a change to the list of files that was made from the directory `before`. What other tabs
+   * changed since then stays. Returns the problem, or null.
+   */
+  manageFiles: (before: Directory, next: Directory) =>
+    changeFiles((current) =>
+      persist({ ...current, directory: next }, { ...current, directory: before }).pipe(
+        Effect.map((saved) =>
+          saved.autosave === "ready" ? saved : { ...saved, directory: current.directory },
+        ),
+      ),
+    ),
+  /** Open a file from the list, or a new one. Returns the problem, or null. */
+  openStored: (file: FileEntry) => {
+    saveOpenEdit();
 
-    return Effect.runSync(
-      SubscriptionRef.modifyEffect(state, (current) => {
-        if (collab.isCollaborative()) {
-          return Effect.succeed([
-            ROOM_FILE_SWITCH_NOTICE,
-            { ...current, message: ROOM_FILE_SWITCH_NOTICE },
-          ] as const);
-        }
+    return changeFiles((current) => {
+      const { files, folders, current: open } = current.directory;
+      const stored = files.find((item) => item.id === file.id);
 
-        if (current.autosave !== "ready")
-          return Effect.succeed([current.message, current] as const);
-        const next = { ...current, directory };
-        const change = target ? { ...next, ...switchTo(next, target), past: [], future: [] } : next;
+      if (open.id === file.id) return Effect.succeed(current);
 
-        return persist(change, current).pipe(
-          Effect.map(
-            (result) => [result.autosave === "ready" ? null : result.message, result] as const,
-          ),
+      if (
+        stored !== undefined &&
+        (stored.archived === true ||
+          (stored.folder !== null && archivedFolders(folders).has(stored.folder)))
+      )
+        return Effect.fail(
+          new StorageFailure({ reason: "“" + stored.design.name + "” is in the archive now." }),
         );
-      }),
-    );
+
+      return persist(
+        { ...current, ...switchTo(current, stored ?? file), past: [], future: [] },
+        current,
+      );
+    });
   },
   /** Put a copy of the open file in My files, and stay in the open one. */
   duplicateFile: () => {
     Effect.runSync(
-      SubscriptionRef.updateEffect(state, (current) => {
-        if (collab.isCollaborative())
-          return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
+      SubscriptionRef.updateEffect(state, (shown) =>
+        Effect.gen(function* () {
+          if (collab.isCollaborative()) return { ...shown, message: ROOM_FILE_SWITCH_NOTICE };
+          const current = yield* withLatestFiles(shown);
 
-        if (current.autosave !== "ready") return Effect.succeed(current);
-        const now = Date.now();
-        const name = current.design.name + " copy";
+          if (current.autosave !== "ready") return current;
+          const now = Date.now();
+          const name = current.design.name + " copy";
 
-        const copy: FileEntry = {
-          ...current.directory.current,
-          id: FileId.make(crypto.randomUUID()),
-          design: { ...current.design, name },
-          createdAt: now,
-          updatedAt: now,
-        };
+          const copy: FileEntry = {
+            ...current.directory.current,
+            id: FileId.make(crypto.randomUUID()),
+            design: { ...current.design, name },
+            createdAt: now,
+            updatedAt: now,
+          };
 
-        const directory = { ...current.directory, files: [copy, ...current.directory.files] };
+          const directory = { ...current.directory, files: [copy, ...current.directory.files] };
 
-        return persist({ ...current, directory }, current).pipe(
-          Effect.map((next) =>
-            next.autosave === "ready"
-              ? { ...next, message: "Saved “" + name + "” in My files" }
-              : next,
-          ),
-        );
-      }),
+          const next = yield* persist({ ...current, directory }, current);
+
+          return next.autosave === "ready"
+            ? { ...next, message: "Saved “" + name + "” in My files" }
+            : next;
+        }),
+      ),
     );
   },
+  /** The name of the open file when it has changes that storage refused, or null. */
+  unsavedFile: (): string | null => {
+    const current = Effect.runSync(SubscriptionRef.get(state));
+
+    if (desktopKey !== undefined || collab.isCollaborative()) return null;
+
+    const edited = current.past.length > 0 || current.future.length > 0;
+    const unsaved = saveRefused(current) || (current.autosave === "paused" && edited);
+
+    return unsaved ? current.design.name : null;
+  },
+  /** Show the latest files, for example when the dashboard opens. */
+  followOtherTabs,
   undo: () => step(false),
   redo: () => step(true),
   empty: () => {

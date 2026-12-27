@@ -20,9 +20,42 @@ export async function expectItems(page: Page, menu: string, names: readonly stri
   ).toHaveText(names.map((name) => new RegExp("^" + name.replaceAll(/[()/]/g, "\\$&"))));
 }
 
-/** The document as the browser keeps it. Preferences live elsewhere. */
+/**
+ * The text of the file that was saved or opened last, as the browser keeps it. The first file has
+ * the key from before every file had one. Preferences live elsewhere.
+ */
 export function savedText(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return page.evaluate(() => {
+    const last = localStorage.getItem("draftroom.files.v2.last") ?? "";
+
+    return (
+      localStorage.getItem("draftroom.files.v2.design:" + last) ??
+      localStorage.getItem("draftroom.document.v1")
+    );
+  });
+}
+
+/** Everything that the browser keeps about files, for comparing it before and after. */
+export function savedFiles(page: Page): Promise<(readonly [string, string])[]> {
+  return page.evaluate(() =>
+    Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "")
+      .map((key) => [key, localStorage.getItem(key) ?? ""] as const)
+      .filter(([key]) => key === "draftroom.document.v1" || key.startsWith("draftroom.files."))
+      .toSorted(([a], [b]) => (a < b ? -1 : 1)),
+  );
+}
+
+/** Refuse to store files from now on, as a browser does when its storage is full. */
+export function fillStorage(page: Page, part = "") {
+  return page.evaluate((text) => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      const file = key === "draftroom.document.v1" || key.startsWith("draftroom.files.");
+
+      if (file && key.includes(text)) throw new DOMException("Full", "QuotaExceededError");
+      save(key, value);
+    };
+  }, part);
 }
 
 /** Open the file list from the main menu. */
