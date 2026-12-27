@@ -4,6 +4,7 @@ import {
   clipboard,
   ipcMain,
   Menu,
+  safeStorage,
   session,
   shell,
   WebContentsView,
@@ -282,6 +283,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   const host = await Effect.runPromise(
     Scope.provide(
       startDesktop(profileDirectory, editorDist, {
+        safeStorage,
         relayCliPath: installedRelayCli,
         onTabDirtyChange: (tabId, nextDirty) => {
           const tab = findTabById(tabId);

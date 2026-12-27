@@ -5,6 +5,12 @@ import { WebSocket, WebSocketServer } from "ws";
 import { Effect, Option, Redacted, Schema, Predicate } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
 import {
+  createAiProviderHandler,
+  isAiProviderPath,
+  type AiKeyStore,
+  type AiProviderOptions,
+} from "@draftroom/editor/server/ai-provider";
+import {
   createRemoteImageHandler,
   remoteImagePath,
   type RemoteImageOptions,
@@ -23,6 +29,7 @@ import {
   type CollabServerOriginResult,
   type PersistedRoomTab,
 } from "./collab-servers.ts";
+import { createDesktopAiKeyStore, type SafeStorageAdapter } from "./ai-key-store.ts";
 import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
@@ -193,6 +200,8 @@ function parseRootTabId(rawUrl: string | undefined, host: string): string | unde
 export type DesktopHostOptions = {
   readonly remoteImage?: RemoteImageOptions;
   readonly figmaFetch?: FigmaProxyFetch;
+  readonly aiProvider?: AiProviderOptions;
+  readonly safeStorage?: SafeStorageAdapter;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
   readonly relayCliPath?: string | undefined;
   readonly preferredPort?: number | undefined;
@@ -206,6 +215,7 @@ function createHost(
   settings: Effect.Success<ReturnType<typeof windowState>>,
   catalog: Effect.Success<ReturnType<typeof localFonts>>,
   recovery: ReturnType<typeof createRecoveryStore>,
+  aiKeyStore: AiKeyStore,
   options?: DesktopHostOptions,
 ) {
   const key = Redacted.make(crypto.randomUUID());
@@ -218,6 +228,12 @@ function createHost(
 
   const remoteImageHandler = createRemoteImageHandler(options?.remoteImage);
   const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
+
+  const aiProviderHandler = createAiProviderHandler({
+    keyStore: aiKeyStore,
+    ...options?.aiProvider,
+  });
+
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
@@ -510,6 +526,8 @@ function createHost(
     if (req.url === remoteImagePath) return remoteImageHandler(req, res);
 
     if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
+
+    if (isAiProviderPath(req.url)) return aiProviderHandler(req, res);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -829,7 +847,15 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
 
   const fonts = yield* localFonts();
   const recovery = createRecoveryStore(directory);
-  const host = createHost(directory, dist, html, settings, fonts, recovery, options);
+
+  const aiKeyStore =
+    options?.aiProvider?.keyStore ??
+    (yield* createDesktopAiKeyStore({
+      directory,
+      safeStorage: options?.safeStorage,
+    }));
+
+  const host = createHost(directory, dist, html, settings, fonts, recovery, aiKeyStore, options);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;
