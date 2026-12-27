@@ -20,6 +20,8 @@ export type CommandAction = {
   readonly enabled?: () => boolean;
   /** Present for settings that are on or off. */
   readonly checked?: () => boolean;
+  /** Short note beside the label, such as why a command is unavailable. */
+  readonly detail?: () => string | undefined;
 };
 
 export type CommandActions = Readonly<Record<MenuCommandId, CommandAction>>;
@@ -48,6 +50,9 @@ const styles = ["copy-styles", "paste-styles"] as const;
 
 /** Commands that only an instance has. */
 const instances = ["detach-instance", "reset-instance"] as const;
+
+/** Commands that hand off from a browser tab to Draftroom Desktop. */
+const browserOnly = ["open-in-desktop", "open-links-in-desktop"] as const;
 
 const oneLayer: Layout = [
   [
@@ -82,6 +87,7 @@ const layouts: Readonly<Record<Exclude<EditorMenu["kind"], "layers" | "tree">, L
   canvas: [["paste"], ["next-artboard", "previous-artboard"], ["cursor-chat", "hide-interface"]],
   main: [
     ["dashboard"],
+    ["open-in-desktop", "open-links-in-desktop"],
     [...viewSettings, "reduce-agent-motion", "deep-selection", "right-click-pan"],
     ["nudge-settings", "shortcuts"],
     ["duplicate-file"],
@@ -114,6 +120,7 @@ export function EditorMenus({
   menu,
   actions,
   viewer,
+  desktop,
   instance,
   count,
   pngDetail,
@@ -123,6 +130,8 @@ export function EditorMenus({
   readonly actions: CommandActions;
   /** Viewers see only commands that leave the document alone. */
   readonly viewer: boolean;
+  /** Inside the desktop app, browser-to-desktop handoff entries stay hidden. */
+  readonly desktop: boolean;
   /** Whether the selected layer belongs to an instance. */
   readonly instance: boolean;
   /** Number of selected layers. */
@@ -141,6 +150,8 @@ export function EditorMenus({
     : layouts[kind];
 
   function allowed(id: MenuCommandId) {
+    if (desktop && browserOnly.some((only) => only === id)) return false;
+
     if (!instance && instances.some((only) => only === id)) return false;
 
     return !viewer || (id !== "nudge-settings" && describeCommand(id)?.view === true);
@@ -154,7 +165,7 @@ export function EditorMenus({
     return {
       id,
       label: id === "copy" && layer && count > 1 ? "Copy " + String(count) + " layers" : label,
-      detail: id === "copy-png" ? pngDetail : undefined,
+      detail: action.detail?.() ?? (id === "copy-png" ? pngDetail : undefined),
       shortcut: command && shortcutLabel(command, isMac),
       ariaShortcut: command && ariaShortcuts(command),
       disabled: action.enabled?.() === false,

@@ -66,6 +66,20 @@ export const commands = [
     keys: ["Mod+Shift+KeyD"],
     view: true,
   },
+  {
+    id: "open-in-desktop",
+    label: "Open in desktop app",
+    group: "Navigation",
+    keys: [],
+    view: true,
+  },
+  {
+    id: "open-links-in-desktop",
+    label: "Open links in desktop app",
+    group: "Navigation",
+    keys: [],
+    view: true,
+  },
   { id: "duplicate-file", label: "Duplicate file", group: "Navigation", keys: [] },
   {
     id: "next-page",
