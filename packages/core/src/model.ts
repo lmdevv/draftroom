@@ -326,7 +326,7 @@ export const themeTokenCssPrefix: Readonly<Record<ThemeTokenKind, string>> = {
 
 /** Owning Effect Schema for each `ThemeTokenKind` value. */
 export const themeTokenValueSchemas = {
-  opacity: percentage,
+  opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   radius: spacing,
   spacing,
   container: dimension,
