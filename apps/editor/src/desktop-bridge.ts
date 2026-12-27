@@ -25,6 +25,7 @@ import {
   type DesktopFont,
   type IpcCollabContinuationPayload,
   type IpcConfirmPayload,
+  type IpcDeepLinkTargetPayload,
   type IpcReloadDocumentState,
   type IpcSaveDialogResult,
   type IpcSaveOutcome,
@@ -91,6 +92,7 @@ type EditorActions = {
   /** The open document now belongs to another file. */
   moved: (from: string, to: string) => void;
   onCollabContinuation?: (continuation: typeof IpcCollabContinuationPayload.Type) => void;
+  onDeepLinkTarget?: (target: typeof IpcDeepLinkTargetPayload.Type) => void;
 };
 
 async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
@@ -730,6 +732,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     actions.renameDocument(nextName);
   });
 
+  const nativeDeepLinkTarget = useEffectEvent((target: typeof IpcDeepLinkTargetPayload.Type) => {
+    actions.onDeepLinkTarget?.(target);
+  });
+
   const handlePrepareReload = useEffectEvent((requestId: string) => {
     if (desktopPreload === undefined) return;
 
@@ -813,9 +819,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
     const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
     const unsubscribePrepareReload = desktopPreload?.onPrepareReload(handlePrepareReload);
+    const unsubscribeDeepLinkTarget = desktopPreload?.onDeepLinkTarget(nativeDeepLinkTarget);
 
     return () => {
       window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribeDeepLinkTarget?.();
       unsubscribePrepareReload?.();
       unsubscribeRename?.();
       unsubscribeCommand?.();

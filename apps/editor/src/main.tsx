@@ -101,10 +101,12 @@ import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
 import { detachBranches, type TransferAction } from "./layer-transfer.ts";
 import {
+  isOpenLinksInDesktopEnabled,
   useDeepSelection,
   useNumberZoom,
   useGoogleFontsPreference,
   useNavigationPreferences,
+  useOpenLinksInDesktop,
   useWheelSettings,
 } from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
@@ -175,7 +177,10 @@ import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
+import { buildOpenInDesktopUrl, openDesktopUrl, resolveDesktopHandoff } from "./desktop-handoff.ts";
+import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
+import { parseUrlFragment, type LinkTarget } from "./deep-link.ts";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
@@ -292,7 +297,9 @@ function Editor() {
   const numberZoom = useNumberZoom();
   const wheel = useWheelSettings();
   const navigationPreferences = useNavigationPreferences();
+  const openLinksInDesktop = useOpenLinksInDesktop();
   const googleFonts = useGoogleFontsPreference();
+  const [desktopLinkTarget, setDesktopLinkTarget] = useState<LinkTarget | null>(null);
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
   const [viewerMode, setViewerMode] = useState<ViewerMode>(() =>
@@ -1847,6 +1854,12 @@ function Editor() {
           if (parsedRoom === null) return;
           desktopActionsRef.current?.enterRoom(parsedRoom);
           void collab.openRoom(parsedRoom);
+          const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
+          const parsedTarget = parseUrlFragment(hashPart).target;
+
+          if (parsedTarget !== null) {
+            setDesktopLinkTarget(parsedTarget);
+          }
         },
         Invite: ({ rawLink }) => {
           const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
@@ -1854,6 +1867,13 @@ function Editor() {
 
           if (invite !== null) setPendingInvite(invite);
         },
+      });
+    },
+    onDeepLinkTarget: (target) => {
+      setDesktopLinkTarget({
+        roomId: target.roomId,
+        ...(target.pageId !== undefined && { pageId: target.pageId }),
+        ...(target.layerId !== undefined && { layerId: target.layerId }),
       });
     },
   });
@@ -1864,7 +1884,10 @@ function Editor() {
   );
 
   const preferenceWarning =
-    navigationPreferences.warning ?? numberZoom.warning ?? exportMemory.warning;
+    navigationPreferences.warning ??
+    openLinksInDesktop.warning ??
+    numberZoom.warning ??
+    exportMemory.warning;
 
   useEffect(() => {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
@@ -1879,6 +1902,8 @@ function Editor() {
         : { id: collabState.roomId, wsUrl: collabState.wsUrl },
     roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
+    externalTarget: desktopLinkTarget,
+    onConsumeExternalTarget: () => setDesktopLinkTarget(null),
     onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
     onSelect: setSelection,
     onCenter: center,
@@ -2033,6 +2058,30 @@ function Editor() {
     "place-image": { run: idle(() => images.current?.click()) },
 
     dashboard: { run: idle(() => setDashboard(true)) },
+    "open-in-desktop": {
+      run: idle(() => {
+        const url = buildOpenInDesktopUrl({
+          config: collab.getConfig(),
+          pageId: design.activePageId,
+          ...(selection.size === 1 && selectedId !== undefined && { layerId: selectedId }),
+        });
+
+        if (url === null) {
+          session.reportNotice("Could not build a desktop link for this shared file.");
+
+          return;
+        }
+
+        openDesktopUrl(url);
+        session.reportNotice("Opening in the desktop app…");
+      }),
+      enabled: () => desktop === null && collabState.roomId !== null && collabState.wsUrl !== null,
+      detail: () => (collabState.roomId === null ? "Shared files only" : undefined),
+    },
+    "open-links-in-desktop": {
+      run: () => openLinksInDesktop.update(!openLinksInDesktop.value),
+      checked: () => openLinksInDesktop.value,
+    },
     "duplicate-file": {
       run: idle(session.duplicateFile),
       // The desktop app keeps files on disk, where Save As makes the copy.
@@ -3438,6 +3487,7 @@ function Editor() {
           menu={menu}
           actions={actions}
           viewer={viewer}
+          desktop={desktop !== null}
           instance={instance !== undefined}
           count={selection.size}
           nested={first !== undefined && first.parent !== null}
@@ -3453,6 +3503,27 @@ function Editor() {
   );
 }
 
+function App() {
+  const [handoffUrl, setHandoffUrl] = useState<string | null>(() => {
+    const decision = resolveDesktopHandoff({
+      hash: window.location.hash,
+      search: window.location.search,
+      isDesktop: desktopKey !== undefined,
+      openLinksInDesktop: isOpenLinksInDesktopEnabled(),
+    });
+
+    return decision.kind === "handoff" ? decision.desktopUrl : null;
+  });
+
+  if (handoffUrl !== null) {
+    return (
+      <DesktopHandoffView desktopUrl={handoffUrl} onContinueHere={() => setHandoffUrl(null)} />
+    );
+  }
+
+  return <Editor />;
+}
+
 const root = document.getElementById("root");
 
-if (root !== null) createRoot(root).render(<Editor />);
+if (root !== null) createRoot(root).render(<App />);

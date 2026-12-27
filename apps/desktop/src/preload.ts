@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   desktopIpcChannels,
   IpcCollabContinuationPayload,
+  IpcDeepLinkTargetPayload,
   IpcPrepareCollabServerResult,
   IpcRenameDocumentPayload,
   IpcSaveDialogResult,
@@ -30,6 +31,10 @@ const decodeCollabServers = Schema.decodeUnknownOption(Schema.Array(Schema.NonEm
 const decodePrepareCollabResult = Schema.decodeUnknownOption(IpcPrepareCollabServerResult);
 
 const decodeCollabContinuation = Schema.decodeUnknownOption(IpcCollabContinuationPayload);
+
+const decodeDeepLinkTarget = Schema.decodeUnknownOption(IpcDeepLinkTargetPayload, {
+  onExcessProperty: "error",
+});
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -169,6 +174,19 @@ const api: DesktopPreload = {
   },
   reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => {
     ipcRenderer.send(desktopIpcChannels.roomState, payload);
+  },
+  onDeepLinkTarget: (listener: (target: typeof IpcDeepLinkTargetPayload.Type) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: Schema.Json) => {
+      const parsed = decodeDeepLinkTarget(payload);
+
+      if (Option.isSome(parsed)) listener(parsed.value);
+    };
+
+    ipcRenderer.on(desktopIpcChannels.deepLinkTarget, handler);
+
+    return () => {
+      ipcRenderer.off(desktopIpcChannels.deepLinkTarget, handler);
+    };
   },
 };
 

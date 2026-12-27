@@ -1,4 +1,4 @@
-import { LocalFamily, PdfQuality, RoomId } from "@draftroom/core";
+import { LayerId, LocalFamily, PageId, PdfQuality, RoomId } from "@draftroom/core";
 import { Schema } from "effect";
 import type { IpcMcpSetupRequest, IpcMcpSetupResponse } from "./mcp-relay-protocol.ts";
 
@@ -81,6 +81,7 @@ export const desktopIpcChannels = {
   removeCollabServer: "desktop:remove-collab-server",
   takeCollabContinuation: "desktop:take-collab-continuation",
   roomState: "desktop:room-state",
+  deepLinkTarget: "desktop:deep-link-target",
 } as const;
 
 /** Settlement outcome reported by the editor after a Save or Save As attempt. */
@@ -260,6 +261,13 @@ export const IpcRenameDocumentPayload = Schema.Struct({
   name: Schema.NonEmptyString,
 });
 
+/** Validated main-to-editor room page/layer navigation target (never carries tokens). */
+export const IpcDeepLinkTargetPayload = Schema.Struct({
+  roomId: RoomId,
+  pageId: Schema.optionalKey(PageId),
+  layerId: Schema.optionalKey(LayerId),
+});
+
 /** Tab summary rendered inside the Electron window tab strip. */
 export const ShellTabSummary = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -317,6 +325,9 @@ export type DesktopPreload = {
   readonly removeCollabServer: (serverUrl: string) => Promise<readonly string[]>;
   readonly takeCollabContinuation: () => Promise<typeof IpcCollabContinuationPayload.Type | null>;
   readonly reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => void;
+  readonly onDeepLinkTarget: (
+    listener: (target: typeof IpcDeepLinkTargetPayload.Type) => void,
+  ) => () => void;
 };
 
 /** Only the launched editor may send file operations. */

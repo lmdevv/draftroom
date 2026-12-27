@@ -51,6 +51,10 @@ type TestHarness = {
     readonly message: string;
     readonly detail: string;
   }[];
+  readonly confirmDialogs: () => readonly {
+    readonly message: string;
+    readonly detail?: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
