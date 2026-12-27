@@ -280,3 +280,46 @@ it("changes range opacity while preserving mixed colors and detects mixed opacit
     { start: 4, end: 14, color: "#cc5500", colorOpacity: 0.25 },
   ]);
 });
+
+it("omits range opacity for non-solid text until every selected character has its own color", () => {
+  const phrase = "Glow ink";
+
+  // Uncolored gradient text: no opacity offered, and opacity-only edit leaves characters uncolored.
+  assert.deepEqual(readRangePaint(segmentText(phrase, []), undefined), {
+    color: "#000000",
+    colorMixed: false,
+    opacityMixed: false,
+  });
+  assert.deepEqual(styleRangePaint(phrase, [], 0, 4, { opacity: 0.5 }, undefined), []);
+
+  // Partly colored selection on gradient text: mixed color, still no opacity offered.
+  const partial = [{ start: 0, end: 4, color: "#ff0000" }];
+  assert.deepEqual(readRangePaint(segmentText(phrase, partial), undefined), {
+    color: "#ff0000",
+    colorMixed: true,
+    opacityMixed: false,
+  });
+
+  // Only already-colored characters take an opacity-only edit; uncolored ones stay gradient.
+  assert.deepEqual(
+    styleRangePaint(phrase, partial, 0, phrase.length, { opacity: 0.4 }, undefined),
+    [{ start: 0, end: 4, color: "#ff0000", colorOpacity: 0.4 }],
+  );
+
+  // Once every selected character has its own color, opacity is offered and editable.
+  const colored = styleRangePaint(phrase, partial, 0, 4, { color: "#00aa88" }, undefined);
+
+  const selectedColored = segmentText(phrase, colored).filter(
+    (run) => run.start < 4 && run.end > 0,
+  );
+
+  assert.deepEqual(readRangePaint(selectedColored, undefined), {
+    color: "#00aa88",
+    colorMixed: false,
+    opacity: 1,
+    opacityMixed: false,
+  });
+
+  const fadedColored = styleRangePaint(phrase, colored, 0, 4, { opacity: 0.6 }, undefined);
+  assert.deepEqual(fadedColored, [{ start: 0, end: 4, color: "#00aa88", colorOpacity: 0.6 }]);
+});

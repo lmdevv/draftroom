@@ -324,11 +324,10 @@ export function changeFill(
 /** Options for inserting a new gradient stop into the longest gap. */
 export type AddStopOptions = {
   readonly mix?: GradientMix;
-  readonly sample?: string;
 };
 
 /**
- * Split the longest gap with a sampled or interpolated stop.
+ * Split the longest gap with an interpolated stop.
  *
  * Samples the visible gradient color using `mix` and any hint on the split gap. Any hint on the
  * left half keeps half its distance from the left stop; the right half starts centered.
@@ -355,19 +354,8 @@ export function addStop(stops: Gradient["stops"], options?: AddStopOptions): Gra
   const mix = gradientMixOf(stops, options?.mix);
   const mid = (left.position + right.position) / 2;
   const span = right.position - left.position;
-
-  let color: string;
-  let opacity: number;
-
-  if (options?.sample !== undefined) {
-    color = options.sample;
-    opacity = 1;
-  } else {
-    const h = span <= 0 || left.hint === undefined ? 0.5 : (left.hint - left.position) / span;
-    const sampled = interpolateStops(left, right, hintFactor(0.5, h), mix);
-    color = sampled.color;
-    opacity = sampled.opacity;
-  }
+  const h = span <= 0 || left.hint === undefined ? 0.5 : (left.hint - left.position) / span;
+  const { color, opacity } = interpolateStops(left, right, hintFactor(0.5, h), mix);
 
   const nextLeft = withOptionalHint(
     Struct.omit(left, ["hint"]),

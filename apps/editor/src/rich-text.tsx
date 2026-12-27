@@ -162,7 +162,7 @@ export function InlineText({
   const { text, runs } = draft;
   const { start, end } = range;
 
-  const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : "#000000";
+  const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : undefined;
   const fallbackOpacity = Predicate.isString(layer.fill) ? (layer.fillOpacity ?? 1) : 1;
 
   const renderedRuns =
@@ -609,8 +609,10 @@ export function InlineText({
                 label: "Range",
                 value: rangePaint.color,
                 mixed: rangePaint.colorMixed,
-                opacity: rangePaint.opacity,
-                opacityMixed: rangePaint.opacityMixed,
+                ...(rangePaint.opacity !== undefined && {
+                  opacity: rangePaint.opacity,
+                  opacityMixed: rangePaint.opacityMixed,
+                }),
                 avoid: () =>
                   [input.current, bar.current, ...document.querySelectorAll("aside")].filter(
                     (element) => element !== null,

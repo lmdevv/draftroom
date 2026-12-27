@@ -546,6 +546,107 @@ test("Shift-eyedropper converts solid to linear gradient, adds continuous evenly
   expect((await savedLayer(page, "Target")).fill).toBe("#2a9d8f");
 });
 
+test("first Shift sample on a token-linked solid fill detaches the link, starts from the token color, and one undo restores the link", async ({
+  page,
+}) => {
+  const tokenSwatches: DesignFile = withSheet(
+    {
+      ...fromSheet({ version: 1, name: "TokenDropper", layers: [] }),
+      colorTokens: [{ id: brandToken, name: "brand", value: "#1d3557" }],
+    },
+    {
+      version: 1,
+      name: "TokenDropper",
+      layers: [
+        {
+          ...newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 420, height: 220 }),
+          name: "Board",
+          fill: "#ffffff",
+        },
+        {
+          ...newLayer(LayerId.make("token-box"), "Rectangle", {
+            x: 24,
+            y: 24,
+            width: 140,
+            height: 110,
+          }),
+          parent: LayerId.make("board"),
+          name: "TokenBox",
+          fill: "#1d3557",
+          fillToken: brandToken,
+        },
+        {
+          ...newLayer(LayerId.make("red-chip"), "Rectangle", {
+            x: 196,
+            y: 24,
+            width: 80,
+            height: 80,
+          }),
+          parent: LayerId.make("board"),
+          name: "RedChip",
+          fill: "#d62828",
+        },
+        {
+          ...newLayer(LayerId.make("teal-chip"), "Rectangle", {
+            x: 300,
+            y: 24,
+            width: 80,
+            height: 80,
+          }),
+          parent: LayerId.make("board"),
+          name: "TealChip",
+          fill: "#2a9d8f",
+        },
+      ],
+    },
+  );
+
+  await openDesign(page, tokenSwatches);
+  await selectLayer(page, "TokenBox");
+  expect((await savedLayer(page, "TokenBox")).fillToken).toBe(brandToken);
+
+  const red = await centerOf(canvasLayer(page, "RedChip"));
+  const teal = await centerOf(canvasLayer(page, "TealChip"));
+
+  await page.keyboard.press("i");
+  await expect(dropper(page)).toHaveAttribute("aria-busy", "false");
+  await page.keyboard.down("Shift");
+  await page.mouse.click(red.x, red.y);
+  await expect(dropper(page)).toBeVisible();
+
+  const afterFirst = await savedLayer(page, "TokenBox");
+  expect(afterFirst.fillToken).toBeUndefined();
+  expect(afterFirst.fill).toMatchObject({
+    kind: "linear",
+    stops: [
+      { position: 0, color: "#1d3557" },
+      { position: 100, color: "#d62828" },
+    ],
+  });
+
+  await page.mouse.click(teal.x, teal.y);
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("Escape");
+  await expect(dropper(page)).toHaveCount(0);
+
+  const afterSecond = await savedLayer(page, "TokenBox");
+  expect(afterSecond.fillToken).toBeUndefined();
+  expect(afterSecond.fill).toMatchObject({
+    kind: "linear",
+    stops: [
+      { position: 0, color: "#1d3557" },
+      { position: 50, color: "#d62828" },
+      { position: 100, color: "#2a9d8f" },
+    ],
+  });
+
+  // One undo restores the original solid fill and brings back the color token link.
+  await button(page, "Undo").click();
+  const undone = await savedLayer(page, "TokenBox");
+  expect(undone.fill).toBe("#1d3557");
+  expect(undone.fillToken).toBe(brandToken);
+});
+
 test("Theme tab token window keeps live canvas preview after releasing drag and discards cleanly without saving", async ({
   page,
 }, info) => {
@@ -737,10 +838,82 @@ test("text range color picker edits opacity, handles mixed values, undo and expo
   // Re-import exported HTML and verify colorOpacity survives round trip.
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(htmlPath);
+  await expect(canvasLayer(page, "Words")).toBeVisible();
   const imported = await savedLayer(page, "Words");
   expect(
     imported.runs?.some(
       (run) => run.color === "#ff0000" && run.colorOpacity !== undefined && run.colorOpacity < 1,
     ),
   ).toBe(true);
+});
+
+test("gradient text hides range opacity until every selected character has its own color, including partly colored selections", async ({
+  page,
+}, info) => {
+  const gradientText = fromSheet({
+    version: 1,
+    name: "GradientTextOpacity",
+    layers: [
+      {
+        ...newLayer(LayerId.make("grad-words"), "Text", { x: 40, y: 40, width: 420, height: 72 }),
+        name: "GradWords",
+        text: "Gradient text",
+        fontSize: 40,
+        fill: {
+          kind: "linear",
+          angle: 90,
+          mix: "oklab",
+          stops: [
+            { position: 0, color: "#ff006e", opacity: 1 },
+            { position: 100, color: "#3a86ff", opacity: 1 },
+          ],
+        },
+      },
+    ],
+  });
+
+  await openDesign(page, gradientText);
+  await canvasLayer(page, "GradWords").dblclick();
+  await expect(editor(page)).toBeFocused();
+
+  // Uncolored selection on gradient text: opacity slider must NOT be offered.
+  await selectRange(editor(page), 0, 8);
+  await openPicker(page, "Range color");
+  await expect(slider(page, "Opacity")).toHaveCount(0);
+
+  // Picking a color for the selected characters reveals the opacity slider immediately.
+  await valueField(page).fill("FF3366");
+  await valueField(page).press("Enter");
+  await expect(slider(page, "Opacity")).toBeVisible();
+  await dragSlider(page, "Opacity", [0.5, 0.05], [0.5, 0.6]);
+  await expect(valueField(page)).toHaveValue(/^FF3366 \/ \d{1,2}%$/);
+  await page.screenshot({ path: info.outputPath("gradient-text-range-opacity.png") });
+  await page.keyboard.press("Escape");
+
+  // Partly colored selection ("ent te" spans colored "ent" and uncolored gradient " te"):
+  // opacity slider must stay hidden so uncolored gradient characters are never turned black.
+  await selectRange(editor(page), 5, 11);
+  await openPicker(page, "Range color");
+  await expect(slider(page, "Opacity")).toHaveCount(0);
+
+  // Picking a color across the partly colored range makes opacity appear again.
+  await valueField(page).fill("1188FF");
+  await valueField(page).press("Enter");
+  await expect(slider(page, "Opacity")).toBeVisible();
+  await dragSlider(page, "Opacity", [0.5, 0.05], [0.5, 0.45]);
+  await page.keyboard.press("Escape");
+
+  // Commit the inline text edit and verify the final uncolored "xt" kept its gradient (no run).
+  const stage = await page.getByTestId("canvas").boundingBox();
+
+  if (stage === null) throw new Error("Missing canvas bounds");
+  await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height - 30);
+  await expect(editor(page)).toHaveCount(0);
+
+  const saved = await savedLayer(page, "GradWords");
+  expect(saved.runs).toHaveLength(2);
+  expect(saved.runs?.[0]).toMatchObject({ start: 0, end: 5, color: "#ff3366" });
+  expect(saved.runs?.[0]?.colorOpacity).toBeLessThan(1);
+  expect(saved.runs?.[1]).toMatchObject({ start: 5, end: 11, color: "#1188ff" });
+  expect(saved.runs?.[1]?.colorOpacity).toBeLessThan(1);
 });
