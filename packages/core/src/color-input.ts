@@ -107,7 +107,8 @@ function splitModernArgs(body: string): {
 }
 
 function parseHexColor(lower: string, allowBareHex: boolean): ParsedCssColor | undefined {
-  const raw = allowBareHex && /^[0-9a-f]{6}$/.test(lower) ? "#" + lower : lower;
+  const raw =
+    allowBareHex && /^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(lower) ? "#" + lower : lower;
 
   if (/^#[0-9a-f]{6}$/.test(raw)) return { color: raw, opacity: 1 };
 
@@ -436,6 +437,9 @@ export function parseOpaqueCssColor(
   return parsed.color;
 }
 
+/** A color picker entry. The opacity is left out when the text does not name one. */
+type NotationEntry = { readonly color: Color; readonly opacity?: number };
+
 /**
  * Parse a compact color picker entry such as `9543E7 / 50%`, `57% 0.234 302° / 50%`,
  * `270° 77% 58% / 50%`, `149 67 231 / 50%`, `0.543 0.281 0.873 / 50%`, or any standard CSS color.
@@ -446,6 +450,52 @@ export function parseColorNotation(
   notation: ColorNotation | "p3",
   fallbackOpacity = 1,
 ): ParsedCssColor | undefined {
+  const entry = parseNotation(input, notation);
+
+  return entry && { color: entry.color, opacity: entry.opacity ?? fallbackOpacity };
+}
+
+function plain(text: string): string {
+  return text.trim().toLowerCase().replace(/^#/, "").replaceAll(/\s+/g, " ");
+}
+
+function splitOpacity(input: string) {
+  const slash = input.lastIndexOf("/");
+
+  return slash < 0
+    ? { color: plain(input), opacity: undefined }
+    : { color: plain(input.slice(0, slash)), opacity: plain(input.slice(slash + 1)) };
+}
+
+/**
+ * Read what an entry changes about a color, compared with the text that its field showed.
+ *
+ * The shown text is rounded, so a part that still reads the same is left out instead of being saved
+ * with the rounding. Returns undefined when the entry is not a color.
+ */
+export function readColorEdit(
+  input: string,
+  shown: string,
+  notation: ColorNotation | "p3",
+): Partial<ParsedCssColor> | undefined {
+  const written = splitOpacity(input);
+  const before = splitOpacity(shown);
+  const sameOpacity = written.opacity === undefined || written.opacity === before.opacity;
+
+  if (written.color === before.color) {
+    if (sameOpacity) return {};
+    const opacity = parseAlpha(written.opacity);
+
+    return opacity === undefined ? undefined : { opacity };
+  }
+
+  return parseNotation(
+    sameOpacity && written.opacity !== undefined ? input.slice(0, input.lastIndexOf("/")) : input,
+    notation,
+  );
+}
+
+function parseNotation(input: string, notation: ColorNotation | "p3"): NotationEntry | undefined {
   const trimmed = input.trim();
 
   if (trimmed === "") return undefined;
@@ -456,11 +506,11 @@ export function parseColorNotation(
   if (direct !== undefined) {
     const hasExplicitAlpha =
       trimmed.includes("/") ||
-      /^#(?:[0-9a-f]{4}|[0-9a-f]{8})$/i.test(trimmed) ||
+      /^#?(?:[0-9a-f]{4}|[0-9a-f]{8})$/i.test(trimmed) ||
       /^(?:rgba|hsla)\([^)]*,[^)]*,[^)]*,/i.test(trimmed) ||
       trimmed.toLowerCase() === "transparent";
 
-    return { color: direct.color, opacity: hasExplicitAlpha ? direct.opacity : fallbackOpacity };
+    return hasExplicitAlpha ? direct : { color: direct.color };
   }
 
   // Split optional trailing "/ 50%" opacity from bare shorthand notation.
@@ -471,14 +521,15 @@ export function parseColorNotation(
   if (colorPart === "" || (slashIndex >= 0 && (alphaPart === undefined || alphaPart === "")))
     return undefined;
 
-  const opacity = alphaPart === undefined ? fallbackOpacity : parseAlpha(alphaPart);
+  const opacity = alphaPart === undefined ? undefined : parseAlpha(alphaPart);
 
-  if (opacity === undefined) return undefined;
+  if (alphaPart !== undefined && opacity === undefined) return undefined;
+  const alpha = opacity === undefined ? {} : { opacity };
 
   // Try CSS color on the left side (e.g. "9543E7 / 50%" or "#9543e7 / 50%" or "tomato / 50%").
   const leftCss = parseCssColor(colorPart, { allowBareHex: true });
 
-  if (leftCss !== undefined && leftCss.opacity === 1) return { color: leftCss.color, opacity };
+  if (leftCss !== undefined && leftCss.opacity === 1) return { color: leftCss.color, ...alpha };
 
   // Bare 3-token shorthand matching OKLCH, HSL, RGB, or Display P3.
   const tokens = colorPart
@@ -515,7 +566,7 @@ export function parseColorNotation(
   for (const attempt of parsers) {
     const parsed = attempt();
 
-    if (parsed !== undefined) return { color: parsed.color, opacity };
+    if (parsed !== undefined) return { color: parsed.color, ...alpha };
   }
 
   return undefined;

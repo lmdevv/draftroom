@@ -76,6 +76,7 @@ export {
   parseColorNotation,
   parseCssColor,
   parseOpaqueCssColor,
+  readColorEdit,
   type ParsedCssColor,
 } from "./color-input.ts";
 
@@ -598,6 +599,8 @@ export {
   type OptionalLayerField,
   type RequiredLayerField,
 } from "./collab-schema.ts";
+
+export { fillIds } from "./collab-fills.ts";
 
 export {
   addRoomVersion,
@@ -1283,6 +1286,27 @@ function followText(layer: Layer, edit: Patch): Patch {
   return { ...edit, name: nameFromText(edit.text) };
 }
 
+/** One layer with a change applied, as a `change` command does for each of its layers. */
+export function patchLayer(layer: Layer, patch: Patch): Layer {
+  let base = layer;
+  let edit = followText(layer, patch);
+
+  if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+    base = Struct.omit(base, ["otherStyles"]);
+    edit = Struct.omit(edit, ["otherStyles"]);
+  }
+
+  if (edit.fillBlendMode === "normal") {
+    base = Struct.omit(base, ["fillBlendMode"]);
+    edit = Struct.omit(edit, ["fillBlendMode"]);
+  }
+
+  if (edit.text !== undefined && edit.runs === undefined && base.runs !== undefined)
+    return { ...base, ...edit, runs: applyTextEdit(base.text, edit.text, base.runs) };
+
+  return { ...base, ...edit };
+}
+
 function ownId({ id }: Layer) {
   return id;
 }
@@ -1443,41 +1467,9 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
         layers: updateLayers(
           doc.layers,
           (layer) => {
-            const own = command.edits.get(layer.id);
+            const edit = command.edits.get(layer.id);
 
-            if (own === undefined) return layer;
-            const edit = followText(layer, own);
-
-            let base = layer;
-            let restEdit = edit;
-
-            if (
-              restEdit.otherStyles !== undefined &&
-              Object.keys(restEdit.otherStyles).length === 0
-            ) {
-              const { otherStyles: _cleared, ...withoutOther } = restEdit;
-              base = Struct.omit(base, ["otherStyles"]);
-              restEdit = withoutOther;
-            }
-
-            if (restEdit.fillBlendMode === "normal") {
-              const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
-              base = Struct.omit(base, ["fillBlendMode"]);
-              restEdit = withoutBlend;
-            }
-
-            if (
-              restEdit.text !== undefined &&
-              restEdit.runs === undefined &&
-              base.runs !== undefined
-            )
-              return {
-                ...base,
-                ...restEdit,
-                runs: applyTextEdit(base.text, restEdit.text, base.runs),
-              };
-
-            return { ...base, ...restEdit };
+            return edit === undefined ? layer : patchLayer(layer, edit);
           },
           { written: command.edits, shown },
         ),

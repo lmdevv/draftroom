@@ -558,7 +558,8 @@ export function mapOklchToGamut(
   const C = Math.max(0, chroma);
   const H = normalizeHue(hue);
 
-  if (C <= maxOklchChroma(L, H, gamut) + 1e-6) return [L, C, H];
+  // Around pure blue the gamut bends inwards, so a color can fit above the chroma found by the search.
+  if (isOklchInGamut([L, C, H], gamut) || C <= maxOklchChroma(L, H, gamut) + 1e-6) return [L, C, H];
 
   if (rule === "lightness") return [L, Math.min(C, maxOklchChroma(L, H, gamut)), H];
 

@@ -34,6 +34,7 @@ import {
   parseColorNotation,
   parseCssColor,
   parseOpaqueCssColor,
+  readColorEdit,
 } from "./color-input.ts";
 
 const byte = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
@@ -397,4 +398,60 @@ it("formats and parses picker notations, HSL, Display P3 channels and hue slider
   assert.closeTo(p3Ch[0], 0.543, 0.002);
   assert.closeTo(p3Ch[1], 0.281, 0.002);
   assert.closeTo(p3Ch[2], 0.873, 0.002);
+});
+
+it.prop(
+  "keeps every sRGB color when it is fitted into sRGB or Display P3",
+  [byte, byte, byte],
+  ([r, g, b]) => {
+    const color = "#" + [r, g, b].map((value) => value.toString(16).padStart(2, "0")).join("");
+    const lch = colorToOklchChannels(color);
+
+    for (const gamut of ["srgb", "display-p3"] as const)
+      for (const rule of ["closest", "chroma", "lightness"] as const)
+        assert.strictEqual(oklchToSrgbHex(mapOklchToGamut(lch, gamut, rule)), color);
+  },
+);
+
+it("keeps dark blues, where the sRGB gamut bends inwards", () => {
+  for (const color of ["#0007e5", "#0000ff", "#0012c8", "#00109a"])
+    assert.strictEqual(
+      oklchToSrgbHex(mapOklchToGamut(colorToOklchChannels(color), "srgb", "closest")),
+      color,
+    );
+});
+
+it("reads short hex and hex with opacity without a number sign", () => {
+  assert.deepEqual(parseColorNotation("fff", "hex", 0.4), { color: "#ffffff", opacity: 0.4 });
+  assert.deepEqual(parseColorNotation("9543E780", "hex", 1), {
+    color: "#9543e7",
+    opacity: 128 / 255,
+  });
+  assert.deepEqual(parseColorNotation("f00 / 30%", "hex", 1), { color: "#ff0000", opacity: 0.3 });
+  assert.strictEqual(parseOpaqueCssColor("fff", { allowBareHex: true }), "#ffffff");
+  assert.isUndefined(parseOpaqueCssColor("fff"));
+});
+
+it("reads only the part of an entry that differs from the shown text", () => {
+  assert.deepEqual(readColorEdit("9543E7 / 40%", "9543E7 / 50%", "hex"), { opacity: 0.4 });
+  assert.deepEqual(readColorEdit("#9543e7/40%", "9543E7 / 50%", "hex"), { opacity: 0.4 });
+  assert.deepEqual(readColorEdit("10B981 / 50%", "9543E7 / 50%", "hex"), { color: "#10b981" });
+  assert.deepEqual(readColorEdit("10B981", "9543E7 / 50%", "hex"), { color: "#10b981" });
+  assert.deepEqual(readColorEdit("10B981 / 20%", "9543E7 / 50%", "hex"), {
+    color: "#10b981",
+    opacity: 0.2,
+  });
+  assert.deepEqual(readColorEdit("10b98180", "9543E7 / 50%", "hex"), {
+    color: "#10b981",
+    opacity: 128 / 255,
+  });
+  assert.deepEqual(readColorEdit("270° 77% 58% / 5%", "270° 77% 58% / 50%", "hsl"), {
+    opacity: 0.05,
+  });
+  // A mixed part reads as a dash.
+  assert.deepEqual(readColorEdit("– / 30%", "– / –", "hex"), { opacity: 0.3 });
+  assert.deepEqual(readColorEdit("ff0000 / –", "– / –", "hex"), { color: "#ff0000" });
+  assert.deepEqual(readColorEdit(" 9543e7  /  50% ", "9543E7 / 50%", "hex"), {});
+  assert.isUndefined(readColorEdit("9543E7 / 400%", "9543E7 / 50%", "hex"));
+  assert.isUndefined(readColorEdit("nothing", "9543E7 / 50%", "hex"));
 });
