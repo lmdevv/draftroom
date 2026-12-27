@@ -1,4 +1,4 @@
-import type { Layer, LayerId } from "@draftroom/core";
+import { isInstanceContentSlot, type Layer, type LayerId } from "@draftroom/core";
 import { axis, type Scene } from "./geometry.ts";
 import { LAYER_INDENT } from "./row-drop.ts";
 
@@ -11,19 +11,32 @@ export const LAYER_VIRTUAL_THRESHOLD = 100;
 /** Extra rows mounted above and below the visible scrollport when virtualized. */
 export const LAYER_VIRTUAL_OVERSCAN = 12;
 
-/** Flattened visible row in top-to-bottom layer tree order. */
-export type FlatLayerRow = {
+/** A visible layer in top-to-bottom layer tree order. */
+type LayerRow = {
+  readonly kind: "layer";
   readonly layer: Layer;
   readonly depth: number;
   readonly blockedBranch: boolean;
-  readonly hasChildren: boolean;
+  /** The row can be folded, because it has children or shows an empty slot below it. */
+  readonly expandable: boolean;
   readonly closed: boolean;
   readonly absolute: boolean;
 };
 
+/** The place inside an instance where layers for an empty content slot can be dropped. */
+export type EmptySlotRow = {
+  readonly kind: "empty-slot";
+  /** The frame of the instance that takes the dropped layers. */
+  readonly slot: Layer;
+  readonly depth: number;
+};
+
+/** One row of the layer list. An empty slot takes the space of a row but is no layer. */
+export type LayerListRow = LayerRow | EmptySlotRow;
+
 /** Flattened layer tree with O(1) row lookup and a conservative floor width for virtualization. */
 export type FlattenedLayerTree = {
-  readonly rows: readonly FlatLayerRow[];
+  readonly rows: readonly LayerListRow[];
   readonly indexById: ReadonlyMap<LayerId, number>;
   readonly minContentWidth: number;
 };
@@ -47,7 +60,7 @@ export function isAbsoluteStackChild(scene: Scene, layer: Layer): boolean {
  * avoid recursion limits and support O(1) index lookup for virtualization and reveal.
  */
 export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): FlattenedLayerTree {
-  const rows: FlatLayerRow[] = [];
+  const rows: LayerListRow[] = [];
   const indexById = new Map<LayerId, number>();
   let minContentWidth = 0;
 
@@ -81,16 +94,18 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
 
     const children = scene.children.get(layer.id);
     const hasChildren = children !== undefined && children.length > 0;
+    const emptySlot = !hasChildren && isInstanceContentSlot(layer);
     const closed = folded.has(layer.id);
     const blockedBranch = top.ancestorBlocked || layer.locked || layer.hidden;
     const absolute = isAbsoluteStackChild(scene, layer);
 
     indexById.set(layer.id, rows.length);
     rows.push({
+      kind: "layer",
       layer,
       depth: top.depth,
       blockedBranch,
-      hasChildren,
+      expandable: hasChildren || emptySlot,
       closed,
       absolute,
     });
@@ -98,6 +113,10 @@ export function flattenLayerTree(scene: Scene, folded: ReadonlySet<LayerId>): Fl
     const estimated = top.depth * LAYER_INDENT + 96 + Math.min(layer.name.length, 160) * 5.2;
 
     if (estimated > minContentWidth) minContentWidth = estimated;
+
+    if (emptySlot && !closed) {
+      rows.push({ kind: "empty-slot", slot: layer, depth: top.depth + 1 });
+    }
 
     if (hasChildren && !closed) {
       stack.push({
@@ -205,7 +224,7 @@ export function horizontalRevealScrollLeft(input: {
 
 /** Pick the first visible row ID in tree order that belongs to `selected`, or `null` if none. */
 export function firstVisibleSelectedRow(
-  rows: readonly FlatLayerRow[],
+  rows: readonly LayerListRow[],
   selected: ReadonlySet<LayerId>,
 ): LayerId | null {
   if (selected.size === 0) return null;
@@ -217,7 +236,7 @@ export function firstVisibleSelectedRow(
   }
 
   for (const row of rows) {
-    if (selected.has(row.layer.id)) return row.layer.id;
+    if (row.kind === "layer" && selected.has(row.layer.id)) return row.layer.id;
   }
 
   return null;

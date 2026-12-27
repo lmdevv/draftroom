@@ -17,7 +17,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "shaders:thumbs": "node e2e/generate-shader-thumbs.ts"
   },
   "dependencies": {
     "@draftroom/core": "workspace:*",

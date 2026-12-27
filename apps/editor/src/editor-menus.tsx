@@ -56,7 +56,7 @@ const pasting = ["paste", "paste-over", "paste-replace", "duplicate"] as const;
 const styles = ["copy-styles", "paste-styles"] as const;
 
 /** Commands that only an instance has. */
-const instances = ["detach-instance", "reset-instance"] as const;
+const instances = ["detach-instance", "reset-instance", "reset-slots"] as const;
 
 /** Only the canvas shows these. A click there can be meant for another layer at the same place. */
 const reaching = ["select-parent", "clear-selection"] as const;
@@ -77,7 +77,16 @@ const oneLayer: Layout = [
   ],
   pasting,
   styles,
-  ["rename", "make-frame", "wrap-flex", "ungroup", "create-component", ...instances],
+  [
+    "rename",
+    "make-frame",
+    "wrap-flex",
+    "ungroup",
+    "create-component",
+    "use-as-slot",
+    "stop-using-as-slot",
+    ...instances,
+  ],
   order,
   protect,
   ["set-cover"],

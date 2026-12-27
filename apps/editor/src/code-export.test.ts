@@ -23,6 +23,8 @@ import {
 } from "./code-export.ts";
 import { readTailwindClasses, twPadding, twRadius, twSize, twSpacing } from "./code-tailwind.ts";
 import { indexScene } from "./geometry.ts";
+import { jsxToHtml } from "./import-jsx.ts";
+import { staticJsx } from "../server/static-jsx.ts";
 
 const fixedDate = new Date(2026, 11, 27);
 
@@ -730,6 +732,102 @@ describe("text escaping, tokens, linked components, and component props", () => 
   });
 });
 
+const slotPart = (id: string, parent: Layer, extra: Partial<Layer> = {}): Layer => ({
+  ...newLayer(LayerId.make(id), "Frame", { x: 0, y: 0, width: 200, height: 60 }, parent.id),
+  name: id,
+  ...extra,
+});
+
+const words = (text: string, parent: Layer, extra: Partial<Layer> = {}): Layer => ({
+  ...newLayer(LayerId.make(text), "Text", { x: 0, y: 0, width: 80, height: 20 }, parent.id),
+  text,
+  ...extra,
+});
+
+describe("content slots in copied code", () => {
+  const card = ComponentId.make("card");
+
+  const main: Layer = {
+    ...newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 200, height: 160 }),
+    name: "Card",
+    componentId: card,
+  };
+
+  const copy = (
+    scene: ReturnType<typeof sceneOf>,
+    root: Layer,
+    styles: "inline" | "tailwind",
+    named = true,
+  ) =>
+    Effect.runPromise(
+      exportIdiomaticComponent(scene, root, styles, {
+        now: fixedDate,
+        named,
+        linkedComponents: new Map([
+          [card, { main, link: { importPath: "./card", exportName: "Card" } }],
+        ]),
+      }),
+    ).then(({ code }) => code);
+
+  it.each(["inline", "tailwind"] as const)(
+    "shows the default of a slot only when nobody passed the prop, with %s styles",
+    async (styles) => {
+      const body = slotPart("body", main, { contentSlot: "children" });
+      const footer = slotPart("footer", main, { contentSlot: "Page footer" });
+
+      const scene = sceneOf(
+        main,
+        body,
+        words("Default text", body),
+        footer,
+        words("Default end", footer),
+      );
+
+      const code = await copy(scene, main, styles);
+
+      assertValidTsx(code);
+      expect(code).toContain("{props.children === undefined ? (");
+      expect(code).toContain('{props["Page footer"] === undefined ? (');
+      expect(code).not.toContain("??");
+
+      const html = Effect.runSync(
+        staticJsx(code, { allowComponents: true, allowComponentSlots: true }),
+      );
+
+      expect(html).toContain('data-content-slot="children"');
+      expect(html).toContain('data-content-slot="Page footer"');
+      expect(html).toContain("Default text");
+
+      // A paste reads only code without a name, because a name belongs to somebody's project.
+      const unnamed = await copy(scene, main, styles, false);
+      expect(jsxToHtml(unnamed)).toContain("Default text");
+    },
+  );
+
+  it("passes null for a slot that is empty or shows nothing", async () => {
+    const page = slotPart("page", main, { parent: null });
+    const instance = slotPart("instance", page, { instanceOf: card });
+
+    const slot = (name: string, contentSlot: string, cleared: boolean) =>
+      slotPart(name, instance, {
+        contentSlot,
+        sourceNodeId: LayerId.make(name.replace("instance/", "")),
+        ...(cleared && { contentSlotCleared: true as const }),
+      });
+
+    const emptied = slot("instance/body", "children", true);
+    const footer = slot("instance/footer", "footer", false);
+
+    const code = await copy(
+      sceneOf(page, instance, emptied, footer, words("Hidden", footer, { hidden: true })),
+      page,
+      "tailwind",
+    );
+
+    expect(code).toContain("<Card footer={null}>{null}</Card>");
+  });
+});
+
 type Box = {
   readonly x: number;
   readonly y: number;
@@ -1074,6 +1172,73 @@ describe("copied code matches the canvas", () => {
     expect(react).toContain("textUnderlineOffset: '3px'");
     expect(tw).toContain('overflow="visible"');
     expect(both(root, path("round")).tw).not.toContain('overflow="visible"');
+  });
+
+  it("writes masks, stroke order and underline settings, and leaves out what is switched off", async () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+
+    const masked = rect("masked", box(80, 60), root, {
+      otherStyles: {
+        "mask-image": 'url("' + src + '"), linear-gradient(black, transparent)',
+        "mask-composite": "intersect",
+        "mask-size": "cover",
+        "clip-path": 'path("M 0 0 L 80 10 L 40 50 Z")',
+      },
+      otherStylesDisabled: ["mask-size"],
+    });
+
+    const line = (id: string, paint: Partial<Layer>, underline = {}) =>
+      label(id, box(100, 40), root, {
+        text: "Docs",
+        typography: { ...inter17Semi, decoration: "underline", underline },
+        ...paint,
+      });
+
+    const above = line(
+      "above",
+      { textStroke: { width: 2, color: "#aa0000", order: "above" } },
+      { color: "#dc2626", opacity: 0.4 },
+    );
+
+    const { tw, react } = both(root, masked, above);
+    expect(tw).toContain("maskImage: 'url(\"" + src + "\"), linear-gradient(black, transparent)'");
+    expect(tw).toContain("[mask-composite:intersect]");
+    expect(react).toContain("maskComposite: 'intersect'");
+
+    for (const code of [tw, react]) {
+      expect(code).not.toMatch(/mask-?size/i);
+      expect(code).not.toMatch(/paint-?order/i);
+      expect(code).toContain("#DC262666");
+    }
+
+    expect(await compileTailwindFromTsx(tw)).toContain(
+      "clip-path: path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+    const written = /\[clip-path:[^\]]+\]/.exec(tw)?.[0] ?? "";
+    expect(readTailwindClasses(written).css.get("clip-path")).toBe(
+      "path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+
+    const below = both(root, line("below", { textStroke: { width: 2, color: "#aa0000" } }));
+    expect(below.tw).toContain("[paint-order:stroke]");
+    expect(below.react).toContain("paintOrder: 'stroke'");
+
+    const plain = both(root, line("plain", {}, { color: "#dc2626", colorEnabled: false }));
+    expect(plain.react).toContain("textDecoration: 'underline'");
+    expect(plain.react).not.toContain("DC2626");
+
+    const faded = both(
+      root,
+      line("faded", { runs: [{ start: 0, end: 4, color: "#dc2626", colorOpacity: 0.4 }] }),
+    );
+
+    expect(faded.react).toContain("#DC262666");
+    expect(faded.tw).toContain("#DC262666");
+
+    const off = both(root, line("off", {}, { color: "#dc2626", enabled: false }));
+    expect(off.react).not.toContain("textDecoration");
+    expect(off.tw).not.toMatch(/underline|decoration/);
   });
 
   it("keeps only what opens the layer in the header link", () => {

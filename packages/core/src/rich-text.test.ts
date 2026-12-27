@@ -15,6 +15,7 @@ import {
   sliceTextRuns,
   styleRange,
   TextRun,
+  validTextRuns,
   writeSheet,
   type Sheet,
 } from "./index.ts";
@@ -202,3 +203,19 @@ it.effect(
       assert.isTrue(Schema.isSchemaError(yield* Effect.flip(readSheet(invalid))));
     }),
 );
+
+it("keeps the opacity of a colored range until its color is cleared", () => {
+  const faded = [{ start: 0, end: 5, color: "#ff0000", colorOpacity: 0.4 }];
+  assert.isTrue(validTextRuns("Hello", faded));
+  assert.deepEqual(styleRange("Hello", faded, 0, 2, { bold: true }), [
+    { start: 0, end: 2, color: "#ff0000", colorOpacity: 0.4, bold: true },
+    { start: 2, end: 5, color: "#ff0000", colorOpacity: 0.4 },
+  ]);
+  assert.deepEqual(styleRange("Hello", faded, 0, 5, { color: null }), []);
+  assert.isFalse(
+    validTextRuns("Hello", [
+      { start: 0, end: 2, color: "#ff0000" },
+      { start: 2, end: 5, color: "#ff0000", colorOpacity: 1 },
+    ]),
+  );
+});

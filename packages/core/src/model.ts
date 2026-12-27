@@ -1,15 +1,19 @@
 import { TextRun, validTextRuns } from "./rich-text.ts";
-import { Color } from "./color.ts";
+import { Color, toSrgbHex } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
 import { LayerExports } from "./exports.ts";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
-import { OtherStyles } from "./other-styles.ts";
+import { OtherStyles, OtherStylesDisabled } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
-import { isShaderKind, ShaderFill } from "./shaders.ts";
+import { isRasterDataUrl } from "./raster-data.ts";
+import { ColorTokenId, tokenId } from "./token-ids.ts";
+import { isShaderKind, shaderColorSlotValue, ShaderFill } from "./shaders.ts";
 import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
+
+export { ColorTokenId };
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
 
@@ -50,13 +54,6 @@ export type LayerSizing = typeof sizing.Type;
 
 /** Supported sizing modes along one axis of a layer. */
 export type SizingMode = LayerSizing["mode"];
-
-/** The ID also forms the suffix of a CSS custom property. */
-const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
-
-export const ColorTokenId = tokenId.pipe(Schema.brand("ColorTokenId"));
-
-export type ColorTokenId = typeof ColorTokenId.Type;
 
 const tokenName = Schema.NonEmptyString.check(Schema.makeFilter((name) => name === name.trim()));
 
@@ -232,19 +229,7 @@ const gradient = Schema.Union([
 const pixelCount = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** Only embedded raster data may reach CSS, downloaded markup or a shared style. */
-const rasterSource = Schema.String.check(
-  Schema.makeFilter((src) => {
-    const prefix =
-      /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|webp;base64,UklGR|gif;base64,R0lGOD[dl]h)/.test(
-        src,
-      );
-
-    if (!prefix) return false;
-    const payload = src.slice(src.indexOf(",") + 1);
-
-    return payload.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
-  }),
-);
+const rasterSource = Schema.String.check(Schema.makeFilter(isRasterDataUrl));
 
 /** The crop records the painted image rectangle relative to the visible layer. */
 export const ImageFill = Schema.Struct({
@@ -790,12 +775,22 @@ const layoutGuide = Schema.Union([
 /** Visual grid, column, or row layout guide attached to a frame layer. */
 export type LayoutGuide = typeof layoutGuide.Type;
 
+/** Painting order for a text layer's stroke relative to its glyph fill. Omitted means below. */
+const textStrokeOrders = ["below", "above"] as const;
+
+/** Painting order for a text stroke (`below` writes `paint-order: stroke`, `above` omits it). */
+export type TextStrokeOrder = (typeof textStrokeOrders)[number];
+
 const stroke = Schema.Struct({
   width: spacing,
   color: Color,
   opacity: Schema.optionalKey(opacity),
   enabled: Schema.optionalKey(Schema.Boolean),
+  order: Schema.optionalKey(Schema.Literals(textStrokeOrders)),
 });
+
+/** Validated text stroke paint settings. */
+export type TextStroke = typeof stroke.Type;
 
 export const borderStyles = ["solid", "dashed", "dotted", "double"] as const;
 
@@ -980,6 +975,29 @@ function hasControlChar(value: string) {
   return false;
 }
 
+/** React keeps these props for itself, so a component never receives them. */
+const reactProps = new Set(["key", "ref", "dangerouslysetinnerhtml"]);
+
+/** Every object has these, so code could not tell a filled slot from an empty one. */
+const objectMembers = new Set(
+  ["prototype", ...Object.getOwnPropertyNames(Object.prototype)].map((name) => name.toLowerCase()),
+);
+
+/** Whether a component in code can take a prop with this name. */
+export function isUsablePropName(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return !reactProps.has(lower) && !objectMembers.has(lower);
+}
+
+/** Non-empty trimmed name of a content slot inside a component (e.g. "children", "header"). */
+export const ContentSlotName = tokenName.check(
+  Schema.makeFilter((value) => !hasControlChar(value) && isUsablePropName(value)),
+);
+
+/** Validated content slot name. */
+export type ContentSlotName = typeof ContentSlotName.Type;
+
 /** Validated code export association attached to a main component frame. */
 export const ComponentLink = Schema.Struct({
   importPath: Schema.NonEmptyString.check(
@@ -1053,6 +1071,7 @@ export const SlotOverridesSchema = Schema.Struct({
   ),
   exports: Schema.optionalKey(LayerExports),
   border: Schema.optionalKey(Schema.NullOr(border)),
+  textStroke: Schema.optionalKey(Schema.NullOr(stroke)),
   radius: Schema.optionalKey(radius),
   outline: Schema.optionalKey(Schema.NullOr(Outline)),
   shadows: Schema.optionalKey(
@@ -1062,6 +1081,18 @@ export const SlotOverridesSchema = Schema.Struct({
     }),
   ),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  otherStyles: Schema.optionalKey(
+    Schema.Struct({
+      otherStyles: OtherStyles,
+      otherStylesDisabled: Schema.optionalKey(OtherStylesDisabled),
+    }).check(
+      Schema.makeFilter(
+        ({ otherStyles, otherStylesDisabled }) =>
+          otherStylesDisabled === undefined ||
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)),
+      ),
+    ),
+  ),
   layout: Schema.optionalKey(LayoutOverrides),
   numberBindings: Schema.optionalKey(SlotNumberBindings),
   tokenBindings: Schema.optionalKey(SlotTokenBindings),
@@ -1082,6 +1113,8 @@ const layerFields = {
   variantId: Schema.optionalKey(VariantId),
   variantProps: Schema.optionalKey(Schema.Record(ComponentPropId, tokenName)),
   slotId: Schema.optionalKey(LayerId),
+  contentSlot: Schema.optionalKey(ContentSlotName),
+  contentSlotCleared: Schema.optionalKey(Schema.Literal(true)),
   instanceOf: Schema.optionalKey(ComponentId),
   sourceNodeId: Schema.optionalKey(LayerId),
   overrides: Schema.optionalKey(Schema.Record(LayerId, SlotOverridesSchema)),
@@ -1103,6 +1136,7 @@ const layerFields = {
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   exports: Schema.optionalKey(LayerExports),
   otherStyles: Schema.optionalKey(OtherStyles),
+  otherStylesDisabled: Schema.optionalKey(OtherStylesDisabled),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
@@ -1143,7 +1177,11 @@ const layerFields = {
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct(layerFields).check(
   Schema.makeFilter(
-    ({ kind, text, runs }) => runs === undefined || (kind === "Text" && validTextRuns(text, runs)),
+    ({ kind, text, runs, otherStyles, otherStylesDisabled }) =>
+      (runs === undefined || (kind === "Text" && validTextRuns(text, runs))) &&
+      (otherStylesDisabled === undefined ||
+        (otherStyles !== undefined &&
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)))),
   ),
 );
 
@@ -1155,9 +1193,12 @@ const legacyLayer = Schema.Struct({
   backdropBlur: Schema.optionalKey(spacing),
 }).check(
   Schema.makeFilter(
-    ({ kind, text, runs, filters, blur, backdropBlur }) =>
+    ({ kind, text, runs, filters, blur, backdropBlur, otherStyles, otherStylesDisabled }) =>
       (runs === undefined || (kind === "Text" && validTextRuns(text, runs))) &&
-      (filters === undefined || (blur === undefined && backdropBlur === undefined)),
+      (filters === undefined || (blur === undefined && backdropBlur === undefined)) &&
+      (otherStylesDisabled === undefined ||
+        (otherStyles !== undefined &&
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)))),
   ),
 );
 
@@ -1190,6 +1231,8 @@ const links = [
   "variantOf",
   "variantProps",
   "slotId",
+  "contentSlot",
+  "contentSlotCleared",
 ] as const;
 
 /** Strip component ownership while preserving all resolved visual fields. */
@@ -1229,6 +1272,45 @@ export function validFillToken(
     token !== undefined &&
     tokenValue(token, mode).toLowerCase() === layer.fill.toLowerCase()
   );
+}
+
+function validShaderTokensOnFill(
+  fill: Fill,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (!isShaderFill(fill) || fill.colorTokens === undefined) return true;
+
+  for (const [slot, id] of Object.entries(fill.colorTokens)) {
+    const token = tokens.get(id);
+    const current = shaderColorSlotValue(fill, slot);
+
+    if (token === undefined || current === undefined) return false;
+
+    if (toSrgbHex(tokenValue(token, mode)).toLowerCase() !== current.slice(0, 7).toLowerCase())
+      return false;
+  }
+
+  return true;
+}
+
+/** Validate any color token bindings inside a layer's shader fills. */
+export function validShaderColorTokens(
+  layer: Layer,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (layer.group === true) return true;
+
+  if (!validShaderTokensOnFill(layer.fill, tokens, mode)) return false;
+
+  if (layer.fillStack !== undefined) {
+    for (const row of [...layer.fillStack.above, ...layer.fillStack.below]) {
+      if (!validShaderTokensOnFill(row.fill, tokens, mode)) return false;
+    }
+  }
+
+  return true;
 }
 
 /** A variable owns only an active property with a concrete pixel value. */
@@ -1467,7 +1549,14 @@ export function validTree(doc: Pick<Sheet, "layers">) {
         layer.instanceOf === undefined) ||
       (layer.overrides !== undefined && layer.instanceOf === undefined) ||
       (layer.componentProps !== undefined && layer.componentId === undefined) ||
-      (layer.componentLink !== undefined && layer.componentId === undefined)
+      (layer.componentLink !== undefined && layer.componentId === undefined) ||
+      (layer.contentSlot !== undefined &&
+        (layer.kind !== "Frame" ||
+          layer.group === true ||
+          layer.parent === null ||
+          roles.length > 0)) ||
+      (layer.contentSlotCleared !== undefined &&
+        (layer.contentSlot === undefined || layer.sourceNodeId === undefined))
     )
       return false;
 

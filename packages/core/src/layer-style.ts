@@ -8,6 +8,7 @@ import { textWrapCss, verticalAlignCss } from "./text-layout.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
+import { activeOtherStyles } from "./other-styles.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
@@ -158,7 +159,10 @@ export function layerStyle(
   const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);
 
   const placement = {
-    ...otherStyleCssProperties(node.otherStyles, options.canvas === true),
+    ...otherStyleCssProperties(
+      activeOtherStyles(node.otherStyles, node.otherStylesDisabled),
+      options.canvas === true,
+    ),
     position: free ? ("absolute" as const) : ("relative" as const),
     ...sized,
     width: scaleX !== undefined ? undefined : sized.width,
@@ -212,7 +216,7 @@ export function layerStyle(
       text && (image || raster || gradient !== undefined) ? ("text" as const) : undefined,
     ...raster,
     ...(stacked && stackStyle(node, shader)),
-    paintOrder: glyphs === undefined ? undefined : "stroke",
+    paintOrder: glyphs === undefined || glyphs.order === "above" ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,
     borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),

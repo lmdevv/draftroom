@@ -12,10 +12,22 @@ export type RoomVersion = typeof RoomVersion.Type;
 export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
 
 /**
+ * First version that understands component content slots (`contentSlot` / `contentSlotCleared`).
+ * Version 5 is reserved for a parallel branch.
+ */
+export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
+
+/**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(2);
+export const ROOM_VERSION = RoomVersion.make(6);
+
+/**
+ * First version that reads shader colors with a token link and shader values beyond their former
+ * ranges, such as a speed above 4 or below 0. See `older-app.ts`.
+ */
+export const shaderLinkVersion = RoomVersion.make(4);
 
 /** Address parameter in which an app states its version. */
 export const roomVersionParameter = "roomVersion";
@@ -34,6 +46,21 @@ export function addRoomVersion(address: string): string {
 /** Version from the address an app connected to. An app that stated none is from before the check. */
 export function parseRoomVersion(stated: string | null): RoomVersion {
   return Option.getOrElse(decodeVersion(stated), () => UNSTATED_ROOM_VERSION);
+}
+
+const fillNamesVersion = RoomVersion.make(2);
+
+/**
+ * True when servers of this version store the names of fills. With an older one, each app derives
+ * them for itself, so they can differ from the names that the server gives them once it is updated.
+ */
+export function storesFillNames(version: RoomVersion): boolean {
+  return version >= fillNamesVersion;
+}
+
+/** The version that both this app and a server of the given version can read. */
+export function sharedRoomVersion(server: RoomVersion): RoomVersion {
+  return RoomVersion.make(Math.min(server, ROOM_VERSION));
 }
 
 const threadDeletionVersion = RoomVersion.make(2);

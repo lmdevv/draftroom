@@ -2,6 +2,7 @@ import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
 import { nameFromText } from "./text-names.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
+import { detachRemovedFill } from "./token-links.ts";
 import {
   documentSchema,
   editableRoots,
@@ -13,6 +14,7 @@ import {
 
 import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
@@ -50,7 +52,19 @@ export {
 } from "./color-input.ts";
 
 export {
+  canBeContentSlot,
+  canResetContentSlots,
+  contentSlotFrames,
+  contentSlotProblem,
+  defaultContentSlot,
   dropLostOverrideTokens,
+  enclosingInstanceOf,
+  instanceContentSlots,
+  instanceStructure,
+  isInstanceContentSlot,
+  isOwnContentSlot,
+  nextContentSlotName,
+  reachableComponents,
   changeComponent,
   detachInstance,
   isInstanceModified,
@@ -135,6 +149,7 @@ export {
   selectionColorScope,
   collectSelectionColors,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   type SelectionColorEntry,
 } from "./selection-colors.ts";
 
@@ -254,6 +269,8 @@ export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   OtherStyles,
+  OtherStylesDisabled,
+  activeOtherStyles,
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
@@ -274,6 +291,7 @@ export {
   strokeOf,
   strokePatch,
   swapPaints,
+  textStrokeOrderOf,
 } from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";
@@ -282,10 +300,14 @@ export {
   applyShaderPreset,
   defaultShaderFill,
   isShaderKind,
+  legacyShaderDefaultFit,
   legacyShaderKinds,
   LegacyShaderFillStruct,
   migrateLegacyShaderFill,
+  migrateOmittedShaderDefaults,
   patchShaderFill,
+  setShaderColorSlot,
+  shaderColorSlotValue,
   shaderDefinition,
   ShaderFill,
   ShaderFillStruct,
@@ -306,6 +328,7 @@ export {
   shaderSeedBounds,
   shaderSpeedBounds,
   validShaderFill,
+  withShaderColorToken,
   type DefaultShaderOptions,
   type LegacyShaderFill,
   type LegacyShaderKind,
@@ -318,9 +341,11 @@ export {
   type ShaderFillPatch,
   type ShaderImageProcessor,
   type ShaderNumberParam,
+  type ShaderNumberUnit,
   type ShaderParamDef,
   type ShaderParamValue,
   type ShaderPresetDef,
+  type ShaderRange,
 } from "./shaders.ts";
 
 export {
@@ -380,6 +405,7 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  ContentSlotName,
   LayoutOverrides,
   SlotOverridesSchema,
   VariantId,
@@ -390,6 +416,7 @@ export {
   borderStyles,
   type BorderEdge,
   type Border,
+  type TextStrokeOrder,
   blendModes,
   type BlendMode,
   gradientMixes,
@@ -458,11 +485,41 @@ export {
   type NumberConversionEdit,
   InvalidThemeToken,
   isValidThemeTokenValue,
+  mergeTypeStyle,
+  tokenChange,
   type TokenCommand,
+  type TokenFields,
   type ColorTokenCommand,
   type TypographyTokenCommand,
   type ThemeTokenCommand,
 } from "./tokens.ts";
+
+export {
+  deleteTokens,
+  duplicateTokens,
+  reorderTokens,
+  type DuplicateTokensResult,
+  type TokenMoveDirection,
+  type TokenRef,
+} from "./token-batch.ts";
+
+export {
+  classifyCssTokenPaste,
+  CssTokenPasteError,
+  cssTokenPasteErrorCodes,
+  formatTokensCss,
+  isCompleteTokenCss,
+  maxCssTokenPasteChars,
+  maxCssTokenPasteCount,
+  parseCssTokens,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  type CssTokenKind,
+  type CssTokenPasteErrorCode,
+  type CssTokenPasteOverResult,
+  type CssTokenPasteResult,
+  type ParsedCssToken,
+} from "./token-clipboard.ts";
 
 export { assignNumber, assignTokenValues, reconcileTokens } from "./token-links.ts";
 
@@ -570,15 +627,36 @@ export {
   type RequiredLayerField,
 } from "./collab-schema.ts";
 
+export { renameFills, type FillRenames } from "./collab-fill-names.ts";
+
 export {
   addRoomVersion,
   canReadCommentAction,
+  CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
+  sharedRoomVersion,
+  storesFillNames,
   RoomVersion,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  changeShaderColor,
+  shaderColors,
+  withShaderColor,
+  type ShaderColorRef,
+} from "./shader-colors.ts";
+
+export {
+  canReadPatch,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  type RoomChange,
+} from "./older-app.ts";
 
 export {
   applyCommentAction,
@@ -676,6 +754,9 @@ export {
   buildUndoPatch,
   canonicalDesignJson,
   canonicalJson,
+  hasContentSlots,
+  namesContentSlots,
+  withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,
   designToReplica,
@@ -736,6 +817,9 @@ export {
   underlineStyles,
   underlineBounds,
   TextUnderline,
+  isUnderlineVisible,
+  visibleDecoration,
+  visibleUnderlinePaint,
   webFontFamilies,
   webFontFor,
   webFonts,
@@ -1319,7 +1403,19 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
       ? next.layers
       : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
 
-  return { ...next, layers: settleFitted(placed, doc.layers, shown) };
+  return { ...next, layers: dropRootSlots(settleFitted(placed, doc.layers, shown)) };
+}
+
+/** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */
+function dropRootSlots(layers: readonly Layer[]): readonly Layer[] {
+  if (!layers.some((layer) => layer.parent === null && layer.contentSlot !== undefined))
+    return layers;
+
+  return layers.map((layer) =>
+    layer.parent === null && layer.contentSlot !== undefined
+      ? Struct.omit(layer, ["contentSlot", "contentSlotCleared"])
+      : layer,
+  );
 }
 
 function run(doc: Sheet, command: Command, shown: Shown): Sheet {
@@ -1419,36 +1515,29 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
             if (own === undefined) return layer;
             const edit = followText(layer, own);
 
-            let base = layer;
-            let restEdit = edit;
+            let nextLayer: Layer = { ...detachRemovedFill(layer, edit), ...edit };
 
-            if (
-              restEdit.otherStyles !== undefined &&
-              Object.keys(restEdit.otherStyles).length === 0
-            ) {
-              const { otherStyles: _cleared, ...withoutOther } = restEdit;
-              base = Struct.omit(base, ["otherStyles"]);
-              restEdit = withoutOther;
+            if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
+              nextLayer = { ...nextLayer, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+            if (edit.fillBlendMode === "normal")
+              nextLayer = Struct.omit(nextLayer, ["fillBlendMode"]);
+
+            if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+              nextLayer = Struct.omit(nextLayer, ["otherStyles", "otherStylesDisabled"]);
+            } else if (edit.otherStyles !== undefined || edit.otherStylesDisabled !== undefined) {
+              const disabled = normalizeOtherStylesDisabled(
+                nextLayer.otherStyles,
+                nextLayer.otherStylesDisabled,
+              );
+
+              nextLayer =
+                disabled === undefined
+                  ? Struct.omit(nextLayer, ["otherStylesDisabled"])
+                  : { ...nextLayer, otherStylesDisabled: disabled };
             }
 
-            if (restEdit.fillBlendMode === "normal") {
-              const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
-              base = Struct.omit(base, ["fillBlendMode"]);
-              restEdit = withoutBlend;
-            }
-
-            if (
-              restEdit.text !== undefined &&
-              restEdit.runs === undefined &&
-              base.runs !== undefined
-            )
-              return {
-                ...base,
-                ...restEdit,
-                runs: applyTextEdit(base.text, restEdit.text, base.runs),
-              };
-
-            return { ...base, ...restEdit };
+            return nextLayer;
           },
           { written: command.edits, shown },
         ),

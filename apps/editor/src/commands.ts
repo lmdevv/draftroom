@@ -110,7 +110,7 @@ export const commands = [
 
   { id: "tab-design", label: "Design", group: "Panels", keys: ["Alt+Digit1"], view: true },
   { id: "tab-components", label: "Components", group: "Panels", keys: ["Alt+Digit2"], view: true },
-  { id: "tab-theme", label: "Theme", group: "Panels", keys: ["Alt+Digit3"] },
+  { id: "tab-theme", label: "Theme", group: "Panels", keys: ["Alt+Digit3"], view: true },
   { id: "collapse-all", label: "Collapse all", group: "Panels", keys: ["Alt+KeyL"], view: true },
   {
     id: "hide-interface",
@@ -425,8 +425,11 @@ export const commands = [
   { id: "clip-content", label: "Clip content", group: "Layout", keys: ["Alt+KeyC"] },
 
   { id: "create-component", label: "Create component", group: "Design", keys: ["Mod+Alt+KeyK"] },
+  { id: "use-as-slot", label: "Use as slot", group: "Design", keys: [] },
+  { id: "stop-using-as-slot", label: "Stop using as slot", group: "Design", keys: [] },
   { id: "detach-instance", label: "Detach instance", group: "Design", keys: ["Mod+Alt+KeyB"] },
   { id: "reset-instance", label: "Reset instance", group: "Design", keys: [] },
+  { id: "reset-slots", label: "Reset slots", group: "Design", keys: [] },
   { id: "swap-paints", label: "Swap fill and stroke", group: "Design", keys: ["Shift+KeyX"] },
   { id: "edit-gradient", label: "Edit gradient", group: "Design", keys: ["KeyG"] },
 

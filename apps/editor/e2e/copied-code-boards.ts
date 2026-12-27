@@ -574,6 +574,100 @@ const writing: readonly Panel[] = [
   ]),
 ];
 
+const bands = {
+  right: "linear-gradient(to right, black 50%, transparent 50%)",
+  up: "linear-gradient(to top, black 50%, transparent 50%)",
+};
+
+const details: readonly Panel[] = [
+  panel("masks", {}, [
+    rect("masks-a", "masks", at(10, 10, 80, 50), {
+      otherStyles: {
+        "mask-image": bands.right + ", " + bands.up,
+        "mask-composite": "intersect",
+      },
+    }),
+    rect("masks-b", "masks", at(100, 10, 80, 50), {
+      ...green,
+      otherStyles: {
+        "mask-image": 'url("' + samplePngDataUrl + '")',
+        "mask-mode": "luminance",
+        "mask-position": "10px 5px",
+        "mask-repeat": "no-repeat",
+        "mask-size": "40px 30px",
+      },
+    }),
+    rect("masks-c", "masks", at(10, 70, 80, 50), {
+      otherStyles: { "clip-path": 'path("M 0 0 L 80 10 L 40 50 Z")' },
+    }),
+    rect("masks-d", "masks", at(100, 70, 80, 50), {
+      otherStyles: { "clip-path": "polygon(50% 0%, 100% 100%, 0% 100%)" },
+    }),
+  ]),
+  panel("switches", {}, [
+    rect("switches-a", "switches", at(10, 10, 80, 50), {
+      otherStyles: { "clip-path": "circle(20px)", "mask-image": bands.right },
+      otherStylesDisabled: ["mask-image"],
+    }),
+    rect("switches-b", "switches", at(100, 10, 80, 50), {
+      otherStyles: { "clip-path": "circle(20px)" },
+      otherStylesDisabled: ["clip-path"],
+    }),
+  ]),
+  panel("strokes", {}, [
+    words("strokes-a", "strokes", "Above", at(10, 10, 160, 50), {
+      fontSize: 36,
+      fill: "#ffcc00",
+      textStroke: { width: 4, color: "#aa0000", opacity: 0.6, order: "above" },
+    }),
+    words("strokes-b", "strokes", "Below", at(10, 70, 160, 50), {
+      fontSize: 36,
+      fill: "#ffcc00",
+      textStroke: { width: 4, color: "#aa0000" },
+    }),
+  ]),
+  panel("lines", {}, [
+    words(
+      "lines-a",
+      "lines",
+      "Faded line",
+      at(10, 10, 160, 30),
+      { fontSize: 20 },
+      {
+        decoration: "underline",
+        underline: { color: "#cc0000", opacity: 0.4, thickness: 3, offset: 4, style: "dashed" },
+      },
+    ),
+    words(
+      "lines-b",
+      "lines",
+      "Color off",
+      at(10, 45, 160, 30),
+      { fontSize: 20 },
+      { decoration: "underline", underline: { color: "#cc0000", colorEnabled: false } },
+    ),
+    words(
+      "lines-c",
+      "lines",
+      "Line off",
+      at(10, 75, 160, 30),
+      { fontSize: 20 },
+      { decoration: "underline", underline: { color: "#cc0000", enabled: false } },
+    ),
+    words(
+      "lines-d",
+      "lines",
+      "Only one word",
+      at(10, 105, 160, 30),
+      {
+        fontSize: 20,
+        runs: [{ start: 0, end: 4, decoration: "underline", color: "#cc0000", colorOpacity: 0.5 }],
+      },
+      { underline: { color: "#0000cc", opacity: 0.4, thickness: 3 } },
+    ),
+  ]),
+];
+
 const token = (id: string) => ThemeTokenId.make(id);
 
 const sea = ColorTokenId.make("sea");
@@ -761,6 +855,7 @@ const codeBoards = {
   FlowPanels: flow,
   BorderPanels: borders,
   WordPanels: writing,
+  DetailPanels: details,
   LinkPanels: linked,
   PartPanels: parts,
 } as const;

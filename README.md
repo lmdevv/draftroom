@@ -121,7 +121,7 @@ Styles carry fill, stroke, opacity, shadows, blur and blending across layer type
 
 Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
 
-To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides, masks, basic clip shapes and flex or grid layout. HTML import reads inline `-webkit-text-stroke`, `paint-order` (strokes without `paint-order` import above the fill) and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
@@ -133,7 +133,13 @@ Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+S
 
 Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
 
-Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters and leaves an imported box border alone.
+Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters, lets you paint the stroke above or below the fill, and leaves an imported box border alone.
+
+In **Underline**, set thickness, offset, color, opacity and line style. Hide or remove the underline or its custom color separately.
+
+Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
+
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 
@@ -145,23 +151,31 @@ To reuse a solid fill or text color, select the layer and click **Create color t
 
 Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
 
-The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. An empty **Theme** tab offers a small starter set of tokens. In small windows, open the tabs from **Left panel** in the zoom menu.
+The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. In small windows, open the tabs from **Left panel** in the zoom menu.
 
 The **Components** tab lists every component in the file. Click a row, or press Enter, to add an instance in the middle of the visible canvas. Drag a row to place it in a frame or stack. Escape cancels the drag. Press Shift+Enter, or choose **Add to selected frame** from the row’s menu, to add it to the selected frame. F2 renames a component. **Delete** keeps the main frame and its instances as ordinary layers.
 
-In the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
+A component can have slots, frames that each instance fills with its own layers. Right-click a frame inside the main component and choose **Use as slot**. The first slot is called `children`, and you can rename a slot in the inspector. Drag, draw or paste layers into the slot of an instance. Changes to the main component leave them alone. An untouched slot shows the main component's own content. Delete everything in a slot to keep it empty, or choose **Reset slots** to get the main content back. If a slot goes away, its layers move beside the instance and keep their place. Exported components take `children` and named slots as props.
+
+The **Theme** tab lists all tokens of the file in foldable groups. Use the magnifier to search and **+** to add a token. An empty tab offers a starter theme with 84 tokens. Click a row, or press Enter, to edit the token in a window beside it. Closing the window saves, also with Escape, and undo reverts the change. If a value is not valid, the window stays open and offers **Discard changes**.
+
+Select several rows with Shift, or with Command or Control. Right-click them to cut, copy, paste, paste over, duplicate, move or delete. Copied tokens are CSS variables with a comment that keeps names, links, modes and type styles. If you edit the CSS lines, your edits win. Variables in a `:root` or `@theme` block paste as tokens too. **Paste over** changes the values of the selected tokens and reports what it skipped. Colors with transparency are refused. Viewers can browse and copy tokens.
+
+At the bottom of the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
 
 With a mode active, the pencil beside a linked color, number or type style edits its value for that mode across pages. **Reset to Base** removes that override. Names and token deletion apply across modes. Use the pencil beside **Theme** to rename or delete the active mode. Deleting a mode returns its frames to inheritance.
 
 ### Exchange design tokens
 
-Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one with the pencil and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** and save to keep a copy of those values. Deleting the source also leaves a copy.
+Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one in the **Theme** tab and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** to keep a copy of those values. Deleting the source also leaves a copy.
 
 With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import.
 
 Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.designtokens.org/TR/2025.10/format/). It reads opaque sRGB colors, nonnegative pixel dimensions, typography with supported font families and numeric weights, and whole-token aliases. It rounds imported color channels to eight bits. The `org.draftroom` extension stores names, IDs, order, mode overrides and exact type settings. Keep it for round trips. Descriptions and third-party extensions do not transfer.
 
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
+
+Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas.
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 

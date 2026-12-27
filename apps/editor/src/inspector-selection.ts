@@ -18,8 +18,14 @@ export function shared<Item, T>(items: readonly Item[], read: (item: Item) => T)
   return items.every((item) => Equal.equals(value, read(item))) ? value : undefined;
 }
 
-/** Derive each patch from its own layer and commit the changed fields together. */
-export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Patch): void {
+/** Show edits on the canvas without saving or sharing them. Null ends the preview. */
+export type PreviewEdits = (edits: ReadonlyMap<LayerId, Patch> | null) => void;
+
+/** Derive each patch from its own layer and leave out layers that would not change. */
+export function layerEdits(
+  layers: readonly Layer[],
+  patch: (layer: Layer) => Patch,
+): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {
@@ -29,17 +35,24 @@ export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Pa
       edits.set(layer.id, next);
   }
 
+  return edits;
+}
+
+/** Commit the changed fields of all layers together. */
+export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Patch): void {
+  const edits = layerEdits(layers, patch);
+
   if (edits.size > 0) session.dispatch({ kind: "change", edits });
 }
 
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */
 export function editTypography(
   layers: readonly Layer[],
-  edit: (type: Typography) => Typography,
+  edit: (type: Typography, layer: Layer) => Typography,
 ): void {
   editLayers(layers, (layer) => {
     const before = typographyOf(layer);
-    const typography = edit(before);
+    const typography = edit(before, layer);
 
     return typography === before ? {} : { typography, bold: typography.weight >= 700 };
   });

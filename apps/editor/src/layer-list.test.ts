@@ -152,8 +152,7 @@ describe("flattenLayerTree and visibleLayerWindow", () => {
     assert.equal(flat.rows.length, 4999);
     assert.isUndefined(flat.indexById.get(hiddenChild.id));
     assert.equal(flat.indexById.get(id("n-4997")), 4998);
-    assert.isTrue(flat.rows[0]?.closed);
-    assert.isTrue(flat.rows[0].hasChildren);
+    assert.include(flat.rows[0], { kind: "layer", closed: true, expandable: true });
   });
 
   it("handles deep nesting beyond typical recursion depth limits and picks first selected row", () => {

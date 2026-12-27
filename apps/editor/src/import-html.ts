@@ -5,6 +5,7 @@ import {
   isCloneTag,
   isImportTag,
   isInstanceTag,
+  isSlotTag,
   referenceSelector,
   variablesAttribute,
 } from "./html-tags.ts";
@@ -17,9 +18,19 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
-import { importOtherStyles } from "./other-styles.ts";
+import { importOtherStyles, splitInlineDeclarations } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
-import { Array as Arr, Effect, Exit, Option, Predicate, Result, Schema, Struct } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  Equal,
+  Exit,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  Struct,
+} from "effect";
 import {
   sliceTextRuns,
   SafeUrl,
@@ -34,10 +45,12 @@ import {
   blendModes,
   borderInsets,
   colorSpaceOf,
+  ContentSlotName,
   apply,
   copyLayers,
   fixedSizing,
   indexBranches,
+  instanceContentSlots,
   newLayer,
   parentContentBox,
   parseFilterCss,
@@ -60,6 +73,7 @@ import {
   type SlotOverrides,
   type StretchShares,
   type TextLayout,
+  type TextUnderline,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
 import { importBackgrounds, type ImportedBackgrounds } from "./import-backgrounds.ts";
@@ -117,7 +131,7 @@ function inlineStyleValue(element: HTMLElement, property: string): string {
 
   if (raw === null) return "";
 
-  for (const part of raw.split(";")) {
+  for (const part of splitInlineDeclarations(raw)) {
     const colon = part.indexOf(":");
 
     if (colon < 0) continue;
@@ -672,6 +686,8 @@ type HtmlImportOptions = {
   readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
   /** Enclosing parent frame when inserting directly into an existing container (e.g. MCP write_html). */
   readonly parent?: Layer;
+  /** Read `data-content-slot` markers on frames (used by `write_jsx_component`). */
+  readonly allowContentSlots?: boolean;
 };
 
 /** Keep HTML nodes inert. Clone references only resolve against the original file. */
@@ -868,8 +884,45 @@ function parse(
     }
 
     if (isInstanceTag(tagName)) {
-      if (element.childElementCount > 0 || element.textContent.trim() !== "")
-        return new HtmlImportError({ reason: "Component instances cannot have children" });
+      const slotSpecs: {
+        readonly name: string;
+        readonly cleared: boolean;
+        readonly nodes: readonly (HTMLElement | SVGSVGElement)[];
+      }[] = [];
+
+      const seenSlotSpecNames = new Set<string>();
+      const implicitChildren: (HTMLElement | SVGSVGElement)[] = [];
+
+      for (const child of childrenOf(element)) {
+        if (child instanceof HTMLElement && isSlotTag(child.tagName)) {
+          const slotName = child.getAttribute("name")?.trim() ?? "";
+
+          if (slotName === "")
+            return new HtmlImportError({ reason: "Component slot requires a name" });
+          const lower = slotName.toLowerCase();
+
+          if (seenSlotSpecNames.has(lower))
+            return new HtmlImportError({ reason: "Duplicate component slot: " + slotName });
+          seenSlotSpecNames.add(lower);
+
+          const cleared = child.getAttribute("cleared") === "true";
+          const nodes = childrenOf(child);
+
+          if (cleared && nodes.length > 0)
+            return new HtmlImportError({ reason: "Cleared slot cannot contain children" });
+
+          slotSpecs.push({ name: slotName, cleared, nodes });
+        } else {
+          implicitChildren.push(child);
+        }
+      }
+
+      if (implicitChildren.length > 0) {
+        if (seenSlotSpecNames.has("children"))
+          return new HtmlImportError({ reason: "Duplicate component slot: children" });
+        seenSlotSpecNames.add("children");
+        slotSpecs.push({ name: "children", cleared: false, nodes: implicitChildren });
+      }
 
       const found = findComponentMain(
         file,
@@ -991,12 +1044,41 @@ function parse(
         pins: positioned ? { horizontal: "start", vertical: "start" } : null,
       }));
 
+      const copiedSlots = instanceContentSlots(copied.layers);
+
+      const slotAssignments = new Map<
+        LayerId,
+        {
+          readonly cleared: boolean;
+          readonly nodes: readonly (HTMLElement | SVGSVGElement)[];
+        }
+      >();
+
+      for (const spec of slotSpecs) {
+        const lower = spec.name.toLowerCase();
+
+        const targetSlot =
+          copiedSlots.find((candidate) => candidate.contentSlot === spec.name) ??
+          copiedSlots.find((candidate) => candidate.contentSlot?.toLowerCase() === lower);
+
+        if (targetSlot === undefined)
+          return new HtmlImportError({ reason: "Unknown component slot: " + spec.name });
+
+        slotAssignments.set(targetSlot.id, { cleared: spec.cleared, nodes: spec.nodes });
+      }
+
       const overridesRecord: Record<LayerId, SlotOverrides> = {};
 
       for (const [slot, entry] of slotOverrides) overridesRecord[slot] = entry;
       const hasOverrides = slotOverrides.size > 0;
+      const skippedDescendants = new Set<LayerId>();
 
       for (const item of copied.layers) {
+        if (item.parent !== null && skippedDescendants.has(item.parent)) {
+          skippedDescendants.add(item.id);
+          continue;
+        }
+
         if (item.id === copied.roots[0]) {
           const rootOverride = slotOverrides.get(main.id);
 
@@ -1008,17 +1090,40 @@ function parse(
             ...(ownOpacity !== undefined && { opacity: ownOpacity }),
             ...(hasOverrides && { overrides: overridesRecord }),
           });
-        } else {
-          const childOverride =
-            item.sourceNodeId === undefined ? undefined : slotOverrides.get(item.sourceNodeId);
+          continue;
+        }
 
-          if (childOverride === undefined) layers.push(item);
-          else {
-            layers.push({
-              ...item,
-              ...(childOverride.text !== undefined && { text: childOverride.text }),
-              ...(childOverride.hidden !== undefined && { hidden: childOverride.hidden }),
-            });
+        const childOverride =
+          item.sourceNodeId === undefined ? undefined : slotOverrides.get(item.sourceNodeId);
+
+        const assignment = slotAssignments.get(item.id);
+
+        let pushed: Layer =
+          childOverride === undefined
+            ? item
+            : {
+                ...item,
+                ...(childOverride.text !== undefined && { text: childOverride.text }),
+                ...(childOverride.hidden !== undefined && { hidden: childOverride.hidden }),
+              };
+
+        if (assignment !== undefined) {
+          skippedDescendants.add(item.id);
+
+          if (assignment.cleared) {
+            pushed = { ...pushed, contentSlotCleared: true as const };
+          } else if (pushed.contentSlotCleared !== undefined) {
+            pushed = Struct.omit(pushed, ["contentSlotCleared"]);
+          }
+        }
+
+        layers.push(pushed);
+
+        if (assignment !== undefined && !assignment.cleared) {
+          for (const childNode of assignment.nodes) {
+            const problem = visit(childNode, pushed, inherited);
+
+            if (problem !== undefined) return problem;
           }
         }
       }
@@ -1139,10 +1244,12 @@ function parse(
               size: style.backgroundSize,
               position: style.backgroundPosition,
               repeat: style.backgroundRepeat,
+              clip: style.backgroundClip,
             },
             {
               overColor: colorBelow !== undefined,
               box: gradientBox,
+              padded: hasPadding(style),
               loadImage: (url) => {
                 const resolved = images?.get(url);
 
@@ -1208,7 +1315,10 @@ function parse(
       const resolved = images?.get(bgUrl);
 
       if (resolved?.ok === true) {
-        remoteBgFill = { ...resolved.fill, fit: backgroundSizeToImageFit(style.backgroundSize) };
+        remoteBgFill = {
+          ...resolved.fill,
+          fit: cssBackgrounds?.imageFit ?? backgroundSizeToImageFit(style.backgroundSize),
+        };
       } else {
         bgFailed = true;
         failedImages.push(labelName ?? imageUrlLabel(bgUrl));
@@ -1241,8 +1351,11 @@ function parse(
       : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
 
     const importedOutline = importOutline(style, current);
-    const rawStyles = importOtherStyles(style, element.getAttribute("style"));
-    const otherStyles = code ? withoutCanvasStyles(rawStyles) : rawStyles;
+    const importedOther = importOtherStyles(style, element.getAttribute("style"));
+
+    const otherStyles = code
+      ? withoutCanvasStyles(importedOther.otherStyles)
+      : importedOther.otherStyles;
 
     const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
 
@@ -1269,15 +1382,33 @@ function parse(
     const plain =
       flatten && paint === undefined && (outline === undefined || labelled) && !hasPadding(style);
 
-    const kind = img
-      ? style.borderRadius === "50%"
-        ? "Ellipse"
-        : "Rectangle"
-      : plain
-        ? "Text"
-        : empty && !automatic
-          ? emptyKind(element, hint, paint !== undefined, code)
-          : "Frame";
+    const rawContentSlot =
+      options?.allowContentSlots === true
+        ? element.getAttribute("data-content-slot")?.trim()
+        : undefined;
+
+    if (
+      rawContentSlot !== undefined &&
+      rawContentSlot !== "" &&
+      !Schema.is(ContentSlotName)(rawContentSlot)
+    )
+      return new HtmlImportError({ reason: "Invalid content slot name: " + rawContentSlot });
+
+    const declaredContentSlot =
+      rawContentSlot !== undefined && rawContentSlot !== "" ? rawContentSlot : undefined;
+
+    const kind =
+      declaredContentSlot !== undefined
+        ? "Frame"
+        : img
+          ? style.borderRadius === "50%"
+            ? "Ellipse"
+            : "Rectangle"
+          : plain
+            ? "Text"
+            : empty && !automatic
+              ? emptyKind(element, hint, paint !== undefined, code)
+              : "Frame";
 
     const frame = kind === "Frame";
     const layout = layoutOf(content, children, code);
@@ -1481,7 +1612,7 @@ function parse(
 
     if (otherStyles !== undefined) common = { ...common, otherStyles };
 
-    if (importedOutline.skipped) skipped = true;
+    if (importedOutline.skipped || importedOther.skipped) skipped = true;
 
     if (positioned || horizontalShares !== undefined || verticalShares !== undefined)
       common = { ...common, pins: sharedPins(horizontalShares, verticalShares) };
@@ -1550,11 +1681,16 @@ function parse(
 
       const rich = inlineText(element, preserve, baseType);
 
+      const richType =
+        rich.underline === undefined
+          ? lineType
+          : { ...lineType, typography: { ...lineType.typography, underline: rich.underline } };
+
       if (rich.skipped) skipped = true;
 
       const label = {
         ...common,
-        ...textProperties(lineType),
+        ...textProperties(richType),
         ...importTextLayout(style, copy, code),
         ...rich.content,
         ...(textTokenId !== undefined && !clippedPaint && { fillToken: textTokenId }),
@@ -1594,6 +1730,7 @@ function parse(
       layout,
       fillEnabled: paint !== undefined,
       fill: paint ?? base.fill,
+      ...(declaredContentSlot !== undefined && { contentSlot: declaredContentSlot }),
       ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
       overflow:
         layoutStyle.overflow === "hidden" || layoutStyle.overflow === "clip"
@@ -1793,6 +1930,7 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   let raw = "";
   let skipped = false;
   const runs: TextRun[] = [];
+  const underlines: TextUnderline[] = [];
 
   function append(value: string, style: InlineStyle) {
     const start = raw.length;
@@ -1839,13 +1977,21 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
       if (style.color !== "" && style.color !== "inherit") {
         const paint = importColor(style.color);
 
-        if (paint) range = { ...range, color: paint.color };
+        if (paint) {
+          const { colorOpacity: _colorOpacity, ...rest } = range;
+          range = { ...rest, color: paint.color };
+
+          if (paint.opacity < 1) range = { ...range, colorOpacity: paint.opacity };
+        }
       }
 
       if (!parent.hasAttribute("data-draftroom-inherited-decoration")) {
-        if (style.textDecorationLine !== "" || style.textDecoration !== "")
+        if (style.textDecorationLine !== "" || style.textDecoration !== "") {
           range = { ...range, decoration: nested.typography.decoration };
-        else if (tagName === "U") range = { ...range, decoration: "underline" };
+
+          if (nested.typography.decoration === "underline")
+            underlines.push(nested.typography.underline ?? {});
+        } else if (tagName === "U") range = { ...range, decoration: "underline" };
         else if (tagName === "S") range = { ...range, decoration: "line-through" };
       }
     }
@@ -1867,7 +2013,19 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   const offset = preserve ? 0 : cleanedRaw.length - cleanedRaw.trimStart().length;
   const trimmed = sliceTextRuns(runs, offset, offset + text.length);
 
-  return { content: trimmed.length > 0 ? { text, runs: trimmed } : { text }, skipped };
+  // Every underlined part shows the details of its layer. Parts that differ have no such layer.
+  const [underline, ...others] = underlines;
+
+  const shared =
+    underline !== undefined &&
+    Object.keys(underline).length > 0 &&
+    others.every((other) => Equal.equals(other, underline));
+
+  return {
+    content: trimmed.length > 0 ? { text, runs: trimmed } : { text },
+    skipped,
+    underline: shared ? underline : undefined,
+  };
 }
 
 export const importHtml = Effect.fn("html.import")(function* (

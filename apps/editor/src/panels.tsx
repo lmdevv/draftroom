@@ -1,3 +1,4 @@
+import { stopActivationKeys } from "./activation-keys.ts";
 import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
@@ -40,6 +41,7 @@ import {
   Rows2,
   Sparkles,
   Square,
+  SquareDashed,
   Trash2,
   Type,
   Ungroup,
@@ -47,6 +49,7 @@ import {
 import {
   activePage,
   editableRoots,
+  enclosingInstanceOf,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
@@ -68,10 +71,10 @@ import {
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, shared, type PreviewEdits } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
-import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
+import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
@@ -81,7 +84,7 @@ import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import type { RowClick } from "./selection.ts";
-import { hasImage } from "./fill-stack.ts";
+import { hasImage, hasShader } from "./fill-stack.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { PageFillControls } from "./page-fill-controls.tsx";
 import { SelectionColorsControls } from "./selection-colors.tsx";
@@ -104,7 +107,13 @@ import {
   type Choice,
 } from "./inspector-fields.tsx";
 import type { SizeFieldValue } from "./number-entry.ts";
-import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
+import {
+  canDropIntoContentSlot,
+  canMoveToCanvas,
+  LAYER_INDENT,
+  resolveRowDrop,
+  type RowDrop,
+} from "./row-drop.ts";
 import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 import {
@@ -115,7 +124,8 @@ import {
   LAYER_VIRTUAL_THRESHOLD,
   verticalRevealScrollTop,
   visibleLayerWindow,
-  type FlatLayerRow,
+  type EmptySlotRow,
+  type LayerListRow,
   type LayerRowWindow,
 } from "./layer-list.ts";
 
@@ -181,6 +191,7 @@ export function Toolbar({
           aria-pressed={shadersOpen}
           aria-expanded={shadersOpen}
           title="Shaders (S)"
+          onKeyDown={stopActivationKeys}
           onClick={onToggleShaders}
         >
           <Sparkles size={19} />
@@ -192,6 +203,7 @@ export function Toolbar({
 
 type LayerProps = {
   readOnly?: boolean;
+  design?: DesignFile;
   folded: ReadonlySet<LayerId>;
   toggleFold: (id: LayerId) => void;
   openFolds: (ids: readonly LayerId[]) => void;
@@ -209,6 +221,7 @@ type LayerProps = {
 
 type ActiveDrop =
   | { readonly kind: "row"; readonly row: LayerId; readonly drop: RowDrop }
+  | { readonly kind: "slot"; readonly slotId: LayerId }
   | { readonly kind: "root" };
 
 const stackIcons = new Map<string | undefined, typeof Rows2>([
@@ -218,11 +231,15 @@ const stackIcons = new Map<string | undefined, typeof Rows2>([
 ]);
 
 function rowIcon(layer: Layer) {
+  if (layer.contentSlot !== undefined) return SquareDashed;
+
   if (layer.componentId || layer.variantOf) return Component;
 
   if (layer.instanceOf) return Hexagon;
 
   if (layer.group === true) return Group;
+
+  if (hasShader(layer)) return Sparkles;
 
   if (hasImage(layer)) return ImageIcon;
 
@@ -272,6 +289,7 @@ function sameSelectionIds(a: ReadonlySet<LayerId>, b: ReadonlySet<LayerId>): boo
 /** Drag state is local to the tree. External transfers cannot move document layers. */
 export const Layers = memo(function Layers({
   readOnly = false,
+  design,
   scene,
   selected,
   marqueeActive = false,
@@ -507,12 +525,50 @@ export const Layers = memo(function Layers({
 
     return resolveRowDrop({
       scene,
+      ...(design !== undefined && { design }),
       folded,
       dragged: dragging,
       target: id,
       fraction,
       x: event.clientX - iconLeft,
     });
+  }
+
+  function placeholderDropEvents(slotId: LayerId) {
+    if (dragging === null || !canDropIntoContentSlot(scene, dragging, slotId, design)) return {};
+
+    function over(event: DragEvent<HTMLElement>) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setTarget((current) =>
+        current?.kind === "slot" && current.slotId === slotId ? current : { kind: "slot", slotId },
+      );
+    }
+
+    return {
+      onDragEnter: over,
+      onDragOver: over,
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setTarget((current) =>
+          current?.kind === "slot" && current.slotId === slotId ? undefined : current,
+        );
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        event.preventDefault();
+        const dragged = dragging;
+        endDrag();
+
+        if (!canDropIntoContentSlot(scene, dragged, slotId, design)) return;
+
+        if (folded.has(slotId)) openFolds([slotId]);
+        reparent(dragged, slotId, null);
+      },
+    };
   }
 
   function rowDropEvents(id: LayerId, depth: number) {
@@ -599,8 +655,42 @@ export const Layers = memo(function Layers({
     };
   }
 
-  function renderRow(row: FlatLayerRow) {
-    const { layer, depth, blockedBranch, hasChildren, closed, absolute } = row;
+  function renderSlotRow({ slot, depth }: EmptySlotRow) {
+    const isTarget = target?.kind === "slot" && target.slotId === slot.id;
+
+    return (
+      <div
+        key={"slot-" + slot.id}
+        className="row slot-placeholder-row"
+        style={{ paddingLeft: depth * LAYER_INDENT + 21 }}
+        {...(readOnly || renamingId !== null ? {} : placeholderDropEvents(slot.id))}
+      >
+        <button
+          type="button"
+          className={"slot-placeholder" + (isTarget ? " drop-target" : "")}
+          data-slot-placeholder={slot.id}
+          data-content-slot={slot.contentSlot}
+          data-drop-target={isTarget ? "true" : undefined}
+          onClick={(e) =>
+            select(slot, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+          }
+          onContextMenu={(event) => {
+            event.preventDefault();
+
+            if (!selected.has(slot.id)) select(slot, "only");
+            openMenu({ x: event.clientX, y: event.clientY });
+          }}
+        >
+          <SquareDashed size={13} aria-hidden="true" />
+          <span>Empty slot</span>
+        </button>
+      </div>
+    );
+  }
+
+  function renderRow(row: LayerListRow) {
+    if (row.kind === "empty-slot") return renderSlotRow(row);
+    const { layer, depth, blockedBranch, expandable, closed, absolute } = row;
     const { id, hidden, locked } = layer;
     const Icon = rowIcon(layer);
     const isRenaming = !readOnly && !blockedBranch && renamingId === id;
@@ -608,12 +698,17 @@ export const Layers = memo(function Layers({
     const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
     const edge = activeDrop?.indicator;
     const isDropTarget = edge === "inside";
+    const isDimmed = layer.sourceNodeId !== undefined && layer.contentSlot === undefined;
+    const isMovable = !readOnly && !blockedBranch && layer.sourceNodeId === undefined;
 
-    const iconClass = layer.instanceOf
-      ? "instance-icon"
-      : layer.componentId || layer.variantOf
-        ? "component-icon"
-        : undefined;
+    const iconClass =
+      layer.contentSlot !== undefined
+        ? "slot-icon"
+        : layer.instanceOf
+          ? "instance-icon"
+          : layer.componentId || layer.variantOf
+            ? "component-icon"
+            : undefined;
 
     return (
       <div
@@ -631,7 +726,7 @@ export const Layers = memo(function Layers({
             style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
           />
         ) : null}
-        {hasChildren ? (
+        {expandable ? (
           <button
             aria-expanded={!closed}
             aria-label={closed ? "Expand" : "Collapse"}
@@ -660,13 +755,18 @@ export const Layers = memo(function Layers({
         ) : (
           <button
             className={
-              "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
+              "item" +
+              (isDimmed ? " dimmed" : "") +
+              (isDragging ? " dragging" : "") +
+              (isDropTarget ? " drop-target" : "")
             }
             aria-label={layer.name}
             aria-pressed={selected.has(id)}
             data-row={id}
+            data-dimmed={isDimmed ? "true" : undefined}
+            data-content-slot={layer.contentSlot}
             title={containsSelection.has(id) ? "Contains selection" : undefined}
-            draggable={!readOnly && !blockedBranch && renamingId === null}
+            draggable={isMovable && renamingId === null}
             data-edge={edge}
             data-dragging={isDragging ? "true" : undefined}
             data-drop-target={isDropTarget ? "true" : undefined}
@@ -674,14 +774,7 @@ export const Layers = memo(function Layers({
               select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
             }
             onDoubleClick={(e) => {
-              if (
-                !readOnly &&
-                !blockedBranch &&
-                !e.shiftKey &&
-                !e.metaKey &&
-                !e.ctrlKey &&
-                !e.altKey
-              )
+              if (isMovable && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey)
                 startRename(id);
             }}
             onContextMenu={(event) => {
@@ -691,7 +784,7 @@ export const Layers = memo(function Layers({
               openMenu({ x: event.clientX, y: event.clientY });
             }}
             onDragStart={(e) => {
-              if (readOnly || blockedBranch || renamingId !== null) {
+              if (!isMovable || renamingId !== null) {
                 e.preventDefault();
 
                 return;
@@ -711,10 +804,15 @@ export const Layers = memo(function Layers({
               }
             }}
             onDragEnd={endDrag}
-            style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+            style={{ opacity: hidden || isDragging ? 0.45 : isDimmed ? 0.58 : 1 }}
           >
             <LayerIcon icon={Icon} className={iconClass} absolute={absolute} />
             <span className="layer-label">{layer.name}</span>
+            {layer.contentSlot !== undefined ? (
+              <span className="slot-badge" title={"Slot: " + layer.contentSlot}>
+                {layer.contentSlot}
+              </span>
+            ) : null}
             {containsSelection.has(id) ? (
               <span className="selection-dot" aria-hidden="true" />
             ) : null}
@@ -770,7 +868,7 @@ export const Layers = memo(function Layers({
       {bottomSpacer > 0 ? <div aria-hidden="true" style={{ height: bottomSpacer }} /> : null}
       {pinnedDraggedRows.map(({ index, row }) => (
         <div
-          key={"pinned-" + row.layer.id}
+          key={"pinned-" + index}
           aria-hidden="true"
           style={{
             position: "absolute",
@@ -1316,6 +1414,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 type Details = {
   readOnly?: boolean;
   focusLayer: (id: LayerId) => void;
+  selectLayers: (ids: readonly LayerId[]) => void;
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
   paintMode: PaintMode;
@@ -1351,6 +1450,7 @@ type Details = {
     field: "width" | "height",
     next: SizeFieldValue | null,
   ) => void;
+  previewEdits: PreviewEdits;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1363,6 +1463,7 @@ type Details = {
 export function Inspector({
   readOnly = false,
   focusLayer,
+  selectLayers,
   design,
   cssHostRef,
   paintMode,
@@ -1390,6 +1491,7 @@ export function Inspector({
   setSizing,
   setSize,
   previewSize,
+  previewEdits,
   group,
   ungroup,
   wrap,
@@ -1783,10 +1885,7 @@ export function Inspector({
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
-  const instanceRoot =
-    layers.length === 1
-      ? ancestry(scene, first.id).find((node) => node.instanceOf !== undefined)
-      : undefined;
+  const instanceRoot = layers.length === 1 ? enclosingInstanceOf(scene.byId, first) : undefined;
 
   const instanceMain =
     instanceRoot === undefined
@@ -2036,6 +2135,7 @@ export function Inspector({
           paintMode={paintMode}
           styles={styles}
           sample={sample}
+          previewEdits={previewEdits}
           layers={layers}
           selection={selection}
           swap={swap}
@@ -2044,7 +2144,12 @@ export function Inspector({
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
         />
-        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
+        <SelectionColorsControls
+          scene={scene}
+          roots={layers}
+          colorTokens={colorTokens}
+          onSelectLayers={selectLayers}
+        />
         {texts.length > 0 ? (
           <TypographyControls
             layers={texts}

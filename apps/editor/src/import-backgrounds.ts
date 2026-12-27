@@ -18,9 +18,13 @@ export type BackgroundCss = {
   readonly size: string;
   readonly position: string;
   readonly repeat: string;
+  readonly clip: string;
 };
 
 type LinkedPaint = { readonly index: number; readonly token: ColorTokenId };
+
+/** Fills that one element can bring in. Every fill costs drawing time, and the rest lie behind. */
+export const maxImportedFills = 64;
 
 export type ImportedBackgrounds = {
   /** Front to back. Undefined leaves a single image without a color below it to the caller. */
@@ -32,6 +36,8 @@ export type ImportedBackgrounds = {
   readonly invalidBlend: boolean;
   /** Address of an image that is not available. */
   readonly failedImage: string | undefined;
+  /** How a picture without other paints fills its box, for the caller that reads it. */
+  readonly imageFit?: ImageFill["fit"] | undefined;
 };
 
 type Axis = "x" | "y";
@@ -46,10 +52,10 @@ const noBackgrounds: ImportedBackgrounds = {
   failedImage: undefined,
 };
 
-/** Shorter lists repeat, as in CSS. */
-function entryAt(list: string, index: number): string {
-  const entries = splitTopLevel(list.trim(), ",") ?? [];
+const entriesOf = (list: string): readonly string[] => splitTopLevel(list.trim(), ",") ?? [];
 
+/** Shorter lists repeat, as in CSS. */
+function entryAt(entries: readonly string[], index: number): string {
   return (entries[index % Math.max(1, entries.length)] ?? "").trim().toLowerCase();
 }
 
@@ -105,10 +111,18 @@ function isCentered(position: string, axis: Axis): boolean {
   return value === "center" || value === "50%";
 }
 
-type Placement = { readonly size: string; readonly position: string; readonly repeat: string };
+type Placement = {
+  readonly size: string;
+  readonly position: string;
+  readonly repeat: string;
+  /** The padding of the element shows no part of this entry. */
+  readonly inset: boolean;
+};
 
 /** Whether a gradient, or one flat color, covers the whole box as a fill does. */
 function coversBox(placed: Placement, flat: boolean, box: GradientBox | undefined): boolean {
+  if (placed.inset) return false;
+
   return axes.every((axis) => {
     if (spans(placed.size, axis, box) && !hasOffset(placed.position)) return true;
     const value = sizeOn(placed.size, axis);
@@ -126,12 +140,12 @@ type ImagePlacement = {
 
 /** Image fills are centered, never repeat, and know three sizes. */
 function placeImage(
-  { size, position, repeat }: Placement,
+  { size, position, repeat, inset }: Placement,
   image: ImageFill,
   box: GradientBox | undefined,
 ): ImagePlacement {
   if (axes.every((axis) => stretches(size, axis, box)))
-    return { fit: "fill", exact: !hasOffset(position) };
+    return { fit: "fill", exact: !inset && !hasOffset(position) };
 
   if (axes.every((axis) => sizeOn(size, axis) === "auto") && size !== "cover")
     return { fit: "cover", exact: false };
@@ -140,7 +154,7 @@ function placeImage(
   const ratio = box === undefined ? 1 : box.width / image.width / (box.height / image.height);
 
   // The picture meets the box edges on one axis. Position and repeat show on the other one.
-  const exact = axes.every((axis) => {
+  const placed = axes.every((axis) => {
     const flush =
       box !== undefined &&
       (Math.abs(ratio - 1) < 0.005 ||
@@ -152,7 +166,7 @@ function placeImage(
     );
   });
 
-  return { fit: size, exact };
+  return { fit: size, exact: placed && !inset };
 }
 
 /**
@@ -165,6 +179,8 @@ export function importBackgrounds(
     /** A color lies behind the images. */
     readonly overColor: boolean;
     readonly box: GradientBox | undefined;
+    /** The element has padding, which a background clipped to the content leaves empty. */
+    readonly padded: boolean;
     readonly loadImage: (url: string) => ImageFill | undefined;
     /** Copied code writes a single solid fill as an image too, and names its color token. */
     readonly token?: ((color: string) => ColorTokenId | undefined) | undefined;
@@ -177,23 +193,38 @@ export function importBackgrounds(
   const image = css.image.trim();
   // A picture address in quotes may hold a lone parenthesis.
   const parts = splitCssList(image);
+  const clips = entriesOf(css.clip);
+  const insetAt = (index: number) => options.padded && entryAt(clips, index) === "content-box";
 
   if (image === "" || image === "none" || image === "initial")
-    return { ...noBackgrounds, invalidBlend };
+    return { ...noBackgrounds, skipped: options.overColor && insetAt(0), invalidBlend };
+
+  const sizes = entriesOf(css.size);
+  const positions = entriesOf(css.position);
+  const repeats = entriesOf(css.repeat);
 
   const solid = options.token !== undefined && flatColor(image) !== undefined;
   const alone = parts.length === 1 && !options.overColor && modes === undefined && !solid;
   const paints: FillPaint[] = [];
+  let imageFit: ImageFill["fit"] | undefined;
   let linked: LinkedPaint | undefined;
-  let skipped = false;
+
+  // CSS clips the color like the last image.
+  let skipped = options.overColor && insetAt(parts.length - 1);
 
   for (const [index, part] of parts.entries()) {
     if (part.trim().toLowerCase() === "none") continue;
 
+    if (paints.length === maxImportedFills) {
+      skipped = true;
+      break;
+    }
+
     const placed = {
-      size: entryAt(css.size, index),
-      position: entryAt(css.position, index),
-      repeat: entryAt(css.repeat, index),
+      size: entryAt(sizes, index),
+      position: entryAt(positions, index),
+      repeat: entryAt(repeats, index),
+      inset: insetAt(index),
     };
 
     const mode = modes?.[index % modes.length] ?? "normal";
@@ -258,9 +289,10 @@ export function importBackgrounds(
     }
 
     const { fit, exact } = placeImage(placed, loaded, options.box);
+    imageFit = fit;
 
     // One picture without any size or position keeps filling its layer, as it always did.
-    if (!exact && (parts.length > 1 || fit === undefined)) skipped = true;
+    if (!exact && (parts.length > 1 || fit === undefined || placed.inset)) skipped = true;
 
     if (fit !== undefined)
       paints.push({ fill: { ...loaded, fit }, fillEnabled: true, fillOpacity: 1, ...blended });
@@ -270,6 +302,7 @@ export function importBackgrounds(
     ...noBackgrounds,
     paints: alone ? undefined : paints,
     linked,
+    imageFit: alone ? imageFit : undefined,
     skipped,
     invalidBlend,
   };

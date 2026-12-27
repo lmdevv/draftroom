@@ -49,6 +49,14 @@ import {
   changeThemeToken,
   changeNumberVariable,
   convertNumberVariableKind,
+  deleteTokens,
+  duplicateTokens,
+  formatTokensCss,
+  isCompleteTokenCss,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  reorderTokens,
+  themeClipboardMarker,
   designToReplica,
   diffReplica,
   normalizeReplica,
@@ -75,15 +83,22 @@ import {
   type OpId,
   type PageCommand,
   type RegisterDelta,
+  type FillRenames,
   type Replica,
   type Sheet,
   type Shown,
+  type ThemeModeId,
+  type TokenMoveDirection,
+  type TokenRef,
   type Command,
   type Patch,
   type Layer,
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { saveOpenEdit } from "./open-edit.ts";
+import { tokenId } from "./token-id.ts";
+import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
@@ -475,7 +490,8 @@ function record(
 
   const joined = burst(current, merge);
 
-  const combined = joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas) : undefined;
+  const combined =
+    joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas, nextReplica) : undefined;
 
   const entry: HistoryEntry = {
     ...mark(merge),
@@ -1106,6 +1122,8 @@ const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => 
         missingImages: noMissingImages,
       };
 
+  yield* Effect.sync(saveOpenEdit);
+
   const nextFileId = yield* SubscriptionRef.modifyEffect(state, (current) =>
     record(current, imported.design, true).pipe(
       Effect.map((next) => {
@@ -1399,6 +1417,9 @@ function libraryHistory(current: State, directory: Directory) {
 }
 
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
+  if (call.name !== "list_files" && call.name !== "list_resources")
+    yield* Effect.sync(saveOpenEdit);
+
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
       const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
@@ -1520,6 +1541,42 @@ function serializeDesktopHistory(entries: readonly HistoryEntry[]) {
   return encoded;
 }
 
+const cutRefusal = "These tokens cannot be copied completely, so nothing was cut.";
+
+/** Copied CSS that brings every token back, or undefined when cutting would lose something. */
+function cuttableCss(
+  design: DesignFile,
+  refs: readonly TokenRef[],
+  modeId: ThemeModeId | undefined,
+): string | undefined {
+  const css = formatTokensCss(design, refs, modeId);
+
+  return isCompleteTokenCss(css) ? css : undefined;
+}
+
+const pasteTokens = Effect.fn("session.pasteTokens")(function* (text: string) {
+  const empty: readonly TokenRef[] = [];
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    pasteCssTokens(current.design, text, tokenId).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          Effect.succeed([empty, { ...current, message: error.reason }] as const),
+        onSuccess: (result) =>
+          record(current, result.design).pipe(
+            Effect.map(
+              (next) =>
+                [
+                  result.created,
+                  next.autosave === "failed" ? next : { ...next, message: pasteMessage(result) },
+                ] as const,
+            ),
+          ),
+      }),
+    ),
+  );
+});
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
@@ -1560,7 +1617,8 @@ export const session = {
   restoreDirectory: (directory: Directory) =>
     Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
-  loadDesktop: (design: DesignFile) =>
+  loadDesktop: (design: DesignFile) => {
+    saveOpenEdit();
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -1572,7 +1630,8 @@ export const session = {
         future: [],
         message: "",
       })),
-    ),
+    );
+  },
   /** Export single-user snapshot history so a desktop CSP reload preserves undo safety. */
   exportDesktopHistory: () => {
     const current = Effect.runSync(SubscriptionRef.get(state));
@@ -1634,6 +1693,19 @@ export const session = {
         };
       }),
     ),
+  /** Let undo steps name the fills of a room like the server's copy does. */
+  renameFills: (renames: FillRenames) => {
+    const rename = (entry: HistoryEntry): HistoryEntry =>
+      entry.kind === "patch" ? { ...entry, deltas: renames.deltas(entry.deltas) } : entry;
+
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        past: current.past.map(rename),
+        future: current.future.map(rename),
+      })),
+    );
+  },
   manageLibrary,
   readPaste: () =>
     Effect.runPromise(
@@ -1821,6 +1893,172 @@ export const session = {
         }),
       ),
     ),
+  reorderTokens: (refs: readonly TokenRef[], direction: TokenMoveDirection): boolean =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const design = reorderTokens(current.design, refs, direction);
+
+          if (design === current.design) return [false, current] as const;
+          const next = yield* record(current, design);
+
+          return [true, next] as const;
+        }),
+      ),
+    ),
+  deleteTokens: (refs: readonly TokenRef[]): boolean =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const design = deleteTokens(current.design, refs);
+
+          if (design === current.design) return [false, current] as const;
+          const next = yield* record(current, design);
+
+          return [true, next] as const;
+        }),
+      ),
+    ),
+  duplicateTokens: (refs: readonly TokenRef[]): readonly TokenRef[] => {
+    const empty: readonly TokenRef[] = [];
+
+    return Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const { design, created } = duplicateTokens(current.design, refs, tokenId);
+
+          if (created.length === 0) return [empty, current] as const;
+          const next = yield* record(current, design);
+
+          return [created, next] as const;
+        }),
+      ),
+    );
+  },
+  copyTokensCss: (refs: readonly TokenRef[], modeId?: ThemeModeId): Promise<boolean> =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => {
+          const css = formatTokensCss(design, refs, modeId);
+
+          if (css === "") return Effect.succeed(false);
+
+          const label = "Copied " + tokenCount(refs.length);
+
+          return writeClipboardText(css).pipe(
+            Effect.flatMap(() => report(label)),
+            Effect.as(true),
+          );
+        }),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Tokens not copied."), false),
+        ),
+      ),
+    ),
+  cutTokensCss: (refs: readonly TokenRef[], modeId?: ThemeModeId): Promise<boolean> =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => {
+          const css = cuttableCss(design, refs, modeId);
+
+          if (css === undefined) return Effect.as(report(cutRefusal), false);
+
+          return writeClipboardText(css).pipe(
+            Effect.flatMap(() =>
+              SubscriptionRef.modifyEffect(state, (current) =>
+                Effect.gen(function* () {
+                  const updated = deleteTokens(current.design, refs);
+
+                  if (updated === current.design) return [false, current] as const;
+                  const next = yield* record(current, updated);
+
+                  const label = "Cut " + tokenCount(refs.length);
+
+                  return [
+                    true,
+                    next.autosave === "failed" ? next : { ...next, message: label },
+                  ] as const;
+                }),
+              ),
+            ),
+          );
+        }),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Tokens not cut."), false),
+        ),
+      ),
+    ),
+  /** Write tokens to a cut event. They are deleted only when pasting brings all of them back. */
+  cutTokensTo: (data: DataTransfer, refs: readonly TokenRef[], modeId?: ThemeModeId): boolean => {
+    const { design } = Effect.runSync(SubscriptionRef.get(state));
+    const css = cuttableCss(design, refs, modeId);
+
+    if (css === undefined) {
+      Effect.runSync(report(cutRefusal));
+
+      return false;
+    }
+
+    data.setData("text/plain", css);
+
+    return true;
+  },
+  pasteCssTokensText: (text: string): readonly TokenRef[] => Effect.runSync(pasteTokens(text)),
+  pasteTokensFromClipboard: (): Promise<readonly TokenRef[]> => {
+    const empty: readonly TokenRef[] = [];
+
+    return Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) =>
+          text.startsWith(themeClipboardMarker)
+            ? applyTheme(text).pipe(
+                Effect.as(empty),
+                Effect.catchTag("ThemeTransferError", (error) =>
+                  Effect.as(report(error.reason), empty),
+                ),
+              )
+            : pasteTokens(text),
+        ),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Nothing pasted."), empty),
+        ),
+      ),
+    );
+  },
+  pasteOverTokensFromClipboard: (
+    targets: readonly TokenRef[],
+    modeId?: ThemeModeId,
+  ): Promise<boolean> =>
+    Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) =>
+          SubscriptionRef.modifyEffect(state, (current) =>
+            pasteOverCssTokens(current.design, text, targets, modeId).pipe(
+              Effect.matchEffect({
+                onFailure: (error): Effect.Effect<readonly [boolean, State]> =>
+                  Effect.succeed([false, { ...current, message: error.reason }]),
+                onSuccess: (result): Effect.Effect<readonly [boolean, State]> => {
+                  const message = pasteOverMessage(result);
+
+                  if (result.design === current.design)
+                    return Effect.succeed([false, { ...current, message }]);
+
+                  return record(current, result.design).pipe(
+                    Effect.map((next): readonly [boolean, State] => [
+                      true,
+                      next.autosave === "failed" ? next : { ...next, message },
+                    ]),
+                  );
+                },
+              }),
+            ),
+          ),
+        ),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Nothing pasted."), false),
+        ),
+      ),
+    ),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
@@ -1932,8 +2170,10 @@ export const session = {
         );
       }),
     ),
-  manageFiles: (directory: Directory, target?: FileEntry) =>
-    Effect.runSync(
+  manageFiles: (directory: Directory, target?: FileEntry) => {
+    if (target !== undefined) saveOpenEdit();
+
+    return Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) => {
         if (collab.isCollaborative()) {
           return Effect.succeed([
@@ -1953,7 +2193,8 @@ export const session = {
           ),
         );
       }),
-    ),
+    );
+  },
   /** Put a copy of the open file in My files, and stay in the open one. */
   duplicateFile: () => {
     Effect.runSync(
@@ -1988,6 +2229,8 @@ export const session = {
   undo: () => step(false),
   redo: () => step(true),
   empty: () => {
+    saveOpenEdit();
+
     const nextFileId = Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()

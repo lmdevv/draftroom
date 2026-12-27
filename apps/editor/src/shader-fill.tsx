@@ -80,7 +80,7 @@ export function ShaderFillCanvas({
     still === undefined &&
     def.animated &&
     !fill.paused &&
-    fill.speed > 0 &&
+    fill.speed !== 0 &&
     inViewport &&
     !documentHidden &&
     !reducedMotion;

@@ -736,6 +736,8 @@ The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instan
 
 Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
 
+An app takes a full copy of a room when its server was updated, and waiting edits follow the server's fill names. If it is unclear which fill an edit was for, that edit is dropped. An opacity token stays with its fill, and links of different properties merge. Older servers hold these edits back until they are updated. Undoing the deletion of a fill brings back its token and its place. One element can bring in at most 64 fills. The tests are in [updated servers](../apps/editor/src/updated-server.test.ts) and [links in rooms](../apps/editor/src/link-room.test.ts).
+
 A comment thread can be deleted, marked as unread and linked to. People who share a room link can delete a thread only while it has no replies. Apps and servers now state a room version, so each knows what the other can read. Update a server before its apps. Raise `ROOM_VERSION` with every new message, field or operation.
 
 A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.
@@ -764,9 +766,47 @@ Files have a menu, a name field in place and a list view with created and edited
 
 In the desktop app, a file keeps its own place on disk, so saving a copy no longer writes over the original. The recovery file of a tab holds all files of its dashboard. They stay protected while the tab joins, reloads in or leaves a room, and the content of a room is never written to it. `desktop.spec.ts` covers a reload, a page crash, an app crash and a room. Changes from about the last 120 ms before a crash can be lost, and unread marks on comments in desktop files are lost on reload.
 
+## Masks, strokes and underlines
+
+PDFs show combined masks and small mask images as the canvas does. Such a mask becomes an image, while the text and paths it covers stay vector and selectable. An image mask can show a faint edge line in a PDF. The opacity of a selection color also fades colored words, and underline opacity keeps each text's color. The stroke order, shadow and text settings work from the keyboard.
+
+In a shared room, every extra style and its switch is a separate value, so two people can change different styles at once. An instance's extra styles are still one value. The room version is 3, which also covers percent sizes and Stretch pins: an older app asks for a reload and keeps its unsent edits. Tests cover [masks](../apps/editor/e2e/other-styles.spec.ts), [strokes and underlines](../apps/editor/e2e/stroke-underline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts) and [rooms](../packages/core/src/collab-styles.test.ts).
+
+## Theme tab
+
+The Theme tab shows every token in one list with search, foldable groups and a window for each token, as Paper does. A starter theme adds 84 tokens with the values of Tailwind CSS 4. Only visible rows are drawn, so a list with 1,000 tokens stays small in the page.
+
+The review found keys that reached the canvas, drafts lost on Escape, saves that overwrote another person's change, slow parsing and lost values on paste. These are fixed. A paste of 256 KB of empty blocks took 7.4 seconds and now takes 22 ms. Pasting over 2,000 tokens on 5,000 layers took 4.3 seconds and now takes 34 ms. A normal paste of 2,000 tokens went from 26 to 202 ms, because complete tokens are now checked.
+
+Known gaps: color tokens hold opaque colors only. CSS without Draftroom's comment restores values, not links, modes or type styles, and an unknown font in it is taken for a Google font. A help line on the canvas that starts with a known prefix, such as `--text-`, is read as a token. Moving one layer in a file with 5,000 layers takes about 1.5 seconds on a test machine, before and after this change.
+
+Tests: [list](../apps/editor/e2e/theme-tab.spec.ts), [keyboard](../apps/editor/e2e/theme-tab-focus.spec.ts), [window](../apps/editor/e2e/theme-tab-window.spec.ts), [two people](../apps/editor/e2e/theme-tab-room.spec.ts) and [paste](../packages/core/src/token-paste.test.ts).
+
+## Shader presets, panels and gallery
+
+All 30 shaders start from the Default preset of the library, version 0.0.84. Files, clipboards, instance overrides, room edits and HTML saved before that keep their old look. [A document from the older version](../packages/core/src/fixtures/shaders-before-presets.json) guards this, and 510 drawings of 302 old fixtures were identical in both versions.
+
+The panel shows Blending, Presets, Image or Shape, Parameters, sections that open with +, Transform, colors and Fill. The canvas follows a slider drag, which saves one undo step on release. The dropper fills the colors from a picture or shader, and takes one color from anything else. S opens the gallery with search and previews, which keeps every key.
+
+A shader color can follow a color token. Token changes, one or many at once, recolor linked shaders without sending a fill, so edits by several people stay. This needs room version 4. The server shows older apps plain colors and restores the links in their edits. An older app's edit made before a token change reaches it can still drop the link.
+
+Tests: [links](../packages/core/src/shader-links.test.ts), [older apps](../packages/core/src/older-app.test.ts), [old files](../packages/core/src/shaders.test.ts), [panels and rooms](../apps/editor/e2e/shader-panels.spec.ts) and [the gallery](../apps/editor/e2e/shaders.spec.ts).
+
+## Component slots
+
+A frame inside a main component or variant can be a slot, called `children` or by a name of its own. Each instance fills it with ordinary layers, so drawing, exports, comments and copying need nothing special. An untouched slot shows the content of the main component. An emptied slot stays empty, and **Reset slots** brings the main content back. Switching variants keeps content in slots of the same name.
+
+The review found that losing a slot with a nested instance made a file that could not be saved, and that layers jumped to the corner of the page in rooms. One rule now moves such layers beside the instance, in files and rooms, at the same place, turn and size. An edit that would give an invalid file is refused with a reason. Random runs with hundreds of steps check that every layer exists once and that the file can always be saved.
+
+Slots need room version 6. An older app leaves such a room with a request to update and keeps its unsent edits. See [the decision](decisions/0002-collaboration.md).
+
+Known gaps: in rooms, layers rescued from wrapped stacks and grids get an approximate place. They do not take over the opacity or lock of the instance. A component put into its own slot gives a general error. Renaming a slot does not rename it in the other variants.
+
+Tests: [slots](../packages/core/src/content-slots.test.ts), [rescue](../packages/core/src/content-slot-rescue.test.ts), [random edits](../packages/core/src/content-slots-random.test.ts), [the editor](../apps/editor/e2e/component-slots.spec.ts) and [lost slots](../apps/editor/e2e/component-slot-loss.spec.ts).
+
 ## Next
 
-All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
+All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
 1. Close the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.

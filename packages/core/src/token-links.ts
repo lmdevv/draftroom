@@ -1,4 +1,5 @@
-import { Array as Arr, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Equal, Predicate, Schema, Struct } from "effect";
+import { orderedFills } from "./fill-css.ts";
 import {
   canBindTokenProperty,
   canSize,
@@ -17,6 +18,7 @@ import {
   validNumberBinding,
   validTokenBinding,
   validTypographyToken,
+  type FillPaint,
   type Layer,
   type LayerId,
   type NumberProperty,
@@ -27,6 +29,7 @@ import {
   type TypographyToken,
   type TypographyTokenId,
 } from "./model.ts";
+import { followShaderTokens, keepShaderLinks, showsTokenColor } from "./shader-links.ts";
 import type { DesignFile } from "./pages.ts";
 import { sizingLimits, updateLayers, type WrittenLayers } from "./resize.ts";
 import { typographyOf } from "./typography.ts";
@@ -79,6 +82,28 @@ export function detachTokenBinding(layer: Layer, property: TokenBindingProperty)
   return Object.keys(tokenBindings).length === 0
     ? Struct.omit(layer, ["tokenBindings"])
     : { ...layer, tokenBindings };
+}
+
+const comparablePaint = ({
+  fill,
+  fillEnabled,
+  fillOpacity,
+  fillBlendMode = "normal",
+}: FillPaint) => ({ fill, fillEnabled, fillOpacity, fillBlendMode });
+
+/**
+ * Unlink the layer's own fill when an edit removes that fill, so another one takes its place. The
+ * links belong to the removed fill, even if the other one has the same color or opacity.
+ */
+export function detachRemovedFill(layer: Layer, edit: Partial<Layer>): Layer {
+  if (edit.fill === undefined || edit.fillStack === undefined || layer.fillStack === undefined)
+    return layer;
+  const { above, below } = layer.fillStack;
+  const left = orderedFills({ ...layer, ...edit });
+
+  return Equal.equals(left.map(comparablePaint), [...above, ...below].map(comparablePaint))
+    ? detachTokenBinding(Struct.omit(layer, ["fillToken"]), "fillOpacity")
+    : layer;
 }
 
 function detachTextTokenBindings(layer: Layer): Layer {
@@ -384,6 +409,16 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
           result = { ...result, fill: tokenValue(token, mode) };
       }
 
+      result = keepShaderLinks(result, (color, id) => {
+        const token = colors.get(id);
+
+        return (
+          token !== undefined &&
+          matches((candidate) => showsTokenColor(color, tokenValue(token, candidate)))
+        );
+      });
+      result = followShaderTokens(result, colors, mode);
+
       if (layer.typographyToken !== undefined) {
         const token = types.get(layer.typographyToken);
 
@@ -443,6 +478,8 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
       !validFillToken(layer, colors, mode)
     )
       result = { ...result, fill: tokenValue(color, mode) };
+
+    result = followShaderTokens(result, colors, mode);
 
     const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
 

@@ -152,9 +152,14 @@ export const underlineBounds = {
   offsetMax: 100,
 } as const;
 
+const underlineOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 /** Optional underline styling properties rendered alongside `decoration: "underline"`. */
 export const TextUnderline = Schema.Struct({
   color: Schema.optionalKey(Color),
+  opacity: Schema.optionalKey(underlineOpacity),
+  enabled: Schema.optionalKey(Schema.Boolean),
+  colorEnabled: Schema.optionalKey(Schema.Boolean),
   thickness: Schema.optionalKey(
     Schema.Finite.check(
       Schema.isBetween({
@@ -175,6 +180,31 @@ export const TextUnderline = Schema.Struct({
 });
 
 export type TextUnderline = typeof TextUnderline.Type;
+
+/** True when the layer's underline decoration is active and not switched off. */
+export function isUnderlineVisible(style: {
+  readonly decoration: Typography["decoration"];
+  readonly underline?: TextUnderline;
+}): boolean {
+  return style.decoration === "underline" && style.underline?.enabled !== false;
+}
+
+/** The decoration that is drawn: a switched-off underline draws none. */
+export function visibleDecoration(style: {
+  readonly decoration: Typography["decoration"];
+  readonly underline?: TextUnderline;
+}): Typography["decoration"] {
+  return style.decoration === "underline" && !isUnderlineVisible(style) ? "none" : style.decoration;
+}
+
+/** Resolve the visible custom underline paint, or undefined when auto or hidden. */
+export function visibleUnderlinePaint(
+  underline: TextUnderline | undefined,
+): { readonly color: Color; readonly opacity: number } | undefined {
+  if (underline?.color === undefined || underline.colorEnabled === false) return undefined;
+
+  return { color: underline.color, opacity: underline.opacity ?? 1 };
+}
 
 export const Typography = Schema.Struct({
   family: Schema.Union([
@@ -254,6 +284,30 @@ export function webFontFor(name: string) {
 
 const isLocalFamily = Schema.is(LocalFamily);
 
+/** Names for the fonts of the operating system, with the generic family that Draftroom has for them. */
+const systemFamilies = new Map<string, Typography["family"]>([
+  ["ui-sans-serif", "system-ui"],
+  ["ui-rounded", "system-ui"],
+  ["-apple-system", "system-ui"],
+  ["blinkmacsystemfont", "system-ui"],
+  ["ui-serif", "serif"],
+  ["ui-monospace", "monospace"],
+]);
+
+/** CSS keywords that name no font and have no family in Draftroom. */
+const otherFamilyKeywords = new Set([
+  "cursive",
+  "fantasy",
+  "math",
+  "emoji",
+  "fangsong",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "revert-layer",
+]);
+
 /** Resolve a family name from CSS or another design tool. Other names become Google Fonts. */
 export function fontFamilyFor(value: string): Typography["family"] | undefined {
   const name = value
@@ -262,9 +316,14 @@ export function fontFamilyFor(value: string): Typography["family"] | undefined {
     .trim();
 
   if (name === "") return undefined;
-  const generic = genericFontFamilies.find((family) => family === name.toLowerCase());
+  const key = name.toLowerCase();
+  const generic = genericFontFamilies.find((family) => family === key) ?? systemFamilies.get(key);
 
-  return webFontFor(name) ?? generic ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
+  if (generic !== undefined) return generic;
+
+  if (otherFamilyKeywords.has(key)) return undefined;
+
+  return webFontFor(name) ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
 }
 
 /** The family name that other tools know, without Draftroom's prefix for its source. */

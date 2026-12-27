@@ -136,9 +136,7 @@ function MenuColumn({
     else if (key === "Home") items[0]?.focus();
     else if (key === "End") items.at(-1)?.focus();
     else if (key === "Escape") {
-      // A click on the item of an open submenu leaves the focus on that item.
-      if (open !== null) setOpen(null);
-      else if (back === undefined) close();
+      if (back === undefined) close();
       else back();
     } else if (key === "Tab") close();
     else if (key === "ArrowLeft") back?.();
@@ -195,6 +193,10 @@ function MenuColumn({
                     if (nested !== undefined && item.disabled !== true && !expanded)
                       setOpen({ id: item.id, box: event.currentTarget.getBoundingClientRect() });
                     else if (nested === undefined && open !== null) setOpen(null);
+                  }}
+                  onMouseDown={(event) => {
+                    // Hovering already moved the focus into the submenu. The press must not take it back.
+                    if (expanded) event.preventDefault();
                   }}
                   onClick={(event) => activate(item, event.currentTarget)}
                 >

@@ -3,19 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ClientId,
   ClientMessage,
+  ColorTokenId,
   CommentAction,
   CommentAuthorId,
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  defaultShaderFill,
   designToReplica,
+  FillId,
   fromSheet,
   LayerId,
   OperationSeq,
   PageId,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
+  withShaderColorToken,
   type CommentAnchor,
   type CommentThread,
   type PatchOp,
@@ -252,14 +257,16 @@ describe("a room on an older server", () => {
     const old = openSession();
     await old.start();
     expect(new URL(server.addresses[0] ?? "").pathname).toBe("/ws");
-    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe("2");
+    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe(
+      String(ROOM_VERSION),
+    );
     expect(old.client.getSnapshot().serverVersion).toBe(1);
     old.client.stop();
 
-    server.roomVersion = 2;
+    server.roomVersion = ROOM_VERSION;
     const current = openSession();
     await current.start();
-    expect(current.client.getSnapshot().serverVersion).toBe(2);
+    expect(current.client.getSnapshot().serverVersion).toBe(ROOM_VERSION);
     current.client.stop();
   });
 
@@ -368,13 +375,108 @@ describe("a room on an older server", () => {
 
     // Once the server is updated, the kept edits go out in order.
     server.canRead = () => true;
-    server.roomVersion = 2;
+    server.roomVersion = ROOM_VERSION;
     server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
     await vi.advanceTimersByTimeAsync(5_000);
     expect(server.patches()).toEqual([1, 2, 2, 3, 4]);
     expect(client.getSnapshot().pendingCount).toBe(0);
     expect(client.getSnapshot().heldWarning).toBeNull();
     expect(client.getSnapshot().status).toBe("synced");
+    client.stop();
+  });
+
+  const linked = withShaderColorToken(
+    defaultShaderFill("mesh-gradient"),
+    "colors.0",
+    ColorTokenId.make("ink"),
+  );
+
+  it.each<{ name: string; set: Extract<PatchOp, { op: "layer.set" }>["set"]; warning: RegExp }>([
+    {
+      name: "a linked shader color",
+      set: { field: "fill", value: linked },
+      warning: /older version.*linked shader colors/i,
+    },
+    {
+      name: "a component slot",
+      set: { field: "contentSlot", value: "children" },
+      warning: /older version.*component slots/i,
+    },
+  ])("holds back $name without sending it, and says so", async ({ set, warning }) => {
+    const { client, start, edit } = openSession();
+    await start();
+
+    edit({ op: "doc.name", value: "Readable" });
+    edit({ op: "layer.set", id: LayerId.make("card"), set });
+    edit({ op: "doc.name", value: "Written after it" });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(server.patches()).toEqual([1]);
+    expect(server.addresses).toHaveLength(1);
+    expect(client.getSnapshot().status).toBe("held");
+    expect(client.getSnapshot().pendingCount).toBe(2);
+    expect(client.getSnapshot().heldWarning).toMatch(warning);
+
+    // A new connection to the same server waits as well.
+    server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(server.patches()).toEqual([1]);
+    expect(client.getSnapshot().status).toBe("held");
+
+    server.roomVersion = ROOM_VERSION;
+    server.sockets.at(-1)?.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(server.patches()).toEqual([1, 2, 3]);
+    expect(client.getSnapshot().status).toBe("synced");
+    client.stop();
+  });
+
+  const box = LayerId.make("box");
+  const ownFill = FillId.make("own");
+
+  it.each<{ name: string; op: PatchOp }>([
+    {
+      name: "a replaced list of fills",
+      op: {
+        op: "layer.fill.replace",
+        id: box,
+        list: null,
+        primary: ownFill,
+        rows: [],
+      },
+    },
+    { name: "a restored fill", op: { op: "layer.fill.restore", id: box, fill: ownFill } },
+    {
+      name: "an unlinked opacity token of a fill",
+      op: {
+        op: "layer.fill.set",
+        id: box,
+        fill: ownFill,
+        write: { field: "fillOpacityToken", value: null },
+      },
+    },
+    {
+      name: "a link of one property",
+      op: {
+        op: "layer.link",
+        id: box,
+        link: { field: "tokenBindings", property: "radius", value: null },
+      },
+    },
+  ])("holds back $name for a server that cannot read it", async ({ op }) => {
+    server.canRead = (message) =>
+      !Predicate.isTagged(message, "PushPatch") ||
+      message.patch.ops.every((sent) => sent.op !== op.op);
+
+    const { client, start, edit } = openSession();
+    await start();
+    edit(op);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(server.addresses).toHaveLength(2);
+    expect(client.getSnapshot().status).toBe("held");
+    expect(client.getSnapshot().pendingCount).toBe(1);
+    expect(client.getSnapshot().heldWarning).toMatch(/older version.*layer changes/i);
     client.stop();
   });
 

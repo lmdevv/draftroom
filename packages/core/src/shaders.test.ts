@@ -1,7 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import { LayerOverrideFieldSet } from "./collab-schema.ts";
 import {
   applyShaderPreset,
+  changeColorToken,
+  ColorTokenId,
+  ComponentId,
   decodeLayers,
   defaultShaderFill,
   encodeLayers,
@@ -10,26 +14,43 @@ import {
   fromSheet,
   isShaderFill,
   isShaderKind,
+  LayerFieldSet,
   LayerId,
+  legacyShaderDefaultFit,
   migrateLegacyShaderFill,
   newLayer,
+  PageId,
   pasteStyles,
   patchShaderFill,
   readDesign,
+  reconcileTokens,
   shaderDefinition,
   ShaderFill,
   shaderGroups,
   shaderKinds,
   shaderPrimaryColors,
   shaderRegistry,
+  ThemeModeId,
   validShaderFill,
+  withShaderColorToken,
   writeDesign,
+  type DesignFile,
   type LegacyShaderFill,
+  type ShaderKind,
   type Sheet,
 } from "./index.ts";
+import oldDocument from "./fixtures/shaders-before-presets.json" with { type: "json" };
 
 const samplePng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/** A fill as the version before the presets saved it: cff2662 wrote the whole document. */
+function oldFill(kind: ShaderKind) {
+  const layer = oldDocument.pages[0]?.layers.find(({ name }) => name === kind + " · new");
+  assert.isDefined(layer);
+
+  return layer.fill;
+}
 
 const box = { x: 0, y: 0, width: 120, height: 80 };
 
@@ -92,9 +113,25 @@ it.effect("validates all 30 registry shaders, their defaults, and every preset",
     assert.strictEqual(filtered.image, samplePng);
     assert.deepEqual(yield* decodeShader(filtered), filtered);
 
-    const keptImage = applyShaderPreset(filtered, "Frosted Reeds");
+    const keptImage = applyShaderPreset(filtered, "Waves");
     assert.strictEqual(keptImage.image, samplePng);
-    assert.strictEqual(keptImage.params.shape, "linesIrregular");
+    assert.strictEqual(keptImage.params.shape, "wave");
+    assert.strictEqual(keptImage.scale, 1.2);
+    assert.strictEqual(keptImage.fit, "cover");
+
+    // Verify a preset sets everything it names: colors, params, speed, scale, rotation, offset and fit.
+    const meshInk = applyShaderPreset(defaultShaderFill("mesh-gradient"), "Ink");
+    assert.deepEqual(meshInk.colors, ["#ffffff", "#000000"]);
+    assert.strictEqual(meshInk.rotation, 90);
+    assert.strictEqual(meshInk.speed, 1);
+
+    const rays = defaultShaderFill("god-rays");
+    assert.strictEqual(rays.offsetY, -0.55);
+    assert.strictEqual(rays.speed, 0.75);
+    assert.strictEqual(rays.fit, "contain");
+
+    const staticMesh = defaultShaderFill("static-mesh-gradient");
+    assert.strictEqual(staticMesh.rotation, 270);
   }),
 );
 
@@ -115,8 +152,8 @@ it.effect("rejects invalid shader kinds, parameters, colors, images, and sizing 
       { ...mesh, params: { ...mesh.params, distortion: 2 } },
       { ...mesh, params: { ...mesh.params, unknownKey: 1 } },
       { ...mesh, params: {} },
-      { ...mesh, speed: -0.1 },
-      { ...mesh, speed: 5 },
+      { ...mesh, speed: -11 },
+      { ...mesh, speed: 21 },
       { ...mesh, scale: 0 },
       { ...mesh, scale: 11 },
       { ...mesh, rotation: 500 },
@@ -329,5 +366,275 @@ it.effect("keeps group constraints and backward compatibility with existing fill
 
     const decoded = yield* readDesign(JSON.stringify(legacy));
     assert.strictEqual(decoded.pages[0].layers.length, 2);
+  }),
+);
+
+it.effect(
+  "preserves omitted old defaults on files, clipboards, instance overrides, and shared rooms",
+  () =>
+    Effect.gen(function* () {
+      // Old fills saved before Paper defaults omitted scale, rotation, offsetX, offsetY, and fit.
+      const oldPaper = oldFill("paper-texture");
+      const oldDithering = oldFill("dithering");
+      const oldStaticMesh = oldFill("static-mesh-gradient");
+      const oldGodRays = oldFill("god-rays");
+
+      const oldDotOrbit = {
+        ...oldFill("dot-orbit"),
+        params: { ...oldFill("dot-orbit").params, spreading: -1.5 },
+      };
+
+      const pageId = PageId.make("p1");
+      const compId = ComponentId.make("card");
+      const mainId = LayerId.make("main");
+      const slotId = LayerId.make("slot");
+      const instId = LayerId.make("inst");
+      const instChildId = LayerId.make("inst-child");
+
+      const oldFile = {
+        version: 2,
+        name: "Old Modern Shaders",
+        activePageId: pageId,
+        pages: [
+          {
+            id: pageId,
+            name: "Canvas",
+            layers: [
+              { ...newLayer(LayerId.make("paper"), "Rectangle", box), fill: oldPaper },
+              { ...newLayer(LayerId.make("dither"), "Rectangle", box), fill: oldDithering },
+              { ...newLayer(LayerId.make("smesh"), "Rectangle", box), fill: oldStaticMesh },
+              { ...newLayer(LayerId.make("rays"), "Rectangle", box), fill: oldGodRays },
+              { ...newLayer(LayerId.make("orbit"), "Rectangle", box), fill: oldDotOrbit },
+              {
+                ...newLayer(mainId, "Frame", box),
+                componentId: compId,
+                fill: "#ffffff",
+              },
+              {
+                ...newLayer(slotId, "Rectangle", box, mainId),
+                fill: "#111111",
+              },
+              {
+                ...newLayer(instId, "Frame", box),
+                instanceOf: compId,
+                overrides: { [slotId]: { fill: { fill: oldPaper } } },
+                fill: "#ffffff",
+              },
+              {
+                ...newLayer(instChildId, "Rectangle", box, instId),
+                sourceNodeId: slotId,
+                fill: oldPaper,
+              },
+            ],
+          },
+        ],
+      };
+
+      // 1. Design file read materializes the exact old implicit defaults and round-trips identically.
+      const decoded = yield* readDesign(JSON.stringify(oldFile));
+      const [paperL, ditherL, smeshL, raysL, orbitL, , , instL] = decoded.pages[0].layers;
+
+      assert.isDefined(paperL);
+      assert.isDefined(ditherL);
+      assert.isDefined(smeshL);
+      assert.isDefined(raysL);
+      assert.isDefined(orbitL);
+      assert.isDefined(instL);
+
+      assert.isTrue(isShaderFill(paperL.fill));
+
+      if (isShaderFill(paperL.fill)) {
+        assert.strictEqual(paperL.fill.scale, 1);
+        assert.strictEqual(paperL.fill.rotation, 0);
+        assert.strictEqual(paperL.fill.offsetX, 0);
+        assert.strictEqual(paperL.fill.offsetY, 0);
+        assert.strictEqual(paperL.fill.fit, "cover");
+      }
+
+      if (isShaderFill(ditherL.fill)) {
+        assert.strictEqual(ditherL.fill.scale, 1);
+        assert.strictEqual(ditherL.fill.fit, "contain");
+      }
+
+      if (isShaderFill(smeshL.fill)) {
+        assert.strictEqual(smeshL.fill.rotation, 0);
+      }
+
+      if (isShaderFill(raysL.fill)) {
+        assert.strictEqual(raysL.fill.offsetY, 0);
+      }
+
+      if (isShaderFill(orbitL.fill)) {
+        assert.strictEqual(orbitL.fill.params.spreading, -1.5);
+      }
+
+      // 2. Instance override fill also materializes the old defaults.
+      const overrideFill = instL.overrides?.[slotId]?.fill?.fill;
+      assert.isDefined(overrideFill);
+      assert.isTrue(isShaderFill(overrideFill));
+
+      if (isShaderFill(overrideFill)) {
+        assert.strictEqual(overrideFill.scale, 1);
+        assert.strictEqual(overrideFill.fit, "cover");
+      }
+
+      // Round-trip is idempotent.
+      const saved = yield* writeDesign(decoded);
+      assert.deepEqual(yield* readDesign(saved), decoded);
+
+      // 3. Layer clipboard payload without sizing preserves old defaults.
+      const rawClipboard =
+        "Draftroom layers v1\n" +
+        JSON.stringify([{ ...newLayer(LayerId.make("clip"), "Rectangle", box), fill: oldPaper }]);
+
+      const pastedLayers = yield* decodeLayers(rawClipboard);
+      const clipped = pastedLayers[0]?.fill;
+      assert.isTrue(clipped !== undefined && isShaderFill(clipped));
+
+      if (clipped !== undefined && isShaderFill(clipped)) {
+        assert.strictEqual(clipped.scale, 1);
+        assert.strictEqual(clipped.fit, legacyShaderDefaultFit("paper-texture"));
+      }
+
+      // 4. Style clipboard payload without sizing preserves old defaults.
+      const rawStyle =
+        "Draftroom styles v1\n" +
+        JSON.stringify({
+          kind: "Rectangle",
+          fill: oldGodRays,
+          opacity: 1,
+          radius: 0,
+        });
+
+      const target = newLayer(LayerId.make("t"), "Rectangle", box);
+
+      const styled = yield* pasteStyles(
+        { version: 1, name: "S", layers: [target] },
+        new Set([target.id]),
+        rawStyle,
+      );
+
+      const pastedFill = styled.layers[0]?.fill;
+      assert.isTrue(pastedFill !== undefined && isShaderFill(pastedFill));
+
+      if (pastedFill !== undefined && isShaderFill(pastedFill)) {
+        assert.strictEqual(pastedFill.offsetY, 0);
+        assert.strictEqual(pastedFill.scale, 1);
+      }
+
+      // 5. Shared room sync ops (LayerFieldSet and LayerOverrideFieldSet) materialize old defaults.
+      const decodeFieldSet = Schema.decodeUnknownEffect(LayerFieldSet);
+      const decodeOverrideSet = Schema.decodeUnknownEffect(LayerOverrideFieldSet);
+      const roomField = yield* decodeFieldSet({ field: "fill", value: oldPaper });
+
+      const roomOverride = yield* decodeOverrideSet({
+        field: "fill",
+        value: { fill: oldStaticMesh },
+      });
+
+      if (roomField.field === "fill" && isShaderFill(roomField.value)) {
+        assert.strictEqual(roomField.value.scale, 1);
+        assert.strictEqual(roomField.value.fit, "cover");
+      }
+
+      if (roomOverride.field === "fill" && isShaderFill(roomOverride.value.fill)) {
+        assert.strictEqual(roomOverride.value.fill.rotation, 0);
+      }
+    }),
+);
+
+it.effect("links shader colors to color tokens across theme modes, edits, and deletion", () =>
+  Effect.gen(function* () {
+    const pageId = PageId.make("p1");
+    const darkId = ThemeModeId.make("dark");
+    const brandId = ColorTokenId.make("brand");
+
+    const baseFill = withShaderColorToken(
+      {
+        ...defaultShaderFill("mesh-gradient"),
+        colors: ["#ff0000", "#0000ff"],
+      },
+      "colors.0",
+      brandId,
+    );
+
+    const layer = {
+      ...newLayer(LayerId.make("mesh"), "Rectangle", box),
+      fill: baseFill,
+    };
+
+    const file: DesignFile = {
+      version: 2,
+      name: "Shader Tokens",
+      activePageId: pageId,
+      themeModes: [{ id: darkId, name: "Dark" }],
+      colorTokens: [
+        {
+          id: brandId,
+          name: "Brand",
+          value: "#ff0000",
+          overrides: [{ modeId: darkId, value: "#00ff00" }],
+        },
+      ],
+      pages: [{ id: pageId, name: "Canvas", layers: [layer] }],
+    };
+
+    // Round-trip with token link.
+    assert.deepEqual(yield* readDesign(yield* writeDesign(file)), file);
+
+    // Switching theme mode reconciles the linked shader color.
+    const darkFile = reconcileTokens({ ...file, themeMode: darkId }, file);
+    const darkFill = darkFile.pages[0].layers[0]?.fill;
+    assert.isTrue(darkFill !== undefined && isShaderFill(darkFill));
+
+    if (darkFill !== undefined && isShaderFill(darkFill)) {
+      assert.strictEqual(darkFill.colors?.[0], "#00ff00");
+      assert.strictEqual(darkFill.colorTokens?.["colors.0"], brandId);
+    }
+
+    // Editing the token updates the linked shader color.
+    const edited = yield* changeColorToken(file, {
+      kind: "edit",
+      id: brandId,
+      name: "Brand",
+      value: "#123456",
+    });
+
+    const editedFill = edited.pages[0].layers[0]?.fill;
+
+    if (editedFill !== undefined && isShaderFill(editedFill)) {
+      assert.strictEqual(editedFill.colors?.[0], "#123456");
+    }
+
+    // Deleting the token detaches the shader color token link while keeping the last color.
+    const deleted = yield* changeColorToken(edited, { kind: "delete", id: brandId });
+    const detachedFill = deleted.pages[0].layers[0]?.fill;
+
+    if (detachedFill !== undefined && isShaderFill(detachedFill)) {
+      assert.strictEqual(detachedFill.colors?.[0], "#123456");
+      assert.isUndefined(detachedFill.colorTokens);
+    }
+  }),
+);
+
+it.effect("opens shaders from the version before the presets with every value they had", () =>
+  Effect.gen(function* () {
+    const [page] = (yield* readDesign(JSON.stringify(oldDocument))).pages;
+    const saved = oldDocument.pages[0]?.layers ?? [];
+    const covers = ["paper-texture", "fluted-glass", "water", "image-dithering"];
+    covers.push("halftone-dots", "halftone-cmyk", "lens-distortion");
+    assert.strictEqual(new Set(saved.map(({ fill }) => fill.kind)).size, shaderKinds.length);
+    assert.lengthOf(page.layers, saved.length);
+
+    for (const [index, { fill, name }] of saved.entries()) {
+      const opened = page.layers[index]?.fill;
+      assert.isTrue(opened !== undefined && isShaderFill(opened), name);
+
+      if (opened === undefined || !isShaderFill(opened)) continue;
+      const { scale, rotation, offsetX, offsetY, fit, ...rest } = opened;
+      assert.deepEqual<unknown>(rest, fill, name);
+      assert.deepEqual([scale, rotation, offsetX, offsetY], [1, 0, 0, 0], name);
+      assert.strictEqual(fit === "cover", covers.includes(fill.kind), name);
+    }
   }),
 );

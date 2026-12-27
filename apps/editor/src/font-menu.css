@@ -42,7 +42,7 @@
   inset: auto;
   margin: 0;
   padding: 0;
-  z-index: 40;
+  z-index: 70;
   width: 264px;
   background: white;
   border: 1px solid var(--line);

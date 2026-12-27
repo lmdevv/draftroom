@@ -320,22 +320,22 @@ export const tools = [
   ),
   tool(
     "get_jsx",
-    "Read editing-oriented React JSX with internal layer IDs and inline styles (default) or Tailwind CSS classes. Set liveShaders true to emit @paper-design/shaders-react components instead of static fallbacks. Instances of linked components emit their linked import and component props.",
+    "Read editing-oriented React JSX with internal layer IDs, content slot markers (`data-content-slot`), and inline styles (default) or Tailwind CSS classes. Set liveShaders true to emit @paper-design/shaders-react components instead of static fallbacks. Instances of linked components emit their linked import, props, `children` slot content, and named slot props.",
     jsxQuery,
   ),
   tool(
     "export_jsx",
-    "Export clean codebase-ready React JSX without internal editor node IDs or editor-only attributes. Set styles to 'inline' (default) or 'tailwind', and liveShaders true to emit @paper-design/shaders-react components.",
+    "Export clean codebase-ready React JSX without internal editor node IDs or editor-only attributes. Set styles to 'inline' (default) or 'tailwind', and liveShaders true to emit @paper-design/shaders-react components. Linked component instances emit `children` and named slot props for customized content slots.",
     jsxQuery,
   ),
   tool(
     "get_jsx_component",
-    "Read a typed React TSX component module, prop definitions, variants and link metadata for a component by componentId or nodeId (main component, variant or instance).",
+    "Read a typed React TSX component module, prop definitions, content slots (`children` and named ReactNode slot props), variants and link metadata for a component by componentId or nodeId (main component, variant or instance).",
     jsxComponentQuery,
   ),
   tool(
     "export_jsx_component",
-    "Export a clean codebase-ready React TSX component module without internal editor IDs or editor-only attributes, by componentId or nodeId.",
+    "Export a clean codebase-ready React TSX component module (including typed `ReactNode` content slot props) without internal editor IDs or editor-only attributes, by componentId or nodeId.",
     jsxComponentQuery,
   ),
   tool(
@@ -521,7 +521,7 @@ const componentPropInput = Schema.Union([
     defaultValue: propLabel,
   }),
   Schema.Struct({
-    kind: Schema.Literals(["text", "boolean"]),
+    kind: Schema.Literals(["text", "boolean", "slot"]),
     id: Schema.optionalKey(ComponentPropId),
     name: propLabel,
     slot: Schema.optionalKey(LayerId),
@@ -723,7 +723,7 @@ export const editTools = [
   ),
   tool(
     "write_html",
-    "Insert or replace a branch from inline HTML and CSS. Set format to jsx for a static JSX element or fragment with literal React style objects, no components or executable expressions. Use <x-draftroom-clone node-id='ID'></x-draftroom-clone> (or <x-paper-clone node-id='ID'></x-paper-clone>) for a fresh copy of a layer and its descendants from this file. Optional slot targets a named descendant inside targetNodeId. Returns created IDs.",
+    "Insert or replace a branch from inline HTML and CSS. Set format to jsx for a static JSX element or fragment with literal React style objects. Use <x-draftroom-clone node-id='ID'></x-draftroom-clone> (or <x-paper-clone node-id='ID'></x-paper-clone>) for a fresh copy of a layer, and <x-draftroom-instance component-id='ID'><x-draftroom-slot name='header'>...</x-draftroom-slot>...</x-draftroom-instance> for an instance with slot content. Optional slot targets a named content slot of an instance (with 'insert-children' appending or replacing defaults and 'replace' replacing the slot's content) or a named descendant inside targetNodeId. Returns created IDs.",
     Schema.Struct({
       targetNodeId: LayerId,
       format: Schema.optionalKey(Schema.Literals(["html", "jsx"])),
@@ -734,7 +734,7 @@ export const editTools = [
   ),
   tool(
     "write_jsx",
-    "Insert or replace a branch from static JSX markup in one undo step. Supports HTML elements with literal React style objects or the Tailwind classes that export_jsx writes, <svg> drawings, https links, <x-draftroom-clone node-id='ID' /> (or <x-paper-clone>), component instances via PascalCase component tags with literal props, and optional named slot targeting inside targetNodeId. Returns created IDs.",
+    "Insert or replace a branch from static JSX markup in one undo step. Supports HTML elements with literal React style objects or the Tailwind classes that export_jsx writes, <svg> drawings, https links, <x-draftroom-clone node-id='ID' /> (or <x-paper-clone>), component instances via PascalCase component tags with literal props, `children`, and named JSX slot props (pass `null` to explicitly empty a slot), and optional named slot targeting inside an instance or frame (`mode: 'insert-children'` adds into the slot; `mode: 'replace'` replaces the slot's content). Returns created IDs.",
     Schema.Struct({
       targetNodeId: LayerId,
       jsx: Schema.NonEmptyString,
@@ -762,7 +762,7 @@ export const editTools = [
   ),
   tool(
     "update_styles",
-    "Apply pixel size (or relative percentage width/height like '50%' on child layers), position (or percentage left/right and top/bottom like '10%'/'60%' on child layers for proportional stretch pins), border (shorthand, borderWidth, borderStyle, borderColor, borderPlacement, borderTop/Right/Bottom/Left; 'none' on border turns it off and 'none' on a side hides that side, both keeping width, color and style; setting one side of a border that is off shows only that side, and border goes before its sides in one call), borderRadius (one to four pixel values), individual corner radii, outline, opacity, sRGB hex or Display P3 colors, backgroundImage CSS gradients (single or comma-separated layers; linear, radial with explicit % or px radii, conic, in oklab/oklch, and color hints), backgroundBlendMode (comma-separated per-fill blend modes; plus-lighter works only on whole layers), typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle), and frame layout (display, flexDirection, flexWrap, padding, paddingTop/Right/Bottom/Left, paddingBlock, paddingInline, gap, rowGap, columnGap, alignItems including baseline/last baseline on flex rows and grids, justifyContent, alignContent, gridTemplateColumns, gridTemplateRows, gridAutoFlow, gridAutoColumns, gridAutoRows) to editable nodes. Editing a component instance or child layer stores these as instance overrides. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
+    "Apply pixel size (or relative percentage width/height like '50%' on child layers), position (or percentage left/right and top/bottom like '10%'/'60%' on child layers for proportional stretch pins), border (shorthand, borderWidth, borderStyle, borderColor, borderPlacement, borderTop/Right/Bottom/Left; 'none' on border turns it off and 'none' on a side hides that side, both keeping width, color and style; setting one side of a border that is off shows only that side, and border goes before its sides in one call), borderRadius (one to four pixel values), individual corner radii, outline, opacity, sRGB hex or Display P3 colors, backgroundImage CSS gradients (single or comma-separated layers; linear, radial with explicit % or px radii, conic, in oklab/oklch, and color hints), backgroundBlendMode (comma-separated per-fill blend modes; plus-lighter works only on whole layers), masks and clip shapes (maskImage gradients or embedded raster data URIs, maskSize, maskPosition, maskRepeat, maskComposite, maskMode, clipPath basic shapes), typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor with optional alpha, textDecorationThickness, textUnderlineOffset, textDecorationStyle, WebkitTextStroke, WebkitTextStrokeWidth, WebkitTextStrokeColor, paintOrder), and frame layout (display, flexDirection, flexWrap, padding, paddingTop/Right/Bottom/Left, paddingBlock, paddingInline, gap, rowGap, columnGap, alignItems including baseline/last baseline on flex rows and grids, justifyContent, alignContent, gridTemplateColumns, gridTemplateRows, gridAutoFlow, gridAutoColumns, gridAutoRows) to editable nodes. Editing a component instance or child layer stores these as instance overrides. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
   ),
   tool(
@@ -777,7 +777,7 @@ export const editTools = [
   ),
   tool(
     "write_jsx_component",
-    "Create or update a main component from static HTML or JSX markup and optional prop definitions in one undo step, propagating updates to all existing instances.",
+    "Create or update a main component from static HTML, JSX markup, or an exported TSX component module (`get_jsx_component` / `export_jsx_component` round-trip) and optional prop/slot definitions in one undo step, propagating updates to all existing instances while keeping filled slot content intact.",
     writeJsxComponent,
   ),
   tool(
