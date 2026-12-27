@@ -7,12 +7,16 @@ type Insert = Extract<Command, { kind: "insert" }>;
 // Allow half a pixel of measurement error between touching items.
 const tolerance = 0.5;
 
+/** The box fields along a flow and across it. */
+function flowSides(direction: "row" | "column") {
+  return direction === "row"
+    ? ({ main: "x", cross: "y", length: "width", breadth: "height" } as const)
+    : ({ main: "y", cross: "x", length: "height", breadth: "width" } as const);
+}
+
 /** Find the place in a stack that a point falls in. */
 function flowSlots(items: readonly Layer[], direction: "row" | "column") {
-  const main = direction === "row" ? "x" : "y";
-  const cross = direction === "row" ? "y" : "x";
-  const length = direction === "row" ? "width" : "height";
-  const breadth = direction === "row" ? "height" : "width";
+  const { main, cross, length, breadth } = flowSides(direction);
   const flow = items.filter((item) => !item.hidden && item.pins == null);
   const lines: Line[] = [];
   let previousEnd = 0;
@@ -73,21 +77,39 @@ export function drawnBefore(
   return flow[slotAt(pointer) ?? flow.length]?.id ?? null;
 }
 
-/** In a grid, insert before the topmost visible flow child under the pointer, or at the end. */
-function gridBefore(items: readonly Layer[], pointer: Point): LayerId | null {
-  for (const item of items.toReversed()) {
-    if (item.hidden || item.pins != null) continue;
+/**
+ * In a grid, insert before the topmost visible flow child under the pointer. Outside the cells,
+ * insert before the next cell on the same line, or else the nearest one on a later line. Past the
+ * end of a line, insert after its last cell.
+ */
+function gridBefore(
+  items: readonly Layer[],
+  direction: "row" | "column",
+  pointer: Point,
+): LayerId | null {
+  const { main, cross, length, breadth } = flowSides(direction);
+  const flow = items.filter((item) => !item.hidden && item.pins == null);
+  const reaches = (item: Layer) => pointer[main] <= item[main] + item[length];
 
-    if (
-      pointer.x >= item.x &&
-      pointer.x <= item.x + item.width &&
-      pointer.y >= item.y &&
-      pointer.y <= item.y + item.height
-    )
-      return item.id;
-  }
+  const onLine = flow.filter(
+    (item) => pointer[cross] >= item[cross] && pointer[cross] <= item[cross] + item[breadth],
+  );
 
-  return null;
+  const under = onLine.findLast((item) => reaches(item) && pointer[main] >= item[main]);
+
+  if (under !== undefined) return under.id;
+
+  const [beside] = onLine.filter(reaches).toSorted((a, b) => a[main] - b[main]);
+
+  if (beside !== undefined) return beside.id;
+
+  const [below] = flow
+    .filter((item) => item[cross] > pointer[cross] && reaches(item))
+    .toSorted((a, b) => a[cross] - b[cross] || a[main] - b[main]);
+
+  if (below !== undefined) return below.id;
+
+  return flow[flow.findLastIndex((item) => item[cross] <= pointer[cross]) + 1]?.id ?? null;
 }
 
 /** The sibling a layer dropped into a stack or grid goes before, or null for the end. */
@@ -100,10 +122,13 @@ export function stackDropBefore(
   const candidates =
     excluded === undefined ? items : items.filter((item) => !excluded.has(item.id));
 
-  if (frame.layout?.direction === "grid") return gridBefore(candidates, pointer);
   const direction = axis(frame);
 
-  return direction === undefined ? null : drawnBefore(candidates, direction, pointer);
+  if (direction === undefined) return null;
+
+  return frame.layout?.direction === "grid"
+    ? gridBefore(candidates, direction, pointer)
+    : drawnBefore(candidates, direction, pointer);
 }
 
 /** Measure lines once at pointer down. A preview can reflow the entire stack. */

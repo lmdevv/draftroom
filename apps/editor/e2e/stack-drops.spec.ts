@@ -403,3 +403,148 @@ test("multi-layer order, stack-to-stack flow, absolute child preservation, detac
   const outAfter = await centerOf(page.locator('[data-id="flowA"]'));
   expect(Math.hypot(outAfter.x - outDrop.x, outAfter.y - outDrop.y)).toBeLessThan(2);
 });
+
+test("a drag inside a stack moves a mixed selection without pulling the loose layer in", async ({
+  page,
+}) => {
+  const stack: Layer = {
+    ...newLayer(id("stack"), "Frame", { x: 200, y: 20, width: 300, height: 220 }),
+    name: "Stack",
+    fill: "#f2eadb",
+    layout: { direction: "row", gap: 12, padding: 16, align: "start", justify: "start" },
+  };
+
+  const flow: Layer = {
+    ...newLayer(id("flow"), "Rectangle", { x: 0, y: 0, width: 80, height: 60 }, stack.id),
+    name: "Flow",
+    fill: "#3a7ca5",
+  };
+
+  const badge: Layer = {
+    ...newLayer(id("badge"), "Rectangle", { x: 150, y: 120, width: 60, height: 50 }, stack.id),
+    name: "Badge",
+    fill: "#d95d39",
+    pins: { horizontal: "start", vertical: "start" },
+  };
+
+  const loose: Layer = {
+    ...newLayer(id("loose"), "Rectangle", { x: 40, y: 270, width: 70, height: 50 }),
+    name: "Loose",
+    fill: "#5b8e7d",
+  };
+
+  const layers = [stack, flow, badge, loose];
+  await open(page, layers);
+  await page.locator('[data-id="loose"]').click();
+  await page.locator('[data-id="badge"]').click({ modifiers: ["Shift"] });
+  const start = await centerOf(page.locator('[data-id="badge"]'));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  // Control turns snapping off, so the distance is exact.
+  await page.keyboard.down("Control");
+  await page.mouse.move(start.x + 8, start.y, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+
+  expect(await savedLayers(page)).toEqual([stack, flow, { ...badge, x: 158 }, { ...loose, x: 48 }]);
+  await button(page, "Undo").click();
+  expect(await savedLayers(page)).toEqual(layers);
+});
+
+test("Alt-dragging a stack child with a loose layer selected copies only the child, into its slot", async ({
+  page,
+}, info) => {
+  const loose: Layer = {
+    ...newLayer(id("loose"), "Rectangle", { x: 20, y: 200, width: 70, height: 50 }),
+    name: "Loose",
+    fill: "#5b8e7d",
+  };
+
+  const stack: Layer = {
+    ...newLayer(id("stack"), "Frame", { x: 120, y: 20, width: 460, height: 110 }),
+    name: "Stack",
+    fill: "#f2eadb",
+    layout: { direction: "row", gap: 12, padding: 16, align: "start", justify: "start" },
+  };
+
+  const a: Layer = {
+    ...newLayer(id("a"), "Rectangle", { x: 0, y: 0, width: 80, height: 60 }, stack.id),
+    name: "A",
+    fill: "#3a7ca5",
+  };
+
+  const b: Layer = { ...a, id: id("b"), name: "B", fill: "#2f6690" };
+  const c: Layer = { ...a, id: id("c"), name: "C", fill: "#d95d39" };
+  await open(page, [loose, stack, a, b, c]);
+  await page.locator('[data-id="loose"]').click();
+  await page.locator('[data-id="c"]').click({ modifiers: ["Shift"] });
+  const start = await centerOf(page.locator('[data-id="c"]'));
+  const target = await boxOf(page.locator('[data-id="a"]'));
+  await page.keyboard.down("Alt");
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x + 10, start.y, { steps: 8 });
+  await page.screenshot({ path: info.outputPath("stack-slot-copy.png") });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+
+  const after = await savedLayers(page);
+  expect(after.map((layer) => layer.name)).toEqual(["Loose", "Stack", "C", "A", "B", "C"]);
+  expect(after[5]?.id).toBe("c");
+  await expect(page.locator(`[data-row="${String(after[2]?.id)}"]`)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator('[data-row][aria-pressed="true"]')).toHaveCount(1);
+  await button(page, "Undo").click();
+  expect(await savedLayers(page)).toEqual([loose, stack, a, b, c]);
+});
+
+test("a drop in the gap between grid cells lands between them", async ({ page }) => {
+  const grid: Layer = {
+    ...newLayer(id("grid"), "Frame", { x: 200, y: 10, width: 230, height: 270 }),
+    name: "Grid",
+    fill: "#e8eef2",
+    layout: {
+      direction: "grid",
+      gap: 30,
+      padding: 15,
+      align: "start",
+      justify: "start",
+      grid: { columns: "85px 85px", rows: "60px 60px 60px", rowGap: 30, autoFlow: "row" },
+    },
+  };
+
+  const g1: Layer = {
+    ...newLayer(id("g1"), "Rectangle", { x: 0, y: 0, width: 85, height: 60 }, grid.id),
+    name: "G1",
+    fill: "#577590",
+  };
+
+  const g2: Layer = { ...g1, id: id("g2"), name: "G2", fill: "#43aa8b" };
+  const g3: Layer = { ...g1, id: id("g3"), name: "G3", fill: "#90be6d" };
+
+  const beside: Layer = {
+    ...newLayer(id("beside"), "Rectangle", { x: 20, y: 20, width: 85, height: 60 }),
+    name: "Beside",
+    fill: "#f3722c",
+  };
+
+  const above: Layer = { ...beside, id: id("above"), name: "Above", y: 120, fill: "#f94144" };
+  await open(page, [grid, g1, g2, g3, beside, above]);
+
+  const drop = async (name: string, to: { readonly x: number; readonly y: number }) => {
+    const start = await centerOf(page.locator(`[data-id="${name}"]`));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  const first = await boxOf(page.locator('[data-id="g1"]'));
+  await drop("beside", { x: first.x + first.width + 15, y: first.y + 30 });
+  expect(await childIds(page, "grid")).toEqual(["g1", "beside", "g2", "g3"]);
+  // The gap under the first column is above G2, which has moved to the second row.
+  await drop("above", { x: first.x + 40, y: first.y + first.height + 15 });
+  expect(await childIds(page, "grid")).toEqual(["g1", "beside", "above", "g2", "g3"]);
+});

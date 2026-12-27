@@ -1205,7 +1205,9 @@ export function Canvas({
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
         const target = parent === null ? undefined : current.scene.byId.get(parent);
 
+        // A grabbed layer that stays in its stack moves by itself, and so do the others.
         const joinsFlow =
+          current.moving.get(current.id)?.parent !== parent &&
           isStackFrame(target) &&
           [...current.moving.values()].some((item) => {
             const oldParent =
