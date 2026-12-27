@@ -4,10 +4,14 @@ import { archivedFolders, FolderId, Folders } from "./file-folders.ts";
 
 export { FileId };
 
+const timestamp = Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+
 const location = {
   id: FileId,
   folder: Schema.NullOr(FolderId),
   cover: Schema.optionalKey(LayerId),
+  createdAt: Schema.optionalKey(timestamp),
+  updatedAt: Schema.optionalKey(timestamp),
 };
 
 const entry = Schema.Struct({
