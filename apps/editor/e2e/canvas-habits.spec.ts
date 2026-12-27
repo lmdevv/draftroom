@@ -480,3 +480,66 @@ test.describe("Mod while dropping into a flex frame makes layer Absolute", () =>
     await expect(page.locator('[data-id="floater"]')).toHaveCount(1);
   });
 });
+
+test.describe("Enter on a hidden text layer shows it and opens the editor", () => {
+  const sheet: Sheet = {
+    version: 1,
+    name: "HiddenText",
+    layers: [
+      {
+        ...newLayer(LayerId.make("secret"), "Text", { x: 100, y: 100, width: 320, height: 60 }),
+        name: "Secret",
+        text: "Hidden note",
+        hidden: true,
+      },
+      {
+        ...newLayer(LayerId.make("locked-secret"), "Text", {
+          x: 100,
+          y: 200,
+          width: 320,
+          height: 60,
+        }),
+        name: "Locked secret",
+        text: "Stay hidden",
+        hidden: true,
+        locked: true,
+      },
+    ],
+  };
+
+  test("unhides and edits a hidden text layer as one undo step with typed text, skipping locked layers", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    // Locked hidden text stays hidden when pressing Enter.
+    await button(page, "Locked secret").click();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Edit on canvas")).toHaveCount(0);
+    await expect(page.locator('[data-id="locked-secret"]')).toHaveCount(0);
+
+    // Unlocked hidden text shows and opens the inline editor on Enter.
+    await button(page, "Secret").click();
+    await expect(page.locator('[data-id="secret"]')).toHaveCount(0);
+    await page.keyboard.press("Enter");
+
+    const field = page.getByLabel("Edit on canvas");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Hidden note");
+    await page.screenshot({ path: info.outputPath("hidden-text-revealed-editing.png") });
+
+    await field.fill("Revealed note");
+    await field.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(page.locator('[data-id="secret"] .copy')).toHaveText("Revealed note");
+
+    // One undo reverts both the typed text and hides the layer again.
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('[data-id="secret"]')).toHaveCount(0);
+
+    // Redo restores both visibility and the typed text in one step.
+    await page.keyboard.press("Control+Shift+z");
+    await expect(page.locator('[data-id="secret"] .copy')).toHaveText("Revealed note");
+  });
+});

@@ -783,16 +783,35 @@ export function Canvas({
       gesture !== null
     )
       return false;
-    const layer = editableRoots(doc.layers, id === undefined ? selection : new Set([id]))[0];
+    const targetId = id ?? selection.values().next().value;
 
-    if (layer?.path && !layer.hidden) {
+    if (targetId === undefined) return false;
+    const layer = active.byId.get(targetId);
+
+    if (layer === undefined) return false;
+    const chain = [layer, ...ancestry(active, layer.parent)];
+
+    if (chain.some((item) => item.locked)) return false;
+
+    if (layer.path && !chain.some((item) => item.hidden)) {
       pen.edit(indexScene(doc, stage.current ?? undefined), layer.id);
 
       return true;
     }
 
-    if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
-    setEditing({ kind: "text", id: layer.id, sessionKey: "inline-text:" + crypto.randomUUID() });
+    if (layer.kind !== "Text") return false;
+    const sessionKey = "inline-text:" + crypto.randomUUID();
+    const hiddenChain = chain.filter((item) => item.hidden);
+
+    if (hiddenChain.length > 0) {
+      const edits = new Map<LayerId, Patch>(
+        hiddenChain.map((item) => [item.id, { hidden: false }]),
+      );
+
+      session.dispatch({ kind: "change", edits }, { merge: { key: sessionKey, session: true } });
+    }
+
+    setEditing({ kind: "text", id: layer.id, sessionKey });
 
     return true;
   }
