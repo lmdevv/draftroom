@@ -167,9 +167,12 @@ test("Shift samples a new stop without capturing gradient controls", async ({ pa
   await page.keyboard.down("Shift");
   await page.mouse.click(origin.x - 160, origin.y);
   await page.keyboard.up("Shift");
-  await expect(field(page, "Stop 2 hex")).toHaveValue("#193548");
-  await expect(field(page, "Stop 2 position")).toHaveValue("30");
-  await expect(field(page, "Stop 4 position")).toHaveValue("90");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(field(page, "Stop 4 hex")).toHaveValue("#193548");
+  await expect(field(page, "Stop 1 position")).toHaveValue("0");
+  await expect(field(page, "Stop 4 position")).toHaveValue("100");
   await button(page, "Undo").click();
   await button(page, "Beacon").click();
   await expect(field(page, "Stop 4 position")).toHaveCount(0);

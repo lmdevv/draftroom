@@ -143,7 +143,7 @@ Select several layers or a container with children to see **Selection colors**. 
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 
-Use **Add fill** beside Fill or Color to place a translucent black paint above the current stack. The first row paints on top. Select a row to change its color, gradient, image or opacity. The arrows reorder it, the eye hides it and the minus button removes it. Color tokens stay on the original fill as you reorder. Document downloads keep hidden paints. HTML exports include visible paints only.
+Use **Add fill** beside Fill or Color to place a translucent black paint above the current stack. The first row paints on top. Select a row to change its color, gradient, image or opacity. Drag its handle or use the arrows to reorder it. The eye hides it and the minus button removes it. Color tokens stay on the original fill as you reorder. Document downloads keep hidden paints. HTML exports include visible paints only.
 
 **Fill %** changes the fill without fading children or borders. For gradients it scales each stop’s opacity. Set the border or text stroke opacity separately. Swapping solid paints exchanges their opacity values too.
 
@@ -179,7 +179,7 @@ Press S to open the shader gallery with 30 shaders and image filters. Search or 
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 
-Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The first shadow sits on top within its type. Use the arrows to reorder shadows and the eye to hide one without losing its settings. X, Y and Spread accept negative values. Blur starts at zero. Inline HTML supports `box-shadow` with pixel lengths and sRGB colors. JSON keeps hidden entries. To include an outer shadow in a raster download, export a parent frame with room around the layer.
+Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The first shadow sits on top within its type. Drag the handle or use the arrows to reorder shadows, and use the eye to hide one without losing its settings. X, Y and Spread accept negative values. Blur starts at zero. Inline HTML supports `box-shadow` with pixel lengths and sRGB colors. JSON keeps hidden entries. To include an outer shadow in a raster download, export a parent frame with room around the layer.
 
 Choose **Fill type** to switch between Solid, Image, Linear, Radial and Conic. Set the angle or center, edit each stop’s position and opacity as percentages, or reverse the colors. The plus button splits the widest interval. Select Solid to keep the first color. Use **Show fill** to hide a gradient without losing its settings. Text uses the same controls.
 
@@ -187,9 +187,9 @@ Choose how colors mix between stops: sRGB, OKLAB or OKLCH. A midpoint sets where
 
 Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color stop along the line or ring. The square moves the center of a radial or conic gradient. The outlined circle turns a linear or conic gradient. Shift constrains angles to 15° steps. Hold Ctrl or Command to bypass snapping. Escape cancels a drag or leaves gradient editing.
 
-For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking with the eyedropper to add the sampled color as a stop instead.
+For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking or pressing Enter with the eyedropper to add the color to the end of the gradient instead. It stays open for more colors, spaces all stops evenly and turns a solid fill into a linear gradient. Undo removes the added colors in one step.
 
-Click a color swatch to open the color picker. It edits sRGB and Display P3 colors in an area, with sliders, or as hex, RGB, HSL or OKLCH values. The canvas follows a drag, which is one undo step. **Previous** restores the color and its token link. The same picker edits text, page, selection, token and shader colors.
+Click a color swatch to open the color picker. It edits sRGB and Display P3 colors in an area, with sliders, or as hex, RGB, HSL or OKLCH values. The canvas follows a drag, which is one undo step. **Previous** restores the color and its token link. The same picker edits text, page, selection, token and shader colors. Selected characters of a text can have their own color and opacity.
 
 Press **I** to sample a canvas color into the selected fills. With nothing selected, it copies the sRGB hex value. Use the eyedropper beside a border or text stroke to target that paint. Move the pointer or use the arrow keys. Click or press Enter to pick, or press Escape to cancel. The pixel grid hides while you sample.
 

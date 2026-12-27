@@ -246,6 +246,9 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   border: 1.5px solid currentColor;
   border-radius: 10px;
 }
+.shadow-controls .inspector-set {
+  --reorder-line-offset: -8px;
+}
 .shadow-controls .fill-head strong {
   margin-right: auto;
   font-weight: 550;

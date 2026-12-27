@@ -89,6 +89,14 @@ dialog.eyedropper::backdrop {
   font: 600 13px monospace;
   padding: 8px 0 4px;
 }
+.sample-shift-hint {
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  color: #ffffffb8;
+  padding: 0 4px 4px;
+  white-space: nowrap;
+}
 .sample-value span {
   width: 14px;
   height: 14px;

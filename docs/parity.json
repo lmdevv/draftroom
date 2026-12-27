@@ -899,7 +899,7 @@
         "productTest": "apps/editor/e2e/rich-text.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "Inline rich-text ranges support bold, italic, numeric weight, underline, strikethrough, color and validated https/http/mailto links via an inline range toolbar with synchronized selection/focus state, single-step undo, run-boundary maintenance across insertions/deletions, HTML/React/Tailwind export, HTML import with unsafe-link filtering and save/reload persistence. Core tests live in packages/core/src/rich-text.test.ts. Undo inside the editor and the shortcuts were compared with Paper. Links and exports of ranges were not."
+      "notes": "Inline rich-text ranges support bold, italic, numeric weight, underline, strikethrough, color and validated https/http/mailto links via an inline range toolbar with synchronized selection/focus state, single-step undo, run-boundary maintenance across insertions/deletions, HTML/React/Tailwind export, HTML import with unsafe-link filtering and save/reload persistence. Core tests live in packages/core/src/rich-text.test.ts. Undo inside the editor and the shortcuts were compared with Paper. Links and exports of ranges were not. The color of selected characters has its own opacity. Text with a gradient, picture or shader offers it once the characters have a color (paint-order-and-dropper.spec.ts)."
     },
     {
       "id": "text.web-fonts",
@@ -1034,7 +1034,7 @@
         "productTest": "apps/editor/e2e/fill-stack.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Tidepool samples a zoomed layer and its PNG, checks reordered and hidden fills, gradient handles, token CSS, text clipping and HTML round trips. See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images for the individual paints and edges. Comparison pending. Partly compared with Paper on 2026-12-27."
+      "notes": "Tidepool samples a zoomed layer and its PNG, checks reordered and hidden fills, gradient handles, token CSS, text clipping and HTML round trips. See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images for the individual paints and edges. Comparison pending. Partly compared with Paper on 2026-12-27. Fill rows can be dragged into another order or moved with the arrow keys on their handle, as one undo step. An open color picker stays with its fill (paint-order-and-dropper.spec.ts, fill-order-room.spec.ts)."
     },
     {
       "id": "rendering.border-sides",
@@ -1167,7 +1167,7 @@
         "productTest": "apps/editor/e2e/eyedropper.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open. The eyedropper also works from the open color picker and the token window, where it takes one color. Escape ends only the sampling."
+      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open. The eyedropper also works from the open color picker and the token window, where it takes one color. Escape ends only the sampling. Holding Shift with a click or Enter turns a solid fill into a gradient and keeps adding evenly spaced stops as one undo step (paint-order-and-dropper.spec.ts, fill-order-room.spec.ts)."
     },
     {
       "id": "rendering.color-gamut",
@@ -1200,7 +1200,7 @@
         "productTest": "apps/editor/e2e/shadows.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "The Clay fixture checks downloaded pixels. Draftroom exports the selected bounds, so a root shadow outside that box is cropped. Compare output bounds, controls and defaults with a permitted reference. Partly compared with Paper on 2026-12-27."
+      "notes": "The Clay fixture checks downloaded pixels. Draftroom exports the selected bounds, so a root shadow outside that box is cropped. Compare output bounds, controls and defaults with a permitted reference. Partly compared with Paper on 2026-12-27. Shadow rows can be dragged into another order or moved with the arrow keys on their handle (paint-order-and-dropper.spec.ts)."
     },
     {
       "id": "rendering.effects-and-blending",
@@ -1468,7 +1468,7 @@
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only. The canvas keeps showing a color picked in the token window until it is saved or discarded (paint-order-and-dropper.spec.ts)."
     },
     {
       "id": "styles.spacing-and-radius-variables",

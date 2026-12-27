@@ -544,12 +544,12 @@ test("previews a token while its color is dragged, and changes the layers when i
   await page.mouse.up();
   await expect.poll(() => backgroundOf(linked)).toBe(original);
 
-  // The released color waits in the window until it closes.
+  // The released color stays previewed on the canvas while waiting to save on close.
   await holdSlider(page, area, [0.3, 0.3], [0.8, 0.5]);
   const recolored = await backgroundOf(linked);
   expect(recolored).not.toBe(original);
   await page.mouse.up();
-  await expect.poll(() => backgroundOf(linked)).toBe(original);
+  await expect.poll(() => backgroundOf(linked)).toBe(recolored);
   expect((await savedDesign(page)).colorTokens?.[0]?.value).toBe("#10b981");
   await expect(picker(page)).toBeVisible();
   await button(page, "Close token editor").click();

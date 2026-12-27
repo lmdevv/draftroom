@@ -20,6 +20,7 @@ import {
   parseBackgroundBlendMode,
   pasteStyles,
   readDesign,
+  reconcileFillNames,
   savedStyles,
   stackStyle,
   stackSurface,
@@ -349,4 +350,66 @@ it("puts a backdrop behind all fills without waking the mode of the lowest visib
     fillEnabled: true,
     fillOpacity: 1,
   });
+});
+
+it("reconciles local fill names with the same matching rules as shared rooms", () => {
+  let seq = 0;
+
+  const nextId = () => {
+    seq += 1;
+
+    return "f-" + String(seq);
+  };
+
+  const base: Layer = {
+    ...plain,
+    fill: "#00aa00",
+    fillStack: {
+      above: [{ fill: "#ff0000", fillEnabled: true, fillOpacity: 1 }],
+      below: [{ fill: "#0000ff", fillEnabled: true, fillOpacity: 1 }],
+    },
+  };
+
+  const start = reconcileFillNames(undefined, base, nextId);
+  assert.equal(start.primary, "base");
+  assert.deepEqual(
+    start.rows.map((row) => row.id),
+    ["f-1", "base", "f-2"],
+  );
+
+  // Reordering keeps each paint's name.
+  const reordered: Layer = {
+    ...base,
+    fillStack: {
+      above: [],
+      below: [
+        { fill: "#0000ff", fillEnabled: true, fillOpacity: 1 },
+        { fill: "#ff0000", fillEnabled: true, fillOpacity: 1 },
+      ],
+    },
+  };
+
+  const moved = reconcileFillNames(start, reordered, nextId);
+  assert.equal(moved.primary, "base");
+  assert.deepEqual(
+    moved.rows.map((row) => row.id),
+    ["base", "f-2", "f-1"],
+  );
+
+  // Removing the primary promotes the fill directly below it and keeps its name.
+  const withoutPrimary: Layer = {
+    ...base,
+    fill: "#0000ff",
+    fillStack: {
+      above: [],
+      below: [{ fill: "#ff0000", fillEnabled: true, fillOpacity: 1 }],
+    },
+  };
+
+  const promoted = reconcileFillNames(moved, withoutPrimary, nextId);
+  assert.equal(promoted.primary, "f-2");
+  assert.deepEqual(
+    promoted.rows.map((row) => row.id),
+    ["f-2", "f-1"],
+  );
 });
