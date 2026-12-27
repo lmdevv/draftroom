@@ -45,17 +45,18 @@ export function nextRenameTarget(
   return rows[(index + step + rows.length) % rows.length] ?? null;
 }
 
-/** Room for a short name in a deep row, which the list then scrolls to. */
-const MIN_FIELD_WIDTH = 96;
-
-/** A row is as wide as the whole list, so a field that fills it would scroll the list sideways. */
+/**
+ * A row is as wide as the whole list, so a field that fills it would scroll the list sideways. In a
+ * deep row the field has the least width from the styles, and the list scrolls until it is there.
+ */
 function fitBesideButtons(input: HTMLInputElement) {
   const panel = input.closest(".left-panel")?.getBoundingClientRect();
   const buttons = input.closest(".row")?.querySelector(".row-actions")?.getBoundingClientRect();
 
   if (panel === undefined || buttons === undefined) return;
   const space = buttons.left - Math.max(input.getBoundingClientRect().left, panel.left);
-  input.style.maxWidth = String(Math.max(MIN_FIELD_WIDTH, space)) + "px";
+  input.style.maxWidth = String(Math.max(0, space)) + "px";
+  input.style.scrollMarginRight = String(panel.right - buttons.left) + "px";
 }
 
 /**
