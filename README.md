@@ -33,6 +33,8 @@ Press Alt or Option with L to collapse every branch on the current page except t
 
 Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
 
+The address bar follows the open file or shared file, its page and a single selected layer, so a reload brings you back to the same place. If you paste a link to another shared file into an open tab, reload the page to open it.
+
 Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.

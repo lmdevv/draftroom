@@ -3,7 +3,10 @@ import type { Layer, LayerId } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { update } from "./inspector-fields.tsx";
 
-/** Visible editable layer rows in top-to-bottom tree order, skipping folded and blocked branches. */
+/**
+ * Visible rows whose layers can be renamed, in top-to-bottom tree order. Folded and blocked
+ * branches are left out, and so are the parts of an instance, which are named in the component.
+ */
 export function visibleEditableRows(
   scene: Scene,
   folded: ReadonlySet<LayerId>,
@@ -14,7 +17,7 @@ export function visibleEditableRows(
     for (const layer of scene.children.get(parent) ?? []) {
       const blocked = ancestorBlocked || layer.locked || layer.hidden;
 
-      if (!blocked) rows.push(layer.id);
+      if (!blocked && layer.sourceNodeId === undefined) rows.push(layer.id);
 
       if (!folded.has(layer.id)) walk(layer.id, blocked);
     }
@@ -43,31 +46,51 @@ export function nextRenameTarget(
 }
 
 /**
+ * A row is as wide as the whole list, so a field that fills it would scroll the list sideways. In a
+ * deep row the field has the least width from the styles, and the list scrolls until it is there.
+ */
+function fitBesideButtons(input: HTMLInputElement) {
+  const panel = input.closest(".left-panel")?.getBoundingClientRect();
+  const buttons = input.closest(".row")?.querySelector(".row-actions")?.getBoundingClientRect();
+
+  if (panel === undefined || buttons === undefined) return;
+  const space = buttons.left - Math.max(input.getBoundingClientRect().left, panel.left);
+  input.style.maxWidth = String(Math.max(0, space)) + "px";
+  input.style.scrollMarginRight = String(panel.right - buttons.left) + "px";
+}
+
+/**
  * Inline layer rename field inside the layer list. Enter, Escape and blur all keep the typed name
  * (falling back to the old name when empty), and Tab / Shift+Tab advances to the adjacent visible
  * editable row without changing the selection.
  */
 export function RowName({
   layer,
+  onType,
   onStep,
   onFinish,
 }: {
   readonly layer: Layer;
+  /** The name when the field opened and the text in it, at the start and after every change. */
+  readonly onType: (id: LayerId, opened: string, typed: string) => void;
   readonly onStep: (step: 1 | -1) => void;
   readonly onFinish: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const handledRef = useRef(false);
   const [opened] = useState(layer.name);
+  const { id } = layer;
 
   useLayoutEffect(() => {
     const input = inputRef.current;
 
     if (input === null) return;
+    onType(id, opened, input.value);
+    fitBesideButtons(input);
     input.scrollIntoView({ block: "nearest" });
     input.focus({ preventScroll: true });
     input.select();
-  }, []);
+  }, [id, onType, opened]);
 
   function commit(raw: string) {
     const name = raw.trim();
@@ -84,6 +107,7 @@ export function RowName({
       className="row-name-input"
       aria-label="Rename layer"
       defaultValue={opened}
+      onChange={(event) => onType(id, opened, event.currentTarget.value)}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {

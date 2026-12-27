@@ -442,7 +442,7 @@ test.describe("Safari viewing mode", () => {
     await expect(button(page, "New folder")).toHaveCount(0);
     await button(page, "Back to editor").click();
 
-    // Switch to Page 2 before reload to verify reload keeps persisted active page unchanged.
+    // A reload shows the page the viewer was on. The stored document keeps its own active page.
     await button(page, "Next page").click();
     await expect(page.locator('[data-id="board-specs"]')).toBeVisible();
 
@@ -451,11 +451,14 @@ test.describe("Safari viewing mode", () => {
 
     await page.reload();
     await expect(viewerBar.getByRole("status")).toHaveText("Safari view-only mode");
-    await expect(page.locator('[data-id="board-editorial"]')).toBeVisible();
-    await expect(page.locator('[data-id="headline"]')).toContainText("Harbor Monograph");
+    await expect(page.locator('[data-id="board-specs"]')).toBeVisible();
+    await expect(page.locator('[data-id="board-editorial"]')).toHaveCount(0);
 
     const rawAfterReload = await page.evaluate((key) => localStorage.getItem(key), documentKey);
     expect(rawAfterReload).toBe(initialRaw);
+
+    await button(page, "Previous page").click();
+    await expect(page.locator('[data-id="headline"]')).toContainText("Harbor Monograph");
   });
 
   test("allows explicit Switch to editing and ?mode=edit override on Safari UA", async ({

@@ -834,11 +834,21 @@ Tests: [paint-order-and-dropper.spec.ts](../apps/editor/e2e/paint-order-and-drop
 
 ## Large files
 
-With 5,000 layers, an edit keeps the page busy 2.6 to 7.7 times less than before, alone and in a room, not counting the layer list. Only changed layers are checked, written and compared. Unchanged layers stay the same objects, so the canvas skips them and undo steps share them. After 90 edits the page uses 25 MB instead of 70 MB. Saving still happens at once, with every check of the document. Random tests compare each shortcut with the full check.
+With 5,000 layers, an edit keeps the page busy 2.6 to 7.7 times less than before, alone and in a room, measured without the layer list. Only changed layers are checked, written and compared. Unchanged layers stay the same objects, so the canvas skips them and undo steps share them. After 90 edits the page uses 25 MB instead of 70 MB. Saving still happens at once, with every check of the document. Random tests compare each shortcut with the full check.
 
-Known gaps: the layer list still draws every row, and a room is copied whole into browser storage after each confirmed edit.
+Known gap: a room is copied whole into browser storage after each confirmed edit.
 
 Tests: [checking](../packages/core/src/checked-sheet.test.ts), [writing](../packages/core/src/design-writer.test.ts), [rooms](../packages/core/src/room-reuse.test.ts) and [the saved room](../apps/editor/src/collab-storage.test.ts).
+
+## Long layer lists and the browser address
+
+From 100 rows on, the layer list mounts only the rows near the visible part, and it keeps dragged, renamed and focused rows. With 5,000 layers, selecting a row took 325 ms and now takes 74 ms, and starting a rename went from 8 seconds to 0.1. The visible rows, the rename field and the drop target stay in place when someone else changes, moves or folds layers above them. A rename that someone else interrupts shows the typed name in a notice.
+
+In a browser, the address follows the open file or room, its page and a single selected layer, so a reload returns to the same place. A pasted link to another shared file stays in the address until a reload opens it. [The decision](decisions/0008-links-and-offline-edits.md) has the rules.
+
+Known gaps: with several tabs, a reload can open the file that another tab opened last. The list was not tried in Safari or with VoiceOver.
+
+Tests: [long lists](../apps/editor/e2e/layer-list-large.spec.ts), [two people](../apps/editor/e2e/layer-list-room.spec.ts), [icons and address](../apps/editor/e2e/layer-list-and-address.spec.ts) and [reloads](../apps/editor/e2e/address-reload.spec.ts).
 
 ## Next
 

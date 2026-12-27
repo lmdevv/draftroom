@@ -749,7 +749,7 @@
         "productTest": "apps/editor/e2e/hierarchy.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison."
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison. Lists of 100 rows or more mount only the rows near the visible part. layer-list-large.spec.ts covers drags, renames, focus, empty slots and zoom in such lists, and layer-list-room.spec.ts a second person who changes layers above the visible ones."
     },
     {
       "id": "documents.collapse-tree",
@@ -2535,7 +2535,7 @@
         "productTest": "apps/editor/e2e/layer-links.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it."
+      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it. In a browser the address follows the open file or room, its page and a single selected layer. address-reload.spec.ts covers reloads right after a change, pasted links, two servers with one room ID, refused address changes and viewers."
     },
     {
       "id": "documents.other-styles",
