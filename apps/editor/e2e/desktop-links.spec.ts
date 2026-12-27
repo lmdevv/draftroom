@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Redacted, Result } from "effect";
 import { fromSheet, LayerId, newLayer, PageId, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
+import { readAdminToken, readSentInvites } from "./desktop-collab-fixture.ts";
 import { parseDesktopLink } from "../src/desktop-link.ts";
 import { createE2eDb } from "./collab-fixture.ts";
 import { menuItem, pick, savedText } from "./menu.ts";
@@ -295,6 +296,186 @@ test("Open links in desktop app hands off room links without connecting until Co
     }
   } finally {
     if (server !== undefined) await server.close();
+    await remove();
+  }
+});
+
+/** Record launches of the desktop app instead of asking the computer to open it. */
+function recordLaunches(page: Page) {
+  return page.addInitScript(() => {
+    window.launchedDesktopUrls = [];
+    document.addEventListener(
+      "click",
+      (event) => {
+        const { target } = event;
+
+        if (target instanceof HTMLAnchorElement && target.href.startsWith("draftroom://")) {
+          event.preventDefault();
+          window.launchedDesktopUrls?.push(target.href);
+        }
+      },
+      true,
+    );
+  });
+}
+
+async function turnOnDesktopLinks(page: Page) {
+  await page.goto("/");
+  await expect(page.locator('[data-id="poster"]')).toBeVisible();
+  await button(page, "Main menu").click();
+  await pick(page, "Open links in desktop app");
+  await page.keyboard.press("Escape");
+}
+
+const handoffHeading = (page: Page) =>
+  page.getByRole("heading", { name: "Opened in the desktop app" });
+
+const synced = (page: Page) => page.locator('[data-collab-status="synced"]');
+
+test("A room chosen in a browser tab stays there after a reload and after going back", async ({
+  browser,
+}) => {
+  const { dbPath, remove } = await createE2eDb();
+  const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath });
+  const context = await browser.newContext();
+
+  try {
+    const [first, second] = await Promise.all([
+      server.createRoom({ design: makeRoomDoc().doc }),
+      server.createRoom({ design: makeRoomDoc().doc }),
+    ]);
+
+    const hash = (room: typeof first) =>
+      "/#" +
+      new URLSearchParams({
+        room: room.roomId,
+        token: Redacted.value(room.viewerToken),
+        server: server.wsUrl,
+      }).toString();
+
+    const page = await context.newPage();
+    await recordLaunches(page);
+    await turnOnDesktopLinks(page);
+
+    await page.goto("about:blank");
+    await page.goto(hash(first));
+    await button(page, "Continue here").click();
+    await expect(synced(page)).toBeVisible({ timeout: 10_000 });
+
+    await page.reload();
+    await expect(synced(page)).toBeVisible({ timeout: 10_000 });
+    await expect(handoffHeading(page)).toHaveCount(0);
+
+    await page.goto("about:blank");
+    await page.goBack();
+    await expect(synced(page)).toBeVisible({ timeout: 10_000 });
+
+    // Another room in this tab, and this room in another tab, still go to the desktop app.
+    await page.goto("about:blank");
+    await page.goto(hash(second));
+    await expect(handoffHeading(page)).toBeVisible();
+    const other = await context.newPage();
+    await recordLaunches(other);
+    await other.goto(hash(first));
+    await expect(handoffHeading(other)).toBeVisible();
+  } finally {
+    await context.close();
+    await server.close();
+    await remove();
+  }
+});
+
+test("A file shared or an invitation accepted in the browser stays in that tab", async ({
+  browser,
+}) => {
+  const { dbPath, remove } = await createE2eDb();
+  const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath });
+  const owner = await browser.newContext();
+  const guest = await browser.newContext();
+
+  try {
+    const page = await owner.newPage();
+    await recordLaunches(page);
+    await turnOnDesktopLinks(page);
+    await page.getByTestId("share-button").click();
+    const share = page.getByTestId("share-dialog");
+    await share.getByLabel("Collaboration server").fill(server.url);
+    await share.getByLabel("Your name").fill("Alice");
+    await share.getByLabel("Your email").fill("alice@example.test");
+    await share.getByLabel("Server admin credential").fill(readAdminToken(server));
+    await share.getByTestId("confirm-upload-share").click();
+    await expect(synced(page)).toBeVisible({ timeout: 15_000 });
+    await share.getByLabel("Invite email address").fill("bob@example.test");
+    await share.getByRole("button", { name: "Invite" }).click();
+    await expect(share.getByText("Sent 1 invitation.")).toBeVisible();
+
+    await page.reload();
+    await expect(synced(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => window.launchedDesktopUrls)).toEqual([]);
+
+    const mail = (await readSentInvites(server)).find((item) => item.to === "bob@example.test");
+
+    if (mail === undefined) throw new Error("Expected an invitation");
+    const guestPage = await guest.newPage();
+    await recordLaunches(guestPage);
+    await turnOnDesktopLinks(guestPage);
+    await guestPage.goto("about:blank");
+    await guestPage.goto("/" + mail.inviteUrl.slice(mail.inviteUrl.indexOf("#")));
+    await guestPage.getByTestId("accept-invite-submit").click();
+    await expect(synced(guestPage)).toBeVisible({ timeout: 15_000 });
+
+    await guestPage.reload();
+    await expect(synced(guestPage)).toBeVisible({ timeout: 10_000 });
+    expect(await guestPage.evaluate(() => window.launchedDesktopUrls)).toEqual([]);
+  } finally {
+    await owner.close();
+    await guest.close();
+    await server.close();
+    await remove();
+  }
+});
+
+test("A second link on the Continue here page replaces the first one", async ({ browser }) => {
+  const { dbPath, remove } = await createE2eDb();
+  const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath });
+  const context = await browser.newContext();
+
+  try {
+    const named = (name: string) => server.createRoom({ design: { ...makeRoomDoc().doc, name } });
+    const [first, second] = await Promise.all([named("First Deck"), named("Second Deck")]);
+
+    const hash = (room: typeof first) =>
+      "#" +
+      new URLSearchParams({
+        room: room.roomId,
+        token: Redacted.value(room.viewerToken),
+        server: server.wsUrl,
+      }).toString();
+
+    const page = await context.newPage();
+    await recordLaunches(page);
+    await turnOnDesktopLinks(page);
+    await page.goto("about:blank");
+    await page.goto("/" + hash(first));
+    await expect(handoffHeading(page)).toBeVisible();
+
+    // The address bar or a click on another link changes only the part after "#".
+    const reloaded = page.waitForEvent("load");
+    await page.evaluate((next) => {
+      window.location.hash = next;
+    }, hash(second));
+    await reloaded;
+
+    const launches = () => page.evaluate(() => window.launchedDesktopUrls?.at(-1) ?? "");
+    await expect.poll(launches).toContain(second.roomId);
+    await button(page, "Open in desktop app again").click();
+    expect(await launches()).toContain(second.roomId);
+    await button(page, "Continue here").click();
+    await expect(synced(page)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByLabel("Document name")).toHaveValue("Second Deck");
+  } finally {
+    await context.close();
+    await server.close();
     await remove();
   }
 });

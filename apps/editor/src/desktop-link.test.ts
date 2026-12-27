@@ -47,6 +47,22 @@ describe("parseDesktopLink and buildDesktopRoomLink", () => {
     expect(fragment).toContain("node=hero-card");
   });
 
+  it("says that the sender is signed in without accepting any other value", () => {
+    const input = { roomId: RoomId.make("room_alpha"), wsUrl: "wss://collab.example.test/ws" };
+    const parsed = parseDesktopLink(buildDesktopRoomLink({ ...input, fromMember: true }));
+
+    if (Result.isFailure(parsed) || parsed.success.kind !== "room") {
+      throw new Error("Expected room link");
+    }
+
+    expect(parsed.success.fromMember).toBe(true);
+    expect(Redacted.value(toRoomFragment(parsed.success))).toContain("member=1");
+    expect(buildDesktopRoomLink({ ...input, fromMember: false })).not.toContain("member");
+    expect(Result.isFailure(parseDesktopLink(buildDesktopRoomLink(input) + "&member=yes"))).toBe(
+      true,
+    );
+  });
+
   it("accepts loopback ws:// servers, tokenless team links, and encoded page/layer IDs", () => {
     const teamUrl =
       "DRAFTROOM://open#room=studio_7&server=ws%3A%2F%2F127.0.0.1%3A4176%2Fws&page=Page%202&node=Card%2B1";

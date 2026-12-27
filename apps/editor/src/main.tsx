@@ -182,7 +182,12 @@ import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
-import { buildOpenInDesktopUrl, openDesktopUrl, resolveDesktopHandoff } from "./desktop-handoff.ts";
+import {
+  buildOpenInDesktopUrl,
+  openDesktopUrl,
+  rememberBrowserRoom,
+  resolveDesktopHandoff,
+} from "./desktop-handoff.ts";
 import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { parseUrlFragment, type LinkTarget } from "./deep-link.ts";
@@ -1992,6 +1997,12 @@ function Editor() {
   });
 
   desktopActionsRef.current = desktop;
+
+  useEffect(() => {
+    if (desktopKey !== undefined || collabState.roomId === null || collabState.wsUrl === null)
+      return;
+    rememberBrowserRoom({ roomId: collabState.roomId, wsUrl: collabState.wsUrl });
+  }, [collabState.roomId, collabState.wsUrl]);
 
   const leaveActiveRoom = useCallback(() => {
     if (desktop !== null) {

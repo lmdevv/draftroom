@@ -1,7 +1,11 @@
 import { Redacted, Result } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LayerId, PageId, RoomId } from "@draftroom/core";
-import { buildOpenInDesktopUrl, resolveDesktopHandoff } from "./desktop-handoff.ts";
+import {
+  buildOpenInDesktopUrl,
+  rememberBrowserRoom,
+  resolveDesktopHandoff,
+} from "./desktop-handoff.ts";
 import { parseDesktopLink } from "./desktop-link.ts";
 import { isOpenLinksInDesktopEnabled, OPEN_LINKS_IN_DESKTOP_KEY } from "./preferences.ts";
 
@@ -33,6 +37,14 @@ afterEach(() => {
     Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
+
+const decide = (room: string, host: string) =>
+  resolveDesktopHandoff({
+    hash: "#room=" + room + "&token=t&server=wss%3A%2F%2F" + host + "%2Fws",
+    search: "",
+    isDesktop: false,
+    openLinksInDesktop: true,
+  }).kind;
 
 describe("open links in desktop app setting", () => {
   it("defaults to off, reads saved boolean values, and falls back safely on corrupt or inaccessible storage", () => {
@@ -191,5 +203,64 @@ describe("resolveDesktopHandoff and buildOpenInDesktopUrl", () => {
 
     expect(memberUrl).not.toBeNull();
     expect(memberUrl).not.toContain("private-member-session");
+  });
+
+  it("says that the browser is signed in, without its session", () => {
+    const origin = "https://collab.example.test";
+
+    stubLocalStorage(
+      new Map([
+        [
+          "draftroom.collab.sessions.v1",
+          JSON.stringify({
+            [origin]: {
+              sessionToken: "private-member-session",
+              memberId: "mem_1",
+              principalId: "member:mem_1",
+              email: "bob@example.test",
+              displayName: "Bob",
+              role: "editor",
+              teamId: "team_1",
+            },
+          }),
+        ],
+      ]),
+    );
+
+    const decision = resolveDesktopHandoff({
+      hash: "#room=room_9&token=viewer-secret&server=wss%3A%2F%2Fcollab.example.test%2Fws",
+      search: "",
+      isDesktop: false,
+      openLinksInDesktop: true,
+    });
+
+    if (decision.kind !== "handoff") throw new Error("Expected handoff");
+    expect(decision.desktopUrl).toContain("member=1");
+    expect(decision.desktopUrl).toContain("token=viewer-secret");
+    expect(decision.desktopUrl).not.toContain("private-member-session");
+  });
+
+  it("keeps a room in the browser tab that opened it, for that room and server only", () => {
+    const saved = new Map<string, string>();
+
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        saved.set(key, value);
+      },
+    });
+
+    try {
+      expect(decide("room_1", "one.example.test")).toBe("handoff");
+      rememberBrowserRoom({ roomId: RoomId.make("room_1"), wsUrl: "wss://one.example.test/ws" });
+      expect(decide("room_1", "one.example.test")).toBe("load-in-browser");
+      expect(decide("room_2", "one.example.test")).toBe("handoff");
+      expect(decide("room_1", "two.example.test")).toBe("handoff");
+      expect([...saved.values()].join()).not.toContain("token");
+      saved.set([...saved.keys()].join(), "{broken");
+      expect(decide("room_1", "one.example.test")).toBe("handoff");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

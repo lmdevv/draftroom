@@ -69,6 +69,7 @@ const DesktopRoomFragmentSchema = Schema.Struct({
   token: Schema.optionalKey(SafeToken),
   page: Schema.optionalKey(SafePageId),
   node: Schema.optionalKey(SafeLayerId),
+  member: Schema.optionalKey(Schema.Literal("1")),
 });
 
 const DesktopInviteFragmentSchema = Schema.Struct({
@@ -110,6 +111,8 @@ export type DesktopRoomLink = {
   readonly token?: Redacted.Redacted;
   readonly pageId?: PageId;
   readonly layerId?: LayerId;
+  /** The link came from a browser that is signed in to the server. It never carries that session. */
+  readonly fromMember?: true;
 };
 
 /** Parsed, validated one-time invitation link received through `draftroom://open#...`. */
@@ -468,6 +471,7 @@ export function parseDesktopLink(raw: string): Result.Result<DesktopLink, Deskto
     ...(decoded.value.token !== undefined && { token: Redacted.make(decoded.value.token) }),
     ...(decoded.value.page !== undefined && { pageId: decoded.value.page }),
     ...(decoded.value.node !== undefined && { layerId: decoded.value.node }),
+    ...(decoded.value.member !== undefined && { fromMember: true as const }),
   });
 }
 
@@ -478,6 +482,8 @@ export type BuildDesktopRoomLinkInput = {
   readonly token?: Redacted.Redacted;
   readonly pageId?: PageId;
   readonly layerId?: LayerId;
+  /** Tell the desktop app that the sender is signed in, so it can explain why it is not. */
+  readonly fromMember?: boolean;
 };
 
 /** Build a `draftroom://open#...` URI carrying the room parameters plus optional page and layer. */
@@ -491,6 +497,8 @@ export function buildDesktopRoomLink(input: BuildDesktopRoomLinkInput): string {
   if (input.pageId !== undefined) params.set("page", input.pageId);
 
   if (input.layerId !== undefined) params.set("node", input.layerId);
+
+  if (input.fromMember === true) params.set("member", "1");
 
   return DESKTOP_LINK_SCHEME + "://open#" + params.toString();
 }
@@ -524,6 +532,8 @@ export function toRoomFragment(link: DesktopRoomLink): Redacted.Redacted {
   if (link.pageId !== undefined) params.set("page", link.pageId);
 
   if (link.layerId !== undefined) params.set("node", link.layerId);
+
+  if (link.fromMember === true) params.set("member", "1");
 
   return Redacted.make("#" + params.toString());
 }

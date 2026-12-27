@@ -16,6 +16,14 @@ export function DesktopHandoffView({
 }): ReactElement {
   const launchedRef = useRef(false);
 
+  // The address can change to another link while this page is open. Nothing here is lost by a reload.
+  useEffect(() => {
+    const reload = () => window.location.reload();
+    window.addEventListener("hashchange", reload);
+
+    return () => window.removeEventListener("hashchange", reload);
+  }, []);
+
   useEffect(() => {
     if (launchedRef.current) return;
     launchedRef.current = true;
