@@ -560,6 +560,7 @@ export {
   fromSheet,
   design as designSchema,
   isDesign,
+  designWriter,
   isDesignIncremental,
   readDesign,
   readDesignWithComments,
