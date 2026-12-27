@@ -1,25 +1,6 @@
 import "./theme-panel.css";
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
-import { createPortal } from "react-dom";
-import {
-  ArrowDown,
-  ArrowUp,
-  Palette,
-  Pencil,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-  X,
-} from "lucide-react";
+import { useContext, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowDown, ArrowUp, Palette, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Predicate, Schema } from "effect";
 import {
   ColorTokenId,
@@ -32,8 +13,9 @@ import {
   Typography,
   type ColorToken,
   type DesignFile,
+  type ModeValue,
+  NumberVariableId,
   type NumberVariable,
-  type NumberVariableId,
   type NumericThemeTokenKind,
   type ThemeMode,
   type ThemeToken,
@@ -46,6 +28,8 @@ import { DesktopFonts } from "./desktop-bridge.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies, fontFamilyLabel } from "./font-menu-model.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { MenuButton } from "./menu-buttons.tsx";
+import { Menu, type MenuAnchor } from "./menu.tsx";
 import { session } from "./session.ts";
 import { tokenId } from "./token-controls.tsx";
 import { formatThemeTokenDisplay } from "./token-binding-select.tsx";
@@ -128,6 +112,21 @@ const convertKindOptions: readonly Choice<"number" | NumericThemeTokenKind>[] = 
   { value: "fontWeight", label: "Font weight (--font-weight-*)" },
 ];
 
+/** What an edit form was opened with, so that a save writes only what the person changed. */
+type EditState<Id extends string, Value> = {
+  readonly mode: "edit";
+  readonly id: Id;
+  readonly name: string;
+  readonly value: Value;
+  /** The value that the form opened with, in the theme mode below. */
+  readonly shown: Value;
+  /** The mode whose value is shown. Undefined is Base. */
+  readonly theme: ThemeMode | undefined;
+  readonly alias: Id | "";
+  readonly hadAlias: boolean;
+  readonly hasOverride: boolean;
+};
+
 type TokenDraft =
   | {
       readonly mode: "create";
@@ -135,41 +134,79 @@ type TokenDraft =
       readonly name: string;
       readonly value: string;
     }
-  | {
-      readonly mode: "edit";
-      readonly kind: "color";
-      readonly id: ColorTokenId;
-      readonly name: string;
-      readonly value: string;
-      readonly alias: ColorTokenId | "";
-      readonly hadAlias: boolean;
-      readonly hasOverride: boolean;
-    }
+  | ({ readonly kind: "color" } & EditState<ColorTokenId, string>)
   | {
       readonly mode: "create";
       readonly kind: ThemeTokenKind;
       readonly name: string;
       readonly value: ThemeToken["value"];
     }
-  | {
-      readonly mode: "edit";
-      readonly kind: ThemeTokenKind;
-      readonly id: ThemeTokenId;
-      readonly name: string;
-      readonly value: ThemeToken["value"];
-      readonly alias: ThemeTokenId | "";
-      readonly hadAlias: boolean;
-      readonly hasOverride: boolean;
-    }
-  | {
-      readonly mode: "edit";
+  | ({ readonly kind: ThemeTokenKind } & EditState<ThemeTokenId, ThemeToken["value"]>)
+  | ({
       readonly kind: "number";
-      readonly id: NumberVariableId;
-      readonly name: string;
-      readonly value: number;
       readonly targetKind: "number" | NumericThemeTokenKind;
-      readonly hasOverride: boolean;
-    };
+    } & EditState<NumberVariableId, number>);
+
+function editState<Id extends string, Value>(
+  token: ModeValue<Value> & { readonly id: Id; readonly name: string; readonly alias?: Id },
+  theme: ThemeMode | undefined,
+): EditState<Id, Value> {
+  const value = tokenValue(token, theme?.id);
+
+  return {
+    mode: "edit",
+    id: token.id,
+    name: token.name,
+    value,
+    shown: value,
+    theme,
+    alias: token.alias ?? "",
+    hadAlias: token.alias !== undefined,
+    hasOverride:
+      theme !== undefined && token.overrides?.some((entry) => entry.modeId === theme.id) === true,
+  };
+}
+
+/** Renaming leaves every value alone. A new value goes only to the mode that the form shows. */
+function saveCommand<Id extends string, Value>(
+  draft: EditState<Id, Value>,
+  name: string,
+  value: Value,
+) {
+  const { id, alias, hadAlias, shown, theme } = draft;
+
+  if (alias !== "" || hadAlias || value === shown)
+    return { kind: "alias", id, name, target: alias === "" ? null : alias } as const;
+
+  return {
+    kind: "edit",
+    id,
+    name,
+    value,
+    ...(theme !== undefined && { modeId: theme.id }),
+  } as const;
+}
+
+type EditDraft = Extract<TokenDraft, { readonly mode: "edit" }>;
+
+function resetValue(draft: EditDraft, theme: ThemeMode) {
+  const modeId = theme.id;
+
+  if (draft.kind === "color") return session.colorToken({ kind: "reset", id: draft.id, modeId });
+
+  if (draft.kind === "number")
+    return session.numberVariable({ kind: "reset", id: draft.id, modeId });
+
+  return session.themeToken({ kind: "reset", id: draft.id, modeId });
+}
+
+function deleteToken(draft: EditDraft) {
+  if (draft.kind === "color") return session.colorToken({ kind: "delete", id: draft.id });
+
+  if (draft.kind === "number") return session.numberVariable({ kind: "delete", id: draft.id });
+
+  return session.themeToken({ kind: "delete", id: draft.id });
+}
 
 function defaultDraft(kind: MenuTokenKind): TokenDraft {
   switch (kind) {
@@ -288,7 +325,7 @@ export function ThemeTokensSection({
 }) {
   const localFamilies = useContext(DesktopFonts);
   const fileFamilies = useMemo(() => collectFileFamilies(design), [design]);
-  const modeId = activeMode?.id ?? design.themeMode;
+  const modeId = activeMode?.id;
 
   const colors = design.colorTokens ?? [];
   const typed = design.themeTokens ?? [];
@@ -298,75 +335,18 @@ export function ThemeTokensSection({
   const totalCount = colors.length + typed.length + numbers.length + types.length;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+
+  const [menu, setMenu] = useState<{
+    readonly from: "add" | "create";
+    readonly anchor: MenuAnchor;
+  }>();
+
   const [draft, setDraft] = useState<TokenDraft>();
   const [error, setError] = useState<string>();
 
-  const plusRef = useRef<HTMLButtonElement>(null);
-  const createRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [menuPos, setMenuPos] = useState({ left: 8, top: 80 });
-
-  useLayoutEffect(() => {
-    if (menuAnchor === null) return undefined;
-
-    function place() {
-      if (menuAnchor === null) return;
-      const rect = menuAnchor.getBoundingClientRect();
-      const menuWidth = menuRef.current?.offsetWidth ?? 218;
-      const menuHeight = menuRef.current?.offsetHeight ?? 390;
-      const minTop = 62;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-
-      const top =
-        rect.bottom + 4 + menuHeight <= window.innerHeight - 8
-          ? Math.max(minTop, rect.bottom + 4)
-          : Math.max(
-              minTop,
-              Math.min(rect.top - menuHeight - 4, window.innerHeight - menuHeight - 8),
-            );
-
-      setMenuPos({ left: Math.round(left), top: Math.round(top) });
-    }
-
-    place();
-    window.addEventListener("resize", place);
-
-    return () => window.removeEventListener("resize", place);
-  }, [menuAnchor]);
-
-  useEffect(() => {
-    if (menuAnchor === null) return undefined;
-
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target;
-
-      if (
-        target instanceof Node &&
-        (menuRef.current?.contains(target) === true || menuAnchor?.contains(target) === true)
-      )
-        return;
-      setMenuAnchor(null);
-    }
-
-    function onKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      setMenuAnchor(null);
-    }
-
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [menuAnchor]);
 
   function openKind(kind: MenuTokenKind) {
-    setMenuAnchor(null);
     setError(undefined);
     setDraft(defaultDraft(kind));
   }
@@ -378,49 +358,25 @@ export function ThemeTokensSection({
 
   function startEditColor(token: ColorToken) {
     setError(undefined);
-    setDraft({
-      mode: "edit",
-      kind: "color",
-      id: token.id,
-      name: token.name,
-      value: tokenValue(token, modeId),
-      alias: token.alias ?? "",
-      hadAlias: token.alias !== undefined,
-      hasOverride:
-        activeMode !== undefined &&
-        token.overrides?.some((entry) => entry.modeId === activeMode.id) === true,
-    });
+    setDraft({ kind: "color", ...editState(token, activeMode) });
   }
 
   function startEditThemeToken(token: ThemeToken) {
     setError(undefined);
     setDraft({
-      mode: "edit",
       kind: token.kind,
-      id: token.id,
-      name: token.name,
-      value: themeTokenValue(token, modeId),
-      alias: token.alias ?? "",
-      hadAlias: token.alias !== undefined,
-      hasOverride:
-        activeMode !== undefined &&
-        token.overrides?.some((entry) => entry.modeId === activeMode.id) === true,
+      ...editState<ThemeTokenId, ThemeToken["value"]>(token, activeMode),
     });
   }
 
   function startEditNumber(variable: NumberVariable) {
     setError(undefined);
-    setDraft({
-      mode: "edit",
-      kind: "number",
-      id: variable.id,
-      name: variable.name,
-      value: tokenValue(variable, modeId),
-      targetKind: "number",
-      hasOverride:
-        activeMode !== undefined &&
-        variable.overrides?.some((entry) => entry.modeId === activeMode.id) === true,
-    });
+    setDraft({ kind: "number", targetKind: "number", ...editState(variable, activeMode) });
+  }
+
+  function finish(problem: string | undefined) {
+    if (problem !== undefined) setError(problem);
+    else closeDraft();
   }
 
   function submitDraft() {
@@ -434,59 +390,38 @@ export function ThemeTokensSection({
     }
 
     if (draft.kind === "color") {
-      const problem =
-        draft.mode === "create"
-          ? session.colorToken({
-              kind: "define",
-              id: ColorTokenId.make(tokenId(trimmed)),
-              name: trimmed,
-              value: draft.value,
-            })
-          : draft.alias !== "" || draft.hadAlias
-            ? session.colorToken({
-                kind: "alias",
-                id: draft.id,
-                name: trimmed,
-                target: draft.alias === "" ? null : draft.alias,
-              })
-            : session.colorToken({
-                kind: "edit",
-                id: draft.id,
+      finish(
+        session.colorToken(
+          draft.mode === "create"
+            ? {
+                kind: "define",
+                id: ColorTokenId.make(tokenId(trimmed)),
                 name: trimmed,
                 value: draft.value,
-                ...(activeMode !== undefined && { modeId: activeMode.id }),
-              });
-
-      if (problem !== undefined) setError(problem);
-      else closeDraft();
+              }
+            : saveCommand(draft, trimmed, draft.value),
+        ),
+      );
 
       return;
     }
 
     if (draft.kind === "number") {
-      if (draft.targetKind !== "number") {
-        const problem = session.convertNumberVariableKind({
-          kind: "convert",
-          id: draft.id,
-          targetKind: draft.targetKind,
-        });
+      const { id, value, shown, theme, targetKind } = draft;
 
-        if (problem !== undefined) setError(problem);
-        else closeDraft();
-
-        return;
-      }
-
-      const problem = session.numberVariable({
-        kind: "edit",
-        id: draft.id,
-        name: trimmed,
-        value: draft.value,
-        ...(activeMode !== undefined && { modeId: activeMode.id }),
-      });
-
-      if (problem !== undefined) setError(problem);
-      else closeDraft();
+      finish(
+        targetKind === "number"
+          ? session.numberVariable(saveCommand(draft, trimmed, value))
+          : session.convertNumberVariableKind({
+              kind: "convert",
+              id,
+              targetKind,
+              name: trimmed,
+              ...(value !== shown && {
+                edit: { value, ...(theme !== undefined && { modeId: theme.id }) },
+              }),
+            }),
+      );
 
       return;
     }
@@ -526,32 +461,12 @@ export function ThemeTokensSection({
         return;
       }
 
-      const problem = session.themeToken(command);
-
-      if (problem !== undefined) setError(problem);
-      else closeDraft();
+      finish(session.themeToken(command));
 
       return;
     }
 
-    const problem =
-      draft.alias !== "" || draft.hadAlias
-        ? session.themeToken({
-            kind: "alias",
-            id: draft.id,
-            name: trimmed,
-            target: draft.alias === "" ? null : draft.alias,
-          })
-        : session.themeToken({
-            kind: "edit",
-            id: draft.id,
-            name: trimmed,
-            value: cleanValue,
-            ...(activeMode !== undefined && { modeId: activeMode.id }),
-          });
-
-    if (problem !== undefined) setError(problem);
-    else closeDraft();
+    finish(session.themeToken(saveCommand(draft, trimmed, cleanValue)));
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -619,9 +534,26 @@ export function ThemeTokensSection({
   const isEmpty = totalCount === 0;
   const isFiltering = needle !== "";
 
-  function toggleMenu(anchor: HTMLElement | null) {
-    setMenuAnchor((current) => (current === anchor ? null : anchor));
-  }
+  const kindGroups = tokenKindGroups.map((group) =>
+    group.items.map((item) => ({
+      id: item.kind,
+      label: item.label,
+      detail: item.prefix,
+      run: () => openKind(item.kind),
+    })),
+  );
+
+  const presets = isEmpty
+    ? []
+    : [
+        {
+          id: "starter",
+          label: "Use starter theme",
+          run: () => {
+            session.applyStarterTheme();
+          },
+        },
+      ];
 
   const draftDescriptor =
     draft === undefined || draft.kind === "number" ? undefined : descriptorByKind.get(draft.kind);
@@ -632,8 +564,18 @@ export function ThemeTokensSection({
       : draft.kind === "color"
         ? colors.filter((token) => token.id !== draft.id)
         : draft.kind === "number"
-          ? []
+          ? numbers.filter((token) => token.id !== draft.id)
           : typed.filter((token) => token.kind === draft.kind && token.id !== draft.id);
+
+  const converting = draft?.kind === "number" && draft.targetKind !== "number";
+
+  // A number variable can only follow another number variable, so these links end.
+  const endingLinks = converting
+    ? numbers.filter((token) => token.alias === draft.id).map((token) => token.name)
+    : [];
+
+  const linked =
+    draft?.mode === "edit" && (converting ? draft.hadAlias : draft.alias !== "" || draft.hadAlias);
 
   return (
     <div className="theme-tokens-panel">
@@ -660,18 +602,14 @@ export function ThemeTokensSection({
         >
           <Search />
         </button>
-        <button
-          ref={plusRef}
-          type="button"
+        <MenuButton
           className="fill-toggle"
-          title="Add token"
-          aria-label="Add token"
-          aria-haspopup="menu"
-          aria-expanded={menuAnchor !== null && menuAnchor === plusRef.current}
-          onClick={() => toggleMenu(plusRef.current)}
+          label="Add token"
+          expanded={menu?.from === "add"}
+          open={(anchor) => setMenu({ from: "add", anchor })}
         >
           <Plus />
-        </button>
+        </MenuButton>
       </div>
 
       {searchOpen ? (
@@ -751,7 +689,7 @@ export function ThemeTokensSection({
             />
           ) : null}
 
-          {draft.mode === "edit" && draft.kind !== "number" && sameKindAliases.length > 0 ? (
+          {draft.mode === "edit" && !converting && sameKindAliases.length > 0 ? (
             <SelectField<string>
               label="Alias of"
               value={draft.alias}
@@ -767,6 +705,11 @@ export function ThemeTokensSection({
                     ...draft,
                     alias: nextAlias === "" ? "" : ColorTokenId.make(nextAlias),
                   });
+                } else if (draft.kind === "number") {
+                  setDraft({
+                    ...draft,
+                    alias: nextAlias === "" ? "" : NumberVariableId.make(nextAlias),
+                  });
                 } else {
                   setDraft({
                     ...draft,
@@ -777,53 +720,37 @@ export function ThemeTokensSection({
             />
           ) : null}
 
-          {draft.mode === "edit" &&
-          draft.kind !== "number" &&
-          (draft.alias !== "" || draft.hadAlias) ? (
-            <small>
-              {draft.alias !== ""
-                ? "Follows the linked token in every mode."
-                : "Save to unlink and edit independently."}
-            </small>
-          ) : draft.kind === "number" && draft.targetKind !== "number" ? (
+          {converting ? (
             <small>
               Converts this legacy number variable into a typed token. Compatible layer bindings
               migrate automatically.
+              {endingLinks.length > 0
+                ? " These variables stop following it and keep their values: " +
+                  endingLinks.join(", ") +
+                  "."
+                : null}
+            </small>
+          ) : null}
+
+          {linked ? (
+            <small>
+              {converting
+                ? "It stops following its alias and keeps its values in every mode."
+                : draft.alias !== ""
+                  ? "Follows the linked token in every mode."
+                  : "Save to unlink and edit independently."}
             </small>
           ) : (
             <>
-              {draft.mode === "edit" && activeMode !== undefined ? (
+              {draft.mode === "edit" && draft.theme !== undefined ? (
                 <>
-                  <small>Editing value for {activeMode.name}.</small>
+                  <small>Editing value for {draft.theme.name}.</small>
                   {draft.hasOverride ? (
                     <button
                       type="button"
                       className="reset-mode"
                       onClick={() => {
-                        let problem: string | undefined;
-
-                        if (draft.kind === "color") {
-                          problem = session.colorToken({
-                            kind: "reset",
-                            id: draft.id,
-                            modeId: activeMode.id,
-                          });
-                        } else if (draft.kind === "number") {
-                          problem = session.numberVariable({
-                            kind: "reset",
-                            id: draft.id,
-                            modeId: activeMode.id,
-                          });
-                        } else {
-                          problem = session.themeToken({
-                            kind: "reset",
-                            id: draft.id,
-                            modeId: activeMode.id,
-                          });
-                        }
-
-                        if (problem !== undefined) setError(problem);
-                        else closeDraft();
+                        if (draft.theme !== undefined) finish(resetValue(draft, draft.theme));
                       }}
                     >
                       Reset to Base
@@ -945,20 +872,7 @@ export function ThemeTokensSection({
                 type="button"
                 title="Delete token"
                 aria-label="Delete token"
-                onClick={() => {
-                  let problem: string | undefined;
-
-                  if (draft.kind === "color") {
-                    problem = session.colorToken({ kind: "delete", id: draft.id });
-                  } else if (draft.kind === "number") {
-                    problem = session.numberVariable({ kind: "delete", id: draft.id });
-                  } else {
-                    problem = session.themeToken({ kind: "delete", id: draft.id });
-                  }
-
-                  if (problem !== undefined) setError(problem);
-                  else closeDraft();
-                }}
+                onClick={() => finish(deleteToken(draft))}
               >
                 <Trash2 />
               </button>
@@ -979,16 +893,14 @@ export function ThemeTokensSection({
           <h2>No tokens yet</h2>
           <p>Create tokens for colors, spacing, radius, and typography, or start with a preset.</p>
           <div className="theme-empty-actions">
-            <button
-              ref={createRef}
-              type="button"
+            <MenuButton
               className="left-action"
-              aria-haspopup="menu"
-              aria-expanded={menuAnchor !== null && menuAnchor === createRef.current}
-              onClick={() => toggleMenu(createRef.current)}
+              label="Create token"
+              expanded={menu?.from === "create"}
+              open={(anchor) => setMenu({ from: "create", anchor })}
             >
               Create token
-            </button>
+            </MenuButton>
             <button
               type="button"
               className="left-action-secondary"
@@ -1299,51 +1211,15 @@ export function ThemeTokensSection({
         </>
       )}
 
-      {menuAnchor !== null
-        ? createPortal(
-            <div
-              ref={menuRef}
-              role="menu"
-              aria-label="Token kinds"
-              className="theme-kind-menu"
-              style={{ left: menuPos.left, top: menuPos.top }}
-            >
-              {tokenKindGroups.map((group) => (
-                <fieldset key={group.id} aria-label={group.label} className="theme-kind-group">
-                  <div className="theme-kind-group-label">{group.label}</div>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.kind}
-                      type="button"
-                      role="menuitem"
-                      data-token-kind={item.kind}
-                      onClick={() => openKind(item.kind)}
-                    >
-                      <span>{item.label}</span>
-                      <code>{item.prefix}</code>
-                    </button>
-                  ))}
-                </fieldset>
-              ))}
-              {!isEmpty ? (
-                <fieldset aria-label="Presets" className="theme-kind-group">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuAnchor(null);
-                      session.applyStarterTheme();
-                    }}
-                  >
-                    <span>Use starter theme</span>
-                    <Sparkles size={12} aria-hidden="true" />
-                  </button>
-                </fieldset>
-              ) : null}
-            </div>,
-            document.body,
-          )
-        : null}
+      {menu === undefined ? null : (
+        <Menu
+          label="Token kinds"
+          groups={[...kindGroups, presets]}
+          anchor={menu.anchor}
+          close={() => setMenu(undefined)}
+          passKey={() => false}
+        />
+      )}
     </div>
   );
 }

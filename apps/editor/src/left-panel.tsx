@@ -167,7 +167,12 @@ export function ThemePanel({
   googleFontsEnabled,
 }: Selected & { readonly googleFontsEnabled: boolean }) {
   const frame = editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
-  const active = frame === undefined ? undefined : currentMode(design, scene, frame);
+
+  // Without a frame, the panel shows and edits the document's mode.
+  const active =
+    frame === undefined
+      ? design.themeModes?.find((mode) => mode.id === design.themeMode)
+      : currentMode(design, scene, frame);
 
   return (
     <ActiveMode value={active}>

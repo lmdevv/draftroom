@@ -853,17 +853,42 @@ function compatibleBindingForKind(
   return kind satisfies never;
 }
 
+/** Changes made in the same step as a conversion. A value goes to Base unless it names a mode. */
+export type NumberConversionEdit = {
+  readonly name?: string | undefined;
+  readonly edit?: { readonly value: number; readonly modeId?: ThemeModeId } | undefined;
+};
+
 /**
  * Convert a legacy untyped `NumberVariable` to a typed numeric `ThemeTokenKind` in one step.
  * Compatible layer bindings migrate to `tokenBindings`; incompatible ones detach while keeping
- * their current visible pixel value.
+ * their current visible pixel value. A number variable cannot follow a typed token, so variables
+ * that alias this one keep their values and become independent.
  */
 export const convertNumberVariableKind = Effect.fn("numberVariables.convertKind")(function* (
-  file: DesignFile,
+  original: DesignFile,
   id: NumberVariableId,
   targetKind: NumericThemeTokenKind,
+  changes: NumberConversionEdit = {},
 ): Effect.fn.Return<DesignFile, InvalidThemeToken> {
   const fail = (reason: string) => Effect.fail(new InvalidThemeToken({ reason }));
+  const before = original.numberVariables?.find((item) => item.id === id);
+
+  if (!before) return yield* fail("Variable not found.");
+  const name = (changes.name ?? before.name).trim();
+
+  if (name === "") return yield* fail("Enter a token name.");
+
+  const file =
+    changes.edit === undefined
+      ? original
+      : yield* changeNumberVariable(original, {
+          kind: "edit",
+          id,
+          name: before.name,
+          ...changes.edit,
+        }).pipe(Effect.catch((error) => fail(error.reason)));
+
   const variables = file.numberVariables ?? [];
   const variable = variables.find((item) => item.id === id);
 
@@ -879,7 +904,7 @@ export const convertNumberVariableKind = Effect.fn("numberVariables.convertKind"
 
   if (
     existing.some(
-      (item) => item.kind === targetKind && item.name.toLowerCase() === variable.name.toLowerCase(),
+      (item) => item.kind === targetKind && item.name.toLowerCase() === name.toLowerCase(),
     )
   )
     return yield* fail("A token with that name already exists in this kind.");
@@ -899,7 +924,7 @@ export const convertNumberVariableKind = Effect.fn("numberVariables.convertKind"
     Schema.decodeOption(ThemeToken)({
       id: nextId,
       kind: targetKind,
-      name: variable.name,
+      name,
       value: variable.value,
       ...(variable.overrides !== undefined && { overrides: variable.overrides }),
     }),

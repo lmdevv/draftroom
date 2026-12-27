@@ -42,7 +42,7 @@ async function openTokenKind(page: Page, trigger: "create" | "plus", kind: strin
   await button(page, trigger === "create" ? "Create token" : "Add token").click();
   const menu = page.getByRole("menu", { name: "Token kinds" });
   await expect(menu).toBeVisible();
-  await menu.locator('[role="menuitem"][data-token-kind="' + kind + '"]').click();
+  await menu.locator('[data-menu-item="' + kind + '"]').click();
 }
 
 async function setNumberField(page: Page, name: string, value: string) {
@@ -89,7 +89,7 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   await page.screenshot({ path: info.outputPath("theme-panel-menu.png") });
 
   // 1. Color (--color-*)
-  await menu.locator('[role="menuitem"][data-token-kind="color"]').click();
+  await menu.locator('[data-menu-item="color"]').click();
   await field(page, "Token name").fill("accent");
   await field(page, "Token value color").fill("#1f7a5a");
   await button(page, "Save token").click();

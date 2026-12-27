@@ -66,6 +66,7 @@ import {
   type BreakpointCommand,
   type DesignFile,
   type NumberVariableId,
+  type NumberConversionEdit,
   type NumericThemeTokenKind,
   type PageCommand,
   type RegisterDelta,
@@ -1636,8 +1637,8 @@ export const session = {
         readonly kind: "convert";
         readonly id: NumberVariableId;
         readonly targetKind: NumericThemeTokenKind;
-      },
-    ) => convertNumberVariableKind(design, command.id, command.targetKind),
+      } & NumberConversionEdit,
+    ) => convertNumberVariableKind(design, command.id, command.targetKind, command),
   ),
   applyStarterTheme: (): number =>
     Effect.runSync(

@@ -8,6 +8,7 @@ import {
   changeThemeToken,
   changeTypographyToken,
   ClientId,
+  convertNumberVariableKind,
   designToReplica,
   diffReplica,
   fromSheet,
@@ -28,6 +29,7 @@ import {
   type ThemeToken,
   type TokenBindingProperty,
 } from "./index.ts";
+import { updateLayers } from "./resize.ts";
 
 const box = LayerId.make("box");
 
@@ -62,6 +64,14 @@ const define = (file: DesignFile, tokenKind: NumericKind, name: string, value: n
 
 const bind = (file: DesignFile, name: string, layerId: LayerId, property: TokenBindingProperty) =>
   changeThemeToken(file, { kind: "bind", id: ThemeTokenId.make(name), layerId, property });
+
+const alias = (file: DesignFile, name: string, target: string) =>
+  changeThemeToken(file, {
+    kind: "alias",
+    id: ThemeTokenId.make(name),
+    name,
+    target: ThemeTokenId.make(target),
+  });
 
 function layerOf(file: DesignFile, id: LayerId): Layer {
   const layer = activePage(file).layers.find((item) => item.id === id);
@@ -244,4 +254,178 @@ describe("two people link one property through two systems", () => {
         }
       }),
     );
+});
+
+describe("token definitions", () => {
+  it.effect("breaks an alias cycle that two people make at once", () =>
+    Effect.gen(function* () {
+      let file = yield* define(start, "radius", "a", 4);
+      file = yield* define(file, "radius", "b", 8);
+
+      const merged = meet(file, yield* alias(file, "a", "b"), yield* alias(file, "b", "a"));
+
+      assert.isTrue(isDesign(merged));
+      assert.deepEqual(
+        merged.themeTokens?.map((token) => [token.name, token.alias ?? null]),
+        [
+          ["a", ThemeTokenId.make("b")],
+          ["b", null],
+        ],
+      );
+      assert.deepEqual(new Set(merged.themeTokens?.map((token) => token.value)).size, 1);
+    }),
+  );
+
+  it.effect("forgets a mode's values when the mode is deleted", () =>
+    Effect.gen(function* () {
+      const name = "gap";
+      let file = yield* withNight;
+      file = yield* define(file, "spacing", name, 8);
+      file = yield* changeThemeToken(file, {
+        kind: "edit",
+        id: ThemeTokenId.make(name),
+        name,
+        value: 20,
+        modeId: night,
+      });
+      file = yield* changeTheme(file, { kind: "delete", id: night });
+
+      assert.deepEqual(file.themeTokens, [
+        { id: ThemeTokenId.make(name), kind: "spacing", name, value: 8 },
+      ]);
+      assert.isTrue(isDesign(file));
+    }),
+  );
+
+  it.effect("converts a number variable with the edits of the same form", () =>
+    Effect.gen(function* () {
+      const id = NumberVariableId.make("pad");
+      const follower = NumberVariableId.make("inset");
+      let file = yield* withNight;
+      file = yield* changeNumberVariable(file, { kind: "define", id, name: "Pad", value: 8 });
+      file = yield* changeNumberVariable(file, {
+        kind: "edit",
+        id,
+        name: "Pad",
+        value: 20,
+        modeId: night,
+      });
+      file = yield* changeNumberVariable(file, {
+        kind: "define",
+        id: follower,
+        name: "Inset",
+        value: 1,
+      });
+      file = yield* changeNumberVariable(file, {
+        kind: "alias",
+        id: follower,
+        name: "Inset",
+        target: id,
+      });
+      file = yield* changeNumberVariable(file, {
+        kind: "bind",
+        id,
+        layerId: box,
+        property: "radius",
+      });
+
+      const plain = yield* convertNumberVariableKind(file, id, "radius");
+      assert.deepEqual(plain.themeTokens, [
+        {
+          id: ThemeTokenId.make("pad"),
+          kind: "radius",
+          name: "Pad",
+          value: 8,
+          overrides: [{ modeId: night, value: 20 }],
+        },
+      ]);
+
+      const edited = yield* convertNumberVariableKind(file, id, "radius", {
+        name: "Card inset",
+        edit: { value: 40, modeId: night },
+      });
+
+      assert.deepEqual(edited.themeTokens, [
+        {
+          id: ThemeTokenId.make("pad"),
+          kind: "radius",
+          name: "Card inset",
+          value: 8,
+          overrides: [{ modeId: night, value: 40 }],
+        },
+      ]);
+
+      const base = yield* convertNumberVariableKind(file, id, "radius", { edit: { value: 12 } });
+      assert.equal(layerOf(base, box).radius, 12);
+      assert.deepEqual(layerOf(base, box).tokenBindings, { radius: ThemeTokenId.make("pad") });
+
+      assert.deepEqual(base.numberVariables, [
+        { id: follower, name: "Inset", value: 12, overrides: [{ modeId: night, value: 20 }] },
+      ]);
+      assert.isTrue(isDesign(base));
+    }),
+  );
+});
+
+describe("one property has one source", () => {
+  it.effect("a type style replaces the font tokens of a text layer", () =>
+    Effect.gen(function* () {
+      const body = TypographyTokenId.make("body");
+      let file = yield* define(start, "fontSize", "large", 40);
+      file = yield* bind(file, "large", title, "fontSize");
+      file = yield* changeTypographyToken(file, {
+        kind: "define",
+        id: body,
+        name: "Body",
+        value: { fontSize: 14, typography: typographyOf(layerOf(file, title)) },
+      });
+      file = yield* changeTypographyToken(file, { kind: "bind", id: body, layerId: title });
+      assert.isUndefined(layerOf(file, title).tokenBindings);
+      assert.equal(layerOf(file, title).fontSize, 14);
+      assert.isTrue(isDesign(file));
+    }),
+  );
+
+  it.effect("a typed token replaces the number variable of its property only", () =>
+    Effect.gen(function* () {
+      const id = NumberVariableId.make("size");
+      let file = yield* define(start, "radius", "round", 18);
+      file = yield* changeNumberVariable(file, { kind: "define", id, name: "size", value: 60 });
+
+      for (const property of ["radius", "width"] as const)
+        file = yield* changeNumberVariable(file, { kind: "bind", id, layerId: box, property });
+      file = yield* bind(file, "round", box, "radius");
+      assert.deepEqual(layerOf(file, box).numberBindings, { width: id });
+      assert.deepEqual(layerOf(file, box).tokenBindings, { radius: ThemeTokenId.make("round") });
+      assert.isTrue(isDesign(file));
+    }),
+  );
+
+  it.effect("a layer keeps the width of its token when its group is resized", () =>
+    Effect.gen(function* () {
+      let file = yield* define(start, "container", "narrow", 60);
+      file = yield* bind(file, "narrow", box, "width");
+
+      const group = newLayer(LayerId.make("group"), "Frame", {
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+      });
+
+      const inside = [
+        { ...layerOf(file, box), parent: group.id },
+        { ...layerOf(file, title), parent: group.id },
+      ];
+
+      const layers = updateLayers([{ ...group, group: true }, ...inside], (layer) =>
+        layer.id === group.id ? { ...layer, width: 400 } : layer,
+      );
+
+      assert.deepEqual(
+        layers.map((layer) => layer.width),
+        [400, 60, 400],
+      );
+    }),
+  );
 });

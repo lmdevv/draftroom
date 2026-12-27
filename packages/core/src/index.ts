@@ -412,6 +412,7 @@ export {
   changeTypographyToken,
   changeThemeToken,
   convertNumberVariableKind,
+  type NumberConversionEdit,
   InvalidThemeToken,
   isValidThemeTokenValue,
   type TokenCommand,
