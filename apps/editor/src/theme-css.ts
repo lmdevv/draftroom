@@ -141,10 +141,13 @@ export function tailwindThemeCss(file: DesignFile): string {
   }
 
   for (const token of file.themeTokens ?? []) {
+    // Tailwind copies these into media and container queries, where var() has no meaning.
+    const literal = token.kind === "breakpoint" || token.kind === "container";
+
     lines.push(
       property(
         themeTokenCssPrefix[token.kind],
-        token,
+        literal ? { id: token.id } : token,
         formatThemeTokenCssValue(token, file.themeMode),
       ),
     );

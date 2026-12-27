@@ -442,3 +442,32 @@ it("emits all 11 Tailwind v4 token prefixes in themeCss and tailwindThemeCss", (
   expect(tw).toContain("--leading-relaxed: 1.625;");
   expect(tw).toContain("--tracking-tight: -0.025em;");
 });
+
+it("writes literal widths for linked breakpoints and containers, which Tailwind puts in queries", () => {
+  const wide = ThemeTokenId.make("wide");
+  const card = ThemeTokenId.make("card");
+
+  const file = makeDesign({
+    themeTokens: [
+      { id: wide, kind: "breakpoint", name: "wide", value: 900 },
+      {
+        id: ThemeTokenId.make("board"),
+        kind: "breakpoint",
+        name: "board",
+        value: 900,
+        alias: wide,
+      },
+      { id: card, kind: "radius", name: "card", value: 14 },
+      { id: ThemeTokenId.make("sheet"), kind: "radius", name: "sheet", value: 14, alias: card },
+    ],
+  });
+
+  expect(parseBlocks(tailwindThemeCss(file)).get("@theme")).toEqual(
+    new Map([
+      ["--breakpoint-wide", "900px"],
+      ["--breakpoint-board", "900px"],
+      ["--radius-card", "14px"],
+      ["--radius-sheet", "var(--radius-card)"],
+    ]),
+  );
+});

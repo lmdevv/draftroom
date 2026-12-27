@@ -77,7 +77,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { themeCss } from "./theme-css.ts";
+import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
@@ -2138,6 +2138,21 @@ export const session = {
         ),
         Effect.matchEffect({
           onSuccess: () => report("Downloaded theme CSS"),
+          onFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadTailwindTheme: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) =>
+          download(
+            new Blob([tailwindThemeCss(design)], { type: "text/css" }),
+            design.name + ".tailwind.css",
+          ),
+        ),
+        Effect.matchEffect({
+          onSuccess: () => report("Downloaded Tailwind theme CSS"),
           onFailure: (error) => report(error.reason),
         }),
       ),
