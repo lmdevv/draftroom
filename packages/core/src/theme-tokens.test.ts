@@ -234,7 +234,7 @@ describe("typed theme tokens", () => {
       assert.isTrue(isDesign(pasted.design));
 
       const dtcg = yield* exportTokens(file);
-      const imported = yield* importTokens(blank, dtcg);
+      const imported = (yield* importTokens(blank, dtcg)).design;
       assert.strictEqual(imported.themeTokens?.length, 11);
       assert.isTrue(isDesign(imported));
 

@@ -658,12 +658,18 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
     Effect.gen(function* () {
       if (target.file !== current.file || target.design !== current.design)
         return yield* new StaleDocument();
-      const design = yield* importTokens(current.design, source);
+      const { design, skipped } = yield* importTokens(current.design, source);
 
-      if (design === current.design) return { ...current, message: "Tokens already imported" };
+      const left =
+        skipped.length === 0
+          ? ""
+          : ". Could not read " + skipped.map(({ path }) => path).join(", ");
+
+      if (design === current.design)
+        return { ...current, message: "Tokens already imported" + left };
       const next = yield* record(current, design);
 
-      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" };
+      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" + left };
     }),
   );
 });
