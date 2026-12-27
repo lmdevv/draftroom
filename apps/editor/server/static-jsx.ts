@@ -215,7 +215,10 @@ function propRefName(expr: Expression, options: RenderOptions): string | undefin
   return undefined;
 }
 
-/** Recognize slot expressions (`{props.children}`, `{props.header ?? (<div />)}`) inside a component frame. */
+/**
+ * Recognize slot expressions inside a component frame: `{props.children}`,
+ * `{props.header === undefined ? (<div />) : props.header}` and `{props.header ?? (<div />)}`.
+ */
 type SlotExpression =
   | { readonly kind: "slot"; readonly name: string; readonly fallback?: JSXChild }
   | { readonly kind: "textFallback"; readonly value: string | number }
@@ -231,6 +234,21 @@ function matchComponentExpression(
   const direct = propRefName(expr, options);
 
   if (direct !== undefined) return { kind: "slot", name: direct };
+
+  // `{props.header === undefined ? <Default /> : props.header}`
+  if (
+    expr.type === "ConditionalExpression" &&
+    expr.test.type === "BinaryExpression" &&
+    expr.test.operator === "===" &&
+    expr.test.right.type === "Identifier" &&
+    expr.test.right.name === "undefined" &&
+    (expr.consequent.type === "JSXElement" || expr.consequent.type === "JSXFragment")
+  ) {
+    const name = propRefName(expr.test.left, options);
+
+    if (name !== undefined && name === propRefName(expr.alternate, options))
+      return { kind: "slot", name, fallback: expr.consequent };
+  }
 
   // `{props.header ?? <Default />}` or `{props["Title"] ?? "Hello"}`
   if (expr.type === "LogicalExpression" && expr.operator === "??") {
@@ -322,6 +340,15 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
       if (matched?.kind === "textFallback") return escape(String(matched.value));
 
       if (matched?.kind === "booleanFallback") return yield* render(matched.child, options);
+
+      if (matched?.kind === "slot")
+        return yield* invalid(
+          "Give the slot {props." +
+            matched.name +
+            "} an element of its own, such as <div>{props." +
+            matched.name +
+            "}</div>",
+        );
 
       const value = staticValue(node.expression);
 

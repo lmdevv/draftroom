@@ -288,7 +288,7 @@ function scanJsxTree(scan: Scanner, options: JsxNestingOptions): string | undefi
         continue;
       }
 
-      if (allowSlotOps && (scan.eat("??") || scan.eat("&&"))) {
+      if (allowSlotOps && (scan.eat("??") || scan.eat("&&") || scan.eat("===") || scan.eat("?"))) {
         top.mayOpenObject = true;
         top.mayOpenJsx = true;
         continue;

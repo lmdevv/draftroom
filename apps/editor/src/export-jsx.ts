@@ -327,11 +327,14 @@ function serializeTree(
     });
 
     if (slotName !== undefined) {
+      // An emptied slot is null, and only a slot that nobody filled shows the default.
       const slotBody = [
-        pad + "  {" + propAccessExpr(slotName) + " ?? (",
+        pad + "  {" + propAccessExpr(slotName) + " === undefined ? (",
         pad + "    <>",
         ...children.map((child) => serialize(child, depth + 3)),
         pad + "    </>",
+        pad + "  ) : (",
+        pad + "    " + propAccessExpr(slotName),
         pad + "  )}",
       ];
 

@@ -647,11 +647,12 @@ function render(
           const slotName = slotFrame.contentSlot;
 
           if (slotName === undefined) continue;
-          const direct = activeScene.children.get(slotFrame.id) ?? [];
 
-          const custom = direct.filter(
-            (child) => child.sourceNodeId === undefined && !child.hidden,
+          const own = (activeScene.children.get(slotFrame.id) ?? []).filter(
+            (child) => child.sourceNodeId === undefined,
           );
+
+          const custom = own.filter((child) => !child.hidden);
 
           if (custom.length > 0) {
             slots.push({
@@ -659,7 +660,7 @@ function render(
               cleared: false,
               children: custom.map((child) => branch(child, slotFrame)),
             });
-          } else if (slotFrame.contentSlotCleared === true) {
+          } else if (own.length > 0 || slotFrame.contentSlotCleared === true) {
             slots.push({ name: slotName, cleared: true, children: [] });
           }
         }

@@ -358,7 +358,7 @@ test("MCP tools round-trip component slots, write_jsx/write_html slot modes, lin
     expect(exportedModule.jsx).toContain('import type { ReactNode } from "react";');
     expect(exportedModule.jsx).toContain("header?: ReactNode;");
     expect(exportedModule.jsx).toContain("children?: ReactNode;");
-    expect(exportedModule.jsx).toContain("props.header ??");
+    expect(exportedModule.jsx).toContain("props.header === undefined ? (");
     expect(exportedModule.jsx).toContain("{props.children}");
 
     const rawModule = componentReadSchema(

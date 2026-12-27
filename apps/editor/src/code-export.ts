@@ -704,17 +704,18 @@ function serializeBranch(
           const slotName = slotFrame.contentSlot;
 
           if (slotName === undefined) continue;
-          const direct = scene.children.get(slotFrame.id) ?? [];
 
-          const custom = direct.filter(
-            (child) => child.sourceNodeId === undefined && !child.hidden,
+          const own = (scene.children.get(slotFrame.id) ?? []).filter(
+            (child) => child.sourceNodeId === undefined,
           );
 
-          if (custom.length === 0 && slotFrame.contentSlotCleared !== true) continue;
+          const custom = own.filter((child) => !child.hidden);
+
+          if (own.length === 0 && slotFrame.contentSlotCleared !== true) continue;
 
           if (slotName.toLowerCase() === defaultContentSlot) {
             childrenSlot = {
-              cleared: custom.length === 0 && slotFrame.contentSlotCleared === true,
+              cleared: custom.length === 0,
               children: custom,
               slotFrame,
             };
@@ -889,14 +890,17 @@ function serializeBranch(
 
         const slotPad = "  ".repeat(childDepth);
 
+        // An emptied slot is null, and only a slot that nobody filled shows the default.
         if (visibleDefaults.length === 0) {
           childLines.push(slotPad + "{" + propAccess(slotName) + "}");
         } else {
           childLines.push(
-            slotPad + "{" + propAccess(slotName) + " ?? (",
+            slotPad + "{" + propAccess(slotName) + " === undefined ? (",
             slotPad + "  <>",
             ...visibleDefaults.map((child) => emitNode(child, node, childDepth + 2)),
             slotPad + "  </>",
+            slotPad + ") : (",
+            slotPad + "  " + propAccess(slotName),
             slotPad + ")}",
           );
         }

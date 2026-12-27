@@ -131,6 +131,49 @@ const styles = "";`;
   expect(html).toContain('data-content-slot="children"');
 });
 
+const slotOptions = { allowComponents: true, allowComponentSlots: true } as const;
+
+it.each([
+  ["===", "{props.header === undefined ? (<p>Default</p>) : props.header}"],
+  ["=== with parentheses", "{props.header === undefined ? (<><p>Default</p></>) : (props.header)}"],
+  ["??", "{props.header ?? (<p>Default</p>)}"],
+])("reads the default content of a slot written with %s", (_name, slot) => {
+  const source = `export default function Card(props) {
+    return <div><div layer-name="Header">${slot}</div></div>;
+  }`;
+
+  expect(Effect.runSync(staticJsx(source, slotOptions))).toContain(
+    '<div layer-name="Header" data-content-slot="header"><p>Default</p></div>',
+  );
+});
+
+const slotReasonOf = (markup: string) =>
+  Effect.runSync(
+    staticJsx(`export default function Card(props) { return ${markup}; }`, slotOptions).pipe(
+      Effect.match({ onFailure: ({ reason }) => reason, onSuccess: () => undefined }),
+    ),
+  );
+
+it("says how to write a slot that has other content beside it", () => {
+  const reason =
+    "Give the slot {props.children} an element of its own, such as <div>{props.children}</div>";
+
+  expect(slotReasonOf("<div><p>Title</p>{props.children}</div>")).toBe(reason);
+  expect(slotReasonOf("<><p>Title</p>{props.children}</>")).toBe(reason);
+});
+
+it("refuses a condition that shows another prop than it checks", () => {
+  expect(
+    slotReasonOf("<div><div>{props.a === undefined ? (<p>x</p>) : props.b}</div></div>"),
+  ).toBeTypeOf("string");
+});
+
+it("refuses deep conditions in a component before the native parser runs", () => {
+  const deep = "a === undefined ? b : ".repeat(20_000);
+
+  expect(slotReasonOf("<div><div>{" + deep + "1}</div></div>")).toBeTypeOf("string");
+});
+
 const reasonOf = (source: string) =>
   Effect.runSync(
     staticJsx(source, { allowComponents: true }).pipe(
