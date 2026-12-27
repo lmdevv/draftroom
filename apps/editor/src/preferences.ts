@@ -252,3 +252,21 @@ export function useGoogleFontsPreference(): GoogleFontsPreference {
 
   return { enabled, warning, update };
 }
+
+const dashboardViewSchema = Schema.Literals(["grid", "list"]);
+
+/** Persisted layout mode for the personal file dashboard. */
+export type DashboardView = typeof dashboardViewSchema.Type;
+
+const dashboardViewPreference: PreferenceOptions<DashboardView> = {
+  key: "draftroom.dashboard-view.v1",
+  codec: Schema.fromJsonString(dashboardViewSchema),
+  defaultValue: "grid",
+  readWarning: "Could not read dashboard view. Using grid view until you change it.",
+  saveWarning: "Could not save dashboard view. Changes apply to this tab only.",
+};
+
+/** Browser-persisted grid or list layout for the personal file dashboard. */
+export function useDashboardView(): LocalPreference<DashboardView> {
+  return useLocalPreference(dashboardViewPreference);
+}

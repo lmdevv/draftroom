@@ -1143,6 +1143,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 type Details = {
   readOnly?: boolean;
   focusLayer: (id: LayerId) => void;
+  selectLayers: (ids: readonly LayerId[]) => void;
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
   paintMode: PaintMode;
@@ -1190,6 +1191,7 @@ type Details = {
 export function Inspector({
   readOnly = false,
   focusLayer,
+  selectLayers,
   design,
   cssHostRef,
   paintMode,
@@ -1868,7 +1870,12 @@ export function Inspector({
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
         />
-        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
+        <SelectionColorsControls
+          scene={scene}
+          roots={layers}
+          colorTokens={colorTokens}
+          onSelectLayers={selectLayers}
+        />
         {texts.length > 0 ? (
           <TypographyControls
             layers={texts}

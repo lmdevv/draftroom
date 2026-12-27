@@ -210,7 +210,7 @@ describe("apps of different versions in one room", () => {
 
   it("states its version only to an app that stated one", async () => {
     const older = await join(server, room, "older");
-    const current = await join(server, room, "current", "?roomVersion=3");
+    const current = await join(server, room, "current", "?roomVersion=6");
     const newer = await join(server, room, "newer", "?roomVersion=99");
     const odd = await join(server, room, "odd", "?roomVersion=two");
     const welcome = (app: typeof older) => decodeObject(app.received[0]?.raw ?? "{}");
@@ -228,8 +228,8 @@ describe("apps of different versions in one room", () => {
       "snapshot",
     ]);
     expect(Object.keys(welcome(odd)).toSorted()).toEqual(Object.keys(welcome(older)).toSorted());
-    expect(welcome(current)["roomVersion"]).toBe(3);
-    expect(welcome(newer)["roomVersion"]).toBe(3);
+    expect(welcome(current)["roomVersion"]).toBe(6);
+    expect(welcome(newer)["roomVersion"]).toBe(6);
   });
 
   it("sends an older app the remaining comments instead of a deletion it cannot read", async () => {
@@ -295,13 +295,13 @@ describe("apps of different versions in one room", () => {
   });
 
   it("tells an app when its author name stands for everyone with the same token", async () => {
-    const shared = await join(server, room, "shared", "?roomVersion=3");
+    const shared = await join(server, room, "shared", "?roomVersion=6");
     expect(decodeObject(shared.received[0]?.raw ?? "{}")["commentIdentity"]).toBe("shared");
   });
 
   it("blocks an older app from joining or destroying slot content once a room uses component slots", async () => {
-    const older = await join(server, room, "older", "?roomVersion=2");
-    const current = await join(server, room, "current", "?roomVersion=3");
+    const older = await join(server, room, "older", "?roomVersion=5");
+    const current = await join(server, room, "current", "?roomVersion=6");
 
     const card = {
       ...newLayer(LayerId.make("slot-card"), "Frame", { x: 0, y: 0, width: 240, height: 160 }),
@@ -354,7 +354,7 @@ describe("apps of different versions in one room", () => {
     expect(older.received.at(-1)?.raw).toContain("component slots");
 
     // A newly connecting older client is also refused cleanly before Welcome.
-    const lateOlder = new WebSocket(server.wsUrl + "?roomVersion=2", {
+    const lateOlder = new WebSocket(server.wsUrl + "?roomVersion=5", {
       headers: { Origin: "http://127.0.0.1:5173" },
     });
 

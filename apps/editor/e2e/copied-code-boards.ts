@@ -1,7 +1,10 @@
 import {
+  ColorTokenId,
   LayerId,
+  NumberVariableId,
   PageId,
   SafeUrl,
+  ThemeTokenId,
   defaultShaderFill,
   newLayer,
   typographyOf,
@@ -110,7 +113,45 @@ const panel =
 
 const pinned = { pins: { horizontal: "start", vertical: "start" } } as const;
 
+const none = { width: 0, color: "#aa0000" };
+
+const line = { width: 8, color: "#aa0000" };
+
+const thin = { width: 3, color: "#0000aa" };
+
+const shown = { fillEnabled: true, fillOpacity: 1 };
+
+const photo = {
+  kind: "image",
+  src: samplePngDataUrl,
+  width: 2,
+  height: 2,
+  fit: "fill",
+} as const;
+
+const fade: Layer["fill"] = {
+  kind: "linear",
+  angle: 90,
+  stops: [
+    { position: 0, color: "#ff0000", opacity: 1 },
+    { position: 100, color: "#00ccff", opacity: 1 },
+  ],
+};
+
 const flow: readonly Panel[] = [
+  panel(
+    "uneven",
+    {
+      layout: {
+        ...row({ gap: 6, padding: 4 }),
+        paddingSides: { right: 12, bottom: 20, left: 28 },
+      },
+    },
+    [
+      rect("uneven-a", "uneven", { width: 40 }, { heightSizing: size("fill") }),
+      rect("uneven-b", "uneven", {}, { widthSizing: size("fill"), ...green }),
+    ],
+  ),
   panel("shrink", { layout: row() }, [
     rect("shrink-a", "shrink", { width: 120 }),
     frame("shrink-b", "shrink", {}, { widthSizing: size("fill"), layout: row({ padding: 8 }) }),
@@ -210,6 +251,79 @@ const borders: readonly Panel[] = [
       { border: { width: 5, color: "#0000aa" }, radius: 14 },
     ),
     rect("inside-c", "inside-b", { x: 4, y: 4, width: 90 }, green),
+  ]),
+  panel("corners", {}, [
+    // The corners do not fit the box, and only one side has a border.
+    frame("corners-a", "corners", at(10, 10, 80, 60), {
+      border: { width: 12, color: "#aa0000", sides: { right: none, bottom: none, left: none } },
+      radius: 999,
+    }),
+    rect("corners-b", "corners-a", { width: 80, height: 60 }, green),
+    // One corner takes most of a side, so the browser shrinks all four.
+    frame("corners-c", "corners", at(104, 10, 80, 60), {
+      border: { width: 8, color: "#0000aa" },
+      radius: { topLeft: 80, topRight: 10, bottomRight: 10, bottomLeft: 10 },
+    }),
+    rect("corners-d", "corners-c", { width: 80, height: 60 }, green),
+    frame("corners-e", "corners", at(16, 86, 70, 40), {
+      border: { width: 10, color: "#aa0000", placement: "center" },
+      radius: 16,
+    }),
+    rect("corners-f", "corners-e", { width: 70, height: 40 }, green),
+  ]),
+  panel("sides", {}, [
+    frame("sides-a", "sides", at(10, 10, 80, 50), {
+      border: { ...line, visible: false, sides: { right: line, bottom: thin, left: line } },
+      radius: 12,
+    }),
+    rect("sides-b", "sides-a", { width: 80, height: 50 }, green),
+    rect("sides-c", "sides", at(110, 16, 70, 44), {
+      border: {
+        ...line,
+        placement: "outside",
+        sides: { right: { ...line, visible: false }, bottom: line, left: line },
+      },
+    }),
+    rect("sides-d", "sides", at(16, 80, 70, 44), {
+      border: {
+        ...line,
+        placement: "center",
+        sides: { right: line, bottom: { ...line, visible: false }, left: thin },
+      },
+    }),
+    rect("sides-e", "sides", at(110, 80, 70, 44), {
+      border: {
+        ...line,
+        sides: { right: line, bottom: line, left: { ...line, visible: false } },
+      },
+    }),
+  ]),
+  panel("blended", {}, [
+    rect("blended-a", "blended", at(10, 10, 80, 50), {
+      fill: "#ff8800",
+      fillOpacity: 0.7,
+      fillBlendMode: "multiply",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+    }),
+    rect("blended-b", "blended", at(104, 10, 80, 50), {
+      fill: "#2266cc",
+      fillStack: {
+        above: [
+          { ...shown, fill: fade, fillOpacity: 0.5, fillBlendMode: "screen" },
+          { ...shown, fill: "#00aa66", fillEnabled: false, fillBlendMode: "darken" },
+          { ...shown, fill: photo, fillBlendMode: "difference" },
+        ],
+        below: [],
+      },
+      border: { width: 6, color: "#000000", opacity: 0.4 },
+      radius: 10,
+    }),
+    words("blended-c", "blended", "Blended", at(10, 76, 174, 50), {
+      fontSize: 36,
+      fill: "#ff8800",
+      fillBlendMode: "color-burn",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+    }),
   ]),
   panel("photo", {}, [
     rect("photo-a", "photo", at(10, 10, 80, 60), {
@@ -319,6 +433,11 @@ const borders: readonly Panel[] = [
       border: { width: 6, color: "#000000" },
       fill: { ...defaultShaderFill("paper-texture"), speed: 0 },
     }),
+    rect("texture-b", "texture", at(136, 30, 50, 60), {
+      border: { width: 10, color: "#0000aa", placement: "center" },
+      fill: { ...defaultShaderFill("paper-texture"), speed: 0 },
+      radius: 12,
+    }),
   ]),
 ];
 
@@ -335,7 +454,7 @@ const writing: readonly Panel[] = [
     words(
       "cut-a",
       "cut",
-      "first line second line that is long",
+      "first line\nsecond line that is long",
       at(10, 10, 140, 24),
       {},
       {
@@ -417,6 +536,11 @@ const writing: readonly Panel[] = [
     words("spaces-b", "spaces", "ends with space ", at(10, 40, 80, 40), {}, { align: "right" }),
     words("spaces-c", "spaces", "C:\\new {x} &nbsp; \u00a0y", at(10, 90, 180, 24)),
   ]),
+  panel("tabs", {}, [
+    // Tabs of the width that Tailwind sets would end at another place.
+    words("tabs-a", "tabs", "ab\tcd", at(10, 10, 160, 24)),
+    words("tabs-b", "tabs", "one\ttwo\nthree\tfour", at(10, 50, 160, 44)),
+  ]),
   panel("styled", { otherStyles: { "word-spacing": "9px" } }, [
     words("styled-a", "styled", "inherits css", at(10, 10, 160, 24)),
     words("styled-b", "styled", "columns of text in two", at(10, 40, 170, 60), {
@@ -446,6 +570,196 @@ const writing: readonly Panel[] = [
         widthSizing: size("fill"),
         heightSizing: size("hug"),
       },
+    ),
+  ]),
+];
+
+const bands = {
+  right: "linear-gradient(to right, black 50%, transparent 50%)",
+  up: "linear-gradient(to top, black 50%, transparent 50%)",
+};
+
+const details: readonly Panel[] = [
+  panel("masks", {}, [
+    rect("masks-a", "masks", at(10, 10, 80, 50), {
+      otherStyles: {
+        "mask-image": bands.right + ", " + bands.up,
+        "mask-composite": "intersect",
+      },
+    }),
+    rect("masks-b", "masks", at(100, 10, 80, 50), {
+      ...green,
+      otherStyles: {
+        "mask-image": 'url("' + samplePngDataUrl + '")',
+        "mask-mode": "luminance",
+        "mask-position": "10px 5px",
+        "mask-repeat": "no-repeat",
+        "mask-size": "40px 30px",
+      },
+    }),
+    rect("masks-c", "masks", at(10, 70, 80, 50), {
+      otherStyles: { "clip-path": 'path("M 0 0 L 80 10 L 40 50 Z")' },
+    }),
+    rect("masks-d", "masks", at(100, 70, 80, 50), {
+      otherStyles: { "clip-path": "polygon(50% 0%, 100% 100%, 0% 100%)" },
+    }),
+  ]),
+  panel("switches", {}, [
+    rect("switches-a", "switches", at(10, 10, 80, 50), {
+      otherStyles: { "clip-path": "circle(20px)", "mask-image": bands.right },
+      otherStylesDisabled: ["mask-image"],
+    }),
+    rect("switches-b", "switches", at(100, 10, 80, 50), {
+      otherStyles: { "clip-path": "circle(20px)" },
+      otherStylesDisabled: ["clip-path"],
+    }),
+  ]),
+  panel("strokes", {}, [
+    words("strokes-a", "strokes", "Above", at(10, 10, 160, 50), {
+      fontSize: 36,
+      fill: "#ffcc00",
+      textStroke: { width: 4, color: "#aa0000", opacity: 0.6, order: "above" },
+    }),
+    words("strokes-b", "strokes", "Below", at(10, 70, 160, 50), {
+      fontSize: 36,
+      fill: "#ffcc00",
+      textStroke: { width: 4, color: "#aa0000" },
+    }),
+  ]),
+  panel("lines", {}, [
+    words(
+      "lines-a",
+      "lines",
+      "Faded line",
+      at(10, 10, 160, 30),
+      { fontSize: 20 },
+      {
+        decoration: "underline",
+        underline: { color: "#cc0000", opacity: 0.4, thickness: 3, offset: 4, style: "dashed" },
+      },
+    ),
+    words(
+      "lines-b",
+      "lines",
+      "Color off",
+      at(10, 45, 160, 30),
+      { fontSize: 20 },
+      { decoration: "underline", underline: { color: "#cc0000", colorEnabled: false } },
+    ),
+    words(
+      "lines-c",
+      "lines",
+      "Line off",
+      at(10, 75, 160, 30),
+      { fontSize: 20 },
+      { decoration: "underline", underline: { color: "#cc0000", enabled: false } },
+    ),
+    words(
+      "lines-d",
+      "lines",
+      "Only one word",
+      at(10, 105, 160, 30),
+      {
+        fontSize: 20,
+        runs: [{ start: 0, end: 4, decoration: "underline", color: "#cc0000", colorOpacity: 0.5 }],
+      },
+      { underline: { color: "#0000cc", opacity: 0.4, thickness: 3 } },
+    ),
+  ]),
+];
+
+const token = (id: string) => ThemeTokenId.make(id);
+
+const sea = ColorTokenId.make("sea");
+
+const tall = NumberVariableId.make("tall");
+
+// Tailwind has sizes such as "md" of its own, which win on a page without the theme of the file.
+const tokens = {
+  colorTokens: [{ id: sea, name: "Sea", value: "#22646f" }],
+  numberVariables: [{ id: tall, name: "Tall", value: 70 }],
+  themeTokens: [
+    { id: token("half"), name: "Half", kind: "opacity", value: 50 },
+    { id: token("dim"), name: "Dim", kind: "opacity", value: 35 },
+    { id: token("soft"), name: "Medium", kind: "radius", value: 8 },
+    { id: token("round"), name: "Large", kind: "radius", value: 20 },
+    { id: token("near"), name: "Near", kind: "spacing", value: 6 },
+    { id: token("far"), name: "Far", kind: "spacing", value: 14 },
+    { id: token("card"), name: "Card", kind: "container", value: 150 },
+    { id: token("slim"), name: "Slim", kind: "container", value: 90 },
+    { id: token("brand"), name: "Brand", kind: "fontFamily", value: "Inter Variable" },
+    { id: token("loud"), name: "Loud", kind: "fontWeight", value: 640 },
+    { id: token("body"), name: "Body", kind: "fontSize", value: 15 },
+    { id: token("auto"), name: "Automatic", kind: "lineHeight", value: "auto" },
+    { id: token("airy"), name: "Wide", kind: "letterSpacing", value: "2%" },
+  ],
+} satisfies Partial<DesignFile>;
+
+const linked: readonly Panel[] = [
+  panel("card", { layout: row({ gap: 14, padding: 14 }) }, [
+    frame(
+      "card-a",
+      "card",
+      { width: 150, height: 70 },
+      {
+        fill: "#22646f",
+        fillToken: sea,
+        fillOpacity: 0.35,
+        opacity: 0.5,
+        radius: 8,
+        border: { width: 4, color: "#aa0000", placement: "center" },
+        widthSizing: size("fixed", 90, 150),
+        layout: row({ gap: 6, padding: 14, wrap: { enabled: true, gap: 14, align: "start" } }),
+        numberBindings: { height: tall },
+        tokenBindings: {
+          opacity: token("half"),
+          fillOpacity: token("dim"),
+          radius: token("soft"),
+          padding: token("far"),
+          gap: token("near"),
+          lineGap: token("far"),
+          width: token("card"),
+          minWidth: token("slim"),
+          maxWidth: token("card"),
+        },
+      },
+    ),
+    rect("card-b", "card-a", { width: 40, height: 16 }),
+    rect("card-c", "card-a", { width: 50, height: 16 }, green),
+  ]),
+  panel("edges", { layout: { ...cells, gap: 14, padding: 0 } }, [
+    rect("edges-a", "edges", at(0, 0, 80, 50), {
+      radius: { topLeft: 8, topRight: 20, bottomRight: 0, bottomLeft: 3 },
+      tokenBindings: { topLeft: token("soft"), topRight: token("round") },
+    }),
+    rect("edges-b", "edges", at(0, 0, 80, 50), {
+      fillOpacity: 0.5,
+      fillBlendMode: "multiply",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+      tokenBindings: { fillOpacity: token("half") },
+    }),
+  ]),
+  panel("type", {}, [
+    words(
+      "type-a",
+      "type",
+      "Linked type in two lines of words",
+      at(10, 10, 170, 60),
+      {
+        fontSize: 15,
+        fill: "#22646f",
+        fillToken: sea,
+        fillOpacity: 0.5,
+        tokenBindings: {
+          fillOpacity: token("half"),
+          fontFamily: token("brand"),
+          fontWeight: token("loud"),
+          fontSize: token("body"),
+          lineHeight: token("auto"),
+          letterSpacing: token("airy"),
+        },
+      },
+      { weight: 640, letterSpacing: "2%" },
     ),
   ]),
 ];
@@ -541,6 +855,8 @@ const codeBoards = {
   FlowPanels: flow,
   BorderPanels: borders,
   WordPanels: writing,
+  DetailPanels: details,
+  LinkPanels: linked,
   PartPanels: parts,
 } as const;
 
@@ -565,6 +881,7 @@ export function codeBoardFile(name: CodeBoard): DesignFile {
   };
 
   return {
+    ...(name === "LinkPanels" && tokens),
     version: 2,
     name,
     activePageId: PageId.make("page-1"),

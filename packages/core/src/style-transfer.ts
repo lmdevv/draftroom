@@ -15,6 +15,8 @@ const paintFields = [
   "shadows",
   "shadowType",
   "filters",
+  "otherStyles",
+  "otherStylesDisabled",
   "blendMode",
 ] as const;
 
@@ -135,7 +137,10 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
         ? glyphs
         : {
             ...glyphs,
-            textStroke: Struct.pick(style.stroke, ["width", "color", "opacity", "enabled"]),
+            textStroke: {
+              ...Struct.pick(style.stroke, ["width", "color", "opacity", "enabled"]),
+              ...("order" in style.stroke && { order: style.stroke.order }),
+            },
           };
 
     return style.kind === "Text"
@@ -144,7 +149,14 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
   }
 
   const unbordered = Struct.omit(base, ["border"]);
-  const next = style.stroke === undefined ? unbordered : { ...unbordered, border: style.stroke };
+
+  const next =
+    style.stroke === undefined
+      ? unbordered
+      : {
+          ...unbordered,
+          border: "order" in style.stroke ? Struct.omit(style.stroke, ["order"]) : style.stroke,
+        };
 
   return layer.kind !== "Ellipse" && layer.kind !== "Path" && "radius" in style
     ? { ...next, radius: style.radius }

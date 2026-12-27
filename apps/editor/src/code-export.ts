@@ -19,6 +19,7 @@ import {
   type LayerId,
   type ShaderSurface,
 } from "@draftroom/core";
+import { innerRadius } from "./borders.ts";
 import { exportGradientCss, formatExportColor } from "./code-color.ts";
 import {
   buildLayerPresentation,
@@ -42,7 +43,7 @@ import { pathArtwork } from "./path-art.tsx";
 import { sizedContours } from "./path-geometry.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import { formatShaderReactElement, shaderReactLink } from "./shader-react.ts";
-import { shaderMinLivePixelRatio, shaderSurface } from "./shader-render.ts";
+import { shaderMetadata, shaderMinLivePixelRatio, shaderSurface } from "./shader-render.ts";
 import { webFontFor, type WebFamily } from "./web-fonts.ts";
 
 /** Deduplicated import statement metadata emitted for linked components and live shaders. */
@@ -330,21 +331,21 @@ function escapeJsxLineSegment(segment: string): string {
 }
 
 /**
- * Format plain text for JSX children using `<br />`, HTML entities, space expressions, and
- * a zero-width-space entity (`&#8203;`) so trailing blank lines preserve their exact height.
+ * Format plain text for JSX children using `<br />` or another line break, HTML entities, space
+ * expressions, and a zero-width-space entity (`&#8203;`) so trailing blank lines preserve their exact height.
  */
-export function formatJsxText(text: string): string {
+export function formatJsxText(text: string, lineBreak = "<br />"): string {
   if (text === "") return "&#8203;";
   const lines = text.split("\n");
-  const rendered = lines.map(escapeJsxLineSegment).join("<br />");
+  const rendered = lines.map(escapeJsxLineSegment).join(lineBreak);
 
   return text.endsWith("\n") ? rendered + "&#8203;" : rendered;
 }
 
-function formatJsxRunText(text: string): string {
+function formatJsxRunText(text: string, lineBreak: string): string {
   if (text === "") return "";
 
-  return text.split("\n").map(escapeJsxLineSegment).join("<br />");
+  return text.split("\n").map(escapeJsxLineSegment).join(lineBreak);
 }
 
 function formatLinkedProps(entries: readonly LinkedPropValue[]): string {
@@ -780,6 +781,18 @@ function serializeBranch(
     }
 
     const outerAttrs = formatPresentationAttrs(presentation.outer);
+
+    // The picture alone cannot be edited, so its settings come along for pasting the code back.
+    if (
+      !emitLiveShader &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill)
+    )
+      outerAttrs.push(
+        formatJsxAttr("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity)),
+      );
     const openOuter = outerAttrs.length > 0 ? "<div " + outerAttrs.join(" ") : "<div";
 
     const liveShaderLine =
@@ -789,6 +802,7 @@ function serializeBranch(
           formatShaderReactElement(collector.register(shaderReactLink(node.fill)), {
             fill: node.fill,
             opacity: node.fillOpacity ?? 1,
+            radius: innerRadius(node),
           })
         : undefined;
 
@@ -806,13 +820,12 @@ function serializeBranch(
       let textBody: string;
 
       // Text on one line shows a line break as a space, on the canvas too.
-      const visible = (text: string) =>
-        type.overflow === "ellipsis" ? text.replaceAll("\n", " ") : text;
+      const lineBreak = type.overflow === "ellipsis" ? "{'\\n'}" : "<br />";
 
       if (node.runs && node.runs.length > 0) {
         const segments = segmentText(node.text, node.runs).map((run) => {
           const runPres = buildRunPresentation(run, type, styleMode);
-          const content = formatJsxRunText(visible(run.text));
+          const content = formatJsxRunText(run.text, lineBreak);
 
           if (run.href !== undefined) {
             const attrs = [
@@ -841,7 +854,7 @@ function serializeBranch(
         textBody =
           "{props[" + doubleQuote(textBinding.name) + "] ?? " + doubleQuote(node.text) + "}";
       } else {
-        textBody = formatJsxText(visible(node.text));
+        textBody = formatJsxText(node.text, lineBreak);
       }
 
       if (presentation.innerText !== undefined) {

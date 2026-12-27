@@ -11,16 +11,23 @@ import {
   TextUnderline,
   Typography,
   TypographyTokenId,
+  encodeStyles,
   fontAxisBounds,
   fontFeatureBounds,
+  fontStack,
   googleFamilyName,
   googleFamilyOf,
   isGoogleFamily,
+  layerStyle,
   newLayer,
+  pasteStyles,
   readDesign,
   readSheet,
+  swapPaints,
+  typeCss,
   typographyOf,
   underlineBounds,
+  underlineCss,
   underlineStyles,
   writeDesign,
   writeSheet,
@@ -37,6 +44,12 @@ const decodeAxes = Schema.decodeUnknownEffect(FontAxes);
 const decodeFeatures = Schema.decodeUnknownEffect(FontFeatures);
 
 const decodeUnderline = Schema.decodeUnknownEffect(TextUnderline);
+
+const stubShader = () => ({
+  backgroundImage: "",
+  backgroundSize: "",
+  backgroundOrigin: "border-box" as const,
+});
 
 describe("GoogleFamily schema and helpers", () => {
   it.effect("accepts validated family-only references and rejects URLs or injection payloads", () =>
@@ -164,14 +177,55 @@ describe("OpenType axis tags, feature tags, limits and underline styling", () =>
 
       const p3 = yield* decodeUnderline({
         color: "color(display-p3 0.9 0.2 0.1)",
+        opacity: 0.4,
+        enabled: true,
+        colorEnabled: false,
         thickness: underlineBounds.thicknessMin,
         offset: underlineBounds.offsetMin,
       });
 
       assert.strictEqual(p3.color, "color(display-p3 0.9 0.2 0.1)");
+      assert.strictEqual(p3.opacity, 0.4);
+      assert.strictEqual(p3.colorEnabled, false);
+
+      // Underline opacity, color visibility, and underline visibility control emitted CSS.
+      const base = typographyOf({ bold: false });
+
+      assert.strictEqual(
+        underlineCss(
+          { ...base, decoration: "underline", underline: { color: "#ff0000", opacity: 0.5 } },
+          true,
+        ).textDecorationColor,
+        "rgba(255, 0, 0, 0.5)",
+      );
+      assert.isUndefined(
+        underlineCss(
+          {
+            ...base,
+            decoration: "underline",
+            underline: { color: "#ff0000", opacity: 0.5, colorEnabled: false },
+          },
+          true,
+        ).textDecorationColor,
+      );
+
+      const hiddenType = typeCss(
+        {
+          ...base,
+          decoration: "underline",
+          underline: { color: "#ff0000", thickness: 2, enabled: false },
+        },
+        (family) => (isGoogleFamily(family) ? family : fontStack(family)),
+      );
+
+      assert.strictEqual(hiddenType.textDecoration, "none");
+      assert.isUndefined(hiddenType.textDecorationColor);
+      assert.isUndefined(hiddenType.textDecorationThickness);
 
       for (const bad of [
         { color: "red" },
+        { opacity: -0.1 },
+        { opacity: 1.5 },
         { thickness: 0 },
         { thickness: underlineBounds.thicknessMax + 1 },
         { offset: underlineBounds.offsetMin - 1 },
@@ -260,6 +314,47 @@ describe("Document and typography token compatibility", () => {
         const saved = yield* writeDesign(design);
         const reopened = yield* readDesign(saved);
         assert.deepStrictEqual(reopened, design);
+      }),
+  );
+
+  it.effect(
+    "keeps textStroke order below by default and preserves above through CSS, swap, and copy/paste",
+    () =>
+      Effect.gen(function* () {
+        const below = {
+          ...newLayer(LayerId.make("below"), "Text", { x: 0, y: 0, width: 200, height: 40 }),
+          textStroke: { width: 2, color: "#000000" },
+        };
+
+        const above = {
+          ...newLayer(LayerId.make("above"), "Text", { x: 0, y: 60, width: 200, height: 40 }),
+          textStroke: { width: 2, color: "#000000", order: "above" as const },
+        };
+
+        const belowCss = layerStyle(below, undefined, stubShader);
+        const aboveCss = layerStyle(above, undefined, stubShader);
+        assert.strictEqual("paintOrder" in belowCss ? belowCss.paintOrder : undefined, "stroke");
+        assert.isUndefined("paintOrder" in aboveCss ? aboveCss.paintOrder : undefined);
+
+        const swapped = swapPaints([above]);
+        assert.strictEqual(swapped.get(above.id)?.textStroke?.order, "above");
+
+        const target = newLayer(LayerId.make("target"), "Text", {
+          x: 0,
+          y: 120,
+          width: 200,
+          height: 40,
+        });
+
+        const copied = yield* encodeStyles(above);
+
+        const pasted = yield* pasteStyles(
+          { version: 1, name: "Copy", layers: [above, target] },
+          new Set([target.id]),
+          copied,
+        );
+
+        assert.strictEqual(pasted.layers[1]?.textStroke?.order, "above");
       }),
   );
 });

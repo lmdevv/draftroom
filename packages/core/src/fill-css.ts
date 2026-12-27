@@ -153,6 +153,17 @@ export function addBackdropFill(layer: Layer, backdrop: ImageFill): Layer {
   };
 }
 
+/** The `background-blend-mode` of visible paints from front to back, or undefined when all are normal. */
+export function fillBlendCss(rows: readonly FillPaint[]): string | undefined {
+  const shown = rows.filter((row) => row.fillEnabled);
+
+  const modes = shown.map((row, index) =>
+    index === shown.length - 1 ? "normal" : cssFillMode(row.fillBlendMode),
+  );
+
+  return modes.some((mode) => mode !== "normal") ? modes.join(", ") : undefined;
+}
+
 /** Composite visible paints from front to back into one CSS background. */
 export function stackSurface(
   rows: readonly FillPaint[],
@@ -174,11 +185,7 @@ export function stackSurface(
 
   if (entries.length === 0) return { backgroundImage: "none" } as const;
 
-  const modes = entries.map((entry, index) =>
-    index === entries.length - 1 ? "normal" : cssFillMode(entry.row.fillBlendMode),
-  );
-
-  const blended = modes.some((mode) => mode !== "normal");
+  const blend = fillBlendCss(rows);
 
   return {
     backgroundImage: entries.map((item) => item.surface.backgroundImage).join(", "),
@@ -186,7 +193,7 @@ export function stackSurface(
     backgroundOrigin: entries.map((item) => item.surface.backgroundOrigin).join(", "),
     backgroundPosition: "center",
     backgroundRepeat: "no-repeat",
-    ...(blended && { backgroundBlendMode: modes.join(", ") }),
+    ...(blend !== undefined && { backgroundBlendMode: blend }),
   };
 }
 

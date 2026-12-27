@@ -7,16 +7,30 @@ import {
   isInstanceTag,
   isSlotTag,
   referenceSelector,
+  variablesAttribute,
 } from "./html-tags.ts";
-import { importCodeFills, importWrappedImage } from "./import-code-fills.ts";
+import { pixels } from "./css-pixels.ts";
+import { resolveVariables } from "./css-variables.ts";
+import { arrangeDrawings } from "./import-inline-drawings.ts";
+import { importWrappedImage } from "./import-code-fills.ts";
 import { importSvg, isDrawingStyle, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
-import { importOtherStyles } from "./other-styles.ts";
+import { importOtherStyles, splitInlineDeclarations } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
-import { Array as Arr, Effect, Exit, Option, Predicate, Result, Schema, Struct } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  Equal,
+  Exit,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  Struct,
+} from "effect";
 import {
   sliceTextRuns,
   SafeUrl,
@@ -59,9 +73,11 @@ import {
   type SlotOverrides,
   type StretchShares,
   type TextLayout,
+  type TextUnderline,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
-import { importBackgrounds } from "./import-backgrounds.ts";
+import { importBackgrounds, type ImportedBackgrounds } from "./import-backgrounds.ts";
+import { declaredVariables, linkVariables } from "./import-variables.ts";
 import { importGradient } from "./import-gradient.ts";
 import {
   extractCssBackgroundUrl,
@@ -80,13 +96,6 @@ class HtmlImportError extends Schema.TaggedError<
 type Layout = NonNullable<Layer["layout"]>;
 
 type Sizing = NonNullable<Layer["widthSizing"]>;
-
-function pixels(value: string) {
-  if (!/^-?(?:\d+\.?\d*|\.\d+)px$/.test(value)) return undefined;
-  const n = Number.parseFloat(value);
-
-  return Number.isFinite(n) ? n : undefined;
-}
 
 const cssPercentPattern =
   /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
@@ -122,7 +131,7 @@ function inlineStyleValue(element: HTMLElement, property: string): string {
 
   if (raw === null) return "";
 
-  for (const part of raw.split(";")) {
+  for (const part of splitInlineDeclarations(raw)) {
     const colon = part.indexOf(":");
 
     if (colon < 0) continue;
@@ -550,14 +559,30 @@ function backgroundSizeToImageFit(value: string): ImageFill["fit"] {
   return "cover";
 }
 
-/** Turn paints, front to back, into the fill fields of a layer. */
-function stackPaints(paints: readonly FillPaint[], colorBelow: FillPaint | undefined) {
-  const [first, ...below] = paints;
+/**
+ * Turn paints, front to back, into the fill fields of a layer. Copied code does not say which paint
+ * was the main one, so a color with a token or any solid color takes that place.
+ */
+function stackPaints(
+  { paints = [], linked }: ImportedBackgrounds,
+  colorBelow: FillPaint | undefined,
+  code: boolean,
+) {
+  if (paints.length === 0) return undefined;
+  const rows = colorBelow === undefined ? paints : [...paints, colorBelow];
+  const solid = code ? rows.findIndex(({ fill }) => Predicate.isString(fill)) : 0;
+  const main = linked?.index ?? Math.max(0, solid);
+  const row = rows[main];
 
-  if (first === undefined) return undefined;
-  const rows = colorBelow === undefined ? below : [...below, colorBelow];
+  if (row === undefined) return undefined;
 
-  return { ...first, ...(rows.length > 0 && { fillStack: { above: [], below: rows } }) };
+  return {
+    ...row,
+    ...(rows.length > 1 && {
+      fillStack: { above: rows.slice(0, main), below: rows.slice(main + 1) },
+    }),
+    ...(linked !== undefined && { fillToken: linked.token }),
+  };
 }
 
 const placeholderBorder: NonNullable<Layer["border"]> = {
@@ -675,6 +700,15 @@ function parse(
 ) {
   const template = document.createElement("template");
   template.innerHTML = source;
+
+  for (const element of template.content.querySelectorAll<HTMLElement>('[style*="var("]')) {
+    const { style, variables } = resolveVariables(element.getAttribute("style") ?? "");
+
+    if (variables.length === 0) continue;
+    element.style.cssText = style;
+    element.setAttribute(variablesAttribute, JSON.stringify(variables));
+  }
+
   let skipped = false;
   const failedImages: string[] = [];
   const notes: string[] = [];
@@ -1130,12 +1164,20 @@ function parse(
       edge &&
       wrapper instanceof HTMLDivElement &&
       (wrapper.hasAttribute("data-draftroom-contents") ||
-        (wrapper.style.position === "relative" && wrapper.style.borderRadius === "inherit")) &&
+        (wrapper.style.position === "relative" && wrapper.style.borderRadius !== "")) &&
       element.childNodes.length === 1
         ? wrapper
         : element;
 
     const layoutStyle = content.style;
+
+    const automatic =
+      gridDisplay(layoutStyle) ||
+      layoutStyle.display === "flex" ||
+      layoutStyle.display === "inline-flex";
+
+    if (!automatic && arrangeDrawings(content, importedType(style, inherited).fontSize))
+      skipped = true;
     const children = childrenOf(content);
     const input = element instanceof HTMLInputElement;
     const img = element instanceof HTMLImageElement;
@@ -1169,26 +1211,16 @@ function parse(
           }
         : undefined;
 
-    const fills = code
-      ? importCodeFills(style, {
-          box: gradientBox,
-          token: (css) => extractColorTokenId(css, file),
-          image(css) {
-            const resolved = images?.get(extractCssBackgroundUrl(css) ?? "");
+    const shader = importShaderPaint(element);
 
-            return resolved?.ok === true ? resolved.fill : undefined;
-          },
-        })
-      : undefined;
+    const stack = importStack(element);
 
-    const stack = importStack(element) ?? fills;
+    const image =
+      stack || shader
+        ? undefined
+        : (importImagePaint(element) ??
+          importWrappedImage(style.backgroundImage, style.backgroundSize));
 
-    const image = stack
-      ? undefined
-      : (importImagePaint(element) ??
-        importWrappedImage(style.backgroundImage, style.backgroundSize));
-
-    const shader = stack || image ? undefined : importShaderPaint(element);
     const rawBgColor = inlineStyleValue(element, "background-color");
     const background = importColor(style.backgroundColor || rawBgColor);
 
@@ -1212,20 +1244,25 @@ function parse(
               size: style.backgroundSize,
               position: style.backgroundPosition,
               repeat: style.backgroundRepeat,
+              clip: style.backgroundClip,
             },
             {
               overColor: colorBelow !== undefined,
               box: gradientBox,
+              padded: hasPadding(style),
               loadImage: (url) => {
                 const resolved = images?.get(url);
 
                 return resolved?.ok === true ? resolved.fill : undefined;
               },
+              token: code ? (css) => extractColorTokenId(css, file) : undefined,
             },
           );
 
     const cssPaints = cssBackgrounds?.paints;
-    const cssStack = cssPaints === undefined ? undefined : stackPaints(cssPaints, colorBelow);
+
+    const cssStack =
+      cssBackgrounds === undefined ? undefined : stackPaints(cssBackgrounds, colorBelow, code);
 
     if (cssBackgrounds?.invalidBlend === true || cssBackgrounds?.skipped === true) skipped = true;
 
@@ -1278,7 +1315,10 @@ function parse(
       const resolved = images?.get(bgUrl);
 
       if (resolved?.ok === true) {
-        remoteBgFill = { ...resolved.fill, fit: backgroundSizeToImageFit(style.backgroundSize) };
+        remoteBgFill = {
+          ...resolved.fill,
+          fit: cssBackgrounds?.imageFit ?? backgroundSizeToImageFit(style.backgroundSize),
+        };
       } else {
         bgFailed = true;
         failedImages.push(labelName ?? imageUrlLabel(bgUrl));
@@ -1311,15 +1351,13 @@ function parse(
       : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
 
     const importedOutline = importOutline(style, current);
-    const rawStyles = importOtherStyles(style, element.getAttribute("style"));
-    const otherStyles = code ? withoutCanvasStyles(rawStyles) : rawStyles;
+    const importedOther = importOtherStyles(style, element.getAttribute("style"));
+
+    const otherStyles = code
+      ? withoutCanvasStyles(importedOther.otherStyles)
+      : importedOther.otherStyles;
 
     const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
-
-    const automatic =
-      gridDisplay(layoutStyle) ||
-      layoutStyle.display === "flex" ||
-      layoutStyle.display === "inline-flex";
 
     const flatten =
       !input &&
@@ -1574,7 +1612,7 @@ function parse(
 
     if (otherStyles !== undefined) common = { ...common, otherStyles };
 
-    if (importedOutline.skipped) skipped = true;
+    if (importedOutline.skipped || importedOther.skipped) skipped = true;
 
     if (positioned || horizontalShares !== undefined || verticalShares !== undefined)
       common = { ...common, pins: sharedPins(horizontalShares, verticalShares) };
@@ -1609,6 +1647,12 @@ function parse(
     )
       skipped = true;
 
+    const declared = new Map([
+      ...(content === element ? [] : declaredVariables(content)),
+      ...declaredVariables(element),
+    ]);
+
+    const link = (layer: Layer) => linkVariables(layer, declared, file);
     const copy = flatten && children.length === 1 ? children[0]?.style : undefined;
     const textType = copy === undefined ? type : importedType(copy, type);
 
@@ -1616,7 +1660,9 @@ function parse(
       const preserve =
         style.whiteSpace.startsWith("pre") ||
         copy?.whiteSpace.startsWith("pre") === true ||
-        tagName === "PRE";
+        tagName === "PRE" ||
+        // Text on one line only shows its spaces as one, and copied code still has all of them.
+        (code && textType.typography.overflow === "ellipsis");
 
       const decoration = wrapper?.getAttribute("data-draftroom-decoration");
 
@@ -1635,42 +1681,51 @@ function parse(
 
       const rich = inlineText(element, preserve, baseType);
 
+      const richType =
+        rich.underline === undefined
+          ? lineType
+          : { ...lineType, typography: { ...lineType.typography, underline: rich.underline } };
+
       if (rich.skipped) skipped = true;
 
       const label = {
         ...common,
-        ...textProperties(lineType),
+        ...textProperties(richType),
         ...importTextLayout(style, copy, code),
         ...rich.content,
         ...(textTokenId !== undefined && !clippedPaint && { fillToken: textTokenId }),
       };
 
       layers.push(
-        clippedPaint
-          ? {
-              ...label,
-              fill: backgroundPaint,
-              fillEnabled: true,
-              fillOpacity: activeStack?.fillOpacity ?? image?.opacity ?? shader?.opacity ?? 1,
-            }
-          : label,
+        link(
+          clippedPaint
+            ? {
+                ...label,
+                fill: backgroundPaint,
+                fillEnabled: true,
+                fillOpacity: activeStack?.fillOpacity ?? image?.opacity ?? shader?.opacity ?? 1,
+              }
+            : label,
+        ),
       );
 
       return undefined;
     }
 
     if (!frame) {
-      layers.push({
-        ...common,
-        fill: paint ?? base.fill,
-        fillEnabled: paint !== undefined,
-        ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
-      });
+      layers.push(
+        link({
+          ...common,
+          fill: paint ?? base.fill,
+          fillEnabled: paint !== undefined,
+          ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
+        }),
+      );
 
       return undefined;
     }
 
-    const node: Layer = {
+    const node = link({
       ...common,
       layout,
       fillEnabled: paint !== undefined,
@@ -1683,7 +1738,7 @@ function parse(
           : ["scroll", "auto"].includes(layoutStyle.overflow)
             ? "scroll"
             : "visible",
-    };
+    });
 
     layers.push(node);
 
@@ -1753,6 +1808,7 @@ const canvasStyles: ReadonlyMap<string, string> = new Map([
   ["-webkit-font-smoothing", "antialiased"],
   ["-moz-osx-font-smoothing", "grayscale"],
   ["word-break", "keep-all"],
+  ["tab-size", "8"],
 ]);
 
 /** Copied code repeats what the canvas does by itself, and line breaking has its own fields. */
@@ -1784,7 +1840,13 @@ function splitDrawing(element: SVGSVGElement) {
   box.setAttribute("data-draftroom-kind", "Rectangle");
   box.style.cssText = element.getAttribute("style") ?? "";
 
-  for (const name of ["hidden", "data-paper-locked", "data-draftroom-locked", ignoredAttribute]) {
+  for (const name of [
+    "hidden",
+    "data-paper-locked",
+    "data-draftroom-locked",
+    ignoredAttribute,
+    variablesAttribute,
+  ]) {
     const value = element.getAttribute(name);
 
     if (value !== null) box.setAttribute(name, value);
@@ -1868,6 +1930,7 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   let raw = "";
   let skipped = false;
   const runs: TextRun[] = [];
+  const underlines: TextUnderline[] = [];
 
   function append(value: string, style: InlineStyle) {
     const start = raw.length;
@@ -1914,13 +1977,21 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
       if (style.color !== "" && style.color !== "inherit") {
         const paint = importColor(style.color);
 
-        if (paint) range = { ...range, color: paint.color };
+        if (paint) {
+          const { colorOpacity: _colorOpacity, ...rest } = range;
+          range = { ...rest, color: paint.color };
+
+          if (paint.opacity < 1) range = { ...range, colorOpacity: paint.opacity };
+        }
       }
 
       if (!parent.hasAttribute("data-draftroom-inherited-decoration")) {
-        if (style.textDecorationLine !== "" || style.textDecoration !== "")
+        if (style.textDecorationLine !== "" || style.textDecoration !== "") {
           range = { ...range, decoration: nested.typography.decoration };
-        else if (tagName === "U") range = { ...range, decoration: "underline" };
+
+          if (nested.typography.decoration === "underline")
+            underlines.push(nested.typography.underline ?? {});
+        } else if (tagName === "U") range = { ...range, decoration: "underline" };
         else if (tagName === "S") range = { ...range, decoration: "line-through" };
       }
     }
@@ -1932,6 +2003,7 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
         append(preserve ? child.data : child.data.replace(/[ \r\t\n]+/g, " "), range);
       else if (child instanceof HTMLElement && inline.has(child.tagName))
         walk(child, range, nested);
+      else if (child instanceof Element) skipped = true;
     }
   }
 
@@ -1941,7 +2013,19 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   const offset = preserve ? 0 : cleanedRaw.length - cleanedRaw.trimStart().length;
   const trimmed = sliceTextRuns(runs, offset, offset + text.length);
 
-  return { content: trimmed.length > 0 ? { text, runs: trimmed } : { text }, skipped };
+  // Every underlined part shows the details of its layer. Parts that differ have no such layer.
+  const [underline, ...others] = underlines;
+
+  const shared =
+    underline !== undefined &&
+    Object.keys(underline).length > 0 &&
+    others.every((other) => Equal.equals(other, underline));
+
+  return {
+    content: trimmed.length > 0 ? { text, runs: trimmed } : { text },
+    skipped,
+    underline: shared ? underline : undefined,
+  };
 }
 
 export const importHtml = Effect.fn("html.import")(function* (

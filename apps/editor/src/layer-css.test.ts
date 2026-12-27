@@ -511,3 +511,73 @@ it("emits background-blend-mode for stacked fills and omits hidden border sides 
     "[background-blend-mode:multiply,_normal]",
   );
 });
+
+it("emits masks, clip-path, text stroke order, underline opacity, and omits disabled other styles", () => {
+  const masked = css({
+    ...frame,
+    otherStyles: {
+      "mask-image": "linear-gradient(black, transparent)",
+      "mask-size": "cover",
+      "clip-path": "polygon(50% 0%, 100% 100%, 0% 100%)",
+    },
+    otherStylesDisabled: ["mask-size"],
+  });
+
+  expect(masked).toContain("mask-image: linear-gradient(black, transparent);");
+  expect(masked).toContain("clip-path: polygon(50% 0%, 100% 100%, 0% 100%);");
+  expect(masked).not.toContain("mask-size:");
+
+  const aboveStroke = css({
+    ...label,
+    textStroke: { width: 2, color: "#000000", order: "above" },
+  });
+
+  expect(aboveStroke).toContain("-webkit-text-stroke-width: 2px;");
+  expect(aboveStroke).not.toContain("paint-order:");
+
+  const belowStroke = css({
+    ...label,
+    textStroke: { width: 2, color: "#000000" },
+  });
+
+  expect(belowStroke).toContain("paint-order: stroke;");
+
+  const translucentUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", opacity: 0.5 },
+    },
+  });
+
+  expect(translucentUnderline).toContain("text-decoration-color: rgba(225, 29, 72, 0.5);");
+
+  const hiddenColorUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", opacity: 0.5, colorEnabled: false },
+    },
+  });
+
+  expect(hiddenColorUnderline).toContain("text-decoration: underline;");
+  expect(hiddenColorUnderline).not.toContain("text-decoration-color:");
+
+  const hiddenUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", enabled: false },
+    },
+  });
+
+  expect(hiddenUnderline).toContain("text-decoration: none;");
+  expect(hiddenUnderline).not.toContain("text-decoration-color:");
+
+  expect(tailwindClass("clip-path", 'path("M 0 0 L 10 10 Z")')).toBe(
+    "[clip-path:path('M_0_0_L_10_10_Z')]",
+  );
+});

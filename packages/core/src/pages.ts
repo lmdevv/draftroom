@@ -50,6 +50,7 @@ export const PageIcon = Schema.Literals([
   "bar-chart",
   "line-chart",
   "pie-chart",
+  "junk",
   "paper",
 ]);
 

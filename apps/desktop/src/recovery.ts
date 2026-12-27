@@ -1,4 +1,5 @@
 import { readDesign } from "@draftroom/core";
+import { TabFiles } from "@draftroom/editor/desktop-protocol";
 import { Effect, Option, Schema } from "effect";
 import { basename, join } from "node:path";
 import { atomicWrite, listFiles, prepareDirectory, readText, removeFile } from "./disk.ts";
@@ -17,9 +18,23 @@ const RecoverySnapshot = Schema.Struct({
   conflict: Schema.Boolean,
   diskBaseline: Schema.NullOr(Schema.String),
   savedAt: Schema.Finite,
+  /** The other files of the tab. Files of earlier versions only have the open one. */
+  files: Schema.optionalKey(TabFiles),
+  /** Disk contents by path, as the tab last knew them, for the files that are not open. */
+  baselines: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
 });
 
 export type RecoveryRecord = typeof RecoverySnapshot.Type;
+
+/** Whether any file that is not open holds unsaved work. */
+export function otherFilesDirty(files: TabFiles | undefined): boolean {
+  return files?.files.some((file) => file.dirty) ?? false;
+}
+
+/** Whether a recovery file holds unsaved work, in the open file or in another one of the tab. */
+export function holdsUnsavedWork(record: RecoveryRecord): boolean {
+  return record.dirty || otherFilesDirty(record.files);
+}
 
 /** Result of scanning `<profile>/recovery/`, preserving any unreadable files untouched. */
 export type RecoveryScan = {
@@ -48,6 +63,8 @@ export function createRecoveryStore(profileDirectory: string, options: RecoveryS
   const directory = join(profileDirectory, "recovery");
   const writeSnapshot = options.writeFile ?? atomicWrite;
   const deleteSnapshot = options.removeFile ?? removeFile;
+  /** The newest copy of each tab. Older ones that are still waiting are not worth writing. */
+  const newest = new Map<string, RecoveryRecord>();
   let queue: Promise<void> = Promise.resolve();
 
   function enqueue<A>(task: () => Effect.Effect<A, DiskError>): Effect.Effect<A, DiskError> {
@@ -62,9 +79,13 @@ export function createRecoveryStore(profileDirectory: string, options: RecoveryS
     });
   }
 
-  const save = (record: RecoveryRecord): Effect.Effect<void, DiskError> =>
-    enqueue(
+  const save = (record: RecoveryRecord): Effect.Effect<void, DiskError> => {
+    newest.set(record.tabId, record);
+
+    return enqueue(
       Effect.fn("recovery.save")(function* () {
+        if (newest.get(record.tabId) !== record) return;
+        newest.delete(record.tabId);
         yield* disk("Cannot prepare recovery directory.", () => prepareDirectory(directory));
         const target = recoveryFilePath(directory, record.tabId);
         yield* disk("Cannot write recovery snapshot.", () =>
@@ -72,6 +93,7 @@ export function createRecoveryStore(profileDirectory: string, options: RecoveryS
         );
       }),
     );
+  };
 
   const remove = (tabId: string): Effect.Effect<void, DiskError> =>
     enqueue(
@@ -125,7 +147,14 @@ export function createRecoveryStore(profileDirectory: string, options: RecoveryS
             continue;
           }
 
-          const validDesign = yield* Effect.option(readDesign(decoded.value.source));
+          const sources = [
+            decoded.value.source,
+            ...(decoded.value.files?.files.map((item) => item.source) ?? []),
+          ];
+
+          const validDesign = yield* Effect.option(
+            Effect.forEach(sources, (source) => readDesign(source), { discard: true }),
+          );
 
           if (Option.isNone(validDesign)) {
             unreadable.push(file);

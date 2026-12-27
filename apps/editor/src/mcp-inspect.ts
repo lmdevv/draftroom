@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import {
+  activeOtherStyles,
   activePage,
   contentSlotFrames,
   extractFillImage,
@@ -9,6 +10,7 @@ import {
   type DesignFile,
   type Layer,
   type OtherStyles,
+  type OtherStylesDisabled,
   toWorld,
   typographyOf,
   variantValue,
@@ -63,7 +65,11 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherStyles) {
+function renderedStyles(
+  element: HTMLElement | undefined,
+  otherStyles?: OtherStyles,
+  disabledOtherStyles?: OtherStylesDisabled,
+) {
   if (element === undefined) return null;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
@@ -102,6 +108,9 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
     color: inner.color,
     WebkitTextStrokeColor: inner.webkitTextStrokeColor,
     WebkitTextStrokeWidth: inner.webkitTextStrokeWidth,
+    paintOrder: inner.paintOrder,
+    maskImage: box.maskImage,
+    clipPath: box.clipPath,
     display: inner.display,
     gridTemplateColumns: inner.gridTemplateColumns,
     gridTemplateRows: inner.gridTemplateRows,
@@ -142,6 +151,7 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
       wordBreak: inner.wordBreak,
     }),
     ...(otherStyles !== undefined && { otherStyles }),
+    ...(disabledOtherStyles !== undefined && { disabledOtherStyles }),
   };
 }
 
@@ -573,10 +583,16 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const tree = yield* inspectSource(source.id);
 
     if (reader === undefined) {
+      const layer = layers.get(id);
+
       nodes.push({
         id,
         pageId: source.id,
-        styles: renderedStyles(tree.elements.get(id), layers.get(id)?.otherStyles),
+        styles: renderedStyles(
+          tree.elements.get(id),
+          activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled),
+          layer?.otherStylesDisabled,
+        ),
       });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));

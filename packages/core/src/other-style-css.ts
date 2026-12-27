@@ -50,6 +50,14 @@ const isolationValues = ["auto", "isolate"] as const;
 
 const boxDecorationBreakValues = ["slice", "clone"] as const;
 
+const breakInsideValues = ["auto", "avoid", "avoid-page", "avoid-column", "avoid-region"] as const;
+
+const clearValues = ["none", "left", "right", "both", "inline-start", "inline-end"] as const;
+
+const containerTypeValues = ["normal", "size", "inline-size"] as const;
+
+const floatValues = ["none", "left", "right", "inline-start", "inline-end"] as const;
+
 const imageRenderingValues = ["auto", "crisp-edges", "pixelated", "smooth"] as const;
 
 const vectorRenderingValues = [
@@ -61,7 +69,11 @@ const vectorRenderingValues = [
 
 const objectFitValues = ["fill", "contain", "cover", "none", "scale-down"] as const;
 
+const resizeValues = ["none", "both", "horizontal", "vertical", "block", "inline"] as const;
+
 const scrollBehaviorValues = ["auto", "smooth"] as const;
+
+const transformStyleValues = ["flat", "preserve-3d"] as const;
 
 const backfaceVisibilityValues = ["visible", "hidden"] as const;
 
@@ -89,12 +101,31 @@ type OtherStyleCss = {
   direction?: (typeof directionValues)[number] | undefined;
   isolation?: (typeof isolationValues)[number] | undefined;
   boxDecorationBreak?: (typeof boxDecorationBreakValues)[number] | undefined;
+  breakInside?: (typeof breakInsideValues)[number] | undefined;
+  clear?: (typeof clearValues)[number] | undefined;
+  containerType?: (typeof containerTypeValues)[number] | undefined;
+  counterReset?: string | undefined;
+  float?: (typeof floatValues)[number] | undefined;
   imageRendering?: (typeof imageRenderingValues)[number] | undefined;
+  initialLetter?: string | undefined;
+  maskImage?: string | undefined;
+  maskSize?: string | undefined;
+  maskPosition?: string | undefined;
+  maskRepeat?: string | undefined;
+  maskComposite?: string | undefined;
+  maskMode?: string | undefined;
+  clipPath?: string | undefined;
   objectFit?: (typeof objectFitValues)[number] | undefined;
   objectPosition?: string | undefined;
+  orphans?: string | undefined;
+  quotes?: string | undefined;
+  resize?: (typeof resizeValues)[number] | undefined;
   scrollBehavior?: (typeof scrollBehaviorValues)[number] | undefined;
+  scrollSnapType?: string | undefined;
   overscrollBehavior?: string | undefined;
   touchAction?: string | undefined;
+  textEmphasisStyle?: string | undefined;
+  transformStyle?: (typeof transformStyleValues)[number] | undefined;
   backfaceVisibility?: (typeof backfaceVisibilityValues)[number] | undefined;
   listStyleType?: string | undefined;
   listStylePosition?: (typeof listStylePositionValues)[number] | undefined;
@@ -114,7 +145,8 @@ type OtherStyleCss = {
   fontStretch?: string | undefined;
   WebkitFontSmoothing?: string | undefined;
   MozOsxFontSmoothing?: string | undefined;
-} & Partial<Record<"shapeRendering", (typeof vectorRenderingValues)[number] | undefined>>;
+} & Partial<Record<"shapeRendering", (typeof vectorRenderingValues)[number] | undefined>> &
+  Partial<Record<"cornerShape" | "shapeOutside", string | undefined>>;
 
 type PropertyWriter = (target: OtherStyleCss, value: string) => void;
 
@@ -162,21 +194,51 @@ const writers: ReadonlyMap<string, PropertyWriter> = new Map<string, PropertyWri
     (target, value) => (target.boxDecorationBreak = matchLiteral(boxDecorationBreakValues, value)),
   ],
   [
+    "break-inside",
+    (target, value) => (target.breakInside = matchLiteral(breakInsideValues, value)),
+  ],
+  ["clear", (target, value) => (target.clear = matchLiteral(clearValues, value))],
+  [
+    "container-type",
+    (target, value) => (target.containerType = matchLiteral(containerTypeValues, value)),
+  ],
+  ["corner-shape", (target, value) => (target["cornerShape"] = value)],
+  ["counter-reset", (target, value) => (target.counterReset = value)],
+  ["float", (target, value) => (target.float = matchLiteral(floatValues, value))],
+  [
     "image-rendering",
     (target, value) => (target.imageRendering = matchLiteral(imageRenderingValues, value)),
   ],
+  ["initial-letter", (target, value) => (target.initialLetter = value)],
+  ["mask-image", (target, value) => (target.maskImage = value)],
+  ["mask-size", (target, value) => (target.maskSize = value)],
+  ["mask-position", (target, value) => (target.maskPosition = value)],
+  ["mask-repeat", (target, value) => (target.maskRepeat = value)],
+  ["mask-composite", (target, value) => (target.maskComposite = value)],
+  ["mask-mode", (target, value) => (target.maskMode = value)],
+  ["clip-path", (target, value) => (target.clipPath = value)],
   [
     "shape-rendering",
     (target, value) => (target.shapeRendering = matchLiteral(vectorRenderingValues, value)),
   ],
   ["object-fit", (target, value) => (target.objectFit = matchLiteral(objectFitValues, value))],
   ["object-position", (target, value) => (target.objectPosition = value)],
+  ["orphans", (target, value) => (target.orphans = value)],
+  ["quotes", (target, value) => (target.quotes = value)],
+  ["resize", (target, value) => (target.resize = matchLiteral(resizeValues, value))],
   [
     "scroll-behavior",
     (target, value) => (target.scrollBehavior = matchLiteral(scrollBehaviorValues, value)),
   ],
+  ["scroll-snap-type", (target, value) => (target.scrollSnapType = value)],
+  ["shape-outside", (target, value) => (target["shapeOutside"] = value)],
   ["overscroll-behavior", (target, value) => (target.overscrollBehavior = value)],
   ["touch-action", (target, value) => (target.touchAction = value)],
+  ["text-emphasis-style", (target, value) => (target.textEmphasisStyle = value)],
+  [
+    "transform-style",
+    (target, value) => (target.transformStyle = matchLiteral(transformStyleValues, value)),
+  ],
   [
     "backface-visibility",
     (target, value) => (target.backfaceVisibility = matchLiteral(backfaceVisibilityValues, value)),
@@ -210,7 +272,7 @@ const writers: ReadonlyMap<string, PropertyWriter> = new Map<string, PropertyWri
 /**
  * Project validated `Layer.otherStyles` into React `CSSProperties`.
  * On the live canvas (`canvas = true`), interaction-sensitive properties (`cursor`,
- * `user-select`, `touch-action`) are withheld so extra CSS never interferes with editing.
+ * `user-select`, `touch-action`, `resize`) are withheld so extra CSS never interferes with editing.
  */
 export function otherStyleCssProperties(
   otherStyles: OtherStyles | undefined,

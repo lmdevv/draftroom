@@ -20,6 +20,7 @@ const unitless = new Set([
   "aspect-ratio",
   "tab-size",
   "column-count",
+  "orphans",
 ]);
 
 /** Use the same numeric units for JSX style objects coming into and out of the editor. */
