@@ -24,10 +24,12 @@ import {
   parseFilterCss,
   parseLayerTransformCss,
   transformOriginShift,
+  type BasicAlign,
   type DesignFile,
   type Layer,
   type LayerId,
   type Point,
+  type RowAlign,
   type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
@@ -87,10 +89,20 @@ function emptyKind(element: HTMLElement, hint: string | null, painted: boolean):
   return element.tagName === "DIV" ? "Rectangle" : "Frame";
 }
 
-function alignment(value: string): Layout["align"] {
+function basicAlignment(value: string): BasicAlign {
   if (value === "center") return "center";
 
   return value === "end" || value === "flex-end" ? "end" : "start";
+}
+
+function rowAlignment(value: string): RowAlign {
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, " ");
+
+  if (normalized === "baseline" || normalized === "first baseline") return "baseline";
+
+  if (normalized === "last baseline") return "last baseline";
+
+  return basicAlignment(normalized);
 }
 
 function lineAlignment(value: string): NonNullable<Layout["wrap"]>["align"] {
@@ -104,7 +116,7 @@ function lineAlignment(value: string): NonNullable<Layout["wrap"]>["align"] {
     case "":
       return "stretch";
     default:
-      return alignment(value);
+      return basicAlignment(value);
   }
 }
 
@@ -119,7 +131,8 @@ function gridPlacement(start: string, end: string) {
   return end === "" || end === "auto" ? from : from + " / " + end;
 }
 
-function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]): Layout {
+function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layout {
+  const { style } = element;
   const flex = style.display === "flex" || style.display === "inline-flex";
 
   const positioned =
@@ -128,15 +141,13 @@ function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]):
   const column = flex ? style.flexDirection === "column" : !positioned;
   const rowGap = pixels(style.rowGap) ?? 0;
   const columnGap = pixels(style.columnGap) ?? 0;
+  const padding = pixels(style.padding) ?? 0;
+  const alignItems = inlineStyleValue(element, "align-items");
 
-  const layout: Layout = {
-    direction: column ? "column" : flex ? "row" : "free",
-    align: alignment(style.alignItems),
-    justify:
-      style.justifyContent === "space-between" ? "space-between" : alignment(style.justifyContent),
-    gap: column ? rowGap : columnGap,
-    padding: pixels(style.padding) ?? 0,
-  };
+  const justify =
+    style.justifyContent === "space-between"
+      ? "space-between"
+      : basicAlignment(style.justifyContent);
 
   if (gridDisplay(style)) {
     const grid = Schema.decodeUnknownOption(GridDefinition)({
@@ -151,18 +162,43 @@ function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]):
     });
 
     if (Option.isSome(grid))
-      return { ...layout, direction: "grid", gap: columnGap, grid: grid.value };
+      return {
+        direction: "grid",
+        align: rowAlignment(alignItems),
+        justify,
+        gap: columnGap,
+        padding,
+        grid: grid.value,
+      };
   }
 
-  if (!flex || style.flexWrap !== "wrap") return layout;
+  const wrap =
+    flex && style.flexWrap === "wrap"
+      ? {
+          enabled: true,
+          gap: column ? columnGap : rowGap,
+          align: lineAlignment(style.alignContent),
+        }
+      : undefined;
+
+  if (flex && !column) {
+    return {
+      direction: "row",
+      align: rowAlignment(alignItems),
+      justify,
+      gap: columnGap,
+      padding,
+      ...(wrap !== undefined && { wrap }),
+    };
+  }
 
   return {
-    ...layout,
-    wrap: {
-      enabled: true,
-      gap: column ? columnGap : rowGap,
-      align: lineAlignment(style.alignContent),
-    },
+    direction: column ? "column" : "free",
+    align: basicAlignment(alignItems),
+    justify,
+    gap: column ? rowGap : columnGap,
+    padding,
+    ...(wrap !== undefined && { wrap }),
   };
 }
 
@@ -513,7 +549,7 @@ function parse(
           : "Frame";
 
     const frame = kind === "Frame";
-    const layout = layoutOf(layoutStyle, children);
+    const layout = layoutOf(content, children);
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
 
     let w: number;

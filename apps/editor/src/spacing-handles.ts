@@ -2,15 +2,11 @@ import { Struct } from "effect";
 import type { Layer, Point } from "@draftroom/core";
 import { paddingBox, type Scene } from "./geometry.ts";
 
-type NonGridLayout = Extract<
-  NonNullable<Layer["layout"]>,
-  { readonly direction: "free" | "row" | "column" }
->;
-
 /** Flex layout configuration supporting gap and padding canvas handles. */
-export type FlexLayout = Omit<NonGridLayout, "direction"> & {
-  readonly direction: "row" | "column";
-};
+export type FlexLayout = Extract<
+  NonNullable<Layer["layout"]>,
+  { readonly direction: "row" | "column" }
+>;
 
 /** Identifier of one interactive spacing handle on a flex frame. */
 export type SpacingHandleKind =
@@ -62,7 +58,7 @@ export function flexLayoutOf(layer: Layer | undefined): FlexLayout | undefined {
   if (layout === undefined || (layout.direction !== "row" && layout.direction !== "column"))
     return undefined;
 
-  return { ...layout, direction: layout.direction };
+  return layout;
 }
 
 /** Resolve all four padding edges from a flex layout. */
@@ -83,7 +79,9 @@ export function withPadding(layout: FlexLayout, sides: PaddingSides): FlexLayout
   const left = Math.max(0, Math.round(sides.left));
 
   if (top === right && top === bottom && top === left) {
-    return { ...Struct.omit(layout, ["paddingSides"]), padding: top };
+    return layout.direction === "row"
+      ? { ...Struct.omit(layout, ["paddingSides"]), padding: top }
+      : { ...Struct.omit(layout, ["paddingSides"]), padding: top };
   }
 
   return { ...layout, padding: top, paddingSides: { right, bottom, left } };

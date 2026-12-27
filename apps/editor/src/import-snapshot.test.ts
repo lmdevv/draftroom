@@ -571,4 +571,68 @@ describe("convertSnapshotDocument", () => {
     ]);
     expect(result.omissions).toContain("unsupported filters");
   });
+
+  it("imports baseline and last baseline on flex rows and grids while columns fall back to start", () => {
+    const child = (name: string, x: number): SnapshotNode => ({
+      kind: "element",
+      tagName: "DIV",
+      name,
+      rect: { x, y: 0, width: 60, height: 32 },
+      style: makeStyle({ backgroundColor: "rgb(30, 41, 59)" }),
+      children: [],
+    });
+
+    const rowFirst: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "RowFirst",
+      rect: { x: 0, y: 0, width: 240, height: 64 },
+      style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "baseline" }),
+      children: [child("A", 0), child("B", 70)],
+    };
+
+    const rowLast: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "RowLast",
+      rect: { x: 0, y: 80, width: 240, height: 64 },
+      style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "last baseline" }),
+      children: [child("C", 0), child("D", 70)],
+    };
+
+    const colBaseline: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "ColBaseline",
+      rect: { x: 0, y: 160, width: 240, height: 80 },
+      style: makeStyle({ display: "flex", flexDirection: "column", alignItems: "last baseline" }),
+      children: [child("E", 0), child("F", 0)],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Baselines",
+      viewportWidth: 320,
+      contentHeight: 260,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 320, height: 260 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [rowFirst, rowLast, colBaseline],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("RowFirst")?.layout?.align).toBe("baseline");
+    expect(byName.get("RowLast")?.layout?.align).toBe("last baseline");
+    expect(byName.get("ColBaseline")?.layout?.align).toBe("start");
+  });
 });
