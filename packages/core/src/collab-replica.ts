@@ -750,6 +750,7 @@ const layerFieldReaders: LayerFieldReaders = {
   verticalAlign: (f) =>
     f.verticalAlign === undefined ? undefined : { field: "verticalAlign", value: f.verticalAlign },
   filters: (f) => (f.filters === undefined ? undefined : { field: "filters", value: f.filters }),
+  exports: (f) => (f.exports === undefined ? undefined : { field: "exports", value: f.exports }),
   otherStyles: (f) =>
     f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
   outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
@@ -875,6 +876,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, verticalAlign: set.value };
     case "filters":
       return { ...fields, filters: set.value };
+    case "exports":
+      return { ...fields, exports: set.value };
     case "otherStyles":
       return { ...fields, otherStyles: set.value };
     case "outline":

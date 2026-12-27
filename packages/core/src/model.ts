@@ -3,6 +3,7 @@ import { Color } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
+import { LayerExports } from "./exports.ts";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
 import { OtherStyles } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
@@ -494,6 +495,7 @@ const overrides = Schema.Struct({
       ...textLayout,
     }),
   ),
+  exports: Schema.optionalKey(LayerExports),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
@@ -528,6 +530,7 @@ const layerFields = {
   shadows: Schema.optionalKey(Schema.Array(shadow)),
   shadowType: Schema.optionalKey(Schema.Literals(shadowTypes)),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  exports: Schema.optionalKey(LayerExports),
   otherStyles: Schema.optionalKey(OtherStyles),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
