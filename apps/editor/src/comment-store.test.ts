@@ -510,13 +510,10 @@ describe("CommentStore", () => {
       });
 
       // Deleting the thread removes only that thread's read state entry, preserving t-old.
-      saveCommentReadState(
-        "file:legacy-file",
-        new Map([
-          [CommentThreadId.make("t-old"), { lastReadAt: 1234, markedUnread: false }],
-          [created.threadId, { lastReadAt: 9999, markedUnread: true }],
-        ]),
-      );
+      saveCommentReadState("file:legacy-file", created.threadId, {
+        lastReadAt: 9999,
+        markedUnread: true,
+      });
       reloaded.loadOpenedFileComments(fileId, [reloadedThread]);
       expect(reloaded.deleteThread(created.threadId).ok).toBe(true);
       expect(reloaded.getSnapshot().threads).toHaveLength(0);

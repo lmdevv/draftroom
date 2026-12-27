@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { Effect, Redacted } from "effect";
+import { WebSocket } from "ws";
 import {
   EmailAddress,
   LayerId,
@@ -146,7 +147,139 @@ async function createTeamRoom(server: CollabServer, design: DesignFile) {
   );
 }
 
+function commentRows(page: Page): Locator {
+  return page.getByTestId("comments-panel").locator("[data-comment-list-item]");
+}
+
+async function openLocalFile(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Open file", { exact: true }).setInputFiles({
+    name: "comment-actions.draftroom.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(twoPageDoc())),
+  });
+  await expect(page.locator('[data-id="home-card"]')).toBeVisible();
+}
+
+async function closeCard(page: Page) {
+  const card = page.getByTestId("comment-thread-popover");
+  await card.getByRole("button", { name: "Close thread" }).click();
+  await expect(card).toBeHidden();
+}
+
+function threadMenuItem(page: Page, name: string): Locator {
+  return page.getByRole("menu", { name: "Comment thread actions" }).getByRole("menuitem", { name });
+}
+
+/** Choose a command from the actions menu of a thread card or list row. */
+async function chooseThreadAction(page: Page, thread: Locator, name: string) {
+  await thread.getByRole("button", { name: "Comment thread actions" }).click();
+  await threadMenuItem(page, name).click();
+}
+
+async function deleteThread(page: Page, thread: Locator) {
+  await chooseThreadAction(page, thread, "Delete comment");
+  await page
+    .getByTestId("comment-delete-dialog")
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+}
+
 test.describe("comment thread actions", () => {
+  test("keeps an unread mark when the page reloads at the thread's own link", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openLocalFile(page);
+    await createComment(page, page.locator('[data-id="home-card"]'), "Come back to this");
+    const card = page.getByTestId("comment-thread-popover");
+    const badge = page.getByTestId("comments-unread-badge");
+
+    await chooseThreadAction(page, card, "Copy link");
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    await page.goto(link);
+    await expect(card).toBeVisible();
+    await chooseThreadAction(page, card, "Mark as unread");
+    await expect(badge).toHaveText("1");
+
+    await page.reload();
+    await expect(card).toBeVisible();
+    await expect(badge).toHaveText("1");
+
+    // Opening the thread by hand reads it.
+    await closeCard(page);
+    await page.locator("[data-comment-pin]").click();
+    await expect(card).toBeVisible();
+    await expect(badge).toHaveCount(0);
+    await page.reload();
+    await expect(card).toBeVisible();
+    await expect(badge).toHaveCount(0);
+  });
+
+  test("moves the focus to the next comment or the Comments button after a deletion", async ({
+    page,
+  }) => {
+    await openLocalFile(page);
+
+    const target = page.locator('[data-id="home-card"]');
+    await createComment(page, target, "First");
+    await closeCard(page);
+    await createComment(page, target, "Second");
+    await closeCard(page);
+    await createComment(page, target, "Third");
+    await closeCard(page);
+
+    const toggle = page.getByTestId("comments-panel-toggle");
+    await toggle.click();
+    const rows = commentRows(page);
+    const row = (body: string) => rows.filter({ hasText: body });
+    const openButton = (body: string) => row(body).locator(".comments-panel-item-open");
+
+    // Newest first: Third, Second, First.
+    await deleteThread(page, row("Second"));
+    await expect(rows).toHaveCount(2);
+    await expect(openButton("First")).toBeFocused();
+
+    await deleteThread(page, row("First"));
+    await expect(rows).toHaveCount(1);
+    await expect(openButton("Third")).toBeFocused();
+
+    await openButton("Third").click();
+    await deleteThread(page, page.getByTestId("comment-thread-popover"));
+    await expect(rows).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+  });
+
+  test("shows deletions from one tab of a local file in the other after it saves a comment", async ({
+    page,
+    context,
+  }) => {
+    await openLocalFile(page);
+    await createComment(page, page.locator('[data-id="home-card"]'), "Deleted in one tab");
+    await closeCard(page);
+    await createComment(page, page.locator('[data-id="home-card"]'), "Resolved in the other");
+    await closeCard(page);
+
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await expect(other.locator("[data-comment-pin]")).toHaveCount(2);
+
+    await page.getByTestId("comments-panel-toggle").click();
+    await other.getByTestId("comments-panel-toggle").click();
+    await deleteThread(page, commentRows(page).filter({ hasText: "Deleted in one tab" }));
+    await commentRows(other)
+      .filter({ hasText: "Resolved in the other" })
+      .getByRole("button", { name: "Resolve comment" })
+      .click();
+    await expect(commentRows(other)).toHaveCount(0);
+
+    await page.reload();
+    await page.getByTestId("comments-panel-toggle").click();
+    await page.getByTestId("comments-panel").getByRole("switch", { name: "Show resolved" }).click();
+    await expect(commentRows(page)).toHaveCount(1);
+    await expect(commentRows(page)).toContainText("Resolved in the other");
+  });
   test("supports card and panel thread menus, panel resolve, manual unread across reload, keyboard, deep links across pages, and confirmed delete without undo pollution", async ({
     page,
     context,
@@ -515,5 +648,176 @@ test.describe("comment thread actions", () => {
       await server.close();
       await tmp.remove();
     }
+  });
+
+  test.describe("in a shared room", () => {
+    let server: CollabServer;
+    let removeDb: () => Promise<void>;
+
+    test.beforeEach(async () => {
+      const tmp = await createE2eDb();
+      removeDb = tmp.remove;
+      server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    });
+
+    test.afterEach(async () => {
+      await server.close();
+      await removeDb();
+    });
+
+    test("keeps an unsent reply when someone else deletes the thread", async ({
+      browser,
+    }, info) => {
+      const room = await createTeamRoom(server, twoPageDoc());
+      const ctxAlice = await browser.newContext();
+      const ctxAda = await browser.newContext();
+
+      try {
+        await ctxAda.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const alice = await ctxAlice.newPage();
+        const ada = await ctxAda.newPage();
+        await alice.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed"));
+        await ada.goto(roomUrl(server.wsUrl, room.roomId, room.adminToken, "Ada", "#0f9d7a"));
+        await Promise.all([waitSynced(alice), waitSynced(ada)]);
+        await createComment(alice, alice.locator('[data-id="home-card"]'), "Short-lived");
+
+        await ada.locator("[data-comment-pin]").click();
+        const typed = "A long answer that took a while to write";
+        await ada.getByLabel("Reply to comment").fill(typed);
+        await deleteThread(alice, alice.getByTestId("comment-thread-popover"));
+
+        const notice = ada.getByTestId("comment-notice");
+        await expect(notice).toContainText("This comment thread was deleted.");
+        await expect(notice.getByLabel("Unsent comment text")).toHaveValue(typed);
+        await expect(ada.getByTestId("comments-panel-toggle")).toBeFocused();
+        await captureShot(ada, info, "comment-unsent-reply.png");
+
+        await notice.getByRole("button", { name: "Copy text" }).click();
+        await expect(ada.locator("output.status")).toContainText("Copied");
+        expect(await ada.evaluate(() => navigator.clipboard.readText())).toBe(typed);
+        await notice.getByRole("button", { name: "Dismiss comment error" }).click();
+        await expect(notice).toBeHidden();
+
+        // Alice deleted it herself, so she is told nothing.
+        await expect(alice.getByTestId("comment-notice")).toHaveCount(0);
+      } finally {
+        await Promise.all([ctxAlice.close(), ctxAda.close()]);
+      }
+    });
+
+    test("opens a comment link once the room is back instead of calling the comment deleted", async ({
+      browser,
+    }) => {
+      const room = await createTeamRoom(server, twoPageDoc());
+      const ctxAlice = await browser.newContext();
+      const ctxBob = await browser.newContext();
+
+      try {
+        await ctxAlice.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const alice = await ctxAlice.newPage();
+        const bobUrl = roomUrl(server.wsUrl, room.roomId, room.bobToken, "Bob", "#e04f5f");
+        await alice.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed"));
+        await waitSynced(alice);
+
+        // Bob's browser keeps a copy of the room from before the comment.
+        const earlier = await ctxBob.newPage();
+        await earlier.goto(bobUrl);
+        await waitSynced(earlier);
+        await expect(earlier.locator('[data-id="home-card"]')).toBeVisible();
+        await earlier.close();
+
+        await createComment(alice, alice.locator('[data-id="home-card"]'), "Look at this");
+        const card = alice.getByTestId("comment-thread-popover");
+        await chooseThreadAction(alice, card, "Copy link");
+        const link = new URL(await alice.evaluate(() => navigator.clipboard.readText()));
+        const target = new URLSearchParams(link.hash.slice(1));
+
+        let reachable = false;
+        const bob = await ctxBob.newPage();
+        await bob.routeWebSocket(/\/ws\?/, async (socket) => {
+          if (reachable) socket.connectToServer();
+          else await socket.close();
+        });
+        await bob.goto(
+          bobUrl +
+            "&page=" +
+            String(target.get("page")) +
+            "&comment=" +
+            String(target.get("comment")),
+        );
+
+        const status = bob.locator("output.status");
+        await expect(status).toContainText("This room is offline");
+        await expect(bob.getByTestId("comment-thread-popover")).toHaveCount(0);
+
+        reachable = true;
+        await expect(bob.getByTestId("comment-thread-popover")).toContainText("Look at this", {
+          timeout: 15_000,
+        });
+      } finally {
+        await Promise.all([ctxAlice.close(), ctxBob.close()]);
+      }
+    });
+
+    test("offers people with one room link to delete a thread only while it has no replies", async ({
+      page,
+    }) => {
+      const room = await server.createRoom({ design: twoPageDoc() });
+      const token = Redacted.value(room.editorToken);
+      await page.goto(roomUrl(server.wsUrl, room.roomId, token, "Guest", "#6346ed"));
+      await waitSynced(page);
+      await createComment(page, page.locator('[data-id="home-card"]'), "Asked by somebody");
+
+      const card = page.getByTestId("comment-thread-popover");
+      const actions = card.getByRole("button", { name: "Comment thread actions" });
+      await actions.click();
+      await expect(threadMenuItem(page, "Delete comment")).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      await card.getByLabel("Reply to comment").fill("Answered by somebody else");
+      await card.getByRole("button", { name: "Reply", exact: true }).click();
+      await expect(card).toContainText("Answered by somebody else");
+      await actions.click();
+      await expect(threadMenuItem(page, "Copy link")).toBeVisible();
+      await expect(threadMenuItem(page, "Delete comment")).toHaveCount(0);
+    });
+
+    test("says that an older server cannot share a deletion and keeps working", async ({
+      page,
+    }, info) => {
+      const room = await createTeamRoom(server, twoPageDoc());
+
+      // Without the version in the address, the server treats the app as an older one and does not
+      // state its own version, which is all that the app can see of an older server.
+      await page.routeWebSocket(/\/ws\?/, (socket) => {
+        const upstream = new WebSocket(server.wsUrl, {
+          headers: { Origin: "http://127.0.0.1:5173" },
+        });
+
+        const early: string[] = [];
+        upstream.on("open", () => {
+          for (const message of early) upstream.send(message);
+        });
+        upstream.on("message", (data) => {
+          if (Buffer.isBuffer(data)) socket.send(data.toString("utf8"));
+        });
+        socket.onMessage((message) => {
+          if (upstream.readyState === WebSocket.OPEN) upstream.send(message);
+          else early.push(message.toString());
+        });
+        socket.onClose(() => upstream.close());
+      });
+
+      await page.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed"));
+      await waitSynced(page);
+      await createComment(page, page.locator('[data-id="home-card"]'), "Stays here");
+      await deleteThread(page, page.getByTestId("comment-thread-popover"));
+      await expect(page.getByTestId("comment-notice")).toContainText(
+        "This room's server runs an older version of Draftroom",
+      );
+      await captureShot(page, info, "comment-older-server.png");
+      await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
+      await waitSynced(page);
+    });
   });
 });

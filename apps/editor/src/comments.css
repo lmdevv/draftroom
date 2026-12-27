@@ -488,6 +488,24 @@ main[data-comment-tool="true"] .stage {
   pointer-events: auto;
 }
 
+.comment-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 340px;
+}
+
+.comment-notice-body textarea {
+  width: 300px;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font: inherit;
+  resize: vertical;
+}
+
 .comment-toast-undo {
   padding: 4px 9px;
   border-radius: 6px;

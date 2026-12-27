@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Effect } from "effect";
 import type {
   CommentThread,
@@ -24,17 +24,27 @@ import { session } from "./session.ts";
 type UseDeepLinkOptions = {
   readonly design: DesignFile;
   readonly directory: Directory;
-  readonly room: { readonly id: RoomId; readonly wsUrl: string } | null;
+  readonly room: {
+    readonly id: RoomId;
+    readonly wsUrl: string;
+    readonly connected: boolean;
+    readonly offline: boolean;
+  } | null;
   readonly roomLoaded: boolean;
   readonly desktopReady: boolean | null;
   readonly threads: readonly CommentThread[];
   readonly commentsLoaded: boolean;
+  /** False while the room may hold comments that this tab has not received. */
+  readonly commentsComplete: boolean;
   readonly commentsFileId: FileId | null;
   readonly onExpandPage: (pageId: PageId) => void;
   readonly onSelect: (ids: Set<LayerId>) => void;
   readonly onCenter: (target: "page" | ReadonlySet<LayerId>) => void;
-  readonly onOpenComment: (threadId: CommentThreadId) => void;
+  readonly onOpenComment: (threadId: CommentThreadId, source: LinkSource) => void;
 };
+
+/** `startup` is the address the page opened with, which a reload repeats. */
+export type LinkSource = "startup" | "followed";
 
 /** Copy-link actions bound to the active document context. */
 export type DeepLinkActions = {
@@ -55,6 +65,7 @@ export function useDeepLink({
   desktopReady,
   threads,
   commentsLoaded,
+  commentsComplete,
   commentsFileId,
   onExpandPage,
   onSelect,
@@ -68,6 +79,10 @@ export function useDeepLink({
 
   const roomId = room?.id ?? null;
   const roomServer = room?.wsUrl ?? null;
+  const roomConnected = room?.connected ?? true;
+  const roomOffline = room?.offline ?? false;
+  const source = useRef<LinkSource>("startup");
+  const reportedOffline = useRef<LinkTarget | null>(null);
 
   const [pending, setPending] = useState<LinkTarget | null>(
     () => parseUrlFragment(window.location.hash, window.location.search).target,
@@ -77,7 +92,9 @@ export function useDeepLink({
     function handleHashChange() {
       const parsed = parseUrlFragment(window.location.hash, window.location.search);
 
-      if (parsed.target !== null) setPending(parsed.target);
+      if (parsed.target === null) return;
+      source.current = "followed";
+      setPending(parsed.target);
     }
 
     window.addEventListener("hashchange", handleHashChange);
@@ -152,6 +169,25 @@ export function useDeepLink({
 
     const resolved = resolveLinkInDesign(design, pending, threads);
 
+    const missing =
+      resolved.kind === "missing-page" ||
+      resolved.kind === "missing-layer" ||
+      resolved.kind === "missing-comment";
+
+    const complete = roomConnected && (pending.commentThreadId === undefined || commentsComplete);
+
+    // This browser's copy of a room can be older than the link, so only the server knows.
+    if (missing && !complete) {
+      if (roomOffline && reportedOffline.current !== pending) {
+        reportedOffline.current = pending;
+        session.reportNotice(
+          "This room is offline. The link opens when the room is connected again.",
+        );
+      }
+
+      return;
+    }
+
     if (resolved.kind === "missing-page") {
       session.reportNotice("The linked page could not be found. It may have been deleted.");
       setPending(null);
@@ -183,7 +219,7 @@ export function useDeepLink({
     }
 
     if (resolved.kind === "comment") {
-      openComment(resolved.threadId);
+      openComment(resolved.threadId, source.current);
       setPending(null);
 
       return;
@@ -207,9 +243,12 @@ export function useDeepLink({
     directory,
     roomId,
     roomLoaded,
+    roomConnected,
+    roomOffline,
     desktopReady,
     threads,
     commentsLoaded,
+    commentsComplete,
     commentsFileId,
   ]);
 

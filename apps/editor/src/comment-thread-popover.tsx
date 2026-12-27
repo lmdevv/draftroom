@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+} from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -88,6 +96,8 @@ type ThreadPopoverProps = {
   readonly onSetStatus: (threadId: CommentThreadId, status: CommentStatus) => void;
   readonly onOpenLightbox: (attachments: readonly CommentAttachment[], index: number) => void;
   readonly onClose: () => void;
+  /** Called with the text being typed when the card disappears for any reason. */
+  readonly onRemoved: (threadId: CommentThreadId, typed: string) => void;
 };
 
 function initialsFor(name: string): string {
@@ -180,6 +190,7 @@ export function CommentThreadPopover({
   onSetStatus,
   onOpenLightbox,
   onClose,
+  onRemoved,
 }: ThreadPopoverProps): ReactElement {
   const [replyBody, setReplyBody] = useState("");
   const [replyAttachments, setReplyAttachments] = useState<readonly CommentAttachment[]>([]);
@@ -213,6 +224,16 @@ export function CommentThreadPopover({
       window.removeEventListener("keydown", handleKey);
     };
   }, [onClose, suppressEscape]);
+
+  const handleRemoved = useEffectEvent(() => {
+    const edited = thread.messages.find((message) => message.id === editingId);
+    const typed = edited === undefined || edited.body === editDraft ? [] : [editDraft];
+
+    if (replyBody.trim().length > 0) typed.push(replyBody);
+    onRemoved(thread.id, typed.join("\n\n"));
+  });
+
+  useLayoutEffect(() => () => handleRemoved(), []);
 
   const canReply = replyBody.trim().length > 0 || replyAttachments.length > 0;
 

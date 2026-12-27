@@ -215,13 +215,15 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
-import { useDeepLink } from "./use-deep-link.ts";
+import { useCommentFocus } from "./use-comment-focus.ts";
+import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
 
 const initialFolds: FoldState = new Map();
 
 const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
+  held: "Edits not shared",
   offline: "Offline",
   "access-denied": "Access denied",
 } as const;
@@ -597,8 +599,10 @@ function Editor() {
     }
   }, [commentsState.threads, activeThreadId, commentMenu, pendingDeleteThreadId]);
 
+  useCommentFocus(commentsState.threads);
+
   const openCommentThread = useCallback(
-    (threadId: CommentThreadId, options?: { readonly centerPin?: boolean }) => {
+    (threadId: CommentThreadId, link?: LinkSource) => {
       const currentDesign = session.get().design;
       const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
 
@@ -623,7 +627,7 @@ function Editor() {
           const pad = 48;
 
           if (
-            options?.centerPin === true ||
+            link !== undefined ||
             sx < pad ||
             sx > stage.clientWidth - pad ||
             sy < pad ||
@@ -649,14 +653,11 @@ function Editor() {
       setCommentsHidden(false);
       setPendingComposer(null);
       setActiveThreadId(threadId);
-      commentStore.markThreadRead(threadId);
+
+      // A reload repeats the address, so only a link the person follows counts as opening it.
+      if (link !== "startup") commentStore.markThreadRead(threadId);
     },
     [setCamera, viewer],
-  );
-
-  const openLinkedCommentThread = useCallback(
-    (threadId: CommentThreadId) => openCommentThread(threadId, { centerPin: true }),
-    [openCommentThread],
   );
 
   const handleOpenCommentMenu = useCallback((threadId: CommentThreadId, anchor: MenuAnchor) => {
@@ -1950,16 +1951,22 @@ function Editor() {
     room:
       collabState.roomId === null || collabState.wsUrl === null
         ? null
-        : { id: collabState.roomId, wsUrl: collabState.wsUrl },
+        : {
+            id: collabState.roomId,
+            wsUrl: collabState.wsUrl,
+            connected: collabState.connected,
+            offline: collabState.status === "offline",
+          },
     roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
     threads: commentsState.threads,
     commentsLoaded: commentsState.loaded,
+    commentsComplete: commentsState.complete,
     commentsFileId: commentsState.activeFileId,
     onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
     onSelect: setSelection,
     onCenter: center,
-    onOpenComment: openLinkedCommentThread,
+    onOpenComment: openCommentThread,
   });
 
   const handleCopyCommentLink = useCallback(
@@ -2758,7 +2765,9 @@ function Editor() {
         <output
           className="status"
           data-autosave={
-            collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+            collabState.storageWarning !== null ||
+            collabState.heldWarning !== null ||
+            collabState.unsyncedBackup !== null
               ? "failed"
               : autosave
           }
@@ -2767,7 +2776,10 @@ function Editor() {
             ? message ||
               (commentsState.notice ??
                 (collabState.status !== "local"
-                  ? (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")
+                  ? (collabState.storageWarning ??
+                    collabState.heldWarning ??
+                    collabState.unsyncedBackup?.reason ??
+                    "")
                   : desktop.dirty
                     ? "Unsaved changes"
                     : desktop.path
@@ -2777,6 +2789,7 @@ function Editor() {
               ? message
               : (commentsState.notice ??
                 collabState.storageWarning ??
+                collabState.heldWarning ??
                 collabState.unsyncedBackup?.reason ??
                 "")}
         </output>
@@ -3213,7 +3226,7 @@ function Editor() {
           suppressPopoverEscape={commentMenu !== null || pendingDeleteThreadId !== null}
           pendingComposer={pendingComposer}
           resolvedToast={resolvedToast}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
           onOpenThreadMenu={handleOpenCommentMenu}
           onCloseThread={() => setActiveThreadId(null)}
           onSubmitComposer={handleSubmitComposer}
@@ -3466,7 +3479,7 @@ function Editor() {
           readState={commentsState.readState}
           onChangeFilters={setCommentFilters}
           onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
           onSetThreadStatus={handleSetThreadStatus}
           onOpenThreadMenu={handleOpenCommentMenu}
           onClose={() => setCommentsPanelOpen(false)}
@@ -3564,6 +3577,7 @@ function Editor() {
           commentsState.selfAuthorId,
           commentsState.role,
           commentsState.canComment,
+          commentsState.commentIdentity,
         );
 
         const groups: readonly (readonly MenuItem[])[] = [

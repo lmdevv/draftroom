@@ -2,6 +2,7 @@ import { Effect, Predicate } from "effect";
 import {
   applyCommentAction,
   authorizeCommentAction,
+  canReadCommentAction,
   ClientId,
   CommentAction,
   CommentAuthorId,
@@ -19,6 +20,7 @@ import {
   type CommentAnchor,
   type CommentAttachment,
   type CommentAuthorSnapshot,
+  type CommentIdentity,
   type CommentMessage,
   type CommentMutation,
   type CommentReactionEmoji,
@@ -32,7 +34,7 @@ import {
   type RoomId,
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
-import { type TabLockProvider } from "./collab-storage.ts";
+import type { StorageResult, TabLockProvider } from "./collab-storage.ts";
 import {
   clearCommentAttachmentCache,
   loadCommentAttachmentDataUrl,
@@ -40,6 +42,7 @@ import {
 import {
   loadCommentReadState,
   loadLocalFileComments,
+  mergeLocalFileComments,
   openCommentTabStorage,
   saveCommentReadState,
   saveLocalFileComments,
@@ -47,6 +50,7 @@ import {
   type CommentTabStorageSession,
 } from "./comment-storage.ts";
 import type { FileId } from "./file-directory.ts";
+import { cannotShare, commentActionKind } from "./older-server.ts";
 
 /** Public snapshot exposed to React via `useSyncExternalStore` and to MCP handlers. */
 export interface CommentStoreSnapshot {
@@ -58,11 +62,19 @@ export interface CommentStoreSnapshot {
   readonly role: AccessRole;
   readonly isAnonymous: boolean;
   readonly canComment: boolean;
+  readonly commentIdentity: CommentIdentity;
   readonly isCollaborative: boolean;
+  /** True once the threads can be shown. Offline, they come from this browser's saved copy. */
   readonly loaded: boolean;
+  /** False while a room is not connected. A thread missing then may exist on the server. */
+  readonly complete: boolean;
   readonly activeFileId: FileId | null;
+  /** Names the room or local file that the threads belong to. */
+  readonly scope: string;
   readonly readState: ReadonlyMap<CommentThreadId, CommentThreadReadState>;
   readonly notice: string | null;
+  /** Text the person typed for a thread that is now gone, kept until they dismiss it. */
+  readonly unsentText: string | null;
   /** True when a local file has comment changes that its saved copy lacks. */
   readonly unsaved: boolean;
 }
@@ -104,6 +116,10 @@ function sameOpId(a: OpId, b: OpId): boolean {
   return a.clientId === b.clientId && a.seq === b.seq;
 }
 
+function sameReadState(state: CommentThreadReadState | undefined, next: CommentThreadReadState) {
+  return state?.lastReadAt === next.lastReadAt && state.markedUnread === next.markedUnread;
+}
+
 function attachmentByteLength(attachment: CommentAttachment): number {
   if (attachment.byteLength !== undefined) return attachment.byteLength;
 
@@ -132,6 +148,14 @@ function rejectMessage(reason: CommentRejectReason): string {
   }
 
   return reason satisfies never;
+}
+
+/** Text that a rejected action would lose. */
+function typedText(action: CommentAction | undefined): string {
+  return action !== undefined &&
+    (Predicate.isTagged(action, "AddReply") || Predicate.isTagged(action, "EditMessage"))
+    ? action.body
+    : "";
 }
 
 function rebasePendingComments(
@@ -181,15 +205,22 @@ export class CommentStore {
   private role: AccessRole = "editor";
   private isAnonymous = false;
   private canComment = true;
+  private commentIdentity: CommentIdentity = "personal";
 
   private confirmed: readonly CommentThread[] = [];
   private pending: CommentMutation[] = [];
   private threads: readonly CommentThread[] = [];
   /** Threads as they were when the local file was last loaded or saved. */
   private savedThreads = this.threads;
+  /** Threads as this tab last loaded them from browser storage or saved them there. */
+  private storedThreads = this.threads;
+  /** Threads this tab deleted, whose disappearance is no surprise to the person. */
+  private readonly ownDeletions = new Set<CommentThreadId>();
   private loaded = false;
+  private complete = false;
   private readState: ReadonlyMap<CommentThreadId, CommentThreadReadState> = new Map();
   private notice: string | null = null;
+  private unsentText: string | null = null;
 
   private readonly pendingWaiters = new Map<
     string,
@@ -284,8 +315,22 @@ export class CommentStore {
 
   /** Clear the latest user-facing comment warning/error notice. */
   clearNotice(): void {
-    if (this.notice === null) return;
+    if (this.notice === null && this.unsentText === null) return;
     this.notice = null;
+    this.unsentText = null;
+    this.emit();
+  }
+
+  /**
+   * Tell the person that a thread they had open is gone, and keep what they were typing in it.
+   * Does nothing while the thread exists or when they deleted it themselves.
+   */
+  reportOpenThreadGone(threadId: CommentThreadId, typed: string): void {
+    if (this.ownDeletions.has(threadId)) return;
+
+    if (this.threads.some((thread) => thread.id === threadId)) return;
+    this.keepUnsentText(typed);
+    this.notice = "This comment thread was deleted.";
     this.emit();
   }
 
@@ -302,6 +347,7 @@ export class CommentStore {
     this.roomId = snap.roomId;
     this.activeFileId = null;
     this.loaded = false;
+    this.complete = false;
     this.lastCommentSeq = CommentSeq.make(0);
     this.confirmed = [];
     this.pending = [];
@@ -310,6 +356,7 @@ export class CommentStore {
     this.role = snap.role;
     this.isAnonymous = snap.isAnonymous;
     this.canComment = !snap.isAnonymous;
+    this.commentIdentity = snap.commentIdentity;
     this.selfAuthorName = snap.displayName ?? snap.name;
     this.selfAuthorColor = snap.color;
     this.selfAuthorId = CommentAuthorId.make(snap.principalId ?? snap.clientId);
@@ -324,8 +371,18 @@ export class CommentStore {
         changed = true;
       }
 
+      if (!latest.connected && this.complete) {
+        this.complete = false;
+        changed = true;
+      }
+
       if (this.role !== latest.role) {
         this.role = latest.role;
+        changed = true;
+      }
+
+      if (this.commentIdentity !== latest.commentIdentity) {
+        this.commentIdentity = latest.commentIdentity;
         changed = true;
       }
 
@@ -406,6 +463,7 @@ export class CommentStore {
   stopCollab(): void {
     this.startGeneration += 1;
     this.loaded = false;
+    this.complete = false;
     this.collabClient?.setCommentHooks(null);
     this.collabClient = null;
     this.collabUnsub?.();
@@ -434,6 +492,7 @@ export class CommentStore {
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
+    this.commentIdentity = "personal";
     this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -442,9 +501,12 @@ export class CommentStore {
     this.threads = this.confirmed;
     this.savedThreads = leftRoom ? [] : this.confirmed;
 
-    if (leftRoom) saveLocalFileComments(fileId, this.confirmed);
+    this.storedThreads = leftRoom ? loadLocalFileComments(fileId) : this.confirmed;
+
+    if (leftRoom) this.saveLocalThreads(fileId);
     this.readState = loadCommentReadState("file:" + fileId);
     this.loaded = true;
+    this.complete = true;
     this.notice = null;
     this.emit();
   }
@@ -456,6 +518,7 @@ export class CommentStore {
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
+    this.commentIdentity = "personal";
     this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -463,39 +526,59 @@ export class CommentStore {
     this.pending = [];
     this.threads = threads;
     this.savedThreads = threads;
+    this.storedThreads = loadLocalFileComments(fileId);
     this.readState = loadCommentReadState("file:" + fileId);
     this.loaded = true;
+    this.complete = true;
     this.notice = null;
-    saveLocalFileComments(fileId, threads);
+    this.saveLocalThreads(fileId);
     this.emit();
   }
 
-  /** Mark a thread as read up to `timestamp` (defaults to the thread's latest activity) and clear any manual unread mark. */
+  /** Record that the person opened a thread. Clears their manual unread mark. */
   markThreadRead(threadId: CommentThreadId, timestamp?: number): void {
     const thread = this.threads.find((item) => item.id === threadId);
     const target = timestamp ?? thread?.updatedAt ?? Date.now();
-    const previous = this.readState.get(threadId);
-    const prevTs = previous?.lastReadAt ?? 0;
-    const nextTs = Math.max(prevTs, target);
 
-    if (previous !== undefined && !previous.markedUnread && nextTs <= prevTs) return;
-    const next = new Map(this.readState);
-    next.set(threadId, { lastReadAt: nextTs, markedUnread: false });
-    this.readState = next;
-    saveCommentReadState(this.readScope(), next);
-    this.emit();
+    this.changeReadState(threadId, (previous) => ({
+      lastReadAt: Math.max(previous?.lastReadAt ?? 0, target),
+      markedUnread: false,
+    }));
   }
 
-  /** Manually mark a thread as unread for this person only until it is opened again. */
+  /** Record activity in a thread that is already open. Keeps a manual unread mark. */
+  markThreadSeen(threadId: CommentThreadId, timestamp: number): void {
+    this.changeReadState(threadId, (previous) => ({
+      lastReadAt: Math.max(previous?.lastReadAt ?? 0, timestamp),
+      markedUnread: previous?.markedUnread ?? false,
+    }));
+  }
+
+  /** Manually mark a thread as unread for this person only until they open it again. */
   markThreadUnread(threadId: CommentThreadId): void {
     if (!this.threads.some((item) => item.id === threadId)) return;
-    const previous = this.readState.get(threadId);
 
-    if (previous?.markedUnread === true) return;
-    const next = new Map(this.readState);
-    next.set(threadId, { lastReadAt: previous?.lastReadAt ?? 0, markedUnread: true });
-    this.readState = next;
-    saveCommentReadState(this.readScope(), next);
+    this.changeReadState(threadId, (previous) => ({
+      lastReadAt: previous?.lastReadAt ?? 0,
+      markedUnread: true,
+    }));
+  }
+
+  /** Change one thread's read state, starting from what any tab last saved for it. */
+  private changeReadState(
+    threadId: CommentThreadId,
+    change: (previous: CommentThreadReadState | undefined) => CommentThreadReadState,
+  ): void {
+    const stored = loadCommentReadState(this.readScope());
+    const shown = this.readState.get(threadId);
+    const saved = stored.get(threadId);
+    const next = change(saved ?? shown);
+
+    if (sameReadState(shown, next) && sameReadState(saved ?? shown, next)) return;
+    const known = new Map([...this.readState, ...stored]);
+    known.set(threadId, next);
+    this.readState = known;
+    saveCommentReadState(this.readScope(), threadId, next);
     this.emit();
   }
 
@@ -557,12 +640,22 @@ export class CommentStore {
 
   /** Delete one of the current user's own messages. */
   deleteMessage(threadId: CommentThreadId, messageId: CommentMessageId): CommentMutationResult {
-    return this.dispatchAction(CommentAction.cases.DeleteMessage.make({ threadId, messageId }));
+    const outcome = this.dispatchAction(
+      CommentAction.cases.DeleteMessage.make({ threadId, messageId }),
+    );
+
+    if (outcome.ok && !this.threads.some((thread) => thread.id === threadId)) {
+      this.ownDeletions.add(threadId);
+    }
+
+    return outcome;
   }
 
   /** Delete an entire comment thread for everyone (first-message author or admin only). */
   deleteThread(threadId: CommentThreadId): CommentMutationResult {
     const outcome = this.dispatchAction(CommentAction.cases.DeleteThread.make({ threadId }));
+
+    if (outcome.ok) this.ownDeletions.add(threadId);
 
     if (outcome.ok && this.collabClient === null) {
       this.pruneReadStateEntry(threadId);
@@ -674,6 +767,40 @@ export class CommentStore {
     );
   }
 
+  private keepUnsentText(typed: string): void {
+    if (typed.trim().length === 0) return;
+    this.unsentText = this.unsentText === null ? typed : this.unsentText + "\n\n" + typed;
+  }
+
+  private saveLocalThreads(fileId: FileId): StorageResult {
+    const saved = saveLocalFileComments(fileId, this.threads);
+
+    if (saved.ok) this.storedThreads = this.threads;
+
+    return saved;
+  }
+
+  /** Take over changes that other tabs saved for the open local file. */
+  private adoptStoredThreads(): void {
+    if (this.collabClient !== null || this.activeFileId === null) return;
+
+    const { stored, threads } = mergeLocalFileComments(
+      this.activeFileId,
+      this.storedThreads,
+      this.threads,
+    );
+
+    this.storedThreads = stored;
+
+    const same =
+      threads.length === this.threads.length &&
+      threads.every((thread, index) => thread === this.threads[index]);
+
+    if (same) return;
+    this.threads = threads;
+    this.confirmed = threads;
+  }
+
   private localAuthorSnapshot(): CommentAuthorSnapshot {
     return {
       id: this.selfAuthorId,
@@ -706,6 +833,8 @@ export class CommentStore {
   ):
     | { readonly ok: true; readonly opId: OpId | null; readonly sentLive: boolean }
     | { readonly ok: false; readonly reason: string } {
+    this.adoptStoredThreads();
+
     const authResult = Effect.runSync(
       authorizeCommentAction(
         this.selfAuthorId,
@@ -713,6 +842,7 @@ export class CommentStore {
         this.threads,
         action,
         this.canComment,
+        this.commentIdentity,
       ).pipe(
         Effect.match({
           onFailure: (error) => ({ ok: false as const, reason: error.reason }),
@@ -726,6 +856,16 @@ export class CommentStore {
       this.emit();
 
       return authResult;
+    }
+
+    const serverVersion = this.collabClient?.getSnapshot().serverVersion ?? null;
+
+    if (serverVersion !== null && !canReadCommentAction(serverVersion, action)) {
+      const reason = cannotShare(commentActionKind(action), serverVersion);
+      this.notice = reason;
+      this.emit();
+
+      return { ok: false, reason };
     }
 
     if (this.collabClient === null) {
@@ -764,7 +904,7 @@ export class CommentStore {
       this.notice = null;
 
       if (this.activeFileId !== null) {
-        const saved = saveLocalFileComments(this.activeFileId, this.threads);
+        const saved = this.saveLocalThreads(this.activeFileId);
 
         if (!saved.ok) this.notice = saved.reason;
       }
@@ -803,13 +943,7 @@ export class CommentStore {
     if (payload.ackedOpId !== undefined) {
       const acked = payload.ackedOpId;
       this.pending = this.pending.filter((item) => !sameOpId(item.opId, acked));
-      const opKey = acked.clientId + ":" + String(acked.seq);
-      const waiter = this.pendingWaiters.get(opKey);
-
-      if (waiter !== undefined) {
-        this.pendingWaiters.delete(opKey);
-        waiter({ ok: true });
-      }
+      this.settleWaiter(acked, { ok: true });
     }
 
     if (payload.threads !== null) {
@@ -826,6 +960,8 @@ export class CommentStore {
     }
 
     this.loaded = true;
+    this.complete = true;
+    this.dropUnreadablePending();
     this.recomputeThreads();
     this.persistRoomSnapshot();
     this.persistTabQueue();
@@ -837,6 +973,30 @@ export class CommentStore {
         this.collabClient.sendCommentMutation(mutation);
       }
     }
+  }
+
+  /** Drop queued actions that this server cannot read, such as a thread deleted while offline. */
+  private dropUnreadablePending(): void {
+    const serverVersion = this.collabClient?.getSnapshot().serverVersion ?? null;
+
+    if (serverVersion === null) return;
+
+    for (const { opId, action } of this.pending) {
+      if (canReadCommentAction(serverVersion, action)) continue;
+      this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
+      this.notice = cannotShare(commentActionKind(action), serverVersion);
+      this.ownDeletions.delete(action.threadId);
+      this.settleWaiter(opId, { ok: false, reason: this.notice });
+    }
+  }
+
+  private settleWaiter(opId: OpId, result: CommentMutationResult): void {
+    const opKey = opId.clientId + ":" + String(opId.seq);
+    const waiter = this.pendingWaiters.get(opKey);
+
+    if (waiter === undefined) return;
+    this.pendingWaiters.delete(opKey);
+    waiter(result);
   }
 
   private handleCommentAccepted(event: ConfirmedCommentEvent): void {
@@ -852,14 +1012,7 @@ export class CommentStore {
     this.persistRoomSnapshot();
     this.persistTabQueue();
 
-    const opKey = event.opId.clientId + ":" + String(event.opId.seq);
-    const waiter = this.pendingWaiters.get(opKey);
-
-    if (waiter !== undefined) {
-      this.pendingWaiters.delete(opKey);
-      waiter({ ok: true });
-    }
-
+    this.settleWaiter(event.opId, { ok: true });
     this.emit();
   }
 
@@ -921,19 +1074,16 @@ export class CommentStore {
         ? serverMessage
         : rejectMessage(reason);
 
+    const rejected = this.pending.find((item) => sameOpId(item.opId, opId))?.action;
+
+    if (rejected !== undefined) this.ownDeletions.delete(rejected.threadId);
+
+    if (reason === "NotFound") this.keepUnsentText(typedText(rejected));
     this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
     this.notice = message;
     this.recomputeThreads();
     this.persistTabQueue();
-
-    const opKey = opId.clientId + ":" + String(opId.seq);
-    const waiter = this.pendingWaiters.get(opKey);
-
-    if (waiter !== undefined) {
-      this.pendingWaiters.delete(opKey);
-      waiter({ ok: false, reason: message });
-    }
-
+    this.settleWaiter(opId, { ok: false, reason: message });
     this.emit();
   }
 
@@ -942,7 +1092,7 @@ export class CommentStore {
     const next = new Map(this.readState);
     next.delete(threadId);
     this.readState = next;
-    saveCommentReadState(this.readScope(), next);
+    saveCommentReadState(this.readScope(), threadId, null);
   }
 
   private applyConfirmedEvent(event: ConfirmedCommentEvent): void {
@@ -996,11 +1146,15 @@ export class CommentStore {
       role: this.role,
       isAnonymous: this.isAnonymous,
       canComment: this.canComment,
+      commentIdentity: this.commentIdentity,
       isCollaborative: this.collabClient !== null,
       loaded: this.loaded,
+      complete: this.complete,
       activeFileId: this.activeFileId,
+      scope: this.readScope(),
       readState: this.readState,
       notice: this.notice,
+      unsentText: this.unsentText,
       unsaved: this.collabClient === null && this.threads !== this.savedThreads,
     };
   }

@@ -58,6 +58,7 @@ export function CommentDeleteDialog({
       role="alertdialog"
       className="comment-confirm-dialog"
       data-testid="comment-delete-dialog"
+      data-thread-id={thread.id}
       aria-labelledby={titleId}
       aria-describedby={descId}
       onCancel={(event) => {
