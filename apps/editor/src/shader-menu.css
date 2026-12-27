@@ -33,6 +33,13 @@
   gap: 8px;
   padding: 12px 12px 10px 16px;
   border-bottom: 1px solid var(--line);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.shader-menu-head[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .shader-menu-head h2 {

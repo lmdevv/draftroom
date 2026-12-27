@@ -9,11 +9,13 @@ import {
   shortcutLabel,
 } from "./commands.ts";
 import { isMac } from "./editor-menus.tsx";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 
 /** A floating list of every shortcut. The canvas stays usable while it is open. */
 export function ShortcutPanel({ close }: { readonly close: () => void }) {
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLElement>(null);
+  const floating = useFloatingWindow({ panelRef: panel });
   const search = useRef<HTMLInputElement>(null);
   const found = searchShortcuts(listedShortcuts, query, isMac);
 
@@ -23,7 +25,16 @@ export function ShortcutPanel({ close }: { readonly close: () => void }) {
     // The canvas uses the same keys, and would change its selection.
     if (toggles || !(event.ctrlKey || event.metaKey || event.altKey)) event.stopPropagation();
 
-    if (event.key !== "Escape" && !toggles) return;
+    const closesOnEnter =
+      event.key === "Enter" &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.isComposing &&
+      !needsEnterKey(event.target);
+
+    if (event.key !== "Escape" && !toggles && !closesOnEnter) return;
     event.preventDefault();
     close();
   });
@@ -51,8 +62,18 @@ export function ShortcutPanel({ close }: { readonly close: () => void }) {
   }, []);
 
   return (
-    <section ref={panel} className="shortcut-panel" aria-label="Keyboard shortcuts">
-      <div className="shortcut-title">
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="shortcut-panel"
+      aria-label="Keyboard shortcuts"
+      style={floating.style}
+    >
+      <div
+        className="shortcut-title"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <h2>Keyboard shortcuts</h2>
         <button type="button" aria-label="Close keyboard shortcuts" onClick={close}>
           <X />

@@ -35,6 +35,7 @@ import {
 } from "@draftroom/core";
 import { useCommentAttachmentUrl } from "./comment-attachments.ts";
 import { readCommentImageFile } from "./comment-geometry.ts";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 import type { MenuAnchor } from "./menu.tsx";
 
 function LazyAttachmentThumb({
@@ -198,6 +199,15 @@ export function CommentThreadPopover({
   const [editingId, setEditingId] = useState<CommentMessageId | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [pickerFor, setPickerFor] = useState<CommentMessageId | null>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
+
+  const floating = useFloatingWindow({
+    panelRef,
+    bounds: () => ({ width: stageWidth, height: stageHeight }),
+    margin: 12,
+    resetKey: thread.id,
+  });
+
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const replyFileRef = useRef<HTMLInputElement>(null);
   const canChangeStatus = canComment && (role === "editor" || role === "admin");
@@ -212,8 +222,27 @@ export function CommentThreadPopover({
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented && !suppressEscape) {
+      if (event.isComposing || event.defaultPrevented || suppressEscape) return;
+
+      if (event.key === "Escape") {
         event.preventDefault();
+        onClose();
+
+        return;
+      }
+
+      if (
+        event.key === "Enter" &&
+        !event.repeat &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !threadMenuOpen &&
+        pickerFor === null &&
+        !needsEnterKey(event.target)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
         onClose();
       }
     }
@@ -223,7 +252,7 @@ export function CommentThreadPopover({
     return () => {
       window.removeEventListener("keydown", handleKey);
     };
-  }, [onClose, suppressEscape]);
+  }, [onClose, pickerFor, suppressEscape, threadMenuOpen]);
 
   const handleRemoved = useEffectEvent(() => {
     const edited = thread.messages.find((message) => message.id === editingId);
@@ -291,14 +320,20 @@ export function CommentThreadPopover({
 
   return (
     <dialog
+      ref={panelRef}
       open
+      tabIndex={-1}
       className="comment-popover"
       data-testid="comment-thread-popover"
       data-thread-id={thread.id}
       aria-label={headerTitle}
-      style={clampPopoverPosition(screen, stageWidth, stageHeight)}
+      style={{ ...clampPopoverPosition(screen, stageWidth, stageHeight), ...floating.style }}
     >
-      <div className="comment-popover-head">
+      <div
+        className="comment-popover-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <span className="comment-popover-title">{headerTitle}</span>
         {thread.status === "open" ? (
           <button

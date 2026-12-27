@@ -640,3 +640,164 @@ test.describe("double-click, hold and drag moves the inner layer at every depth"
     await page.screenshot({ path: info.outputPath("double-click-hold-drag-inner.png") });
   });
 });
+
+test.describe("floating windows move by title, clamp, reset on double-click, and close on Enter", () => {
+  const sheet: Sheet = {
+    version: 1,
+    name: "FloatingWindows",
+    layers: [
+      {
+        ...newLayer(LayerId.make("card"), "Rectangle", { x: 120, y: 120, width: 180, height: 120 }),
+        name: "Card",
+        fill: "#6346ed",
+      },
+      {
+        ...newLayer(LayerId.make("copy"), "Text", { x: 120, y: 280, width: 240, height: 48 }),
+        name: "Copy",
+        text: "Floating test",
+      },
+    ],
+  };
+
+  test("color picker drags by title, stays in view, resets on double-click, and closes on Enter only outside fields", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Card").click();
+    await button(page, "Color").click();
+    const picker = page.locator("dialog.color-popover");
+    await expect(picker).toBeVisible();
+
+    const initial = await picker.boundingBox();
+    const header = picker.locator(".cp-header");
+    const headerBox = await header.boundingBox();
+
+    if (initial === null || headerBox === null) throw new Error("Missing color picker geometry");
+
+    // Drag the picker by the empty center of its title bar toward the top-left corner and past it.
+    const grabX = headerBox.x + headerBox.width / 2;
+    const grabY = headerBox.y + headerBox.height / 2;
+    await page.mouse.move(grabX, grabY);
+    await page.mouse.down();
+    await page.mouse.move(grabX - 900, grabY - 600, { steps: 6 });
+    await page.mouse.up();
+
+    const clamped = await picker.boundingBox();
+
+    if (clamped === null) throw new Error("Missing clamped picker box");
+    expect(clamped.x).toBeGreaterThanOrEqual(8);
+    expect(clamped.y).toBeGreaterThanOrEqual(8);
+    expect(clamped.x).toBeLessThan(initial.x - 100);
+    await page.screenshot({ path: info.outputPath("floating-picker-dragged.png") });
+
+    // Double-click the title bar to put the picker back where it opened.
+    const movedHeader = await header.boundingBox();
+
+    if (movedHeader === null) throw new Error("Missing moved header box");
+    await page.mouse.dblclick(
+      movedHeader.x + movedHeader.width / 2,
+      movedHeader.y + movedHeader.height / 2,
+    );
+
+    const restored = await picker.boundingBox();
+
+    if (restored === null) throw new Error("Missing restored picker box");
+    expect(restored.x).toBeCloseTo(initial.x, 1);
+    expect(restored.y).toBeCloseTo(initial.y, 1);
+
+    // Enter inside a color text field commits the color without closing the picker.
+    const valueField = picker.getByLabel("Color value", { exact: true });
+    await valueField.fill("#10b981");
+    await valueField.press("Enter");
+    await expect(picker).toBeVisible();
+    await expect(page.locator('[data-id="card"]')).toHaveCSS(
+      "background-color",
+      "rgb(16, 185, 129)",
+    );
+
+    // Enter when focus is on the 2D color area slider (not a text field) closes the picker.
+    await picker.getByRole("slider", { name: "Saturation and brightness" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(picker).toHaveCount(0);
+  });
+
+  test("formatting panel and shortcut panel drag, reset on double-click, and close on Enter", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Copy").click();
+    await button(page, "Text settings").click();
+    const formatting = page.locator("section.formatting-panel");
+    await expect(formatting).toBeVisible();
+    const startFmt = await formatting.boundingBox();
+    const fmtHead = await formatting.locator(".formatting-head").boundingBox();
+
+    if (startFmt === null || fmtHead === null) throw new Error("Missing formatting panel geometry");
+
+    const fmtStartX = fmtHead.x + 60;
+    const fmtStartY = fmtHead.y + fmtHead.height / 2;
+    await page.mouse.move(fmtStartX, fmtStartY);
+    await page.mouse.down();
+    await page.mouse.move(fmtStartX - 200, fmtStartY + 80, { steps: 5 });
+    await page.mouse.up();
+
+    const movedFmt = await formatting.boundingBox();
+
+    if (movedFmt === null) throw new Error("Missing moved formatting box");
+    expect(movedFmt.x).toBeCloseTo(startFmt.x - 200, 1);
+    expect(movedFmt.y).toBeCloseTo(startFmt.y + 80, 1);
+
+    const movedFmtHead = await formatting.locator(".formatting-head").boundingBox();
+
+    if (movedFmtHead === null) throw new Error("Missing moved formatting head");
+    await page.mouse.dblclick(movedFmtHead.x + 60, movedFmtHead.y + movedFmtHead.height / 2);
+
+    const resetFmt = await formatting.boundingBox();
+
+    if (resetFmt === null) throw new Error("Missing reset formatting box");
+    expect(resetFmt.x).toBeCloseTo(startFmt.x, 1);
+    expect(resetFmt.y).toBeCloseTo(startFmt.y, 1);
+
+    await page.keyboard.press("Enter");
+    await expect(formatting).toHaveCount(0);
+
+    // Keyboard shortcuts panel drags, resets on title double-click, and closes on Enter.
+    await page.keyboard.press("Control+Shift+?");
+    const shortcuts = page.locator("section.shortcut-panel");
+    await expect(shortcuts).toBeVisible();
+    const startSc = await shortcuts.boundingBox();
+    const scHead = await shortcuts.locator(".shortcut-title").boundingBox();
+
+    if (startSc === null || scHead === null) throw new Error("Missing shortcut panel geometry");
+
+    const scStartX = scHead.x + 80;
+    const scStartY = scHead.y + scHead.height / 2;
+    await page.mouse.move(scStartX, scStartY);
+    await page.mouse.down();
+    await page.mouse.move(scStartX + 140, scStartY + 100, { steps: 5 });
+    await page.mouse.up();
+
+    const movedSc = await shortcuts.boundingBox();
+
+    if (movedSc === null) throw new Error("Missing moved shortcut panel");
+    expect(movedSc.x).toBeCloseTo(startSc.x + 140, 1);
+
+    const movedScHead = await shortcuts.locator(".shortcut-title").boundingBox();
+
+    if (movedScHead === null) throw new Error("Missing moved shortcut head");
+    await page.mouse.dblclick(movedScHead.x + 80, movedScHead.y + movedScHead.height / 2);
+
+    const resetSc = await shortcuts.boundingBox();
+
+    if (resetSc === null) throw new Error("Missing reset shortcut panel");
+    expect(resetSc.x).toBeCloseTo(startSc.x, 1);
+    expect(resetSc.y).toBeCloseTo(startSc.y, 1);
+
+    await page.keyboard.press("Enter");
+    await expect(shortcuts).toHaveCount(0);
+  });
+});

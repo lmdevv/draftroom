@@ -8,6 +8,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { readCommentImageFile } from "./comment-geometry.ts";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 
 type ComposerProps = {
   readonly anchor: CommentAnchor;
@@ -42,12 +43,44 @@ export function CommentComposer({
   const [body, setBody] = useState("");
   const [attachments, setAttachments] = useState<readonly CommentAttachment[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
+
+  const floating = useFloatingWindow({
+    panelRef,
+    bounds: () => ({ width: stageWidth, height: stageHeight }),
+    margin: 12,
+    resetKey: anchor,
+  });
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     textareaRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (
+        event.key !== "Enter" ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        needsEnterKey(event.target)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }
+
+    window.addEventListener("keydown", handleKey);
+
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onCancel]);
 
   const canSubmit = body.trim().length > 0 || attachments.length > 0;
 
@@ -85,13 +118,19 @@ export function CommentComposer({
 
   return (
     <dialog
+      ref={panelRef}
       open
+      tabIndex={-1}
       className="comment-composer"
       data-testid="comment-composer"
       aria-label="New comment"
-      style={clampCardPosition(screen, stageWidth, stageHeight)}
+      style={{ ...clampCardPosition(screen, stageWidth, stageHeight), ...floating.style }}
     >
-      <div className="comment-composer-head">
+      <div
+        className="comment-composer-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <span className="comment-popover-title">{targetLabel}</span>
         <button
           type="button"

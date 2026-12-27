@@ -2,6 +2,7 @@ import "./shader-menu.css";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactElement } from "react";
 import { Sparkles, X } from "lucide-react";
 import { shaderGroupLabels, shaderGroups, shaderRegistry, type ShaderKind } from "@draftroom/core";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 import { shaderThumbs } from "./shader-thumbs.ts";
 
 /** Commands that the editor or the browser would run on the page behind the gallery. */
@@ -50,6 +51,7 @@ export function ShaderMenu({
   /** The one tile that Tab reaches. */
   const [current, setCurrent] = useState<ShaderKind | null>(null);
   const containerRef = useRef<HTMLDialogElement>(null);
+  const floating = useFloatingWindow({ panelRef: containerRef });
   const searchRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -109,10 +111,15 @@ export function ShaderMenu({
       case "Enter": {
         const [only] = kinds;
 
-        if (!searching) break;
-        event.preventDefault();
+        if (searching) {
+          event.preventDefault();
 
-        if (only !== undefined && kinds.length === 1) onSelect(only);
+          if (only !== undefined && kinds.length === 1) onSelect(only);
+        } else if (!event.repeat && !needsEnterKey(target)) {
+          event.preventDefault();
+          leave();
+        }
+
         break;
       }
 
@@ -173,8 +180,13 @@ export function ShaderMenu({
       className="shader-menu"
       aria-label="Shader library"
       data-shader-menu="true"
+      style={floating.style}
     >
-      <div className="shader-menu-head">
+      <div
+        className="shader-menu-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <h2>
           <Sparkles aria-hidden="true" />
           Shaders

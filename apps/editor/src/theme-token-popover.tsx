@@ -37,6 +37,7 @@ import {
 } from "@draftroom/core";
 import { stopLayerKeys } from "./activation-keys.ts";
 import { DesktopFonts } from "./desktop-bridge.ts";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
@@ -515,6 +516,8 @@ export function ThemeTokenPopover({
 
   const [draft, setDraftState] = useState<TokenDraft>(initialDraft);
   const [error, setError] = useState<string>();
+  const [basePos, setBasePos] = useState({ left: anchor.x, top: anchor.y });
+  const floating = useFloatingWindow({ panelRef: rootRef, resetKey: anchor });
   const draftRef = useRef<TokenDraft>(initialDraft);
   const settledRef = useRef(false);
 
@@ -608,19 +611,27 @@ export function ThemeTokenPopover({
 
   // Position the floating window beside the clicked row without overflowing the viewport.
   useLayoutEffect(() => {
-    const el = rootRef.current;
+    function place() {
+      const el = rootRef.current;
 
-    if (el === null) return;
-    const rect = el.getBoundingClientRect();
+      if (el === null) return;
+      const rect = el.getBoundingClientRect();
 
-    const pos = clampPopoverPosition(
-      anchor,
-      rect.width > 0 ? rect.width : 256,
-      rect.height > 0 ? rect.height : 220,
-    );
+      const pos = clampPopoverPosition(
+        anchor,
+        rect.width > 0 ? rect.width : 256,
+        rect.height > 0 ? rect.height : 220,
+      );
 
-    el.style.left = String(pos.x) + "px";
-    el.style.top = String(pos.y) + "px";
+      setBasePos((current) =>
+        current.left === pos.x && current.top === pos.y ? current : { left: pos.x, top: pos.y },
+      );
+    }
+
+    place();
+    window.addEventListener("resize", place);
+
+    return () => window.removeEventListener("resize", place);
   }, [anchor, rootRef]);
 
   const handleOutsidePointerDown = useEffectEvent((event: PointerEvent) => {
@@ -635,14 +646,35 @@ export function ThemeTokenPopover({
     saveAndClose({ returnFocus: false });
   });
 
-  const handleEscapeKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.key !== "Escape" || event.isComposing) return;
+  const handleWindowKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.isComposing) return;
 
-    // A list or color picker of the window closes first, by its own listener.
-    if (rootRef.current !== null && hasOpenList(rootRef.current)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    saveAndClose();
+    if (event.key === "Escape") {
+      // A list or color picker of the window closes first, by its own listener.
+      if (rootRef.current !== null && hasOpenList(rootRef.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      saveAndClose();
+
+      return;
+    }
+
+    if (
+      event.key === "Enter" &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      if (rootRef.current !== null && hasOpenList(rootRef.current)) return;
+
+      if (document.querySelector(attachedWindows) !== null) return;
+
+      if (needsEnterKey(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      saveAndClose();
+    }
   });
 
   // Close and save on click outside the editing window and its attached windows.
@@ -652,7 +684,7 @@ export function ThemeTokenPopover({
     }
 
     function onWindowKeyDown(event: globalThis.KeyboardEvent) {
-      handleEscapeKey(event);
+      handleWindowKey(event);
     }
 
     window.addEventListener("pointerdown", onPointerDown, true);
@@ -717,7 +749,7 @@ export function ThemeTokenPopover({
       tabIndex={-1}
       aria-label={headerTitle}
       className="theme-popover"
-      style={{ left: anchor.x, top: anchor.y }}
+      style={{ left: basePos.left, top: basePos.top, ...floating.style }}
       onKeyDown={(event) => {
         // Holding the Enter that opened the window must not close it again.
         if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -727,7 +759,11 @@ export function ThemeTokenPopover({
       onCut={stopLayerClipboard}
       onPaste={stopLayerClipboard}
     >
-      <div className="theme-popover-head">
+      <div
+        className="theme-popover-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <div className="theme-popover-title">
           <strong>{headerTitle}</strong>
           <code>{prefix}</code>
