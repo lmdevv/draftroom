@@ -390,6 +390,24 @@ describe("CommentStore", () => {
     expect(snapshot.unsaved).toBe(true);
   });
 
+  it("leaves it to a desktop tab whether the copy from a room is saved", async () => {
+    const store = new CommentStore({
+      filesOnDisk: true,
+      storageBackend: createMemoryCommentStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    const fileId = FileId.make("left-room-on-disk");
+    store.setActiveLocalFile(fileId);
+    await store.startCollab(makeCollabClient(RoomId.make("room-left-disk"), "Alice", "#6346ed"));
+    store.createThread({ anchor: pageAnchor, body: "Written in the room", attachments: [] });
+    store.stopCollab();
+    store.setActiveLocalFile(fileId);
+
+    expect(store.getSnapshot().threads).toHaveLength(1);
+    expect(store.getSnapshot().unsaved).toBe(false);
+  });
+
   it("knows when a local file has comments that are not in its saved copy", () => {
     const store = new CommentStore();
     const fileId = FileId.make("unsaved-comments");

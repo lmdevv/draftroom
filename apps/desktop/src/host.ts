@@ -1,3 +1,4 @@
+import { fromSheet, writeDesign, type FileId } from "@draftroom/core";
 import { artworkPath, createArtworkHandler } from "@draftroom/editor/server/openrouter";
 import { artworkKeyStore, type ArtworkEncryption } from "./artwork-key.ts";
 import { createServer, type ServerResponse, type Server } from "node:http";
@@ -15,6 +16,7 @@ import {
   DesktopEvent,
   DesktopRequest,
   type DesktopCommand,
+  type TabFiles,
 } from "@draftroom/editor/desktop-protocol";
 import { bytes } from "./disk.ts";
 import {
@@ -29,7 +31,7 @@ import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from 
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
-import { createRecoveryStore, type RecoveryRecord } from "./recovery.ts";
+import { createRecoveryStore, otherFilesDirty, type RecoveryRecord } from "./recovery.ts";
 import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { verifyBearerToken } from "./mcp-relay-security.ts";
 import { shellHtml, shellScript } from "./shell-html.ts";
@@ -66,9 +68,27 @@ type TabDocumentSession = {
   socket: WebSocket | undefined;
   pendingOpen: string | undefined;
   snapshot: TabSnapshot | undefined;
+  /** The dashboard of the tab. Its other files stay with it while the tab is in a room. */
+  tabFiles: TabFiles | undefined;
+  /** The dashboard after another file was opened, until the content of that file arrives. */
+  nextTabFiles: TabFiles | undefined;
+  /** The file that `snapshot` holds. */
+  snapshotFile: FileId | undefined;
   room: PersistedRoomTab | undefined;
   cspCollabOrigin: CollabHttpOrigin | undefined;
   hasContinuation: boolean;
+};
+
+/**
+ * Stands in for the open file when its content is not ours to keep, because it is in a room, or
+ * when a new one has no edits yet.
+ */
+const blankSnapshot: TabSnapshot = {
+  title: "Untitled",
+  path: "",
+  source: Effect.runSync(writeDesign(fromSheet({ version: 1, name: "Untitled", layers: [] }))),
+  dirty: false,
+  conflict: false,
 };
 
 const decodeClientRequest = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopRequest), {
@@ -238,16 +258,17 @@ function createHost(
   let host = "";
   let portWarning: string | undefined;
 
+  /** Room tabs open again after a restart without asking, so their other files must as well. */
+  function reopensWithFiles({ room, tabFiles }: TabDocumentSession): boolean {
+    return room !== undefined && tabFiles !== undefined && tabFiles.files.length > 0;
+  }
+
   function persistRecovery(tabId: string, entry: TabDocumentSession) {
-    if (entry.room !== undefined) {
-      Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+    const { room, tabFiles } = entry;
+    // The content of a room never goes into a recovery file.
+    const snap = room === undefined ? entry.snapshot : undefined;
 
-      return;
-    }
-
-    const snap = entry.snapshot;
-
-    if (snap === undefined || !snap.dirty) {
+    if (snap?.dirty !== true && !otherFilesDirty(tabFiles) && !reopensWithFiles(entry)) {
       Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
 
       return;
@@ -255,13 +276,17 @@ function createHost(
 
     const record: RecoveryRecord = {
       tabId,
-      title: snap.title,
-      path: snap.path,
-      source: snap.source,
-      dirty: snap.dirty,
-      conflict: snap.conflict,
-      diskBaseline: entry.files.diskBaseline(),
+      ...(snap ?? { ...blankSnapshot, title: room?.title ?? blankSnapshot.title }),
+      diskBaseline: snap === undefined ? null : entry.files.diskBaseline(),
       savedAt: Date.now(),
+      ...(tabFiles !== undefined && {
+        files: tabFiles,
+        baselines: Object.fromEntries(
+          tabFiles.files.flatMap(({ path }) =>
+            path === "" ? [] : [[path, entry.files.baselineOf(path)] as const],
+          ),
+        ),
+      }),
     };
 
     Effect.runFork(recovery.save(record).pipe(Effect.catchTag("DiskError", () => Effect.void)));
@@ -324,6 +349,9 @@ function createHost(
       socket: undefined,
       pendingOpen: undefined,
       snapshot: undefined,
+      tabFiles: undefined,
+      nextTabFiles: undefined,
+      snapshotFile: undefined,
       room: undefined,
       cspCollabOrigin: undefined,
       hasContinuation: false,
@@ -334,11 +362,18 @@ function createHost(
     return entry;
   }
 
-  function updateTabSnapshot(tabId: string, snapshot: TabSnapshot) {
+  function setTabFiles(entry: TabDocumentSession, tabFiles: TabFiles | undefined) {
+    entry.tabFiles = tabFiles;
+    entry.nextTabFiles = undefined;
+    entry.snapshotFile = tabFiles?.current.id;
+  }
+
+  function updateTabSnapshot(tabId: string, snapshot: TabSnapshot, tabFiles?: TabFiles) {
     const entry = getOrCreateSession(tabId);
 
-    if (entry.room !== undefined) return;
-    entry.snapshot = snapshot;
+    if (tabFiles !== undefined) setTabFiles(entry, tabFiles);
+
+    if (entry.room === undefined) entry.snapshot = snapshot;
     persistRecovery(tabId, entry);
   }
 
@@ -409,6 +444,7 @@ function createHost(
 
       if (room === null) {
         entry.room = undefined;
+        persistRecovery(tabId, entry);
         yield* settings.removeOpenRoomTab(tabId);
 
         return true;
@@ -421,6 +457,8 @@ function createHost(
       entry.room = room;
       entry.cspCollabOrigin = room.httpOrigin;
       entry.snapshot = undefined;
+
+      if (entry.nextTabFiles !== undefined) setTabFiles(entry, entry.nextTabFiles);
       persistRecovery(tabId, entry);
       yield* settings.upsertOpenRoomTab(room);
 
@@ -428,12 +466,20 @@ function createHost(
     });
   }
 
-  function seedRoomTab(tabId: string, room: PersistedRoomTab): boolean {
+  /** Bring back the files of the tab that were not open. */
+  function restoreTabFiles(entry: TabDocumentSession, record: RecoveryRecord) {
+    setTabFiles(entry, record.files);
+    entry.files.restoreBaselines(record.baselines ?? {});
+  }
+
+  function seedRoomTab(tabId: string, room: PersistedRoomTab, record?: RecoveryRecord): boolean {
     if (!settings.approvedCollabServers().includes(room.httpOrigin)) return false;
     const entry = getOrCreateSession(tabId);
     entry.room = room;
     entry.cspCollabOrigin = room.httpOrigin;
     entry.snapshot = undefined;
+
+    if (record !== undefined) restoreTabFiles(entry, record);
     persistRecovery(tabId, entry);
 
     return true;
@@ -448,6 +494,7 @@ function createHost(
       dirty: record.dirty,
       conflict: record.conflict,
     };
+    restoreTabFiles(entry, record);
     entry.files.restoreActive(record.path, record.diskBaseline, record.dirty);
 
     if (record.tabId !== tabId) {
@@ -490,7 +537,16 @@ function createHost(
     sessions.delete(tabId);
     entry.socket?.terminate();
     Effect.runFork(entry.files.close());
-    Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+
+    const reopens =
+      disposeOptions?.preserveRoom === true &&
+      reopensWithFiles(entry) &&
+      !otherFilesDirty(entry.tabFiles);
+
+    // Unsaved work that is still here was discarded by the person.
+    if (!reopens) {
+      Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+    }
 
     if (disposeOptions?.preserveRoom !== true) {
       Effect.runFork(
@@ -499,13 +555,19 @@ function createHost(
     }
   }
 
+  function holdsWork(entry: TabDocumentSession): boolean {
+    return entry.files.dirty() || otherFilesDirty(entry.tabFiles);
+  }
+
   function isTabDirty(tabId: string): boolean {
-    return sessions.get(tabId)?.files.dirty() ?? false;
+    const entry = sessions.get(tabId);
+
+    return entry !== undefined && holdsWork(entry);
   }
 
   function anyDirty(): boolean {
     for (const entry of sessions.values()) {
-      if (entry.files.dirty()) return true;
+      if (holdsWork(entry)) return true;
     }
 
     return false;
@@ -647,6 +709,27 @@ function createHost(
         const parsed = decodeClientRequest(text);
 
         if (Option.isSome(parsed)) {
+          if (DesktopRequest.guards.Files(parsed.value)) {
+            const { files } = parsed.value;
+
+            // Until its content is here too, a crash must find the earlier file with its own.
+            if (
+              entry.snapshot !== undefined &&
+              entry.snapshotFile !== undefined &&
+              entry.snapshotFile !== files.current.id
+            ) {
+              entry.nextTabFiles = files;
+
+              return;
+            }
+
+            entry.tabFiles = files;
+            entry.nextTabFiles = undefined;
+            persistRecovery(tabId, entry);
+
+            return;
+          }
+
           if (DesktopRequest.guards.Snapshot(parsed.value)) {
             if (entry.room !== undefined) return;
             const snap = parsed.value;
@@ -657,9 +740,23 @@ function createHost(
               dirty: snap.dirty,
               conflict: snap.conflict,
             };
+
+            if (snap.location !== undefined) {
+              entry.snapshotFile = snap.location.id;
+
+              if (snap.location.id === entry.nextTabFiles?.current.id) {
+                setTabFiles(entry, entry.nextTabFiles);
+              }
+            }
+
+            // The time of the last edit changes too often to send all files again for it.
+            if (snap.location !== undefined && snap.location.id === entry.tabFiles?.current.id) {
+              entry.tabFiles = { ...entry.tabFiles, current: snap.location };
+            }
+
             persistRecovery(tabId, entry);
             // Another file of this tab can hold unsaved work while the open one has none.
-            options?.onTabDirtyChange?.(tabId, snap.dirty || entry.files.dirty());
+            options?.onTabDirtyChange?.(tabId, snap.dirty || holdsWork(entry));
 
             return;
           }
@@ -671,7 +768,7 @@ function createHost(
           if (DesktopRequest.guards.Detach(parsed.value)) {
             entry.snapshot = undefined;
             persistRecovery(tabId, entry);
-            options?.onTabDirtyChange?.(tabId, false);
+            options?.onTabDirtyChange?.(tabId, otherFilesDirty(entry.tabFiles));
           }
         }
 
@@ -692,6 +789,11 @@ function createHost(
         ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: portWarning })));
       }
 
+      const restored = {
+        ...(entry.tabFiles !== undefined && { files: entry.tabFiles }),
+        recent: settings.current().recent,
+      };
+
       if (
         entry.room !== undefined &&
         settings.approvedCollabServers().includes(entry.room.httpOrigin)
@@ -707,27 +809,32 @@ function createHost(
                 name: entry.room.name,
                 color: entry.room.color,
               },
-              recent: settings.current().recent,
+              ...restored,
             }),
           ),
         );
-      } else if (entry.pendingOpen !== undefined) {
+      } else {
         const queued = entry.pendingOpen;
-        entry.pendingOpen = undefined;
-        entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: queued })));
-      } else if (entry.snapshot !== undefined) {
-        ws.send(
-          JSON.stringify(
-            DesktopEvent.cases.Restored.make({
-              path: entry.snapshot.path,
-              source: entry.snapshot.source,
-              dirty: entry.snapshot.dirty,
-              conflict: entry.snapshot.conflict,
-              recent: settings.current().recent,
-            }),
-          ),
-        );
-        entry.files.recheck();
+
+        // A file that waits to be opened replaces the open one, but the others still come back.
+        if (
+          entry.tabFiles !== undefined ||
+          (entry.snapshot !== undefined && queued === undefined)
+        ) {
+          const { path, source, dirty, conflict } = entry.snapshot ?? blankSnapshot;
+
+          ws.send(
+            JSON.stringify(
+              DesktopEvent.cases.Restored.make({ path, source, dirty, conflict, ...restored }),
+            ),
+          );
+          entry.files.recheck();
+        }
+
+        if (queued !== undefined) {
+          entry.pendingOpen = undefined;
+          entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: queued })));
+        }
       }
 
       if (entry.hasContinuation) {

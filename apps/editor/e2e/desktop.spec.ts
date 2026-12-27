@@ -3046,3 +3046,278 @@ test("Each dashboard file keeps its disk changes, comments and unsaved work in i
     await electronApp.close();
   }
 });
+
+async function reloadTab(page: Page) {
+  const loaded = page.waitForEvent("load");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+r");
+  await loaded;
+  await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+}
+
+/** End the app as a crash would, without any chance to save or ask. */
+async function killDesktop(electronApp: ElectronApplication) {
+  const { pid } = electronApp.process();
+
+  if (pid === undefined) throw new Error("Missing Electron process");
+  const closed = electronApp.waitForEvent("close");
+  process.kill(pid, "SIGKILL");
+  await closed;
+}
+
+/** Open a file of the only tab, and wait until its recovery file says that it is open. */
+async function openAndKeep(page: Page, name: string, profile: string) {
+  const directory = resolve(profile, "recovery");
+  const before = Date.now();
+  await openFromDashboard(page, name);
+
+  await expect
+    .poll(async () => {
+      const [file] = await readdir(directory).catch(() => []);
+
+      if (file === undefined) return "";
+      const text = await readFile(resolve(directory, file), "utf8").catch(() => "");
+      const savedAt = Number(/"savedAt":(\d+)/.exec(text)?.[1] ?? 0);
+
+      return savedAt >= before ? /"title":"([^"]*)"/.exec(text)?.[1] : "";
+    })
+    .toBe(name);
+}
+
+async function expectTabFiles(page: Page, profile: string) {
+  const status = page.locator("header .status");
+  await expect(page.getByLabel("Document name")).toHaveValue("Sketch");
+  await expect(status).toHaveText("Unsaved changes");
+  await openFromDashboard(page, "Mill two");
+  await expect(status).toHaveText("Unsaved changes");
+  await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
+  await openFromDashboard(page, "Dock");
+  await expect(status).toHaveText("Saved");
+  await expect(page.locator("[data-comment-pin]")).toHaveCount(0);
+  await openAndKeep(page, "Sketch", profile);
+}
+
+test("Every file of a tab survives a reload, a page crash and an app crash", async () => {
+  test.setTimeout(90_000);
+  const info = test.info();
+  const profile = info.outputPath("tab-files-profile");
+  const mill = info.outputPath("Mill.draftroom");
+  const dock = info.outputPath("Dock.draftroom");
+  await mkdir(profile, { recursive: true });
+  await writeFile(mill, makeDoc("Mill"));
+
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tab = shell.locator('[role="tab"]').first();
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // One file with unsaved edits, one that is saved, and an open one that is on no disk.
+    await queueOpen(electronApp, mill);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await renameDocument(page, "Mill two");
+    await postComment(page, "Check the mill");
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "New file").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await renameDocument(page, "Dock");
+    await queueSave(electronApp, dock);
+    await page.keyboard.press("Control+s");
+    await expect(page.locator("header .status")).toHaveText("Saved");
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "New file").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await renameDocument(page, "Sketch");
+    await expectTabFiles(page, profile);
+
+    await reloadTab(page);
+    await expectTabFiles(page, profile);
+    await expect(tab).toHaveAttribute("data-dirty", "true");
+
+    await queueConfirm(electronApp, true);
+    const crashed = page.waitForEvent("crash");
+    await electronApp.evaluate(({ webContents }) => {
+      const target = webContents
+        .getAllWebContents()
+        .find((item) => item.getURL().includes("?tab="));
+
+      target?.forcefullyCrashRenderer();
+    });
+    await crashed;
+    await expect
+      .poll(() => editorPages(electronApp).filter((item) => item !== page).length)
+      .toBe(1);
+    const reopened = editorPages(electronApp).find((item) => item !== page);
+
+    if (reopened === undefined) throw new Error("Missing the restored tab");
+    await expect(reopened.getByLabel("Draftroom menu")).toBeEnabled();
+    await expectTabFiles(reopened, profile);
+  } finally {
+    await killDesktop(electronApp);
+  }
+
+  // Another program changes the saved file while the app is not running.
+  await writeFile(dock, makeDoc("Outside"));
+
+  const restarted = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraEnv: { DRAFTROOM_TEST_CONFIRM_STARTUP: "1" },
+  });
+
+  try {
+    const page = await firstEditorPage(restarted);
+    const status = page.locator("header .status");
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await expect(page.getByLabel("Document name")).toHaveValue("Sketch");
+    await openFromDashboard(page, "Mill two");
+    await expect(status).toHaveText("Unsaved changes");
+
+    // Each file still knows its own place, so Save asks for none.
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+    const saved = await readSavedDesign(mill);
+    expect(saved).toMatchObject({ design: { name: "Mill two" } });
+    expect(saved.comments.map((thread) => thread.messages[0].body)).toEqual(["Check the mill"]);
+
+    await openFromDashboard(page, "Dock");
+    await expect(button(page, "Keep mine")).toBeVisible();
+    expect(await readSavedDesign(dock)).toMatchObject({ design: { name: "Outside" } });
+  } finally {
+    await queueUnsavedClose(restarted, "discard");
+    await restarted.close();
+  }
+});
+
+async function waitForRoom(page: Page) {
+  await expect(page.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 15_000 });
+}
+
+async function leaveRoom(page: Page) {
+  await page.getByTestId("share-button").click();
+  const left = page.waitForEvent("load");
+  await page.getByTestId("share-dialog").getByTestId("leave-room-button").click();
+  await left;
+  await expect(page.locator("[data-collab-status]")).toHaveCount(0);
+  await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+}
+
+async function expectUnsavedMill(page: Page) {
+  await openFromDashboard(page, "Mill two");
+  await expect(page.locator("header .status")).toHaveText("Unsaved changes");
+  await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
+}
+
+test("The other files of a tab stay protected when it joins, reloads in and leaves a room", async () => {
+  test.setTimeout(120_000);
+  const info = test.info();
+  const profile = info.outputPath("room-files-profile");
+  const mill = info.outputPath("Mill.draftroom");
+  await mkdir(profile, { recursive: true });
+  await writeFile(mill, makeDoc("Mill"));
+  const db = await createE2eDb();
+  const collabServer = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: db.dbPath });
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+  let shareLink = "";
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tabs = shell.locator('[role="tab"]');
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, mill);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await renameDocument(page, "Mill two");
+    await postComment(page, "Check the mill");
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "New file").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await renameDocument(page, "Shared");
+
+    // Approving the server reloads the tab, and the upload then moves it into the room.
+    await page.getByTestId("share-button").click();
+    const dialog = page.getByTestId("share-dialog");
+    await dialog.getByLabel("Collaboration server").fill(collabServer.url);
+    await dialog.getByLabel("Your name").fill("Olive Owner");
+    await dialog.getByLabel("Your email").fill("olive@example.test");
+    await dialog.getByLabel("Server admin credential").fill(readAdminToken(collabServer));
+    await dialog.getByRole("radio", { name: /Anyone with the link can access/ }).click();
+    await queueConfirm(electronApp, true);
+    const approved = page.waitForEvent("load");
+    await dialog.getByTestId("confirm-upload-share").click();
+    await approved;
+    await waitForRoom(page);
+    await dialog.getByTestId("copy-share-link").click();
+    await expect(dialog.getByText("Share link copied to clipboard.")).toBeVisible();
+    shareLink = await electronApp.evaluate(({ clipboard }) => clipboard.readText());
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(tabs.first()).toHaveAttribute("data-dirty", "true");
+
+    // Closing asks, and Save does not take a copy of the room for the file that needs it.
+    await shell.getByLabel("New tab").click();
+    await expect(tabs).toHaveCount(2);
+    await queueUnsavedClose(electronApp, "save");
+    await tabs.first().locator(".tab-close").click();
+    await expect
+      .poll(() => electronApp.evaluate(() => globalThis.draftroomTestHarness?.infoDialogs()))
+      .toMatchObject([
+        {
+          message: "Other files in this tab are not saved yet.",
+          detail: expect.stringMatching(/^Leave the shared room/),
+        },
+      ]);
+    await expect(tabs).toHaveCount(2);
+    await tabs.first().click();
+
+    await reloadTab(page);
+    await waitForRoom(page);
+    await expect(tabs.first()).toHaveAttribute("data-dirty", "true");
+    await leaveRoom(page);
+    await expect(page.getByLabel("Document name")).toHaveValue("Shared");
+    await expectUnsavedMill(page);
+
+    // Joining from a link replaces the open file only.
+    await openFromDashboard(page, "Shared");
+    await page.getByTestId("share-button").click();
+    await dialog.getByRole("tab", { name: "Open shared link" }).click();
+    await dialog.getByLabel("Room or invitation link").fill(shareLink);
+    const joined = page.waitForEvent("load");
+    await dialog.getByRole("button", { name: "Open room" }).click();
+    await joined;
+    await waitForRoom(page);
+    await expect(tabs.first()).toHaveAttribute("data-dirty", "true");
+    // The sign-in of a room is in browser storage, which reaches the disk seconds later by itself.
+    await electronApp.evaluate(({ session }) => session.defaultSession.flushStorageData());
+    await expect
+      .poll(() => readFile(resolve(profile, "window.json"), "utf8"))
+      .toContain('"openRoomTabs"');
+    await page.waitForTimeout(400);
+  } finally {
+    await killDesktop(electronApp);
+  }
+
+  const restarted = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraEnv: { DRAFTROOM_TEST_CONFIRM_STARTUP: "1" },
+  });
+
+  try {
+    const page = await firstEditorPage(restarted);
+    await waitForRoom(page);
+    await leaveRoom(page);
+    await expectUnsavedMill(page);
+    await page.keyboard.press("Control+s");
+    await expect(page.locator("header .status")).toHaveText("Saved");
+    expect(await readSavedDesign(mill)).toMatchObject({ design: { name: "Mill two" } });
+  } finally {
+    await queueUnsavedClose(restarted, "discard");
+    await restarted.close();
+    await collabServer.close();
+    await db.remove();
+  }
+});

@@ -248,6 +248,7 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       Detach: () => Effect.sync(detach),
       Attach: ({ path }) => attach(path),
       Snapshot: () => Effect.void,
+      Files: () => Effect.void,
       Open: ({ path }) => open(path),
       Save: save,
       SaveCopy: saveCopy,
@@ -265,6 +266,12 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     dispatch,
     dirty: () => dirty,
     diskBaseline: () => active?.source ?? null,
+    /** Disk contents of a file that is not open, as this tab last knew them. */
+    baselineOf: (path: string) =>
+      active?.path === path ? active.source : (baselines.get(path) ?? null),
+    restoreBaselines: (known: Readonly<Record<string, string | null>>) => {
+      for (const [path, source] of Object.entries(known)) baselines.set(path, source);
+    },
     activePath: () => active?.path ?? "",
     recheck: () => {
       if (active !== undefined) submit(check(active.path));

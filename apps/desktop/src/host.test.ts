@@ -6,8 +6,8 @@ import { expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { DesktopEvent, DesktopRequest } from "@draftroom/editor/desktop-protocol";
-import { RoomId } from "@draftroom/core";
+import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/desktop-protocol";
+import { FileId, RoomId } from "@draftroom/core";
 import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
 import { atomicWrite, readText } from "./disk.ts";
@@ -852,6 +852,220 @@ it("follows the disk copy of the open file and remembers the others", async () =
     });
     expect(await save(copy, "Mine")).toMatchObject({ _tag: "SaveConflict" });
     expect(await readText(copy)).toBe(source("Outside"));
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+/** The events a tab gets when it connects, up to the one that brings its document back. */
+function restoredEvent(socket: WebSocket) {
+  return new Promise<typeof DesktopEvent.Type>((done) => {
+    const receive = (data: Buffer | ArrayBuffer | Buffer[]) => {
+      if (!Buffer.isBuffer(data)) return;
+      const event = parseEvent(data.toString("utf8"));
+
+      if (!DesktopEvent.guards.Restored(event) && !DesktopEvent.guards.RoomRestored(event)) return;
+      socket.off("message", receive);
+      done(event);
+    };
+
+    socket.on("message", receive);
+  });
+}
+
+function millFile(path: string, dirty: boolean): TabFiles {
+  return {
+    current: { id: FileId.make("open"), folder: null },
+    files: [
+      {
+        id: FileId.make("mill"),
+        folder: null,
+        source: source("Mill"),
+        path,
+        dirty,
+        conflict: false,
+      },
+    ],
+    folders: [],
+  };
+}
+
+it("brings back the other files of a tab after a new page and after a restart", async () => {
+  const temp = await fixture();
+  const mill = join(temp.root, "mill.draftroom");
+  await atomicWrite(mill, source("Mill"));
+  const files = millFile(mill, true);
+  const first = await start(temp.root, temp.dist);
+
+  try {
+    const ws = connect(first.url, "/desktop?tab=work");
+    await message(ws);
+    expect(await exchange(ws, request.Open.make({ path: mill }))).toMatchObject({ _tag: "Opened" });
+    ws.send(JSON.stringify(request.Attach.make({ path: "" })));
+    ws.send(JSON.stringify(request.Files.make({ files })));
+
+    const open = { path: "", source: source("Open"), dirty: false, conflict: false };
+    ws.send(
+      JSON.stringify(
+        request.Snapshot.make({ ...open, location: { ...files.current, updatedAt: 7 } }),
+      ),
+    );
+    // New replaces the open file, and nothing else.
+    ws.send(JSON.stringify(request.Detach.make({})));
+    expect(await exchange(ws, request.Command.make({ command: "Save" }))).toMatchObject({
+      command: "Save",
+    });
+    expect(first.host.isTabDirty("work")).toBe(true);
+    ws.close();
+    await new Promise((done) => ws.once("close", done));
+
+    const again = connect(first.url, "/desktop?tab=work");
+    expect(await restoredEvent(again)).toMatchObject({
+      _tag: "Restored",
+      path: "",
+      dirty: false,
+      files: { ...files, current: { ...files.current, updatedAt: 7 } },
+    });
+  } finally {
+    await first.close();
+  }
+
+  await atomicWrite(mill, source("Outside"));
+  const second = await start(temp.root, temp.dist);
+
+  try {
+    const { records } = await Effect.runPromise(second.host.scanRecoveries());
+    const [record] = records;
+
+    if (record === undefined) throw new Error("Expected a recovery file");
+    second.host.seedRecoveredTab("work", record);
+    const ws = connect(second.url, "/desktop?tab=work");
+    expect(await restoredEvent(ws)).toMatchObject({
+      _tag: "Restored",
+      files: { files: files.files },
+    });
+
+    // What was on disk before the restart still counts, so the change in between is a conflict.
+    expect(await exchange(ws, request.Attach.make({ path: mill }))).toMatchObject({
+      _tag: "Changed",
+      path: mill,
+    });
+  } finally {
+    await second.close();
+    await temp.remove();
+  }
+});
+
+it("never pairs the place of a newly opened file with the content of the earlier one", async () => {
+  const temp = await fixture();
+  const app = await start(temp.root, temp.dist);
+  const opened = millFile("", true);
+  const mill = { id: FileId.make("mill"), folder: null };
+  const [millBefore] = opened.files;
+
+  if (millBefore === undefined) throw new Error("Expected a file");
+
+  // The same tab after Mill was opened from the dashboard.
+  const switched: TabFiles = {
+    ...opened,
+    current: mill,
+    files: [{ ...millBefore, ...opened.current, source: source("Open") }],
+  };
+
+  const recovered = async () => {
+    await Effect.runPromise(app.host.flushRecoveries());
+    const { records } = await Effect.runPromise(app.host.scanRecoveries());
+
+    return records.map((record) => [record.title, record.files?.current.id]);
+  };
+
+  try {
+    const ws = connect(app.url, "/desktop?tab=work");
+    await message(ws);
+
+    const settled = () => exchange(ws, request.Command.make({ command: "Save" }));
+
+    const snapshot = (name: string, location: TabFiles["current"]) =>
+      request.Snapshot.make({
+        path: "",
+        source: source(name),
+        dirty: true,
+        conflict: false,
+        location,
+      });
+
+    ws.send(JSON.stringify(request.Files.make({ files: opened })));
+    ws.send(JSON.stringify(snapshot("Open", opened.current)));
+    await settled();
+    expect(await recovered()).toEqual([["Open", "open"]]);
+
+    ws.send(JSON.stringify(request.Files.make({ files: switched })));
+    await settled();
+    expect(await recovered()).toEqual([["Open", "open"]]);
+
+    ws.send(JSON.stringify(snapshot("Mill", mill)));
+    await settled();
+    expect(await recovered()).toEqual([["Mill", "mill"]]);
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("keeps the other files of a room tab, but never the content of the room", async () => {
+  const temp = await fixture();
+  const httpOrigin = CollabHttpOrigin.make("http://127.0.0.1:45124");
+
+  const room = {
+    tabId: "shared",
+    roomId: RoomId.make("room-with-files"),
+    httpOrigin,
+    wsUrl: "ws://127.0.0.1:45124/collab",
+    title: "Shared Board",
+    name: "Alice",
+    color: "#6346ed",
+  };
+
+  const app = await start(temp.root, temp.dist);
+
+  const enterWith = async (dirty: boolean) => {
+    await Effect.runPromise(app.host.approveCollabServer(httpOrigin));
+    const open = { path: "", source: source("Secret"), dirty: true, conflict: false };
+    app.host.updateTabSnapshot("shared", { title: "Secret", ...open }, millFile("", dirty));
+    expect(await Effect.runPromise(app.host.setTabRoom("shared", room))).toBe(true);
+  };
+
+  const scan = async () => {
+    await Effect.runPromise(app.host.flushRecoveries());
+
+    return (await Effect.runPromise(app.host.scanRecoveries())).records;
+  };
+
+  try {
+    await enterWith(true);
+    const kept = await scan();
+    expect(kept).toMatchObject([{ title: "Shared Board", dirty: false, files: { files: [{}] } }]);
+    expect(JSON.stringify(kept)).not.toContain("Secret");
+    const ws = connect(app.url, "/desktop?tab=shared");
+    expect(await restoredEvent(ws)).toMatchObject({
+      _tag: "RoomRestored",
+      files: millFile("", true),
+    });
+
+    // Quitting with unsaved work means that the person discarded it.
+    app.host.disposeTab("shared", { preserveRoom: true });
+    expect(await scan()).toEqual([]);
+
+    // Files that are all saved open again with their room.
+    await enterWith(false);
+    app.host.disposeTab("shared", { preserveRoom: true });
+    expect(await scan()).toHaveLength(1);
+
+    // Closing the tab forgets them.
+    await enterWith(false);
+    app.host.disposeTab("shared");
+    expect(await scan()).toEqual([]);
   } finally {
     await app.close();
     await temp.remove();

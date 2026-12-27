@@ -1524,6 +1524,9 @@ export const session = {
         future: [],
       })),
     ),
+  /** Bring back the dashboard of a desktop tab. The open document is loaded on its own. */
+  restoreDirectory: (directory: Directory) =>
+    Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(

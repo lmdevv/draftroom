@@ -62,7 +62,7 @@ import {
 import { printPdfPages } from "./pdf-print.ts";
 import { handleMcpSetupIpc, unauthorizedMcpSetupResponse } from "./mcp-setup-ipc.ts";
 import { detectNodeBinary, detectPackagedAppBinary, installRelayCli } from "./relay-install.ts";
-import type { RecoveryRecord, RecoveryScan } from "./recovery.ts";
+import { holdsUnsavedWork, type RecoveryRecord, type RecoveryScan } from "./recovery.ts";
 import { TAB_BAR_HEIGHT } from "./shell-html.ts";
 import {
   adjacentTabId,
@@ -121,7 +121,9 @@ type TabEntry = {
   title: string;
   path: string;
   room: PersistedRoomTab | null;
+  /** Whether any file of the tab holds unsaved work. */
   dirty: boolean;
+  openFileDirty: boolean;
   dirtyRevision: number;
   hasSelection: boolean;
   readonly saveWaiters: Set<(outcome: SaveOutcome) => void>;
@@ -563,7 +565,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       tab.saveWaiters.add(done);
     });
 
-    dispatchCommandToTab(tab, "Save");
+    // Saving the open file, or a copy of a room, would not help the files that need it.
+    if (tab.openFileDirty) dispatchCommandToTab(tab, "Save");
+    else resolveTabSaveWaiters(tab, "other-files");
     const outcome = await settled;
 
     if (outcome === "saved") {
@@ -584,7 +588,10 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
             title: "Unsaved Files",
             message: "Other files in this tab are not saved yet.",
             detail:
-              "Open each of them from the dashboard and save it. To close without them, close again and discard the changes.",
+              (tab.room === null
+                ? "Open each of them from the dashboard and save it."
+                : "Leave the shared room, then open each of them from the dashboard and save it.") +
+              " To close without them, close again and discard the changes.",
           }),
         );
       }
@@ -935,7 +942,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         ? optionsForTab.room
         : undefined;
 
-    const tabId = seededRoom?.tabId ?? optionsForTab?.recovery?.tabId ?? crypto.randomUUID();
+    const recovery = optionsForTab?.recovery;
+    const recoveredDirty = recovery !== undefined && holdsUnsavedWork(recovery);
+    const tabId = seededRoom?.tabId ?? recovery?.tabId ?? crypto.randomUUID();
     const view = makeTabView();
 
     const entry: TabEntry = {
@@ -943,11 +952,12 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       webContentsId: view.webContents.id,
       view,
       window: dw,
-      title: seededRoom?.title ?? optionsForTab?.recovery?.title ?? "Untitled",
-      path: seededRoom !== undefined ? "" : (optionsForTab?.recovery?.path ?? ""),
+      title: seededRoom?.title ?? recovery?.title ?? "Untitled",
+      path: seededRoom !== undefined ? "" : (recovery?.path ?? ""),
       room: seededRoom ?? null,
-      dirty: seededRoom !== undefined ? false : (optionsForTab?.recovery?.dirty ?? false),
-      dirtyRevision: seededRoom !== undefined ? 0 : optionsForTab?.recovery?.dirty === true ? 1 : 0,
+      dirty: recoveredDirty,
+      openFileDirty: seededRoom === undefined && recovery?.dirty === true,
+      dirtyRevision: recoveredDirty ? 1 : 0,
       hasSelection: false,
       saveWaiters: new Set(),
     };
@@ -958,9 +968,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     wireTabView(entry, view);
 
     if (seededRoom !== undefined) {
-      host.seedRoomTab(tabId, seededRoom);
-    } else if (optionsForTab?.recovery !== undefined) {
-      host.seedRecoveredTab(tabId, optionsForTab.recovery);
+      host.seedRoomTab(tabId, seededRoom, recovery);
+    } else if (recovery !== undefined) {
+      host.seedRecoveredTab(tabId, recovery);
     } else if (optionsForTab?.openPath !== undefined && optionsForTab.openPath.length > 0) {
       host.openFileInTab(tabId, optionsForTab.openPath);
     }
@@ -1223,13 +1233,18 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ) {
       const roomTabs = init.roomTabs ?? [];
       const roomIds = new Set(roomTabs.map((item) => item.tabId));
+      const recoveries = new Map(init.recoveries?.map((item) => [item.tabId, item]));
       const localRecoveries = (init.recoveries ?? []).filter((item) => !roomIds.has(item.tabId));
 
-      const restoredSpecs: (
-        | { readonly room: PersistedRoomTab }
-        | { readonly recovery: RecoveryRecord }
-      )[] = [
-        ...roomTabs.map((room) => ({ room })),
+      const restoredSpecs: {
+        readonly room?: PersistedRoomTab;
+        readonly recovery?: RecoveryRecord;
+      }[] = [
+        ...roomTabs.map((room) => {
+          const recovery = recoveries.get(room.tabId);
+
+          return recovery === undefined ? { room } : { room, recovery };
+        }),
         ...localRecoveries.map((recovery) => ({ recovery })),
       ];
 
@@ -1614,13 +1629,17 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     const docState = decoded.value.document;
 
     if (docState !== undefined) {
-      host.updateTabSnapshot(tab.id, {
-        title: tab.title,
-        path: docState.path,
-        source: docState.source,
-        dirty: docState.dirty,
-        conflict: docState.conflict,
-      });
+      host.updateTabSnapshot(
+        tab.id,
+        {
+          title: tab.title,
+          path: docState.path,
+          source: docState.source,
+          dirty: docState.dirty,
+          conflict: docState.conflict,
+        },
+        docState.files,
+      );
     }
 
     const cont = decoded.value.continuation;
@@ -1748,7 +1767,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       if (affectedTab === undefined) continue;
       pendingContinuations.delete(affectedTabId);
       affectedTab.room = null;
-      affectedTab.dirty = false;
+      affectedTab.dirty = host.isTabDirty(affectedTabId);
       pushShellState(affectedTab.window);
       affectedTabs.push(affectedTab);
     }
@@ -1790,7 +1809,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
                         title: tab.title,
                         path: "",
                         source: decoded.localSource,
-                        dirty: false,
+                        dirty: decoded.localDirty === true,
                         conflict: false,
                       });
                     }
@@ -1857,6 +1876,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
             tab.title = nextTitle;
             tab.path = next.path;
             tab.dirty = next.dirty;
+            tab.openFileDirty = next.openFileDirty;
             tab.hasSelection = next.hasSelection;
             pushShellState(tab.window);
           }),
@@ -1877,13 +1897,17 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         Effect.tap((next) =>
           Effect.sync(() => {
             if (next.dirty) tab.dirtyRevision += 1;
-            host.updateTabSnapshot(tab.id, {
-              title: tab.title,
-              path: next.path,
-              source: next.source,
-              dirty: next.dirty,
-              conflict: next.conflict,
-            });
+            host.updateTabSnapshot(
+              tab.id,
+              {
+                title: tab.title,
+                path: next.path,
+                source: next.source,
+                dirty: next.dirty,
+                conflict: next.conflict,
+              },
+              next.files,
+            );
 
             if (next.requestId !== undefined) {
               pendingReloadFlushes.get(next.requestId)?.();
@@ -2018,8 +2042,24 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     host.scanRecoveries().pipe(Effect.orElseSucceed(() => emptyScan)),
   );
 
-  const recoveries = scanned.records;
-  let restoredRecords: readonly RecoveryRecord[] = [];
+  const restoredRoomTabs = host.openRoomTabs();
+  const roomTabIds = new Set(restoredRoomTabs.map((room) => room.tabId));
+  const recoveries = scanned.records.filter(holdsUnsavedWork);
+
+  // Room tabs open again without asking, and so do their other files when all of them are saved.
+  const saved = scanned.records.filter((record) => !holdsUnsavedWork(record));
+  const reopened = saved.filter((record) => roomTabIds.has(record.tabId));
+  const outdated = saved.filter((record) => !roomTabIds.has(record.tabId));
+  let restoredRecords: readonly RecoveryRecord[] = reopened;
+
+  const removeRecords = (records: readonly RecoveryRecord[]) =>
+    Effect.runPromise(
+      host
+        .removeRecoveries(records.map((record) => record.tabId))
+        .pipe(Effect.catchTag("DiskError", () => Effect.void)),
+    );
+
+  if (outdated.length > 0) await removeRecords(outdated);
 
   if (recoveries.length > 0) {
     const firstTitle = recoveries[0]?.title ?? "Untitled";
@@ -2039,13 +2079,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     );
 
     if (restoreApproved) {
-      restoredRecords = recoveries;
+      restoredRecords = [...recoveries, ...reopened];
     } else {
-      await Effect.runPromise(
-        host
-          .removeRecoveries(recoveries.map((record) => record.tabId))
-          .pipe(Effect.catchTag("DiskError", () => Effect.void)),
-      );
+      await removeRecords(recoveries);
     }
   }
 
@@ -2068,7 +2104,6 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   }
 
   const launchPaths = pendingOpenPaths.splice(0);
-  const restoredRoomTabs = host.openRoomTabs();
 
   if (restoredRoomTabs.length > 0 || restoredRecords.length > 0) {
     const firstWindow = await createWindow({

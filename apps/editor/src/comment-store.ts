@@ -121,6 +121,8 @@ type FileComments = {
   readonly readState: ReadonlyMap<CommentThreadId, CommentThreadReadState>;
 };
 
+const noThreads: readonly CommentThread[] = [];
+
 const LOCAL_AUTHOR_NAME = "You";
 
 const LOCAL_AUTHOR_COLOR = "#6346ed";
@@ -331,6 +333,17 @@ export class CommentStore {
     const closed = this.closedFiles.get(fileId);
 
     return closed !== undefined && closed.threads !== closed.saved;
+  }
+
+  /** The comments of a local file that is not open. */
+  getClosedThreads(fileId: FileId): readonly CommentThread[] {
+    return this.closedFiles.get(fileId)?.threads ?? noThreads;
+  }
+
+  /** Give a local file that is not open the comments it had before the page was loaded. */
+  restoreClosedThreads(fileId: FileId, threads: readonly CommentThread[]): void {
+    if (fileId === this.activeFileId) return;
+    this.closedFiles.set(fileId, { threads, saved: threads, readState: new Map() });
   }
 
   /** Whether the comments shown now belong to a file on disk, which browser storage must not hold. */
@@ -562,7 +575,11 @@ export class CommentStore {
     this.confirmed = leftRoom ? this.threads : stored;
     this.pending = [];
     this.threads = this.confirmed;
-    this.savedThreads = leftRoom ? [] : (kept?.saved ?? this.confirmed);
+
+    // A desktop tab decides itself whether the copy it takes out of a room still needs saving.
+    if (leftRoom) this.savedThreads = this.options.filesOnDisk === true ? this.threads : [];
+    else this.savedThreads = kept?.saved ?? this.confirmed;
+
     this.storedThreads = leftRoom ? this.loadStoredThreads(fileId) : this.confirmed;
 
     if (leftRoom) this.saveLocalThreads(fileId);
