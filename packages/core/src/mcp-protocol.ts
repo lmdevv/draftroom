@@ -8,6 +8,7 @@ import {
   ComponentPropId,
   LayerId,
   NumberVariable,
+  SlotOverridesSchema,
   ThemeModeId,
   TypographyToken,
 } from "./model.ts";
@@ -198,7 +199,7 @@ export const tools = [
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(
     "get_node_info",
-    "Inspect up to 100 nodes across pages and 500 descendants. Each layer reports effectiveModeId (null for Base) and bindings by property, including token IDs, aliases and resolved values. Check truncated and notFound for omissions.",
+    "Inspect up to 100 nodes across pages and 500 descendants. Each layer reports effectiveModeId (null for Base), bindings by property (token IDs, aliases and resolved values), and for component instances its overrides map (including border, radius, outline, shadows, filters, layout, and explicit null removals). Check truncated and notFound for omissions.",
     infoBatch,
   ),
   tool(
@@ -346,12 +347,34 @@ const propUpdateValue = Schema.Union([Schema.String, Schema.Boolean]);
 
 const propUpdate = Schema.Struct({
   nodeId: LayerId,
-  props: Schema.Record(Schema.NonEmptyString, propUpdateValue).check(
-    Schema.makeFilter((record) => Object.keys(record).length > 0),
+  props: Schema.optionalKey(
+    Schema.Record(Schema.NonEmptyString, propUpdateValue).check(
+      Schema.makeFilter((record) => Object.keys(record).length > 0),
+    ),
   ),
-});
+  overrides: Schema.optionalKey(
+    Schema.Record(LayerId, SlotOverridesSchema).check(
+      Schema.makeFilter((record) => Object.keys(record).length > 0),
+    ),
+  ),
+}).check(
+  Schema.makeFilter((update) => update.props !== undefined || update.overrides !== undefined),
+);
 
-const overrideKey = Schema.Literals(["text", "hidden", "opacity", "fill", "typography", "exports"]);
+const overrideKey = Schema.Literals([
+  "text",
+  "hidden",
+  "opacity",
+  "fill",
+  "typography",
+  "exports",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout",
+]);
 
 const resetOverrides = Schema.Struct({
   nodeIds: boundedNodeIds(100),
@@ -518,7 +541,7 @@ export const editTools = [
   ),
   tool(
     "update_styles",
-    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, sRGB hex or Display P3 colors, backgroundImage CSS gradients (linear, radial with explicit % or px radii, conic, in oklab/oklch, and color hints), and typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle) to editable nodes. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. On flex and grid frames, alignItems sets cross-axis alignment (start, center, end; plus baseline, first baseline, and last baseline on flex rows and grids). boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
+    "Apply pixel size, position, border (shorthand, borderWidth, borderStyle, borderColor, borderPlacement, borderTop/Right/Bottom/Left; 'none' removes border), borderRadius (one to four pixel values), individual corner radii, outline, opacity, sRGB hex or Display P3 colors, backgroundImage CSS gradients (linear, radial with explicit % or px radii, conic, in oklab/oklch, and color hints), typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle), and frame layout (display, flexDirection, flexWrap, padding, paddingTop/Right/Bottom/Left, paddingBlock, paddingInline, gap, rowGap, columnGap, alignItems including baseline/last baseline on flex rows and grids, justifyContent, alignContent, gridTemplateColumns, gridTemplateRows, gridAutoFlow, gridAutoColumns, gridAutoRows) to editable nodes. Editing a component instance or child layer stores these as instance overrides. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
   ),
   tool(
@@ -538,12 +561,12 @@ export const editTools = [
   ),
   tool(
     "update_props",
-    "Update variant, text and boolean prop values on one or more component instances in one undo step without affecting sibling instances.",
+    "Update variant, text and boolean prop values and/or per-slot overrides (border, radius, outline, shadows, filters, layout, fill, opacity, hidden, typography, text, exports; pass null for border/outline or empty arrays for shadows/filters to override with none) on one or more component instances in one undo step without affecting sibling instances.",
     Schema.Struct({ updates: Schema.NonEmptyArray(propUpdate) }),
   ),
   tool(
     "reset_overrides",
-    "Reset specified slots, override fields, or all overrides on one or more component instances in one undo step.",
+    "Reset specified slots, override fields (text, hidden, opacity, fill, typography, exports, border, radius, outline, shadows, filters, layout), or all overrides on one or more component instances in one undo step.",
     resetOverrides,
   ),
   tool(

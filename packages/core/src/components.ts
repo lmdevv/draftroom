@@ -1,19 +1,28 @@
 import { applyTextEdit } from "./rich-text.ts";
-import { Array as Arr, Effect, Equal, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { indexBranches } from "./copy.ts";
+import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
   ComponentId,
   ComponentPropId,
   LayerId,
   VariantId,
+  type BorderEdge,
   type ComponentLink,
   type ComponentProp,
+  type GridDefinition,
   Layer,
+  type LayoutOverrides,
+  type NumberProperty,
+  type PaddingOverride,
   validTree,
   ordinaryLayer,
   type SlotOverrides,
 } from "./model.ts";
+import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
+import { visibleStroke } from "./paints.ts";
+import { typographyOf } from "./typography.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -148,7 +157,16 @@ export function validComponents(pages: Pages): boolean {
 
         if (!source || matching.length !== 1) return false;
 
-        if (layer.instanceOf) projected.set(layer.id, source);
+        if (layer.instanceOf) {
+          projected.set(layer.id, source);
+
+          if (layer.overrides !== undefined) {
+            const rootOverride = layer.overrides[main.id];
+
+            if (rootOverride !== undefined && !validSlotOverride(source, rootOverride))
+              return false;
+          }
+        }
       }
 
       const source = projected.get(layer.id);
@@ -165,6 +183,24 @@ export function validComponents(pages: Pages): boolean {
           if (!copy || copy.kind !== child.kind || copy.sourceNodeId !== (child.slotId ?? child.id))
             return false;
           projected.set(copy.id, child);
+        }
+      }
+
+      if (layer.instanceOf && layer.overrides !== undefined) {
+        const queue = [...(children.get(layer.id) ?? [])];
+
+        while (queue.length > 0) {
+          const item = queue.shift();
+
+          if (item === undefined) break;
+
+          if (item.sourceNodeId !== undefined) {
+            const slotOverride = layer.overrides[item.sourceNodeId];
+
+            if (slotOverride !== undefined && !validSlotOverride(item, slotOverride)) return false;
+          }
+
+          queue.push(...(children.get(item.id) ?? []));
         }
       }
 
@@ -195,32 +231,480 @@ const typeFields = [
   "verticalAlign",
 ] as const;
 
-function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverrides {
+const radiusBindingKeys: readonly NumberProperty[] = [
+  "radius",
+  "topLeft",
+  "topRight",
+  "bottomRight",
+  "bottomLeft",
+];
+
+const defaultFreeLayout: FrameLayout = {
+  direction: "free",
+  gap: 0,
+  padding: 0,
+  align: "start",
+  justify: "start",
+};
+
+function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
+  if (target.kind !== "Text" && (value.text !== undefined || value.typography !== undefined))
+    return false;
+
+  if (value.layout !== undefined && (target.kind !== "Frame" || target.group === true))
+    return false;
+
+  if (
+    value.radius !== undefined &&
+    !Predicate.isNumber(value.radius) &&
+    (target.group === true || (target.kind !== "Frame" && target.kind !== "Rectangle"))
+  )
+    return false;
+
+  if (
+    target.group === true &&
+    (value.border !== undefined ||
+      value.outline !== undefined ||
+      value.filters !== undefined ||
+      (value.shadows !== undefined &&
+        (value.shadows.shadows.length > 0 || value.shadows.shadowType !== undefined)))
+  )
+    return false;
+
+  return true;
+}
+
+function normalizedStack(stack: Layer["fillStack"]) {
+  if (stack === undefined || (stack.above.length === 0 && stack.below.length === 0))
+    return undefined;
+
+  return stack;
+}
+
+function sameFill(a: Layer, b: Layer): boolean {
+  return (
+    Equal.equals(a.fill, b.fill) &&
+    (a.fillEnabled ?? true) === (b.fillEnabled ?? true) &&
+    (a.fillOpacity ?? 1) === (b.fillOpacity ?? 1) &&
+    a.fillToken === b.fillToken &&
+    Equal.equals(normalizedStack(a.fillStack), normalizedStack(b.fillStack))
+  );
+}
+
+function sameTypography(a: Layer, b: Layer): boolean {
+  return (
+    a.fontSize === b.fontSize &&
+    a.bold === b.bold &&
+    a.typographyToken === b.typographyToken &&
+    (a.textWrap ?? "normal") === (b.textWrap ?? "normal") &&
+    (a.keepWords ?? false) === (b.keepWords ?? false) &&
+    (a.verticalAlign ?? "top") === (b.verticalAlign ?? "top") &&
+    Equal.equals(typographyOf(a), typographyOf(b))
+  );
+}
+
+function normalizedEdge(edge: BorderEdge) {
+  return {
+    width: edge.width,
+    color: edge.color.toLowerCase(),
+    opacity: edge.opacity ?? 1,
+    style: edge.style ?? "solid",
+  };
+}
+
+function sameBorder(nodeBorder: Layer["border"], sourceBorder: Layer["border"]): boolean {
+  if (nodeBorder === undefined && sourceBorder === undefined) return true;
+
+  if (sourceBorder === undefined && visibleStroke(nodeBorder) === undefined) return true;
+
+  if (nodeBorder === undefined || sourceBorder === undefined) return false;
+
+  return (
+    (nodeBorder.enabled ?? true) === (sourceBorder.enabled ?? true) &&
+    (nodeBorder.placement ?? "inside") === (sourceBorder.placement ?? "inside") &&
+    Equal.equals(normalizedEdge(nodeBorder), normalizedEdge(sourceBorder)) &&
+    (nodeBorder.sides === undefined) === (sourceBorder.sides === undefined) &&
+    (nodeBorder.sides === undefined ||
+      sourceBorder.sides === undefined ||
+      (Equal.equals(
+        normalizedEdge(nodeBorder.sides.right),
+        normalizedEdge(sourceBorder.sides.right),
+      ) &&
+        Equal.equals(
+          normalizedEdge(nodeBorder.sides.bottom),
+          normalizedEdge(sourceBorder.sides.bottom),
+        ) &&
+        Equal.equals(
+          normalizedEdge(nodeBorder.sides.left),
+          normalizedEdge(sourceBorder.sides.left),
+        )))
+  );
+}
+
+function sameOutline(nodeOutline: Layer["outline"], sourceOutline: Layer["outline"]): boolean {
+  if (nodeOutline === undefined && sourceOutline === undefined) return true;
+
+  if (sourceOutline === undefined && visibleOutline(nodeOutline) === undefined) return true;
+
+  if (nodeOutline === undefined || sourceOutline === undefined) return false;
+
+  return (
+    nodeOutline.width === sourceOutline.width &&
+    (nodeOutline.style ?? "solid") === (sourceOutline.style ?? "solid") &&
+    nodeOutline.color.toLowerCase() === sourceOutline.color.toLowerCase() &&
+    (nodeOutline.opacity ?? 1) === (sourceOutline.opacity ?? 1) &&
+    (nodeOutline.offset ?? 0) === (sourceOutline.offset ?? 0) &&
+    (nodeOutline.enabled ?? true) === (sourceOutline.enabled ?? true)
+  );
+}
+
+function sameShadows(a: Layer, b: Layer): boolean {
+  return (
+    Equal.equals(a.shadows ?? [], b.shadows ?? []) &&
+    (a.shadowType ?? "box") === (b.shadowType ?? "box")
+  );
+}
+
+function paddingOfLayout(layout: FrameLayout): PaddingOverride {
+  const sides = layout.paddingSides;
+
+  if (
+    sides === undefined ||
+    (sides.right === layout.padding &&
+      sides.bottom === layout.padding &&
+      sides.left === layout.padding)
+  )
+    return { padding: layout.padding };
+
+  return { padding: layout.padding, paddingSides: sides };
+}
+
+function logicalAlign(layout: FrameLayout): RowAlign {
+  return layout.direction === "row" || layout.direction === "grid"
+    ? layout.align
+    : (layout.baseline ?? layout.align);
+}
+
+function sameWrap(a: FrameLayout["wrap"], b: FrameLayout["wrap"]): boolean {
+  const aOn = a?.enabled === true;
+  const bOn = b?.enabled === true;
+
+  if (!aOn && !bOn) return true;
+
+  if (aOn !== bOn) return false;
+
+  return Equal.equals(a, b);
+}
+
+function normalizedGrid(grid: typeof GridDefinition.Type | undefined) {
+  if (grid === undefined) return undefined;
+
+  return {
+    columns: grid.columns,
+    rows: grid.rows,
+    rowGap: grid.rowGap,
+    autoFlow: grid.autoFlow === "row dense" ? "dense" : grid.autoFlow,
+    packColumns: grid.packColumns ?? "stretch",
+    packRows: grid.packRows ?? "stretch",
+    autoColumns: grid.autoColumns ?? "auto",
+    autoRows: grid.autoRows ?? "auto",
+  };
+}
+
+function sameGrid(
+  a: typeof GridDefinition.Type | undefined,
+  b: typeof GridDefinition.Type | undefined,
+): boolean {
+  return Equal.equals(normalizedGrid(a), normalizedGrid(b));
+}
+
+function defaultGridOf(layout: FrameLayout): typeof GridDefinition.Type {
+  return {
+    columns: "repeat(2, 1fr)",
+    rows: "auto",
+    rowGap: layout.wrap?.gap ?? layout.gap,
+    autoFlow: "row",
+  };
+}
+
+function captureLayout(
+  before: FrameLayout | undefined,
+  node: FrameLayout | undefined,
+  source: FrameLayout | undefined,
+  existing: LayoutOverrides | undefined,
+): LayoutOverrides | undefined {
+  const b = before ?? defaultFreeLayout;
+  const n = node ?? defaultFreeLayout;
+  const s = source ?? defaultFreeLayout;
+
+  let direction = existing?.direction;
+  let padding = existing?.padding;
+  let gap = existing?.gap;
+  let align = existing?.align;
+  let justify = existing?.justify;
+  let wrap = existing?.wrap;
+  let grid = existing?.grid;
+
+  if (b.direction !== n.direction) {
+    direction = source !== undefined && n.direction === s.direction ? undefined : n.direction;
+  }
+
+  const beforePadding = paddingOfLayout(b);
+  const nextPadding = paddingOfLayout(n);
+
+  if (!Equal.equals(beforePadding, nextPadding)) {
+    padding =
+      source !== undefined && Equal.equals(nextPadding, paddingOfLayout(s))
+        ? undefined
+        : nextPadding;
+  }
+
+  if (b.gap !== n.gap) {
+    gap = source !== undefined && n.gap === s.gap ? undefined : n.gap;
+  }
+
+  const beforeAlign = logicalAlign(b);
+  const nextAlign = logicalAlign(n);
+
+  if (beforeAlign !== nextAlign) {
+    align = source !== undefined && nextAlign === logicalAlign(s) ? undefined : nextAlign;
+  }
+
+  if (b.justify !== n.justify) {
+    justify = source !== undefined && n.justify === s.justify ? undefined : n.justify;
+  }
+
+  if (!sameWrap(b.wrap, n.wrap)) {
+    wrap = source !== undefined && sameWrap(n.wrap, s.wrap) ? undefined : (n.wrap ?? null);
+  }
+
+  const synthesizedDefaultGrid =
+    b.direction !== "grid" &&
+    n.direction === "grid" &&
+    b.grid === undefined &&
+    sameGrid(n.grid, defaultGridOf(b));
+
+  if (!synthesizedDefaultGrid && !sameGrid(b.grid, n.grid)) {
+    grid = source !== undefined && sameGrid(n.grid, s.grid) ? undefined : (n.grid ?? null);
+  }
+
+  const next: LayoutOverrides = {
+    ...(direction !== undefined && { direction }),
+    ...(padding !== undefined && { padding }),
+    ...(gap !== undefined && { gap }),
+    ...(align !== undefined && { align }),
+    ...(justify !== undefined && { justify }),
+    ...(wrap !== undefined && { wrap }),
+    ...(grid !== undefined && { grid }),
+  };
+
+  return Object.keys(next).length === 0 ? undefined : next;
+}
+
+function resolveLayout(base: FrameLayout | undefined, override: LayoutOverrides): FrameLayout {
+  const directed =
+    override.direction === undefined
+      ? (base ?? defaultFreeLayout)
+      : setLayoutDirection(base ?? defaultFreeLayout, override.direction);
+
+  const padding = override.padding?.padding ?? directed.padding;
+
+  const paddingSides =
+    override.padding === undefined ? directed.paddingSides : override.padding.paddingSides;
+
+  const gap = override.gap ?? directed.gap;
+  const justify = override.justify ?? directed.justify;
+  const wrap = override.wrap === undefined ? directed.wrap : (override.wrap ?? undefined);
+
+  const grid =
+    override.grid === undefined
+      ? directed.grid
+      : (override.grid ?? (directed.direction === "grid" ? directed.grid : undefined));
+
+  const common = {
+    gap,
+    padding,
+    justify,
+    ...(paddingSides !== undefined && { paddingSides }),
+    ...(wrap !== undefined && { wrap }),
+  };
+
+  if (directed.direction === "grid") {
+    return {
+      ...common,
+      direction: "grid",
+      align: override.align ?? directed.align,
+      grid: grid ?? directed.grid,
+    };
+  }
+
+  if (directed.direction === "row") {
+    return {
+      ...common,
+      direction: "row",
+      align: override.align ?? directed.align,
+      ...(grid !== undefined && { grid }),
+    };
+  }
+
+  const nextAlign = override.align;
+
+  if (nextAlign === undefined) {
+    return {
+      ...common,
+      direction: directed.direction,
+      align: directed.align,
+      ...(directed.baseline !== undefined && { baseline: directed.baseline }),
+      ...(grid !== undefined && { grid }),
+    };
+  }
+
+  if (isBaselineAlign(nextAlign)) {
+    return {
+      ...common,
+      direction: directed.direction,
+      align: "start",
+      baseline: nextAlign,
+      ...(grid !== undefined && { grid }),
+    };
+  }
+
+  return {
+    ...common,
+    direction: directed.direction,
+    align: nextAlign,
+    ...(grid !== undefined && { grid }),
+  };
+}
+
+function omitNumberBindings(layer: Layer, keys: readonly NumberProperty[]): Layer {
+  if (layer.numberBindings === undefined || keys.length === 0) return layer;
+  const remaining = Struct.omit(layer.numberBindings, keys);
+
+  return Object.keys(remaining).length === 0
+    ? Struct.omit(layer, ["numberBindings"])
+    : { ...layer, numberBindings: remaining };
+}
+
+function capture(
+  before: Layer,
+  node: Layer,
+  source: Layer | undefined,
+  existing: SlotOverrides,
+): SlotOverrides {
   let result = existing;
 
-  if (before.text !== node.text || !Equal.equals(before.runs, node.runs))
-    result = { ...result, text: node.text, runs: node.runs ?? [] };
+  if (before.text !== node.text || !Equal.equals(before.runs, node.runs)) {
+    result =
+      source !== undefined &&
+      node.text === source.text &&
+      Equal.equals(node.runs ?? [], source.runs ?? [])
+        ? Struct.omit(result, ["text", "runs"])
+        : { ...result, text: node.text, runs: node.runs ?? [] };
+  }
 
-  if (before.hidden !== node.hidden) result = { ...result, hidden: node.hidden };
+  if (before.hidden !== node.hidden) {
+    result =
+      source !== undefined && node.hidden === source.hidden
+        ? Struct.omit(result, ["hidden"])
+        : { ...result, hidden: node.hidden };
+  }
 
-  if (before.opacity !== node.opacity) result = { ...result, opacity: node.opacity };
+  if (before.opacity !== node.opacity) {
+    result =
+      source !== undefined && node.opacity === source.opacity
+        ? Struct.omit(result, ["opacity"])
+        : { ...result, opacity: node.opacity };
+  }
+
   const fill = Struct.pick(node, paints);
 
-  if (!Equal.equals(Struct.pick(before, paints), fill)) result = { ...result, fill };
+  if (!Equal.equals(Struct.pick(before, paints), fill)) {
+    result =
+      source !== undefined && sameFill(node, source)
+        ? Struct.omit(result, ["fill"])
+        : { ...result, fill };
+  }
+
   const typography = Struct.pick(node, typeFields);
 
-  if (!Equal.equals(Struct.pick(before, typeFields), typography))
-    result = { ...result, typography };
+  if (!Equal.equals(Struct.pick(before, typeFields), typography)) {
+    result =
+      source !== undefined && sameTypography(node, source)
+        ? Struct.omit(result, ["typography"])
+        : { ...result, typography };
+  }
 
-  if (!Equal.equals(before.exports ?? [], node.exports ?? []))
-    result = { ...result, exports: node.exports ?? [] };
+  if (!Equal.equals(before.exports ?? [], node.exports ?? [])) {
+    result =
+      source !== undefined && Equal.equals(node.exports ?? [], source.exports ?? [])
+        ? Struct.omit(result, ["exports"])
+        : { ...result, exports: node.exports ?? [] };
+  }
+
+  if (node.group !== true && !Equal.equals(before.border, node.border)) {
+    result =
+      source !== undefined && sameBorder(node.border, source.border)
+        ? Struct.omit(result, ["border"])
+        : { ...result, border: node.border ?? null };
+  }
+
+  if (!Equal.equals(before.radius, node.radius)) {
+    result =
+      source !== undefined && Equal.equals(node.radius, source.radius)
+        ? Struct.omit(result, ["radius"])
+        : { ...result, radius: node.radius };
+  }
+
+  if (node.group !== true && !Equal.equals(before.outline, node.outline)) {
+    result =
+      source !== undefined && sameOutline(node.outline, source.outline)
+        ? Struct.omit(result, ["outline"])
+        : { ...result, outline: node.outline ?? null };
+  }
+
+  if (
+    node.group !== true &&
+    (!Equal.equals(before.shadows ?? [], node.shadows ?? []) ||
+      (before.shadowType ?? "box") !== (node.shadowType ?? "box"))
+  ) {
+    result =
+      source !== undefined && sameShadows(node, source)
+        ? Struct.omit(result, ["shadows"])
+        : {
+            ...result,
+            shadows:
+              node.shadowType === undefined
+                ? { shadows: node.shadows ?? [] }
+                : { shadows: node.shadows ?? [], shadowType: node.shadowType },
+          };
+  }
+
+  if (node.group !== true && !Equal.equals(before.filters ?? [], node.filters ?? [])) {
+    result =
+      source !== undefined && Equal.equals(node.filters ?? [], source.filters ?? [])
+        ? Struct.omit(result, ["filters"])
+        : { ...result, filters: node.filters ?? [] };
+  }
+
+  if (node.kind === "Frame" && node.group !== true && !Equal.equals(before.layout, node.layout)) {
+    const nextLayout = captureLayout(before.layout, node.layout, source?.layout, result.layout);
+
+    result =
+      nextLayout === undefined
+        ? Struct.omit(result, ["layout"])
+        : { ...result, layout: nextLayout };
+  }
 
   return result;
 }
 
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
-  const { fill, typography, exports, ...rest } = override;
+
+  const { fill, typography, exports, border, radius, outline, shadows, filters, layout, ...rest } =
+    override;
+
   let result = { ...node, ...rest };
 
   if (override.text !== undefined && override.runs === undefined && node.runs !== undefined)
@@ -233,27 +717,79 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (exports !== undefined) result = { ...result, exports };
 
+  if (border !== undefined && result.group !== true) {
+    result = border === null ? Struct.omit(result, ["border"]) : { ...result, border };
+  }
+
+  if (
+    radius !== undefined &&
+    (Predicate.isNumber(radius) ||
+      (result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle")))
+  ) {
+    result = omitNumberBindings({ ...result, radius }, radiusBindingKeys);
+  }
+
+  if (outline !== undefined && result.group !== true) {
+    result = outline === null ? Struct.omit(result, ["outline"]) : { ...result, outline };
+  }
+
+  if (shadows !== undefined && result.group !== true) {
+    const withoutShadows = Struct.omit(result, ["shadows", "shadowType"]);
+
+    result =
+      shadows.shadowType === undefined
+        ? { ...withoutShadows, shadows: shadows.shadows }
+        : { ...withoutShadows, shadows: shadows.shadows, shadowType: shadows.shadowType };
+  }
+
+  if (filters !== undefined && result.group !== true) {
+    result = { ...result, filters };
+  }
+
+  if (layout !== undefined && result.kind === "Frame" && result.group !== true) {
+    const resolvedLayout = resolveLayout(result.layout, layout);
+    const detached: NumberProperty[] = [];
+
+    if (layout.padding !== undefined || resolvedLayout.direction === "free")
+      detached.push("padding");
+
+    if (layout.gap !== undefined || resolvedLayout.direction === "free") detached.push("gap");
+
+    if (layout.wrap !== undefined || layout.grid !== undefined || layout.direction !== undefined)
+      detached.push("lineGap");
+
+    result = omitNumberBindings({ ...result, layout: resolvedLayout }, detached);
+  }
+
   return result;
 }
 
 function collectOverrides(
   branch: readonly Layer[],
   main: Layer,
+  source: readonly Layer[],
   before: ReadonlyMap<LayerId, Layer>,
 ): Overrides {
-  const edits = new Map<LayerId, SlotOverrides>();
+  const sourceBySlot = new Map<LayerId, Layer>();
+
+  for (const [index, item] of source.entries()) {
+    sourceBySlot.set(index === 0 ? main.id : (item.slotId ?? item.id), item);
+  }
+
+  const next: Record<LayerId, SlotOverrides> = { ...branch[0]?.overrides };
 
   for (const node of branch) {
     const prior = before.get(node.id);
 
     if (!prior) continue;
     const slot = node.sourceNodeId ?? main.id;
-    const value = capture(prior, node, branch[0]?.overrides?.[slot] ?? {});
+    const value = capture(prior, node, sourceBySlot.get(slot), next[slot] ?? {});
 
-    if (Object.keys(value).length > 0) edits.set(slot, value);
+    if (Object.keys(value).length === 0) delete next[slot];
+    else next[slot] = value;
   }
 
-  return { ...branch[0]?.overrides, ...Object.fromEntries(edits) };
+  return next;
 }
 
 function cloneInstance(
@@ -267,6 +803,7 @@ function cloneInstance(
   const current = new Map(previous.map((layer) => [layer.sourceNodeId, layer]));
   const ids = new Map<LayerId, LayerId>();
   const result: Layer[] = [];
+  const hasOverrides = Object.keys(overrides).length > 0;
 
   for (const layer of source) {
     if (result.length === 0) {
@@ -288,7 +825,7 @@ function cloneInstance(
           "variantProps",
           "slotId",
         ]),
-        overrides,
+        ...(hasOverrides && { overrides }),
       };
 
       result.push(resolve(root, overrides[main.id]));
@@ -420,7 +957,7 @@ export function propagateComponents(file: DesignFile, previous: DesignFile): Des
       const source = lookup(variant?.id ?? main.id);
 
       if (!source) return previous;
-      const overrides = collectOverrides(old, main, before);
+      const overrides = collectOverrides(old, main, source, before);
       const root = variant ? instance : Struct.omit(instance, ["variantProps"]);
 
       const resolved = cloneInstance(root, main, source, old, overrides, (slot) => {
@@ -786,14 +1323,20 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
       const target =
         slot === main?.id ? node : lookup(node.id)?.find((child) => child.sourceNodeId === slot);
 
-      if (
-        !target ||
-        (target.kind !== "Text" &&
-          (command.value.text !== undefined || command.value.typography !== undefined))
-      )
-        return undefined;
+      if (!target || !validSlotOverride(target, command.value)) return undefined;
 
-      let value = { ...node.overrides?.[slot], ...command.value };
+      const prior = node.overrides?.[slot];
+
+      const mergedLayout =
+        prior?.layout !== undefined && command.value.layout !== undefined
+          ? { ...prior.layout, ...command.value.layout }
+          : (command.value.layout ?? prior?.layout);
+
+      let value: SlotOverrides = {
+        ...prior,
+        ...command.value,
+        ...(mergedLayout !== undefined && { layout: mergedLayout }),
+      };
 
       if (
         command.value.text !== undefined &&
@@ -808,15 +1351,23 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
       });
     }
 
-    case "reset":
+    case "reset": {
       if (!node.instanceOf) return undefined;
 
-      return revise(
-        file,
-        command.field
-          ? { ...node, overrides: reset(node.overrides ?? {}, command.field) }
-          : Struct.omit(node, ["overrides", "variantProps"]),
-      );
+      if (command.field) {
+        const next = reset(node.overrides ?? {}, command.field);
+
+        return revise(
+          file,
+          Object.keys(next).length === 0
+            ? Struct.omit(node, ["overrides"])
+            : { ...node, overrides: next },
+        );
+      }
+
+      return revise(file, Struct.omit(node, ["overrides", "variantProps"]));
+    }
+
     case "resetSlots": {
       if (!node.instanceOf) return undefined;
       const main = componentIndex(file.pages)?.mains.get(node.instanceOf);
