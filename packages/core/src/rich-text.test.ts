@@ -8,12 +8,14 @@ import {
   Layer,
   LayerId,
   newLayer,
+  readRangePaint,
   readSheet,
   replaceTextRange,
   SafeUrl,
   segmentText,
   sliceTextRuns,
   styleRange,
+  styleRangePaint,
   TextRun,
   validTextRuns,
   writeSheet,
@@ -218,4 +220,63 @@ it("keeps the opacity of a colored range until its color is cleared", () => {
       { start: 2, end: 5, color: "#ff0000", colorOpacity: 1 },
     ]),
   );
+});
+
+it("changes range opacity while preserving mixed colors and detects mixed opacity", () => {
+  const phrase = "Red plain Blue";
+
+  const styled = [
+    { start: 0, end: 3, color: "#ff0000" },
+    { start: 10, end: 14, color: "#0000ff", colorOpacity: 0.5 },
+  ];
+
+  const all = segmentText(phrase, styled);
+  assert.deepEqual(readRangePaint(all, "#22222a"), {
+    color: "#ff0000",
+    colorMixed: true,
+    opacity: 1,
+    opacityMixed: true,
+  });
+
+  // Changing only opacity keeps each segment's own color and materializes the layer ink on plain text.
+  const faded = styleRangePaint(phrase, styled, 0, phrase.length, { opacity: 0.4 }, "#22222a");
+  assert.isTrue(validTextRuns(phrase, faded));
+  assert.deepEqual(faded, [
+    { start: 0, end: 3, color: "#ff0000", colorOpacity: 0.4 },
+    { start: 3, end: 10, color: "#22222a", colorOpacity: 0.4 },
+    { start: 10, end: 14, color: "#0000ff", colorOpacity: 0.4 },
+  ]);
+
+  assert.deepEqual(readRangePaint(segmentText(phrase, faded), "#22222a"), {
+    color: "#ff0000",
+    colorMixed: true,
+    opacity: 0.4,
+    opacityMixed: false,
+  });
+
+  // Changing only color preserves each segment's existing opacity.
+  const green = styleRangePaint(phrase, styled, 0, phrase.length, { color: "#00aa00" }, "#22222a");
+  assert.deepEqual(green, [
+    { start: 0, end: 10, color: "#00aa00" },
+    { start: 10, end: 14, color: "#00aa00", colorOpacity: 0.5 },
+  ]);
+
+  // Setting opacity back to 1 omits colorOpacity cleanly and coalesces neighbors.
+  const restored = styleRangePaint(phrase, green, 0, phrase.length, { opacity: 1 }, "#22222a");
+  assert.deepEqual(restored, [{ start: 0, end: 14, color: "#00aa00" }]);
+
+  // Setting both color and opacity updates everything in one pass.
+  const both = styleRangePaint(
+    phrase,
+    styled,
+    4,
+    14,
+    { color: "#cc5500", opacity: 0.25 },
+    "#22222a",
+  );
+
+  assert.deepEqual(both, [
+    { start: 0, end: 3, color: "#ff0000" },
+    { start: 4, end: 14, color: "#cc5500", colorOpacity: 0.25 },
+  ]);
 });

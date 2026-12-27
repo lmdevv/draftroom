@@ -18,13 +18,17 @@ import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
+  readRangePaint,
   sliceTextRuns,
   replaceTextRange,
   validTextRuns,
   SafeUrl,
   segmentText,
   styleRange,
+  styleRangePaint,
   TextRun,
+  type SelectedRangePaint,
+  type TextRangePaint,
   type TextStylePatch,
 } from "./rich-text.ts";
 
