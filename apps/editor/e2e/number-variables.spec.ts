@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign, type NumberProperty } from "@draftroom/core";
+import { addPage } from "./menu.ts";
 
 const slip =
   '<article layer-name="Slip" style="display:flex;width:420px;height:200px;gap:18px;padding:24px;background:#e2ebe4;border-radius:18px"><div layer-name="Stamp" style="width:100px;height:152px;background:#ee7347;border-radius:18px"></div><div layer-name="Pass" style="flex:1;height:152px;background:#273848;border-radius:18px"></div></article>';
@@ -62,7 +63,7 @@ test("Slip reflows two pages and reopens linked properties after one undoable ed
   await bind(page, "padding", id);
   await bind(page, "radius", id);
   await expect(frame(page).locator(":scope > .contents")).toHaveCSS("padding", "18px");
-  await button(page, "Add page").click();
+  await addPage(page);
   await importSlip(page);
   await button(page, "Stamp").click();
   await bind(page, "width", id);

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Layer } from "@draftroom/core";
-import { showTab } from "./menu.ts";
+import { addPage, showTab } from "./menu.ts";
 
 // Expected values were read from Paper's editor on 2026-12-26 with the same actions.
 
@@ -161,7 +161,7 @@ test("page and artboard keys travel in order, wrap around and fit the artboard",
   await page.keyboard.press("Shift+0");
   await expect(zoom).toHaveText("100%");
 
-  await page.getByRole("button", { name: "Add page" }).click();
+  await addPage(page);
   await expect(layers(page)).toHaveCount(0);
   await page.keyboard.press("PageUp");
   await expect(layers(page)).toHaveCount(2);
@@ -251,7 +251,7 @@ test("undo brings back the selection that drawing text or a path cleared", async
 });
 
 test("a page key leaves an unfinished path in place", async ({ page }) => {
-  await page.getByRole("button", { name: "Add page" }).click();
+  await addPage(page);
   await page.keyboard.press("p");
   await page.mouse.click(700, 300);
   await page.mouse.click(760, 360);
@@ -266,7 +266,7 @@ test("undo from another page returns with the selection", async ({ page }) => {
   await draw(page, "r", [400, 300], [600, 420]);
   const x = Number(await field(page, "x").inputValue());
   await page.keyboard.press("ArrowRight");
-  await page.getByRole("button", { name: "Add page" }).click();
+  await addPage(page);
   await expect(layers(page)).toHaveCount(0);
   await page.keyboard.press("Control+z");
   await expect(layers(page)).toHaveCount(1);

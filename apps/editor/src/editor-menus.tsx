@@ -46,6 +46,9 @@ const pasting = ["paste", "paste-over", "paste-replace", "duplicate"] as const;
 
 const styles = ["copy-styles", "paste-styles"] as const;
 
+/** Commands that only an instance has. */
+const instances = ["detach-instance", "reset-instance"] as const;
+
 const oneLayer: Layout = [
   [
     "copy",
@@ -59,7 +62,7 @@ const oneLayer: Layout = [
   ],
   pasting,
   styles,
-  ["rename", "frame-selection", "wrap-flex", "create-component"],
+  ["rename", "frame-selection", "wrap-flex", "create-component", ...instances],
   order,
   protect,
 ];
@@ -81,10 +84,11 @@ const layouts: Readonly<Record<Exclude<EditorMenu["kind"], "layers" | "tree">, L
     ["dashboard"],
     [...viewSettings, "reduce-agent-motion", "deep-selection", "right-click-pan"],
     ["nudge-settings", "shortcuts"],
+    ["duplicate-file"],
   ],
   zoom: [
     ["zoom-in", "zoom-out", "zoom-actual", "zoom-fit", "zoom-selection"],
-    ["zoom-centers-selection", "invert-zoom", "wheel-zoom", "right-click-pan"],
+    ["zoom-centers-selection", "zoom-number-keys", "invert-zoom", "wheel-zoom", "right-click-pan"],
     [...viewSettings, "deep-selection"],
     ["show-comments"],
     [
@@ -110,6 +114,7 @@ export function EditorMenus({
   menu,
   actions,
   viewer,
+  instance,
   count,
   pngDetail,
   close,
@@ -118,6 +123,8 @@ export function EditorMenus({
   readonly actions: CommandActions;
   /** Viewers see only commands that leave the document alone. */
   readonly viewer: boolean;
+  /** Whether the selected layer belongs to an instance. */
+  readonly instance: boolean;
   /** Number of selected layers. */
   readonly count: number;
   readonly pngDetail: string;
@@ -134,6 +141,8 @@ export function EditorMenus({
     : layouts[kind];
 
   function allowed(id: MenuCommandId) {
+    if (!instance && instances.some((only) => only === id)) return false;
+
     return !viewer || (id !== "nudge-settings" && describeCommand(id)?.view === true);
   }
 

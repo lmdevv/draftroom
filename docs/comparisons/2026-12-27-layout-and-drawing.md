@@ -98,8 +98,17 @@ New shadows already had the same values. The other five filters did too.
 
 Escape now closes one menu level at a time when the mouse opened the submenu. It used to close both, and a second Escape then cleared the selection.
 
+### Pages
+
+| Action             | Paper                                    | Draftroom before                    |
+| ------------------ | ---------------------------------------- | ----------------------------------- |
+| Add a page         | Its name is selected, ready to type over | The name had to be opened first     |
+| Right-click a page | A menu for that page, without opening it | Nothing. Only the open page had one |
+| Drag a page        | Moves it                                 | Only Move up and Move down          |
+
 ## Already the same
 
+- A new page goes below the open one. Deleting the open page opens the next one, without a question.
 - Resizing several layers past each edge, with and without Shift.
 - Alignment and distribution snapping: the same positions at 3, 4, 5 and 7 px from an edge or a center. Ctrl turns snapping off.
 - A frame made with a click takes in the layers that it covers, like a drawn one.

@@ -66,6 +66,7 @@ export const commands = [
     keys: ["Mod+Shift+KeyD"],
     view: true,
   },
+  { id: "duplicate-file", label: "Duplicate file", group: "Navigation", keys: [] },
   {
     id: "next-page",
     label: "Next page",
@@ -153,6 +154,13 @@ export const commands = [
   {
     id: "zoom-centers-selection",
     label: "Zoom centers selection",
+    group: "Zoom",
+    keys: [],
+    view: true,
+  },
+  {
+    id: "zoom-number-keys",
+    label: "Zoom using number keys",
     group: "Zoom",
     keys: [],
     view: true,
@@ -402,6 +410,7 @@ export const commands = [
 
   { id: "create-component", label: "Create component", group: "Design", keys: ["Mod+Alt+KeyK"] },
   { id: "detach-instance", label: "Detach instance", group: "Design", keys: ["Mod+Alt+KeyB"] },
+  { id: "reset-instance", label: "Reset instance", group: "Design", keys: [] },
   { id: "swap-paints", label: "Swap fill and stroke", group: "Design", keys: ["Shift+KeyX"] },
   { id: "edit-gradient", label: "Edit gradient", group: "Design", keys: ["KeyG"] },
 

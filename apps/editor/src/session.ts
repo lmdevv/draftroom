@@ -1703,6 +1703,34 @@ export const session = {
         );
       }),
     ),
+  /** Put a copy of the open file in My files, and stay in the open one. */
+  duplicateFile: () => {
+    Effect.runSync(
+      SubscriptionRef.updateEffect(state, (current) => {
+        if (collab.isCollaborative())
+          return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
+
+        if (current.autosave !== "ready") return Effect.succeed(current);
+        const name = current.design.name + " copy";
+
+        const copy: FileEntry = {
+          ...current.directory.current,
+          id: FileId.make(crypto.randomUUID()),
+          design: { ...current.design, name },
+        };
+
+        const directory = { ...current.directory, files: [copy, ...current.directory.files] };
+
+        return persist({ ...current, directory }, current).pipe(
+          Effect.map((next) =>
+            next.autosave === "ready"
+              ? { ...next, message: "Saved “" + name + "” in My files" }
+              : next,
+          ),
+        );
+      }),
+    );
+  },
   undo: () => step(false),
   redo: () => step(true),
   empty: () => {

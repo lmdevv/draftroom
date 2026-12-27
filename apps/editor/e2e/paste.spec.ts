@@ -22,7 +22,7 @@ import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 import { zoomBy } from "./zoom.ts";
-import { pick } from "./menu.ts";
+import { addPage, pick } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -448,7 +448,7 @@ test("Open resolves clone sources from another page and preserves protected desc
   const id = await source.getAttribute("data-id");
 
   if (id === null) throw new Error("Missing field pass");
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(source).toHaveCount(0);
   await page.getByLabel("Open file").setInputFiles({
     name: "invite.html",
@@ -477,7 +477,7 @@ test("clones inside inline wrappers and absolute clones retain their own paint a
   page,
 }) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   await paste(
     page,
     `<section layer-name="Program" style="display:flex;gap:12px;width:550px;height:180px;color:#ff7744">
@@ -503,7 +503,7 @@ test("clones inside inline wrappers and absolute clones retain their own paint a
 
 test("Duplicate preserves absolute positioning on a pinned clone", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   await paste(
     page,
     `<section layer-name="Poster strip" style="display:flex;gap:12px;width:410px;height:225px">
@@ -550,7 +550,7 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await title.dblclick();
   await page.getByLabel("Edit on canvas").fill("Recent changes");
   await page.keyboard.press("Escape");
-  await button(page, "Add page").click();
+  await addPage(page);
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
   await button(page, "Undo").click();

@@ -38,10 +38,9 @@ Both editors list 30 shaders. Draftroom also has cursor chat, file duplication, 
 See [components and overrides](comparisons/2026-12-27-components-and-overrides.md) and [MCP and UI panels](comparisons/2026-12-27-mcp-and-ui-panels.md) for measured details.
 
 - **Component instance overrides (`components.instance-overrides`):** Paper allows instances to override border, corner radius, outline, shadows, filters, and padding/layout in addition to text, fill, visibility, typography, and opacity. Draftroom currently restricts overrides to text, fill, visibility, type style, and opacity.
-- **Instance context menu (`canvas.context-menu`, `components.detach-instance`):** Paper's layer context menu on an instance includes `Detach instance` (`⌥⌘B`) and `Reset instance`. Draftroom's layer menu lacks both.
 - **Component editing (`components.create-and-instantiate`):** Paper's Components tab shows `"Ask your agents to create components to get started."` when empty, exposes `Rename` and `Delete` on right-click, and inserts an instance on double-click; definitions are authored via `write_jsx_component`.
 - **Theme panel (`styles.color-and-type-tokens`, `styles.spacing-and-radius-variables`):** Paper's Theme tab exposes 11 Tailwind v4 token categories in 3 groups (`Color`, `Opacity`, `Radius`; `Spacing`, `Container`, `Breakpoint`; `Font family`, `Font weight`, `Font size`, `Line height`, `Letter spacing`) plus `"Use starter theme"`.
-- **Zoom and Main menus (`canvas.navigation-preferences`, `canvas.context-menu`):** Paper's Zoom menu includes a **`Zoom using number keys`** toggle (on by default), and its Main menu includes **`Duplicate file`**, **`Open links in desktop app`**, and **`Open in desktop app`**.
+- **Main menu (`canvas.context-menu`):** Paper also has **`Open links in desktop app`** and **`Open in desktop app`**.
 - **Paper MCP tools (`mcp.*`):** Paper exposes 49 live tools (35 shared names with Draftroom's 47). Missing in Draftroom: `write_jsx`, `duplicate_nodes`, `export`, `export_jsx`, `export_jsx_component`, `get_fill_image`, `list_comment_thread_authors`, `get_guide`, `open_file`, unified `*_resources` naming, and batch `familyNames: string[]` on `get_font_family_info`.
 - **Share dialog (single-user inspection):** Exposes two link-access modes (`Only team members can access`, `Anyone with the link can access`), `Copy link`, email `Invite`, and member roles.
 
@@ -62,6 +61,8 @@ Missing in Draftroom:
 New layout guides now start like Paper's. An image fill shows a sample picture until one is chosen, and a button adds a border one side at a time.
 
 Present in both: blend modes, line styles, shadow types, shape switch, corners, padding for each side, sizing modes, space between, wrapping, frame size groups, guide types, and the image formats and copy commands.
+
+Closed since: `Detach instance` and `Reset instance` in the layer menu, `Duplicate file` in the main menu, and `Zoom using number keys`. That setting was off when it was measured again. With it on, 0, 1 and 2 zoom to 100%, everything and the selection, and digits no longer set the opacity.
 
 ## Not yet audited
 

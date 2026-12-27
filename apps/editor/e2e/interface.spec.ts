@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { addPage } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -82,7 +83,7 @@ test("restore panels to rename a selected layer and keep the saved page camera",
   const poster = page.locator('[data-id="poster"]');
   await zoomBy(page, 1.25);
   const before = await poster.boundingBox();
-  await button(page, "Add page").click();
+  await addPage(page);
   await button(page, "Minimize interface").click();
   await button(page, "Undo").click();
   await expect(button(page, "Restore panels")).toBeVisible();

@@ -2,7 +2,7 @@ import { text } from "node:stream/consumers";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, activePage, newLayer, readDesign, type Sheet } from "@draftroom/core";
-import { chooseLayer, showTab } from "./menu.ts";
+import { addPage, chooseLayer, menuItem, pick, showTab } from "./menu.ts";
 
 const card = {
   ...newLayer(LayerId.make("pass"), "Frame", { x: 0, y: 0, width: 210, height: 96 }),
@@ -105,7 +105,7 @@ test("linked branches follow structural edits through nested components and acro
   await button(page, "Delete").click();
   await expect(nested.locator('[data-kind="Ellipse"]')).toHaveCount(0);
   await showTab(page, "Design");
-  await button(page, "Add page").click();
+  await addPage(page);
   await showTab(page, "Components");
   await button(page, "Insert instance").click();
   await button(page, "Go to main component").click();
@@ -233,4 +233,22 @@ test("detach and main deletion freeze resolved layers with independent undo and 
   await field(page, "Open file").setInputFiles(await (await download).path());
   await expect(second.locator(".copy")).toHaveText("Restored");
   expect(await saved(page)).toEqual(before);
+});
+
+test("the layer menu of an instance resets and detaches it", async ({ page }) => {
+  await open(page);
+  const first = await create(page);
+  await chooseLayer(page, button(page, "Title").nth(1), "Components");
+  await change(page, "Text content", "Local");
+  await expect(first.locator(".copy")).toHaveText("Local");
+  await showTab(page, "Design");
+  await first.locator(".copy").click({ button: "right" });
+  await pick(page, "Reset instance");
+  await expect(first.locator(".copy")).toHaveText("Transit");
+  await first.locator(".copy").click({ button: "right" });
+  await expect(menuItem(page, "Reset instance")).toHaveAttribute("aria-disabled", "true");
+  await pick(page, "Detach instance");
+  await first.locator(".copy").click({ button: "right" });
+  await expect(menuItem(page, "Copy as")).toBeVisible();
+  await expect(menuItem(page, "Detach instance")).toHaveCount(0);
 });

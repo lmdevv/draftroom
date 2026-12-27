@@ -1,4 +1,5 @@
-import { useState, type DragEvent } from "react";
+import { dragRatio, dropEdgeOf, dropIndex, type DropEdge } from "./drag-order.ts";
+import { useState } from "react";
 import {
   defaultFilter,
   filterKinds,
@@ -43,33 +44,10 @@ const optionByKey = new Map<string, FilterOption>(
   ),
 );
 
-type DropEdge = "above" | "below";
-
-/** Near the middle of a row, the dragged filter takes that row's place. */
-function dropEdgeOf(from: number, to: number, ratio: number): DropEdge {
-  if (ratio < 0.35) return "above";
-
-  if (ratio > 0.65) return "below";
-
-  return from < to ? "below" : "above";
-}
-
-function dropIndex(from: number, to: number, edge: DropEdge): number {
-  const slot = edge === "above" ? to : to + 1;
-
-  return from < slot ? slot - 1 : slot;
-}
-
 function retargetFilter(current: LayerFilter, option: FilterOption): LayerFilter {
   if (option.kind === current.kind) return { ...current, target: option.target };
 
   return defaultFilter(option.kind, option.target, current.visible);
-}
-
-function dragRatio(event: DragEvent<HTMLElement>): number {
-  const box = event.currentTarget.getBoundingClientRect();
-
-  return box.height > 0 ? (event.clientY - box.top) / box.height : 0.5;
 }
 
 /** Ordered CSS layer and backdrop filter stack with drag-to-reorder and single-step commits. */

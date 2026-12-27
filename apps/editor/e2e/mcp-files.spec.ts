@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
-import { openFiles } from "./menu.ts";
+import { addPage, openFiles } from "./menu.ts";
 
 const folder = Schema.decodeUnknownSync(Schema.Struct({ folderId: Schema.NonEmptyString }));
 
@@ -208,7 +208,7 @@ test("Wharf keeps local undo inside the active file when prior files become arch
     const parent = folder(await invoke(client, "create_folder", { name: "Archive test" }));
     await invoke(client, "move_file", { fileId: currentFileId, ...parent });
     await button(page, "New document").click();
-    await button(page, "Add page").click();
+    await addPage(page);
     await invoke(client, "archive_folder", parent);
     await button(page, "Undo").click();
     await expect(button(page, "Undo")).toBeDisabled();

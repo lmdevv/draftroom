@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { menuItem, pick, savedText } from "./menu.ts";
+import { menuItem, openFiles, pick, savedText } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -196,4 +196,35 @@ test("unreadable settings fall back to the defaults with a notice", async ({ pag
   await expect(page.locator("output.status")).toContainText("Could not read navigation settings");
   await button(page, "Main menu").click();
   await expect(menuItem(page, "Right-click to pan")).toHaveAttribute("aria-checked", "false");
+});
+
+test("number keys zoom instead of setting the opacity when they are set to", async ({ page }) => {
+  await page.goto("/");
+  const forma = page.locator('.camera [data-kind="Text"]').first();
+  await button(page, "FORMA").click();
+  await toggle(page, "Zoom options", "Zoom using number keys");
+  await page.reload();
+  await button(page, "FORMA").click();
+  await page.keyboard.press("2");
+  await expect(button(page, "Actual size")).not.toHaveText("100%");
+  await page.keyboard.press("5");
+  await page.keyboard.press("0");
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await expect(forma).toHaveCSS("opacity", "1");
+  await toggle(page, "Zoom options", "Zoom using number keys");
+  await page.keyboard.press("5");
+  await expect(forma).toHaveCSS("opacity", "0.5");
+});
+
+test("Duplicate file adds a copy to My files and keeps the open file", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  await page.keyboard.press("Delete");
+  const before = await savedText(page);
+  await button(page, "Main menu").click();
+  await pick(page, "Duplicate file");
+  await expect(page.locator("output.status")).toContainText("copy” in My files");
+  expect(await savedText(page)).toBe(before);
+  await openFiles(page);
+  await expect(page.getByText("Forma • Poster study copy", { exact: true })).toBeVisible();
 });

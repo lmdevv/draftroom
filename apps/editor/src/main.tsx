@@ -93,6 +93,7 @@ import { Canvas, fresh } from "./canvas.tsx";
 import { detachBranches, type TransferAction } from "./layer-transfer.ts";
 import {
   useDeepSelection,
+  useNumberZoom,
   useGoogleFontsPreference,
   useNavigationPreferences,
   useWheelSettings,
@@ -248,6 +249,7 @@ function Editor() {
   const presenceState = useSyncExternalStore(presence.subscribe, presence.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
+  const numberZoom = useNumberZoom();
   const wheel = useWheelSettings();
   const navigationPreferences = useNavigationPreferences();
   const googleFonts = useGoogleFontsPreference();
@@ -1714,7 +1716,8 @@ function Editor() {
     collabState.roomId ?? (desktop === null ? directory.current.id : desktopFileKey(desktop.path)),
   );
 
-  const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;
+  const preferenceWarning =
+    navigationPreferences.warning ?? numberZoom.warning ?? exportMemory.warning;
 
   useEffect(() => {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
@@ -1883,6 +1886,11 @@ function Editor() {
     "place-image": { run: idle(() => images.current?.click()) },
 
     dashboard: { run: idle(() => setDashboard(true)) },
+    "duplicate-file": {
+      run: idle(session.duplicateFile),
+      // The desktop app keeps files on disk, where Save As makes the copy.
+      enabled: () => desktop === null && !collab.isCollaborative(),
+    },
     "next-page": { run: idle(() => turnPage(1)) },
     "previous-page": { run: idle(() => turnPage(-1)) },
     "next-artboard": { run: idle(() => visitArtboard(1)), enabled: () => artboards.length > 0 },
@@ -1917,6 +1925,10 @@ function Editor() {
     "zoom-fit": { run: idle(() => center("all")) },
     "zoom-selection": { run: idle(() => center(selection.size === 0 ? "all" : selection)) },
     "zoom-centers-selection": setting("zoomCentersSelection"),
+    "zoom-number-keys": {
+      run: () => numberZoom.update(!numberZoom.value),
+      checked: () => numberZoom.value,
+    },
     "invert-zoom": {
       run: () => wheel.update({ ...wheel.value, invert: !wheel.value.invert }),
       checked: () => wheel.value.invert,
@@ -2043,6 +2055,14 @@ function Editor() {
         if (instance !== undefined) session.component({ kind: "detach", id: instance.id });
       }),
       enabled: () => instance !== undefined,
+    },
+    "reset-instance": {
+      run: idle(() => {
+        if (instance !== undefined) session.component({ kind: "reset", id: instance.id });
+      }),
+      enabled: () =>
+        instance !== undefined &&
+        (instance.variantProps !== undefined || Object.keys(instance.overrides ?? {}).length > 0),
     },
     "swap-paints": { run: swapSelectionPaints, enabled: chosen },
     "edit-gradient": { run: toggleGradient, enabled: () => hasGradient },
@@ -2216,7 +2236,7 @@ function Editor() {
       return;
     }
 
-    const numeric = numericShortcut(e);
+    const numeric = numericShortcut(e, numberZoom.value);
 
     if (numeric !== undefined && (numeric.kind === "zoom" || !viewer)) {
       if (numeric.kind === "opacity" && members.length === 0) return;
@@ -3233,6 +3253,7 @@ function Editor() {
           menu={menu}
           actions={actions}
           viewer={viewer}
+          instance={instance !== undefined}
           count={selection.size}
           pngDetail={sizeLabel(scale)}
           close={() => setMenu(null)}

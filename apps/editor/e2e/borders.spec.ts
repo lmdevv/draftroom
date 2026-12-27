@@ -199,7 +199,7 @@ test("the add button gives a border one side at a time, each as one undo step", 
   page,
 }, info) => {
   await page.goto("/");
-  await page.keyboard.press("r");
+  await button(page, "Rectangle").click();
   const canvas = await page.getByTestId("canvas").boundingBox();
 
   if (canvas === null) throw new Error("Expected a canvas");

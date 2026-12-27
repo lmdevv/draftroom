@@ -1,6 +1,6 @@
 import { LayerId, newLayer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
-import { openFiles } from "./menu.ts";
+import { addPage, openFiles } from "./menu.ts";
 
 function frame(name: string, x: number, fill: string) {
   return {
@@ -203,7 +203,7 @@ test("undo and redo across New preserve both file identities, even after a stale
   await button(page, "Redo").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
   const before = await saved(page);
-  await button(other, "Add page").click();
+  await addPage(other);
   await expect(other.locator("output.status")).toContainText("Files changed in another tab");
   expect(await saved(page)).toEqual(before);
   await page.reload();

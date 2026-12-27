@@ -121,6 +121,19 @@ export function useDeepSelection(): DeepSelection {
   return { enabled, warning, update };
 }
 
+const numberZoomPreference: PreferenceOptions<boolean> = {
+  key: "draftroom.number-zoom.v1",
+  codec: Schema.fromJsonString(Schema.Boolean),
+  defaultValue: false,
+  readWarning: "Could not read the number key setting. Number keys set the opacity.",
+  saveWarning: "Could not save the number key setting. It applies to this tab only.",
+};
+
+/** Whether plain number keys zoom instead of setting the opacity. */
+export function useNumberZoom(): LocalPreference<boolean> {
+  return useLocalPreference(numberZoomPreference);
+}
+
 const wheelPreference: PreferenceOptions<WheelOptions> = {
   key: "draftroom.wheel.v1",
   codec: Schema.fromJsonString(Schema.Struct({ zoom: Schema.Boolean, invert: Schema.Boolean })),

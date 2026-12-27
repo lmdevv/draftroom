@@ -29,6 +29,7 @@ function numericDigit(event: Key): number | undefined {
 /** Match numeric opacity and zoom shortcuts across keyboard layouts and numpads. */
 export function numericShortcut(
   event: Key,
+  zoomKeys = false,
 ):
   | { readonly kind: "opacity"; readonly digit: number }
   | { readonly kind: "zoom"; readonly target: "page" | "selection" | "actual" }
@@ -45,7 +46,7 @@ export function numericShortcut(
     return undefined;
   }
 
-  if (event.shiftKey) {
+  if (event.shiftKey || zoomKeys) {
     if (digit === 0) return { kind: "zoom", target: "actual" };
 
     if (digit === 1) return { kind: "zoom", target: "page" };

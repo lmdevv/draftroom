@@ -1,5 +1,6 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
+import { addPage } from "./menu.ts";
 
 function tile(name: string, x: number, fill: string, parent?: Layer) {
   const size = parent === undefined ? 240 : parent.width - x * 2;
@@ -82,7 +83,7 @@ test("collapse keeps the canvas selection and marks its nearest visible branch w
 
 test("folds belong to a page and expire when another file reuses its IDs", async ({ page }) => {
   await button(page, "Collapse all layers").click();
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, "Expand all layers")).toHaveCount(0);
   await button(page, "Switch to Canvas").click();
