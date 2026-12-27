@@ -2865,3 +2865,81 @@ test("MCP write_html loads images and rejects the whole edit when one cannot loa
     await client.close();
   }
 });
+
+test("MCP reads, searches, updates and exports first and last baseline alignment", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const inserted = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html:
+        '<section layer-name="BaselineRow" style="display:flex;gap:12px;align-items:baseline;width:320px;height:96px">' +
+        '<p layer-name="Big" style="font-size:32px">Alpha<br>Beta</p>' +
+        '<p layer-name="Small" style="font-size:14px">gamma</p>' +
+        "</section>",
+    });
+
+    const rowId = changedIds(inserted).nodes[0]?.id;
+
+    if (rowId === undefined) throw new Error("Missing baseline row");
+
+    expect(await invoke(client, "get_node_info", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, layout: { direction: "row", align: "baseline" } }],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, styles: { alignItems: "baseline" } }],
+    });
+    expect(
+      await invoke(client, "find_nodes", {
+        filters: [{ styleName: "align-items", styleValue: "baseline" }],
+      }),
+    ).toMatchObject({ total: 1, nodes: [{ id: rowId }] });
+
+    const tailwindFirst = await invoke(client, "get_jsx", { nodeId: rowId, styles: "tailwind" });
+    expect(JSON.stringify(tailwindFirst)).toContain("items-baseline");
+
+    await invoke(client, "update_styles", {
+      updates: [{ nodeIds: [rowId], styles: { alignItems: "last baseline" } }],
+    });
+
+    expect(await invoke(client, "get_node_info", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, layout: { direction: "row", align: "last baseline" } }],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, styles: { alignItems: "last baseline" } }],
+    });
+    expect(
+      await invoke(client, "find_nodes", {
+        filters: [{ styleName: "alignItems", styleValue: "last baseline" }],
+      }),
+    ).toMatchObject({ total: 1, nodes: [{ id: rowId }] });
+
+    const tailwindLast = await invoke(client, "get_jsx", { nodeId: rowId, styles: "tailwind" });
+    expect(JSON.stringify(tailwindLast)).toContain("items-baseline-last");
+
+    const column = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<div layer-name="Col" style="display:flex;flex-direction:column;width:120px;height:80px"></div>',
+    });
+
+    const colId = changedIds(column).nodes[0]?.id;
+
+    if (colId === undefined) throw new Error("Missing column");
+
+    const rejected = await client.callTool({
+      name: "update_styles",
+      arguments: { updates: [{ nodeIds: [colId], styles: { alignItems: "baseline" } }] },
+    });
+
+    expect(rejected.isError).toBe(true);
+  } finally {
+    await client.close();
+  }
+});

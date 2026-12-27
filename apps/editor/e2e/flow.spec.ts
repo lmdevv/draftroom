@@ -403,3 +403,151 @@ test("clip shortcut skips protected and non-frame roots in a single undoable edi
   await button("Undo").click();
   await expect(button("FORMA")).toBeVisible();
 });
+
+test("baseline alignment aligns two text sizes and a rectangle on first and last baseline and survives direction switches", async ({
+  page,
+}, info) => {
+  const hug = { mode: "hug", min: null, max: null } as const;
+
+  const row = {
+    ...frame,
+    width: 480,
+    height: 180,
+    layout: { direction: "row", padding: 16, gap: 16, align: "start", justify: "start" } as const,
+  };
+
+  const large = {
+    ...newLayer(LayerId.make("large"), "Text", { x: 0, y: 0, width: 160, height: 96 }, row.id),
+    name: "Large",
+    text: "Alpha\nBeta",
+    fontSize: 40,
+    widthSizing: hug,
+    heightSizing: hug,
+  };
+
+  const small = {
+    ...newLayer(LayerId.make("small"), "Text", { x: 0, y: 0, width: 80, height: 20 }, row.id),
+    name: "Small",
+    text: "gamma",
+    fontSize: 16,
+    widthSizing: hug,
+    heightSizing: hug,
+  };
+
+  const chip = {
+    ...newLayer(LayerId.make("chip"), "Rectangle", { x: 0, y: 0, width: 48, height: 24 }, row.id),
+    name: "Chip",
+    fill: "#6957df",
+  };
+
+  await open(page, { version: 1, name: "Baseline study", layers: [row, large, small, chip] });
+  await page.evaluate(() => document.fonts.ready);
+
+  const contents = page.locator('[data-id="board"] > .contents');
+  const largeEl = page.locator('[data-id="large"]');
+  const smallEl = page.locator('[data-id="small"]');
+  const chipEl = page.locator('[data-id="chip"]');
+  const align = page.getByLabel("Align", { exact: true });
+  const direction = page.getByLabel("Direction", { exact: true });
+
+  const startLarge = await bounds(largeEl);
+  const startSmall = await bounds(smallEl);
+  const startChip = await bounds(chipEl);
+  expect(startSmall.y).toBeCloseTo(startLarge.y, 1);
+  expect(startChip.y).toBeCloseTo(startLarge.y, 1);
+
+  await expect(align.locator("option")).toHaveText([
+    "Start",
+    "Center",
+    "End",
+    "First baseline",
+    "Last baseline",
+  ]);
+  await align.selectOption("baseline");
+  await expect(contents).toHaveCSS("align-items", "baseline");
+  await page.screenshot({ path: info.outputPath("first-baseline.png") });
+
+  const firstLarge = await bounds(largeEl);
+  const firstSmall = await bounds(smallEl);
+  const firstChip = await bounds(chipEl);
+  expect(firstLarge.y).toBeCloseTo(startLarge.y, 1);
+  expect(firstSmall.y).toBeGreaterThan(startSmall.y + 8);
+  expect(firstChip.y).toBeGreaterThan(startChip.y + 4);
+  expect(firstChip.y + firstChip.height).toBeLessThan(firstLarge.y + firstLarge.height - 10);
+
+  // Keyboard-operable selection moves from First baseline to Last baseline in one undo step.
+  await align.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(align).toHaveValue("last baseline");
+  await expect(contents).toHaveCSS("align-items", "last baseline");
+  await page.screenshot({ path: info.outputPath("last-baseline.png") });
+
+  const rowBox = await bounds(page.locator('[data-id="board"]'));
+  const lastLarge = await bounds(largeEl);
+  const lastSmall = await bounds(smallEl);
+  const lastChip = await bounds(chipEl);
+  const firstSmallOffset = firstSmall.y - firstLarge.y;
+  const firstChipOffset = firstChip.y - firstLarge.y;
+  const lastSmallOffset = lastSmall.y - lastLarge.y;
+  const lastChipOffset = lastChip.y - lastLarge.y;
+  const smallShift = lastSmallOffset - firstSmallOffset;
+  const chipShift = lastChipOffset - firstChipOffset;
+  // Per CSS Box Alignment, `last baseline` aligns the baseline-sharing group to the end of the line.
+  expect(lastLarge.y + lastLarge.height).toBeCloseTo(rowBox.y + rowBox.height - 16, 1);
+  expect(smallShift).toBeGreaterThan(30);
+  expect(Math.abs(chipShift - smallShift)).toBeLessThan(1.5);
+  expect(lastChip.y).toBeGreaterThan(lastLarge.y + lastLarge.height / 2);
+  expect(lastChip.y + lastChip.height).toBeLessThanOrEqual(lastLarge.y + lastLarge.height + 1);
+
+  // Single undo returns from Last baseline to First baseline.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(align).toHaveValue("baseline");
+  expect((await bounds(smallEl)).y).toBeCloseTo(firstSmall.y, 1);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(align).toHaveValue("last baseline");
+
+  // CSS inspector emits `align-items: last baseline;`.
+  await page.getByRole("button", { name: "Inspect CSS", exact: true }).click();
+  await expect(page.getByLabel("Layer CSS", { exact: true })).toHaveValue(
+    /align-items: last baseline;/,
+  );
+
+  // Switching to column falls back to start and hides baseline, then restores on return to row.
+  await direction.selectOption("column");
+  await expect(align).toHaveValue("start");
+  await expect(align.locator("option")).toHaveText(["Start", "Center", "End"]);
+  await expect(contents).toHaveCSS("align-items", "start");
+  await direction.selectOption("row");
+  await expect(align).toHaveValue("last baseline");
+  expect((await bounds(chipEl)).y).toBeCloseTo(lastChip.y, 1);
+
+  // Removing flex and returning to row also keeps the baseline setting.
+  await page.getByRole("button", { name: "Remove flex", exact: true }).click();
+  await expect(direction).toHaveValue("free");
+  await direction.selectOption("row");
+  await expect(align).toHaveValue("last baseline");
+
+  // Exported HTML and saved storage both round-trip last baseline.
+  await page.reload();
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await expect(align).toHaveValue("last baseline");
+
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const exportedPath = info.outputPath("baseline.html");
+  await (await pending).saveAs(exportedPath);
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await page.getByLabel("Open file", { exact: true }).setInputFiles(exportedPath);
+  await expect(page.locator('[data-name="Gallery"] > .contents')).toHaveCSS(
+    "align-items",
+    "last baseline",
+  );
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await expect(align).toHaveValue("last baseline");
+
+  // Explicitly changing alignment in a column clears the dormant baseline.
+  await direction.selectOption("column");
+  await align.selectOption("center");
+  await direction.selectOption("row");
+  await expect(align).toHaveValue("center");
+});

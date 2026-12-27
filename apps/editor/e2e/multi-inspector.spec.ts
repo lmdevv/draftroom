@@ -487,3 +487,78 @@ test("the shadow type switches for every selected layer in one undo step", async
   await button(page, "Undo").click();
   expect(await types()).toEqual(["box", "box"]);
 });
+
+test("baseline alignment edits several selected rows in one undo step and leaves columns alone", async ({
+  page,
+}) => {
+  const rowA: Layer = {
+    ...newLayer(LayerId.make("row-a"), "Frame", { x: 20, y: 20, width: 220, height: 80 }),
+    name: "Row A",
+    layout: { direction: "row", gap: 8, padding: 8, align: "start", justify: "start" },
+  };
+
+  const rowB: Layer = {
+    ...newLayer(LayerId.make("row-b"), "Frame", { x: 20, y: 120, width: 220, height: 80 }),
+    name: "Row B",
+    layout: { direction: "row", gap: 8, padding: 8, align: "center", justify: "start" },
+  };
+
+  const colC: Layer = {
+    ...newLayer(LayerId.make("col-c"), "Frame", { x: 260, y: 20, width: 160, height: 180 }),
+    name: "Col C",
+    layout: { direction: "column", gap: 8, padding: 8, align: "end", justify: "start" },
+  };
+
+  await field(page, "Open file").setInputFiles({
+    name: "stacks.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Stacks", layers: [rowA, rowB, colC] })),
+  });
+
+  await button(page, "Row A").click();
+  await extend(page, "Row B");
+
+  const align = field(page, "Align");
+  await expect(align).toHaveAccessibleDescription("Mixed");
+  await align.selectOption("baseline");
+  await expect(page.locator('[data-id="row-a"] > .contents')).toHaveCSS("align-items", "baseline");
+  await expect(page.locator('[data-id="row-b"] > .contents')).toHaveCSS("align-items", "baseline");
+
+  await align.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(align).toHaveValue("last baseline");
+  await expect(page.locator('[data-id="row-a"] > .contents')).toHaveCSS(
+    "align-items",
+    "last baseline",
+  );
+  await expect(page.locator('[data-id="row-b"] > .contents')).toHaveCSS(
+    "align-items",
+    "last baseline",
+  );
+
+  // One undo step reverts both rows together.
+  await button(page, "Undo").click();
+  await expect(align).toHaveValue("baseline");
+  await expect(page.locator('[data-id="row-a"] > .contents')).toHaveCSS("align-items", "baseline");
+  await expect(page.locator('[data-id="row-b"] > .contents')).toHaveCSS("align-items", "baseline");
+
+  // Including a column applies baseline only to the selected rows in one undo step.
+  await extend(page, "Col C");
+  await expect(align).toHaveAccessibleDescription("Mixed");
+  await align.selectOption("last baseline");
+
+  const layouts = async () => (await saved(page)).map((layer) => [layer.name, layer.layout?.align]);
+
+  expect(await layouts()).toEqual([
+    ["Row A", "last baseline"],
+    ["Row B", "last baseline"],
+    ["Col C", "end"],
+  ]);
+
+  await button(page, "Undo").click();
+  expect(await layouts()).toEqual([
+    ["Row A", "baseline"],
+    ["Row B", "baseline"],
+    ["Col C", "end"],
+  ]);
+});
