@@ -313,3 +313,21 @@ const panelSizesPreference: PreferenceOptions<PanelSizes> = {
 export function usePanelSizes(): LocalPreference<PanelSizes> {
   return useLocalPreference(panelSizesPreference);
 }
+
+const recentFileUsageSchema = Schema.Record(Schema.String, Schema.Finite);
+
+/** Per-browser timestamps of when each local file was last opened or created. */
+export type RecentFileUsage = typeof recentFileUsageSchema.Type;
+
+const recentFileUsagePreference: PreferenceOptions<RecentFileUsage> = {
+  key: "draftroom.recent-files.v1",
+  codec: Schema.fromJsonString(recentFileUsageSchema),
+  defaultValue: {},
+  readWarning: "Could not read recent file order. Ordering by last edit instead.",
+  saveWarning: "Could not save recent file order. Changes apply to this tab only.",
+};
+
+/** Persist per-browser last-used timestamps for ordering the dashboard Recents view. */
+export function useRecentFileUsage(): LocalPreference<RecentFileUsage> {
+  return useLocalPreference(recentFileUsagePreference);
+}
