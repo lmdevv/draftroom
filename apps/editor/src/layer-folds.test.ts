@@ -176,6 +176,20 @@ describe("foldLayers", () => {
     assert.deepEqual(afterToggleA.get(pageB), new Set([bParent.id, bNested.id]));
     assert.strictEqual(foldLayers(reset, { kind: "reset" }), reset);
   });
+
+  it("opens specific folded parents while keeping unrelated branches closed", () => {
+    const outer = frame("outer");
+    const inner = frame("inner", outer.id);
+    const leaf = rect("leaf", inner.id);
+    const other = frame("other");
+    const otherChild = rect("other-child", other.id);
+    const scene = sceneOf([outer, inner, leaf, other, otherChild]);
+
+    const collapsed = foldLayers(new Map(), { kind: "collapse", page: pageA, scene });
+    const opened = foldLayers(collapsed, { kind: "open", page: pageA, ids: [outer.id, inner.id] });
+    assert.deepEqual(opened.get(pageA), new Set([other.id]));
+    assert.strictEqual(foldLayers(opened, { kind: "open", page: pageA, ids: [outer.id] }), opened);
+  });
 });
 
 describe("foldedSelection", () => {

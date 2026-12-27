@@ -1,3 +1,7 @@
+.row {
+  position: relative;
+}
+
 .item[draggable="true"] {
   cursor: grab;
 }
@@ -15,6 +19,35 @@
 
 .row .item.drop-target svg {
   color: var(--accent);
+}
+
+.drop-line {
+  position: absolute;
+  right: 6px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.drop-line::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.drop-line[data-edge="above"] {
+  top: -1px;
+}
+
+.drop-line[data-edge="below"] {
+  bottom: -1px;
 }
 
 .drop-root {
@@ -39,14 +72,6 @@
   border-color: transparent;
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.row .item[data-edge="above"] {
-  box-shadow: inset 0 2px var(--accent);
-}
-
-.row .item[data-edge="below"] {
-  box-shadow: inset 0 -2px var(--accent);
 }
 
 .item .selection-dot {

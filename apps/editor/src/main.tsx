@@ -936,14 +936,28 @@ function Editor() {
   }
 
   const reparent = useCallback(
-    (id: LayerId, parent: LayerId | null) => {
+    (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => {
+      const roots = editableRoots(sheet.layers, ids);
+      const [anchor] = roots;
+
+      if (anchor === undefined) return;
       const scene = indexScene(sheet, main.current ?? undefined);
-      const command = relocate(scene, id, parent, { x: 0, y: 0 });
+
+      const command = relocate(
+        scene,
+        anchor.id,
+        parent,
+        { x: 0, y: 0 },
+        {
+          moving: roots.map((layer) => layer.id),
+          ...(before !== undefined && { before }),
+        },
+      );
 
       if (command === null) return;
       session.dispatch(command);
       choose("Select");
-      setSelection(new Set([id]));
+      setSelection(new Set(roots.map((layer) => layer.id)));
     },
     [sheet],
   );
@@ -966,6 +980,12 @@ function Editor() {
   );
 
   const toggleFold = useCallback((id: LayerId) => fold({ kind: "toggle", page, id }), [page]);
+
+  const openFolds = useCallback(
+    (ids: readonly LayerId[]) => fold({ kind: "open", page, ids }),
+    [page],
+  );
+
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
 
   function collapseTree() {
@@ -2971,6 +2991,7 @@ function Editor() {
                 key={design.activePageId}
                 folded={folded}
                 toggleFold={toggleFold}
+                openFolds={openFolds}
                 scene={tree}
                 selected={marked ?? selection}
                 select={selectRow}
