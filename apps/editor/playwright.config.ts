@@ -21,11 +21,15 @@ export default defineConfig({
   use: {
     baseURL,
     viewport: { width: 1440, height: 900 },
+    // A failure that only happens in CI leaves its steps behind.
+    trace: process.env.CI === undefined ? "off" : "retain-on-failure",
     launchOptions: existsSync(system)
       ? { args: launchArgs, executablePath: system }
       : { args: launchArgs },
   },
-  webServer: process.argv.some((arg) => arg.endsWith("desktop.spec.ts"))
+  webServer: process.argv.some(
+    (arg) => arg.endsWith("desktop.spec.ts") || arg.endsWith("desktop-protocol.spec.ts"),
+  )
     ? []
     : { command: "pnpm dev --host 127.0.0.1 --port " + port + " --strictPort", url: baseURL },
 });

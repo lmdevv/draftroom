@@ -2,11 +2,14 @@ import { Effect } from "effect";
 import {
   changeColorToken,
   changeNumberVariable,
+  changeThemeToken,
   changeTypographyToken,
   ColorTokenId,
   NumberVariableId,
+  ThemeTokenId,
   TypographyTokenId,
   type DesignFile,
+  type ThemeTokenCommand,
   type TokenCommand,
   type ThemeModeId,
 } from "@draftroom/core";
@@ -67,6 +70,82 @@ type ChangeRequest =
   | Extract<TokenCall, { name: "create_tokens" }>["arguments"]["tokens"][number]
   | Extract<TokenCall, { name: "set_tokens" }>["arguments"]["updates"][number];
 
+function defineThemeTokenCommand(
+  change: Extract<
+    Extract<TokenCall, { name: "create_tokens" }>["arguments"]["tokens"][number],
+    { kind: Exclude<ChangeRequest["kind"], "color" | "number" | "typography"> }
+  >,
+): ThemeTokenCommand {
+  const id = ThemeTokenId.make(crypto.randomUUID());
+
+  switch (change.kind) {
+    case "opacity":
+      return { kind: "define", tokenKind: "opacity", id, name: change.name, value: change.value };
+    case "radius":
+      return { kind: "define", tokenKind: "radius", id, name: change.name, value: change.value };
+    case "spacing":
+      return { kind: "define", tokenKind: "spacing", id, name: change.name, value: change.value };
+    case "container":
+      return {
+        kind: "define",
+        tokenKind: "container",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "breakpoint":
+      return {
+        kind: "define",
+        tokenKind: "breakpoint",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontFamily":
+      return {
+        kind: "define",
+        tokenKind: "fontFamily",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontWeight":
+      return {
+        kind: "define",
+        tokenKind: "fontWeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontSize":
+      return {
+        kind: "define",
+        tokenKind: "fontSize",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "lineHeight":
+      return {
+        kind: "define",
+        tokenKind: "lineHeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "letterSpacing":
+      return {
+        kind: "define",
+        tokenKind: "letterSpacing",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+  }
+
+  return change satisfies never;
+}
+
 const applyChange = Effect.fn("mcp.applyToken")(function* (
   file: DesignFile,
   change: ChangeRequest,
@@ -85,12 +164,46 @@ const applyChange = Effect.fn("mcp.applyToken")(function* (
       ),
     );
 
-  return yield* changeTypographyToken(
-    file,
-    yield* command(change, file.typographyTokens, () =>
-      TypographyTokenId.make(crypto.randomUUID()),
-    ),
+  if (change.kind === "typography")
+    return yield* changeTypographyToken(
+      file,
+      yield* command(change, file.typographyTokens, () =>
+        TypographyTokenId.make(crypto.randomUUID()),
+      ),
+    );
+
+  if (!("id" in change)) {
+    return yield* changeThemeToken(file, defineThemeTokenCommand(change));
+  }
+
+  const current = file.themeTokens?.find(
+    (item) => item.id === change.id && item.kind === change.kind,
   );
+
+  if ("delete" in change) {
+    if (!current) return yield* reject("Token not found.");
+
+    return yield* changeThemeToken(file, { kind: "delete", id: change.id });
+  }
+
+  if (!current) return yield* reject("Token not found.");
+
+  if (!("value" in change)) {
+    return yield* changeThemeToken(file, {
+      kind: "alias",
+      id: change.id,
+      name: change.name,
+      target: current.alias ?? null,
+    });
+  }
+
+  return yield* changeThemeToken(file, {
+    kind: "edit",
+    id: change.id,
+    name: change.name ?? current.name,
+    value: change.value,
+    ...(change.modeId !== undefined && { modeId: change.modeId }),
+  });
 });
 
 /** File-wide propagation can reach protected descendants even through an alias on a different page. */

@@ -21,9 +21,23 @@ const keywords: ReadonlyMap<string, string> = new Map([
   ["overflow:hidden", "overflow-hidden"],
   ["overflow:visible", "overflow-visible"],
   ["overflow:auto", "overflow-auto"],
+  ["width:20%", "w-1/5"],
+  ["width:25%", "w-1/4"],
+  ["width:40%", "w-2/5"],
+  ["width:50%", "w-1/2"],
+  ["width:60%", "w-3/5"],
+  ["width:75%", "w-3/4"],
+  ["width:80%", "w-4/5"],
   ["width:100%", "w-full"],
   ["width:auto", "w-auto"],
   ["width:max-content", "w-max"],
+  ["height:20%", "h-1/5"],
+  ["height:25%", "h-1/4"],
+  ["height:40%", "h-2/5"],
+  ["height:50%", "h-1/2"],
+  ["height:60%", "h-3/5"],
+  ["height:75%", "h-3/4"],
+  ["height:80%", "h-4/5"],
   ["height:100%", "h-full"],
   ["height:auto", "h-auto"],
   ["height:max-content", "h-max"],
@@ -60,7 +74,9 @@ const arbitrary: ReadonlyMap<string, string> = new Map([
   ["max-width", "max-w"],
   ["max-height", "max-h"],
   ["left", "left"],
+  ["right", "right"],
   ["top", "top"],
+  ["bottom", "bottom"],
   ["padding", "p"],
   ["margin", "m"],
   ["gap", "gap"],
@@ -97,6 +113,16 @@ export function tailwindClass(property: string, value: string): string {
   const keyword = keywords.get(property + ":" + trimmed);
 
   if (keyword !== undefined) return keyword;
+
+  if (trimmed.startsWith("var(")) {
+    const encoded = encode(trimmed).replaceAll('"', "'");
+
+    if (property === "font-family") return "font-[family-name:" + encoded + "]";
+
+    if (property === "font-weight") return "font-[number:" + encoded + "]";
+
+    if (property === "font-size") return "text-[length:" + encoded + "]";
+  }
 
   if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
 

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shaderDefinition, type ShaderFill } from "@draftroom/core";
 import { onShaderAssetReady, registerShaderAnimation } from "./shader-gl.ts";
 import { renderShaderCanvas, shaderMinLivePixelRatio } from "./shader-render.ts";
+import { StillPixelRatio } from "./still-pictures.ts";
 
 function prefersReducedMotion(): boolean {
   if (!("matchMedia" in window)) return false;
@@ -19,12 +20,16 @@ export function ShaderFillCanvas({
   width,
   height,
   opacity = 1,
+  radius = "inherit",
 }: {
   fill: ShaderFill;
   width: number;
   height: number;
   opacity?: number;
+  /** Corners of the area inside a border. */
+  radius?: string;
 }) {
+  const still = useContext(StillPixelRatio);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const elapsedSecondsRef = useRef(0);
   const prevKindRef = useRef(fill.kind);
@@ -72,6 +77,7 @@ export function ShaderFillCanvas({
   const def = shaderDefinition(fill.kind);
 
   const playing =
+    still === undefined &&
     def.animated &&
     !fill.paused &&
     fill.speed !== 0 &&
@@ -93,7 +99,7 @@ export function ShaderFillCanvas({
 
     const rawRatio = window.devicePixelRatio;
     const dpr = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
-    const pixelRatio = Math.max(dpr, shaderMinLivePixelRatio);
+    const pixelRatio = still ?? Math.max(dpr, shaderMinLivePixelRatio);
 
     canvas.dataset.shaderElapsedMs = String(Math.round(elapsedSecondsRef.current * 1000));
     renderShaderCanvas(canvas, fill, {
@@ -124,7 +130,7 @@ export function ShaderFillCanvas({
         pixelRatio,
       });
     });
-  }, [fill, width, height, opacity, playing, assetVersion]);
+  }, [fill, width, height, opacity, playing, assetVersion, still]);
 
   return (
     <canvas
@@ -139,7 +145,7 @@ export function ShaderFillCanvas({
         inset: 0,
         width: "100%",
         height: "100%",
-        borderRadius: "inherit",
+        borderRadius: radius,
         pointerEvents: "none",
         display: "block",
       }}

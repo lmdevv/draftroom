@@ -609,10 +609,25 @@ test("the export shortcut works from the panel, runs one batch at a time and nam
   await field(page, "Export 2 format").selectOption("css");
   await field(page, "Export 2 format").focus();
 
-  const files = await collectDownloads(page, 2, async () => {
-    await page.keyboard.press("Control+Shift+e");
-    await page.keyboard.press("Control+Shift+e");
-  });
+  // Both presses arrive in one task, so the first batch cannot finish before the second press.
+  const files = await collectDownloads(page, 2, () =>
+    field(page, "Export 2 format").evaluate((menu) => {
+      const press = () =>
+        menu.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            code: "KeyE",
+            key: "E",
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+
+      press();
+      press();
+    }),
+  );
 
   expect(files.map((file) => file.name)).toEqual(["Hero.svg", "Hero.css"]);
   await expect(status(page)).toHaveText("Exported 2 files");

@@ -460,9 +460,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/navigation.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "https://paper.design/build-log describes Shift scrolling, scroll wheel zoom and inversion. Chromium covers wheel bursts, pinch-like Ctrl events, cursor anchoring, native frame scrolling, Shift, reload and denied storage. Draftroom defaults to pan. Vertical-only scrolling can zoom regardless of the device. Check actual trackpad and browser history gestures, default direction and sensitivity in Paper."
+      "notes": "https://paper.design/build-log describes Shift scrolling, scroll wheel zoom and inversion. Chromium covers wheel bursts, pinch-like Ctrl events, cursor anchoring, native frame scrolling, Shift, reload and denied storage. Draftroom defaults to pan. Vertical-only scrolling can zoom regardless of the device. Wheel and pinch speed and the zoom limits were compared with Paper on 2026-12-27 with events made by a script. A real trackpad and browser history gestures were not tried."
     },
     {
       "id": "input.clipboard-roundtrip",
@@ -563,7 +563,7 @@
         "productTest": "apps/editor/e2e/sizing.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Its relative sizes are missing in Draftroom."
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Relative sizes and Stretch pins follow Paper's measured rules: shares of the parent, whole-pixel sizes and half-pixel insets. Tests are in packages/core/src/percent-shares.test.ts and apps/editor/e2e/percent-layers.spec.ts."
     },
     {
       "id": "layout.resize-shortcuts",
@@ -627,9 +627,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/grid.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Harbor matches native Chromium bounds for explicit and implicit tracks, numeric spans, automatic sizing, packing, resizing and HTML export. Tests cover gap variables, absolute overrides, undo, reload and removing layout. Named lines and areas remain unsupported. This candidate came from https://paper.design/roadmap. Availability and direct comparison remain unconfirmed."
+      "notes": "Harbor matches native Chromium bounds for explicit and implicit tracks, numeric spans, automatic sizing, packing, resizing and HTML export. Tests cover gap variables, absolute overrides, undo, reload and removing layout. Named lines and areas remain unsupported. This candidate came from https://paper.design/roadmap. Availability and direct comparison remain unconfirmed. Paper has flex rows and columns only, so CSS grids are an addition."
     },
     {
       "id": "layout.absolute-override",
@@ -1217,7 +1217,7 @@
         "productTest": "apps/editor/e2e/compositing.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference. Partly compared with Paper on 2026-12-27."
+      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference. Each fill has its own blend mode (apps/editor/e2e/fill-stack.spec.ts) and each border side can be hidden (apps/editor/e2e/borders.spec.ts). Plus Lighter works only for a whole layer. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.vector-and-svg",
@@ -1249,9 +1249,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shaders.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
+      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending. The shader panels were compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.high-dpi-performance",
@@ -1317,9 +1317,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/raster-artwork.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Jetty compares bitmap, gradient, shadow and Inter lettering against Chromium at matching pixel densities for all nine format and scale pairs. The export suite also checks file signatures and error recovery. Direct comparison pending."
+      "notes": "Jetty compares bitmap, gradient, shadow and Inter lettering against Chromium at matching pixel densities for all nine format and scale pairs. The export suite also checks file signatures and error recovery. Direct comparison pending. The formats and export settings were compared with Paper on 2026-12-27. Exported files were not."
     },
     {
       "id": "output.export-presets",
@@ -1353,7 +1353,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Paper's React code is shorter."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Copied React and Tailwind match the canvas on 8 boards and paste back as the same layers, except live shaders (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.copy-tailwind",
@@ -1369,7 +1369,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared on 2026-12-27: Paper's code is shorter and uses the default Tailwind scale."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared with Paper on 2026-12-27. Copied code now uses the default Tailwind scale and leaves out default styles, as Paper does (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.svg-export",
@@ -1417,9 +1417,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Right-clicking a child of the selected frame opens the menu. Clipboard JSX and PNG bytes match the inspector. Keyboard navigation, Alt+T, editing, multiple selections, autosave and undo are covered. Direct comparison is pending."
+      "notes": "Right-clicking a child of the selected frame opens the menu. Clipboard JSX and PNG bytes match the inspector. Keyboard navigation, Alt+T, editing, multiple selections, autosave and undo are covered. Direct comparison is pending. Copy as PNG was compared with Paper on 2026-12-27."
     },
     {
       "id": "output.combined-pdf",
@@ -1466,9 +1466,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. Comparison remains pending."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "styles.spacing-and-radius-variables",
@@ -1483,9 +1483,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/number-variables.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending."
+      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending. The token types were compared with Paper on 2026-12-27."
     },
     {
       "id": "styles.theme-modes",
@@ -1536,7 +1536,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27."
+      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27. The Components tab adds instances by click, drag, Enter or Shift+Enter, refuses frames that would contain themselves, and draws small still pictures (apps/editor/e2e/component-placing.spec.ts, component-pictures.spec.ts)."
     },
     {
       "id": "components.instance-overrides",
@@ -1553,7 +1553,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility and typography across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27. Text typed in a nested component inside a variant survives when that component is deleted or detached (packages/core/src/component-removal.test.ts)."
     },
     {
       "id": "components.variants-and-props",
@@ -1568,9 +1568,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/components.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Components support variant axes and text/boolean component properties that switch instance structure while keeping compatible overrides and emit typed React TSX props. Direct Paper comparison remains pending."
+      "notes": "Components support variant axes and text/boolean component properties that switch instance structure while keeping compatible overrides and emit typed React TSX props. Direct Paper comparison remains pending. Property controls on an instance were compared with Paper on 2026-12-27."
     },
     {
       "id": "components.detach-instance",
@@ -1585,9 +1585,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/components.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Direct Paper comparison remains pending."
+      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27. In a shared room, undoing Detach or Delete links the instance again and keeps what other people changed meanwhile. An instance stays independent when overrides cannot hold the change."
     },
     {
       "id": "collaboration.live-presence",
@@ -1622,7 +1622,7 @@
         "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. Direct Paper comparison remains pending."
+      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. apps/editor/src/fill-room.test.ts covers concurrent edits of one fill list. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.canvas-comments",
@@ -1639,7 +1639,7 @@
         "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. Direct Paper comparison remains pending."
+      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. apps/editor/e2e/comment-actions.spec.ts covers deleting, marking as unread and links to a thread. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.share-and-permissions",
@@ -1703,9 +1703,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/generate.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
+      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper."
     },
     {
       "id": "import.generate-svg",
@@ -1719,9 +1719,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/generate.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Offline deterministic SVG generation inserts editable native vector Path layers whose anchors and handles can be dragged directly with the pen tool, saved and undone in one step. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
+      "notes": "Offline deterministic SVG generation inserts editable native vector Path layers whose anchors and handles can be dragged directly with the pen tool, saved and undone in one step. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models and shortcuts were compared with Paper on 2026-12-27. Generated drawings were not compared."
     },
     {
       "id": "import.generate-gif",
@@ -1969,9 +1969,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/mcp-setup.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. Direct Paper comparison remains pending."
+      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets, three example prompts to copy, with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. The agent list, setup steps and example prompts were compared with Paper on 2026-12-27. No agent was connected."
     },
     {
       "id": "mcp.find-nodes",
@@ -2017,9 +2017,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/mcp-fonts.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Specimen queries normal and italic Inter ranges, system-ui and a missing name through a read-only client. Chromium checks local styles after explicit opt-in, denial, revocation and reconnect. Local weights are inferred from style names and may be unknown. Direct comparison remains pending."
+      "notes": "Specimen queries normal and italic Inter ranges, system-ui and a missing name through a read-only client. Chromium checks local styles after explicit opt-in, denial, revocation and reconnect. Local weights are inferred from style names and may be unknown. Direct comparison remains pending. The answer for three families was compared with Paper on 2026-12-27."
     },
     {
       "id": "mcp.write-tokens",
@@ -2247,9 +2247,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shaders.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending."
+      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending. The list of shaders was compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.filters",
@@ -2483,9 +2483,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/live-artwork.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. Draftroom uses the owner's OpenRouter key, kept by the host and never by the page. An edit made while a request runs does not discard the paid result. Tests use a local stand-in for OpenRouter. No live request has been made, and the key storage of a real operating system is not checked."
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. Draftroom uses the owner's OpenRouter key, kept by the host and never by the page. An edit made while a request runs does not discard the paid result. Tests use a local stand-in for OpenRouter. One paid request on 2026-12-27 returned a picture. The models and ratios were compared with Paper that day. The key storage of a real operating system is not checked."
     },
     {
       "id": "styles.theme-copy",
@@ -2742,9 +2742,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/live-artwork.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Colors are extracted on the device. Background removal sends the full image to OpenRouter and Recraft and says so first. If the image changed meanwhile, the result is placed as a new layer. No live request has been made. Direct comparison is pending."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Colors are extracted on the device. Background removal sends the full image to OpenRouter and Recraft and says so first. If the image changed meanwhile, the result is placed as a new layer. No live request has been made. Direct comparison is pending. The list of image tools was compared with Paper on 2026-12-27. Their results were not."
     },
     {
       "id": "rendering.shadow-types",

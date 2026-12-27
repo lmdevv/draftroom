@@ -1,21 +1,14 @@
 import "./left-panel.css";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Component, Palette } from "lucide-react";
-import { Effect } from "effect";
-import {
-  encodeTheme,
-  tokenValue,
-  type DesignFile,
-  type Layer,
-  type LayerId,
-} from "@draftroom/core";
+import { type Camera, type DesignFile, type Layer, type LayerId } from "@draftroom/core";
 import { ComponentControls } from "./component-controls.tsx";
+import type { ComponentDropTarget } from "./component-drop.ts";
+import { ComponentLibrary } from "./component-library.tsx";
 import { describeCommand, shortcutLabel } from "./commands.ts";
 import { isMac } from "./editor-menus.tsx";
 import type { Scene } from "./geometry.ts";
-import { session } from "./session.ts";
-import { starterTheme } from "./starter-theme.ts";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
+import { ThemeTokensSection } from "./theme-panel.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 
 const tabs = [
@@ -40,27 +33,28 @@ export function LeftPanel({
 }: {
   readonly tab: LeftTab;
   readonly choose: (tab: LeftTab) => void;
-  /** Viewers have nothing to edit in the other tabs, so they only get the layers. */
+  /** Viewers can inspect layers and browse/search components, but not edit or open Theme tools. */
   readonly readOnly: boolean;
   readonly design: ReactNode;
   readonly components: ReactNode;
   readonly theme: ReactNode;
 }) {
   const [visited, setVisited] = useState<ReadonlySet<LeftTab>>(new Set(["design"]));
+  const available = readOnly ? tabs.filter((item) => item.id !== "theme") : tabs;
+  const activeTab: LeftTab = readOnly && tab === "theme" ? "design" : tab;
 
-  if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
+  if (!visited.has(activeTab)) setVisited(new Set([...visited, activeTab]));
 
-  if (readOnly) return <aside className="left">{design}</aside>;
   const contents = { design, components, theme };
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    const at = tabs.findIndex((item) => item.id === tab);
+    const at = available.findIndex((item) => item.id === activeTab);
 
     const target = new Map([
-      ["ArrowRight", tabs[(at + 1) % tabs.length]],
-      ["ArrowLeft", tabs.at(at - 1)],
-      ["Home", tabs[0]],
-      ["End", tabs.at(-1)],
+      ["ArrowRight", available[(at + 1) % available.length]],
+      ["ArrowLeft", available.at(at - 1)],
+      ["Home", available[0]],
+      ["End", available.at(-1)],
     ]).get(event.key);
 
     // The editor would use these keys for the selected layers instead of this button.
@@ -75,9 +69,9 @@ export function LeftPanel({
   }
 
   return (
-    <aside className="left left-tabbed" data-tab={tab}>
+    <aside className="left left-tabbed" data-tab={activeTab}>
       <div role="tablist" aria-label="Left panel" className="left-tabs">
-        {tabs.map(({ id, label, command }) => {
+        {available.map(({ id, label, command }) => {
           const shortcut = describeCommand(command);
 
           return (
@@ -86,9 +80,9 @@ export function LeftPanel({
               id={"left-tab-" + id}
               type="button"
               role="tab"
-              aria-selected={tab === id}
+              aria-selected={activeTab === id}
               aria-controls={"left-panel-" + id}
-              tabIndex={tab === id ? 0 : -1}
+              tabIndex={activeTab === id ? 0 : -1}
               title={
                 label + (shortcut === undefined ? "" : " (" + shortcutLabel(shortcut, isMac) + ")")
               }
@@ -101,16 +95,16 @@ export function LeftPanel({
         })}
       </div>
       <div className="left-panels">
-        {tabs.map(({ id }) => (
+        {available.map(({ id }) => (
           <div
             key={id}
             id={"left-panel-" + id}
             role="tabpanel"
             aria-labelledby={"left-tab-" + id}
             className="left-panel"
-            data-open={tab === id}
+            data-open={activeTab === id}
           >
-            {visited.has(id) || tab === id ? contents[id] : null}
+            {visited.has(id) || activeTab === id ? contents[id] : null}
           </div>
         ))}
       </div>
@@ -127,143 +121,98 @@ type Selected = {
   readonly editable: boolean;
 };
 
-/** Create, reuse and edit components for the current selection. */
+/** List, search, place and edit components across the file. */
 export function ComponentsPanel({
   design,
   scene,
   target,
   editable,
+  readOnly,
+  open,
+  camera,
+  stage,
+  snapPixels,
   focusLayer,
-}: Selected & { readonly focusLayer: (id: LayerId) => void }) {
-  const hasComponents = design.pages.some((page) =>
-    page.layers.some((layer) => layer.componentId !== undefined),
-  );
-
+  selectLayer,
+  onDropPreview,
+}: Selected & {
+  readonly readOnly: boolean;
+  /** Whether the tab is on screen. */
+  readonly open: boolean;
+  readonly camera: Camera;
+  readonly stage: { readonly current: HTMLElement | null };
+  readonly snapPixels: boolean;
+  readonly focusLayer: (id: LayerId) => void;
+  readonly selectLayer: (id: LayerId) => void;
+  readonly onDropPreview: (target: ComponentDropTarget | null) => void;
+}) {
+  const [libraryError, setLibraryError] = useState<string>();
   const plainFrame = target?.kind === "Frame" && target.group !== true;
 
   const layer =
-    target !== undefined && (target.sourceNodeId !== undefined || (editable && plainFrame))
+    !readOnly &&
+    target !== undefined &&
+    (target.sourceNodeId !== undefined || (editable && plainFrame))
       ? target
       : undefined;
 
   return (
     <>
-      <ComponentControls
-        key={layer?.id}
+      <ComponentLibrary
         design={design}
         scene={scene}
-        layer={layer}
-        focusLayer={focusLayer}
+        selected={target}
+        shown={open}
+        camera={camera}
+        stage={stage}
+        snapPixels={snapPixels}
+        readOnly={readOnly}
+        selectLayer={selectLayer}
+        onDropPreview={onDropPreview}
+        onError={setLibraryError}
       />
-      {hasComponents || layer !== undefined ? null : (
-        <div className="left-empty">
-          <Component aria-hidden="true" />
-          <h2>No components yet</h2>
-          <p>Select a frame, then turn it into a component to reuse it across this file.</p>
-        </div>
-      )}
+      {libraryError !== undefined ? (
+        <p className="components-error" role="alert">
+          {libraryError}
+        </p>
+      ) : null}
+      {layer !== undefined ? (
+        <ComponentControls
+          key={layer.id}
+          design={design}
+          scene={scene}
+          layer={layer}
+          focusLayer={focusLayer}
+        />
+      ) : null}
     </>
   );
 }
 
-const starterText = Effect.fn("theme.starter")(function* (design: DesignFile) {
-  return yield* encodeTheme({ ...design, ...starterTheme });
-});
-
-/** Add the starter tokens as one undo step. */
-function addStarterTheme(design: DesignFile) {
-  Effect.runSync(
-    starterText(design).pipe(
-      Effect.match({
-        onFailure: (error) => session.reportNotice(error.reason),
-        onSuccess: (text) => {
-          session.pasteThemeText(text);
-          session.reportNotice("Added the starter theme.");
-        },
-      }),
-    ),
-  );
-}
-
-/** Theme modes, token files and a read-only overview of the tokens in this file. */
-export function ThemePanel({ design, scene, target, editable }: Selected) {
+/** Theme modes, token files, and interactive 11-kind token browser/editor. */
+export function ThemePanel({
+  design,
+  scene,
+  target,
+  editable,
+  googleFontsEnabled,
+}: Selected & { readonly googleFontsEnabled: boolean }) {
   const frame = editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
 
-  const active = frame === undefined ? undefined : currentMode(design, scene, frame);
-  const colors = design.colorTokens ?? [];
-  const numbers = design.numberVariables ?? [];
-  const types = design.typographyTokens ?? [];
-  const mode = frame === undefined ? design.themeMode : active?.id;
-
-  const empty =
-    colors.length + numbers.length + types.length + (design.themeModes?.length ?? 0) === 0;
+  // Without a frame, the panel shows and edits the document's mode.
+  const active =
+    frame === undefined
+      ? design.themeModes?.find((mode) => mode.id === design.themeMode)
+      : currentMode(design, scene, frame);
 
   return (
     <ActiveMode value={active}>
       <ThemeControls key={frame?.id} design={design} {...(frame && { frame })} />
-      {empty ? (
-        <div className="left-empty">
-          <Palette aria-hidden="true" />
-          <h2>No tokens yet</h2>
-          <p>Create one from a layer’s fill, type or size, or begin with a small set.</p>
-          <button type="button" className="left-action" onClick={() => addStarterTheme(design)}>
-            Use starter theme
-          </button>
-        </div>
-      ) : (
-        <>
-          {colors.length === 0 ? null : (
-            <TokenList title="Colors">
-              {colors.map((token) => {
-                const value = tokenValue(token, mode);
-
-                return (
-                  <li key={token.id}>
-                    <i style={{ background: value }} />
-                    <span>{token.name}</span>
-                    <small>{value}</small>
-                  </li>
-                );
-              })}
-            </TokenList>
-          )}
-          {numbers.length === 0 ? null : (
-            <TokenList title="Numbers">
-              {numbers.map((token) => (
-                <li key={token.id}>
-                  <span>{token.name}</span>
-                  <small>{tokenValue(token, mode)} px</small>
-                </li>
-              ))}
-            </TokenList>
-          )}
-          {types.length === 0 ? null : (
-            <TokenList title="Type">
-              {types.map((token) => {
-                const { fontSize, typography } = tokenValue(token, mode);
-
-                return (
-                  <li key={token.id}>
-                    <span>{token.name}</span>
-                    <small>
-                      {fontSize} px · {typography.weight}
-                    </small>
-                  </li>
-                );
-              })}
-            </TokenList>
-          )}
-        </>
-      )}
+      <ThemeTokensSection
+        design={design}
+        activeMode={active}
+        googleFontsEnabled={googleFontsEnabled}
+      />
     </ActiveMode>
-  );
-}
-
-function TokenList({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <section className="token-list">
-      <h2>{title}</h2>
-      <ul>{children}</ul>
-    </section>
   );
 }

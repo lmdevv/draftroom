@@ -2,12 +2,15 @@ import { expect, it } from "vitest";
 import {
   blurFilter,
   BreakpointId,
+  ColorTokenId,
   defaultShaderFill,
   FontAxisTag,
   FontFeatureTag,
   googleFamilyOf,
   LayerId,
   newLayer,
+  relativeSizing,
+  ThemeTokenId,
   typographyOf,
   TypographyTokenId,
   type Layer,
@@ -183,6 +186,29 @@ it("emits descending @media breakpoint rules and pinned child overrides for brea
   expect(rule).toContain("left: 295px;");
 });
 
+it("keeps the percentage of a Relative layer at every breakpoint", () => {
+  const artboard: Layer = {
+    ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 600 }),
+    name: "Landing",
+    breakpoints: [{ id: BreakpointId.make("mobile"), label: "Mobile", width: 400 }],
+  };
+
+  const half: Layer = {
+    ...newLayer(LayerId.make("half"), "Rectangle", { ...box, x: 640, width: 640 }, artboard.id),
+    name: "Half",
+    widthSizing: relativeSizing(50),
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const rule = layerCss(
+    indexScene({ version: 1, name: "Site", layers: [artboard, half] }),
+    artboard,
+  );
+
+  expect(rule).toContain("left: 200px;");
+  expect(rule).not.toContain("width: 200px;");
+});
+
 it("emits deterministic shader data URI fallback and configuration comment", () => {
   const shader = defaultShaderFill("mesh-gradient");
 
@@ -314,4 +340,174 @@ it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", ()
   expect(tailwindClass("align-items", "baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "first baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");
+});
+
+it("emits clean percentage CSS and exact/arbitrary Tailwind utilities for relative sizing", () => {
+  const relChild: Layer = {
+    ...newLayer(LayerId.make("rel"), "Rectangle", box, frame.id),
+    widthSizing: { mode: "relative", percent: 50, min: null, max: null },
+    heightSizing: { mode: "relative", percent: 33.5, min: 40, max: 200 },
+  };
+
+  const rule = css(relChild);
+  expect(rule).toContain("width: 50%;");
+  expect(rule).toContain("height: 33.5%;");
+  expect(rule).toContain("min-height: 40px;");
+  expect(rule).toContain("max-height: 200px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("width", "50%")).toBe("w-1/2");
+  expect(tailwindClass("width", "25%")).toBe("w-1/4");
+  expect(tailwindClass("width", "75%")).toBe("w-3/4");
+  expect(tailwindClass("width", "40%")).toBe("w-2/5");
+  expect(tailwindClass("width", "100%")).toBe("w-full");
+  expect(tailwindClass("width", "33.5%")).toBe("w-[33.5%]");
+  expect(tailwindClass("width", "150%")).toBe("w-[150%]");
+  expect(tailwindClass("height", "50%")).toBe("h-1/2");
+  expect(tailwindClass("height", "33.5%")).toBe("h-[33.5%]");
+});
+
+it("emits percentage left/right/top/bottom CSS and Tailwind utilities for scale pins", () => {
+  const parentBoard: Layer = {
+    ...newLayer(LayerId.make("pboard"), "Frame", { x: 0, y: 0, width: 200, height: 160 }),
+    name: "Board",
+  };
+
+  const scaled: Layer = {
+    ...newLayer(
+      LayerId.make("scaled"),
+      "Rectangle",
+      { x: 20, y: 32, width: 60, height: 48 },
+      parentBoard.id,
+    ),
+    name: "Scaled",
+    pins: { horizontal: "scale", vertical: "scale" },
+  };
+
+  const sheet = { version: 1 as const, name: "ScaleCss", layers: [parentBoard, scaled] };
+  const rule = layerCss(indexScene(sheet), scaled);
+
+  expect(rule).toContain("left: 10%;");
+  expect(rule).toContain("right: 60%;");
+  expect(rule).toContain("top: 20%;");
+  expect(rule).toContain("bottom: 50%;");
+  expect(rule).not.toContain("width: 60px;");
+  expect(rule).not.toContain("height: 48px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("left", "10%")).toBe("left-[10%]");
+  expect(tailwindClass("right", "60%")).toBe("right-[60%]");
+  expect(tailwindClass("top", "20%")).toBe("top-[20%]");
+  expect(tailwindClass("bottom", "50%")).toBe("bottom-[50%]");
+});
+
+it("emits Tailwind v4 CSS variable prefixes for all bindable typed tokens", () => {
+  const card = css({
+    ...frame,
+    fill: "#1f7a5a",
+    fillToken: ColorTokenId.make("accent"),
+    fillOpacity: 0.8,
+    opacity: 0.5,
+    radius: 12,
+    width: 448,
+    widthSizing: { mode: "fixed", min: 320, max: 640 },
+    layout: { direction: "row", gap: 16, padding: 24, align: "start", justify: "start" },
+    tokenBindings: {
+      opacity: ThemeTokenId.make("half"),
+      fillOpacity: ThemeTokenId.make("strong"),
+      radius: ThemeTokenId.make("lg"),
+      padding: ThemeTokenId.make("lg-pad"),
+      gap: ThemeTokenId.make("md-gap"),
+      width: ThemeTokenId.make("md-ctr"),
+      minWidth: ThemeTokenId.make("sm-ctr"),
+      maxWidth: ThemeTokenId.make("xl-ctr"),
+    },
+  });
+
+  expect(card).toContain(
+    "background-color: color-mix(in srgb, var(--color-accent, #1f7a5a) var(--opacity-strong, 80%), transparent);",
+  );
+  expect(card).toContain("opacity: var(--opacity-half, 50%);");
+  expect(card).toContain("border-radius: var(--radius-lg, 12px);");
+  expect(card).toContain("padding: var(--spacing-lg-pad, 24px);");
+  expect(card).toContain("gap: var(--spacing-md-gap, 16px);");
+  expect(card).toContain("width: var(--container-md-ctr, 448px);");
+  expect(card).toContain("min-width: var(--container-sm-ctr, 320px);");
+  expect(card).toContain("max-width: var(--container-xl-ctr, 640px);");
+
+  const styledLabel = css({
+    ...label,
+    text: "Hello",
+    fontSize: 20,
+    bold: true,
+    typography: {
+      family: "Inter Variable",
+      weight: 700,
+      lineHeight: "1.5",
+      letterSpacing: "-2%",
+      align: "left",
+      transform: "none",
+      decoration: "none",
+      overflow: "visible",
+      lines: 2,
+    },
+    tokenBindings: {
+      fontFamily: ThemeTokenId.make("sans"),
+      fontWeight: ThemeTokenId.make("bold"),
+      fontSize: ThemeTokenId.make("xl"),
+      lineHeight: ThemeTokenId.make("normal"),
+      letterSpacing: ThemeTokenId.make("tight"),
+    },
+  });
+
+  expect(styledLabel).toContain("font-family: var(--font-sans, Inter Variable);");
+  expect(styledLabel).toContain("font-weight: var(--font-weight-bold, 700);");
+  expect(styledLabel).toContain("font-size: var(--text-xl, 20px);");
+  expect(styledLabel).toContain("line-height: var(--leading-normal, 1.5);");
+  expect(styledLabel).toContain("letter-spacing: var(--tracking-tight, -0.02em);");
+
+  expect(tailwindClass("font-family", "var(--font-sans, Inter Variable)")).toBe(
+    "font-[family-name:var(--font-sans,_Inter_Variable)]",
+  );
+  expect(tailwindClass("font-weight", "var(--font-weight-bold, 700)")).toBe(
+    "font-[number:var(--font-weight-bold,_700)]",
+  );
+  expect(tailwindClass("font-size", "var(--text-xl, 20px)")).toBe(
+    "text-[length:var(--text-xl,_20px)]",
+  );
+  expect(tailwindClass("opacity", "var(--opacity-half, 50%)")).toBe(
+    "opacity-[var(--opacity-half,_50%)]",
+  );
+});
+
+it("emits background-blend-mode for stacked fills and omits hidden border sides in CSS and Tailwind", () => {
+  const rule = css({
+    ...frame,
+    fill: "#ff8080",
+    fillBlendMode: "multiply",
+    fillStack: {
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    },
+    border: {
+      width: 6,
+      color: "#112233",
+      style: "solid",
+      visible: false,
+      sides: {
+        right: { width: 0, color: "#000000" },
+        bottom: { width: 4, color: "#445566", style: "dashed" },
+        left: { width: 2, color: "#778899", style: "dotted" },
+      },
+    },
+  });
+
+  expect(rule).toContain("background-blend-mode: multiply, normal;");
+  expect(rule).not.toContain("border-top:");
+  expect(rule).not.toContain("border-right:");
+  expect(rule).toContain("border-bottom: 4px dashed #445566;");
+  expect(rule).toContain("border-left: 2px dotted #778899;");
+  expect(tailwindClass("background-blend-mode", "multiply, normal")).toBe(
+    "[background-blend-mode:multiply,_normal]",
+  );
 });

@@ -2,6 +2,7 @@ import { Equal } from "effect";
 import { dropLostOverrideTokens, propagateComponents, showsField } from "./components.ts";
 import type { Layer, LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
+import type { Shown } from "./resize.ts";
 import { reconcileTokens } from "./token-links.ts";
 
 /**
@@ -14,14 +15,16 @@ import { reconcileTokens } from "./token-links.ts";
  *
  * @param before - Document the edit was planned against. The same object means nothing changed.
  * @param propagated - Set when the planner already ran component propagation.
+ * @param shown - The layers at their size on screen before the edit, when a browser can tell.
  */
 export function settleEdit(
   before: DesignFile,
   design: DesignFile,
   propagated: boolean,
+  shown?: Shown,
 ): DesignFile {
   if (design === before) return before;
-  const spread = propagated ? design : propagateComponents(design, before);
+  const spread = propagated ? design : propagateComponents(design, before, shown);
 
   return dropLostOverrideTokens(reconcileTokens(spread, before));
 }

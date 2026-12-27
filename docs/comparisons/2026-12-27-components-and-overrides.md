@@ -29,7 +29,9 @@ This comparison measures how Paper creates, displays, and overrides component in
 | Instance override: layout/padding        | Stored (`paddingBlock: 16px`, `paddingInline: 24px`)                                                                  | **Missing** — follows main component                                                                                 |
 | Unmodified sibling instance              | Keeps original defaults (`12px` radius, `2px` border, `100%` opacity, `"Badge"`)                                      | Same                                                                                                                 |
 
-## Open differences to close
+Since this comparison, instances can override all of these, and both commands are in the layer menu.
+
+## Differences found that day
 
 1. Expand Draftroom's `SlotOverrides` and component settlement in [components.ts](../../packages/core/src/components.ts) so instances can override `border`, `radius`, `outline`, `shadows`, `filters`, and `padding`/layout properties per layer, with `Reset` restoring them to the main component.
 2. Add `Detach instance` (`⌥⌘B` / `Alt+Ctrl+B`) and `Reset instance` to Draftroom's layer context menu in [editor-menus.tsx](../../apps/editor/src/editor-menus.tsx) when an instance is selected.

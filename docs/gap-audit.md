@@ -44,6 +44,8 @@ See [components and overrides](comparisons/2026-12-27-components-and-overrides.m
 - **Paper MCP tools (`mcp.*`):** Paper exposes 49 live tools (35 shared names with Draftroom's 47). Missing in Draftroom: `write_jsx`, `duplicate_nodes`, `export`, `export_jsx`, `export_jsx_component`, `get_fill_image`, `list_comment_thread_authors`, `get_guide`, `open_file`, unified `*_resources` naming, and batch `familyNames: string[]` on `get_font_family_info`.
 - **Share dialog (single-user inspection):** Exposes two link-access modes (`Only team members can access`, `Anyone with the link can access`), `Copy link`, email `Invite`, and member roles.
 
+Closed since: the instance overrides, the 11 token types and the MCP tools above.
+
 ## Canvas, layout, selection and text
 
 Measured on 2026-12-27 and fixed the same day. See [canvas](comparisons/2026-12-27-canvas.md) and [layout and drawing](comparisons/2026-12-27-layout-and-drawing.md) for the results and the remaining differences.
@@ -58,7 +60,7 @@ New layout guides now start like Paper's. An image fill shows a sample picture u
 
 Present in both: blend modes, line styles, shadow types, shape switch, corners, padding for each side, sizing modes, space between, wrapping, frame size groups, guide types, and the image formats and copy commands.
 
-Found in a second pass on the same day and still open: a blend mode for each fill, hiding one border side, relative widths and heights, and a pin that stretches in proportion. The [text, sizing and inspector report](comparisons/2026-12-27-text-sizing-and-inspector.md) has the details.
+Found in a second pass on the same day. A blend mode for each fill, hiding one border side, relative widths and heights, and a pin that stretches in proportion are done. The [text, sizing and inspector report](comparisons/2026-12-27-text-sizing-and-inspector.md) has the details.
 
 Closed since: `Detach instance` and `Reset instance` in the layer menu, `Duplicate file` in the main menu, and `Zoom using number keys`. That setting was off when it was measured again. With it on, 0, 1 and 2 zoom to 100%, everything and the selection, and digits no longer set the opacity.
 

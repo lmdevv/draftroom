@@ -1,6 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect, Redacted } from "effect";
-import { fromSheet, LayerId, newLayer, readDesign, type DesignFile } from "@draftroom/core";
+import {
+  activePage,
+  fromSheet,
+  LayerId,
+  newLayer,
+  readDesign,
+  type DesignFile,
+} from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, readE2eText } from "./collab-fixture.ts";
 import { pick } from "./menu.ts";
@@ -89,6 +96,104 @@ test.describe("multiplayer collaboration and live presence", () => {
   test.afterAll(async () => {
     await server.close();
     await removeDb?.();
+  });
+
+  test.describe("layer list rename in a shared room", () => {
+    let alice: Page;
+    let bob: Page;
+    let close: () => Promise<void>;
+
+    test.beforeEach(async ({ browser }) => {
+      const loose = {
+        ...newLayer(LayerId.make("loose"), "Rectangle", { x: 600, y: 0, width: 80, height: 80 }),
+        name: "Loose",
+      };
+
+      const { layers } = activePage(starterDoc());
+
+      const room = await server.createRoom({
+        design: fromSheet({ version: 1, name: "Shared Board", layers: [...layers, loose] }),
+      });
+
+      const token = Redacted.value(room.editorToken);
+      const ctxA = await browser.newContext();
+      const ctxB = await browser.newContext();
+      close = () => Promise.all([ctxA.close(), ctxB.close()]).then(() => undefined);
+      alice = await ctxA.newPage();
+      bob = await ctxB.newPage();
+      await Promise.all([
+        alice.goto(roomUrl(server.wsUrl, room.roomId, token, "Alice", "#6346ed")),
+        bob.goto(roomUrl(server.wsUrl, room.roomId, token, "Bob", "#e04f5f")),
+      ]);
+      await Promise.all([waitSynced(alice), waitSynced(bob)]);
+    });
+
+    test.afterEach(() => close());
+
+    test("ends when someone locks, hides or deletes the layer, and stays closed", async () => {
+      const field = alice.getByLabel("Rename layer");
+      const card = alice.locator('[data-row="rect-a"]');
+      const loose = alice.locator('[data-row="loose"]');
+
+      const toggle = (layer: string, name: string) =>
+        bob
+          .locator(".row")
+          .filter({ has: bob.locator(`[data-row="${layer}"]`) })
+          .getByRole("button", { name, exact: true })
+          .click();
+
+      const blockWhileRenaming = async (layer: string, block: string, release: string) => {
+        await card.dblclick();
+        await field.fill("Typed");
+        await toggle(layer, block);
+        await expect(field).toHaveCount(0);
+        await expect(loose).toHaveAttribute("draggable", "true");
+        await toggle(layer, release);
+        await expect(card).toHaveAttribute("draggable", "true");
+        await expect(field).toHaveCount(0);
+        await expect(card).toHaveText("Card A");
+      };
+
+      await blockWhileRenaming("rect-a", "Lock", "Unlock");
+      await blockWhileRenaming("rect-a", "Hide", "Show");
+      await blockWhileRenaming("board-1", "Lock", "Unlock");
+      await blockWhileRenaming("board-1", "Hide", "Show");
+
+      await card.dblclick();
+      await expect(field).toBeFocused();
+      await bob.locator('[data-row="rect-a"]').click();
+      await bob.keyboard.press("Delete");
+      await expect(field).toHaveCount(0);
+      await expect(loose).toHaveAttribute("draggable", "true");
+      await bob.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(card).toHaveAttribute("draggable", "true");
+      await expect(field).toHaveCount(0);
+    });
+
+    test("keeps the name someone else gave the layer when the field was not edited", async () => {
+      const field = alice.getByLabel("Rename layer");
+      const card = alice.locator('[data-row="rect-a"]');
+
+      const renameMeanwhile = async (key: "Escape" | "Enter", name: string) => {
+        await card.dblclick();
+        await expect(field).toBeFocused();
+        await bob.locator('[data-row="rect-a"]').dblclick();
+        await bob.getByLabel("Rename layer").fill(name);
+        await bob.getByLabel("Rename layer").press("Enter");
+        await expect(alice.locator('[data-id="rect-a"]')).toHaveAttribute("data-name", name);
+        await field.press(key);
+        await expect(card).toHaveText(name);
+        // This edit reaches Bob after any name that closing the field would have sent.
+        await alice.locator('[data-row="loose"]').dblclick();
+        await field.fill("After " + name);
+        await field.press("Enter");
+        await expect(bob.locator('[data-row="loose"]')).toHaveText("After " + name);
+        await expect(bob.locator('[data-row="rect-a"]')).toHaveText(name);
+      };
+
+      await renameMeanwhile("Escape", "Harbor");
+      await renameMeanwhile("Enter", "Lantern");
+    });
   });
 
   test("converges disjoint edits and distinct properties on one layer across two browser contexts", async ({
@@ -202,7 +307,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let bobOffline = false;
     const bobSockets = new Set<{ close: () => void }>();
 
-    await pageB.routeWebSocket(/\/ws$/, (ws) => {
+    await pageB.routeWebSocket(/\/ws\?/, (ws) => {
       if (bobOffline) {
         void ws.close();
 
@@ -499,7 +604,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
@@ -539,26 +644,29 @@ test.describe("multiplayer collaboration and live presence", () => {
       // Confirm pending patch is durably written to IndexedDB before closing tab1.
       await expect
         .poll(async () =>
-          tab1.evaluate(async (targetRoomId) => {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-              const req = indexedDB.open("draftroom.collab.v2", 1);
-              req.addEventListener("success", () => resolve(req.result), { once: true });
-              req.addEventListener("error", () => reject(req.error), { once: true });
-            });
-
-            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
-              (resolve, reject) => {
-                const tx = db.transaction("tabs", "readonly");
-                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+          tab1.evaluate(
+            async (savedRoom) => {
+              const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const req = indexedDB.open("draftroom.collab.v3", 1);
                 req.addEventListener("success", () => resolve(req.result), { once: true });
                 req.addEventListener("error", () => reject(req.error), { once: true });
-              },
-            );
+              });
 
-            db.close();
+              const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+                (resolve, reject) => {
+                  const tx = db.transaction("tabs", "readonly");
+                  const req = tx.objectStore("tabs").index("byRoom").getAll(savedRoom);
+                  req.addEventListener("success", () => resolve(req.result), { once: true });
+                  req.addEventListener("error", () => reject(req.error), { once: true });
+                },
+              );
 
-            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
-          }, room.roomId),
+              db.close();
+
+              return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+            },
+            ["http://" + new URL(server.wsUrl).host, room.roomId],
+          ),
         )
         .toBeGreaterThan(0);
 
@@ -595,7 +703,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let aliceOffline = false;
     const aliceSockets = new Set<{ close: () => void }>();
 
-    await pageA.routeWebSocket(/\/ws$/, (ws) => {
+    await pageA.routeWebSocket(/\/ws\?/, (ws) => {
       if (aliceOffline) {
         void ws.close();
 
@@ -747,7 +855,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
@@ -791,26 +899,29 @@ test.describe("multiplayer collaboration and live presence", () => {
 
       await expect
         .poll(async () =>
-          tab1.evaluate(async (targetRoomId) => {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-              const req = indexedDB.open("draftroom.collab.v2", 1);
-              req.addEventListener("success", () => resolve(req.result), { once: true });
-              req.addEventListener("error", () => reject(req.error), { once: true });
-            });
-
-            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
-              (resolve, reject) => {
-                const tx = db.transaction("tabs", "readonly");
-                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+          tab1.evaluate(
+            async (savedRoom) => {
+              const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const req = indexedDB.open("draftroom.collab.v3", 1);
                 req.addEventListener("success", () => resolve(req.result), { once: true });
                 req.addEventListener("error", () => reject(req.error), { once: true });
-              },
-            );
+              });
 
-            db.close();
+              const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+                (resolve, reject) => {
+                  const tx = db.transaction("tabs", "readonly");
+                  const req = tx.objectStore("tabs").index("byRoom").getAll(savedRoom);
+                  req.addEventListener("success", () => resolve(req.result), { once: true });
+                  req.addEventListener("error", () => reject(req.error), { once: true });
+                },
+              );
 
-            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
-          }, room.roomId),
+              db.close();
+
+              return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+            },
+            ["http://" + new URL(server.wsUrl).host, room.roomId],
+          ),
         )
         .toBeGreaterThan(0);
 

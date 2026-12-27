@@ -3,6 +3,7 @@
   font-size: 12px;
   color: #242429;
   --accent: #6346ed;
+  --instance-accent: #e11d74;
   --line: #e7e7eb;
   --muted: #74747f;
   --soft: #f4f4f7;
@@ -121,6 +122,7 @@ h2 svg {
   background: var(--soft);
   color: #3f3f4a;
   margin-right: 4px;
+  white-space: nowrap;
 }
 .collab-dot {
   width: 7px;
@@ -131,11 +133,13 @@ h2 svg {
 .collab-status[data-collab-status="syncing"] .collab-dot {
   background: #f59e0b;
 }
+.collab-status[data-collab-status="held"],
 .collab-status[data-collab-status="offline"],
 .collab-status[data-collab-status="access-denied"] {
   background: #fef2f2;
   color: #991b1b;
 }
+.collab-status[data-collab-status="held"] .collab-dot,
 .collab-status[data-collab-status="offline"] .collab-dot,
 .collab-status[data-collab-status="access-denied"] .collab-dot {
   background: #ef4444;
@@ -342,6 +346,10 @@ textarea {
 .field span {
   color: var(--muted);
 }
+.field span.scrub-label {
+  cursor: ew-resize;
+  user-select: none;
+}
 .field input {
   width: 100%;
   outline: none;
@@ -505,6 +513,9 @@ main[data-interface="hidden"] {
 .caption:hover {
   color: var(--accent);
 }
+.caption[data-selected][data-instance="true"] {
+  color: var(--instance-accent);
+}
 .caption:has(input) {
   overflow: visible;
   cursor: text;
@@ -529,8 +540,13 @@ main[data-interface="hidden"] {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--accent);
+  box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--selection-color, var(--accent));
   z-index: 1;
+}
+.group-bounds[data-instance="true"],
+.bounds[data-instance="true"],
+.pin-lines[data-instance="true"] {
+  --selection-color: var(--instance-accent);
 }
 .pin-lines {
   position: absolute;
@@ -539,7 +555,7 @@ main[data-interface="hidden"] {
   width: 1px;
   height: 1px;
   overflow: visible;
-  stroke: var(--accent);
+  stroke: var(--selection-color, var(--accent));
 }
 .rotation-grip,
 .grip {
@@ -550,9 +566,16 @@ main[data-interface="hidden"] {
 .grip-square {
   position: absolute;
   background: white;
-  border: calc(1.5 * var(--canvas-pixel)) solid var(--accent);
+  border: calc(1.5 * var(--canvas-pixel)) solid var(--selection-color, var(--accent));
   border-radius: calc(1.5 * var(--canvas-pixel));
   pointer-events: none;
+}
+.component-drop-indicator {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+  background: var(--instance-accent);
+  border-radius: calc(2 * var(--canvas-pixel));
 }
 
 .toolbar,
@@ -723,8 +746,20 @@ textarea.inline:focus-visible {
   height: 100%;
   width: 3px;
 }
+.object[data-insertion="row-end"]::after {
+  right: -4px;
+  top: 0;
+  height: 100%;
+  width: 3px;
+}
 .object[data-insertion="column"]::after {
   top: -4px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+}
+.object[data-insertion="column-end"]::after {
+  bottom: -4px;
   left: 0;
   width: 100%;
   height: 3px;

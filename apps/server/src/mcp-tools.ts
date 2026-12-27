@@ -8,6 +8,7 @@ import {
   changeComponent,
   changeNumberVariable,
   changePage,
+  changeThemeToken,
   changeTypographyToken,
   ColorTokenId,
   commit,
@@ -33,10 +34,12 @@ import {
   layerMatrix,
   layerModes,
   lostEditReason,
+  parentsFirst,
   movableLayer,
   mulMatrix,
   needsColorEngine,
   newLayer,
+  updatedIds,
   nextPageName,
   numberProperties,
   NumberVariableId,
@@ -53,6 +56,9 @@ import {
   shaderPrimaryColors,
   shaderRegistry,
   stylePatch,
+  ThemeTokenId,
+  themeTokenValue,
+  tokenBindingProperties,
   tokenValue,
   typographyOf,
   TypographyTokenId,
@@ -83,6 +89,8 @@ import {
   type SlotOverrides,
   type StyleHost,
   type ThemeModeId,
+  type ThemeToken,
+  type ThemeTokenCommand,
   type TokenCommand,
   type TypographyToken,
 } from "@draftroom/core";
@@ -422,6 +430,7 @@ function editable(sheet: Sheet) {
 function tokenLists(design: DesignFile) {
   return {
     colorTokens: design.colorTokens ?? [],
+    themeTokens: design.themeTokens ?? [],
     numberVariables: design.numberVariables ?? [],
     typographyTokens: design.typographyTokens ?? [],
   };
@@ -445,6 +454,7 @@ function bindingReader(file: DesignFile) {
   const colors = new Map(file.colorTokens?.map((token) => [token.id, token]));
   const typography = new Map(file.typographyTokens?.map((token) => [token.id, token]));
   const numbers = new Map(file.numberVariables?.map((token) => [token.id, token]));
+  const typed = new Map(file.themeTokens?.map((token) => [token.id, token]));
 
   const modes = layerModes(
     file.pages.flatMap((page) => page.layers),
@@ -455,11 +465,15 @@ function bindingReader(file: DesignFile) {
     const effectiveModeId = modes.get(layer.id) ?? null;
 
     type BindingEntry = {
-      readonly kind: "color" | "typography" | "number";
+      readonly kind: "color" | "typography" | "number" | ThemeToken["kind"];
       readonly id: string;
       readonly name: string;
       readonly alias: string | null;
-      readonly value: ColorToken["value"] | TypographyToken["value"] | NumberVariable["value"];
+      readonly value:
+        | ColorToken["value"]
+        | TypographyToken["value"]
+        | NumberVariable["value"]
+        | ThemeToken["value"];
     };
 
     const bindings: Record<string, BindingEntry> = {};
@@ -482,6 +496,25 @@ function bindingReader(file: DesignFile) {
 
         if (token !== undefined) {
           bindings[property] = describeTokenBinding("number", token, effectiveModeId);
+        }
+      }
+    }
+
+    if (layer.tokenBindings !== undefined) {
+      for (const property of tokenBindingProperties) {
+        const id = layer.tokenBindings[property];
+
+        if (id === undefined) continue;
+        const token = typed.get(id);
+
+        if (token !== undefined) {
+          bindings[property] = {
+            kind: token.kind,
+            id: token.id,
+            name: token.name,
+            alias: token.alias ?? null,
+            value: themeTokenValue(token, effectiveModeId),
+          };
         }
       }
     }
@@ -1308,12 +1341,19 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 /* ---------- Style and text planning ---------- */
 
 /** Apply the shared style rules, reporting colors that only a browser can evaluate. */
-function serverStylePatch(tool: string, layer: Layer, styles: Parameters<typeof stylePatch>[1]) {
-  return stylePatch(layer, styles, parseCssColor).pipe(
+function serverStylePatch(
+  tool: string,
+  layer: Layer,
+  styles: Parameters<typeof stylePatch>[1],
+  parent?: Layer,
+) {
+  return stylePatch(layer, styles, parseCssColor, parent).pipe(
     Effect.mapError(({ property }) => {
       const value = styles[property];
 
-      return (/^outline(?:-?color)?$/i.test(property) || /^background-?image$/i.test(property)) &&
+      return (/^outline(?:-?color)?$/i.test(property) ||
+        /^border(?:-?(?:top|right|bottom|left))?$/i.test(property) ||
+        /^background-?image$/i.test(property)) &&
         Predicate.isString(value) &&
         needsColorEngine(value)
         ? new BrowserRequired({
@@ -1405,6 +1445,84 @@ function buildTokenCommand<Id extends string, Value>(
   return Effect.succeed(change.modeId === undefined ? edit : { ...edit, modeId: change.modeId });
 }
 
+type ServerCreateTokenInput = Extract<
+  TokenCall,
+  { name: "create_tokens" }
+>["arguments"]["tokens"][number];
+
+function makeDefineThemeTokenCommand(
+  change: Exclude<ServerCreateTokenInput, { kind: "color" | "number" | "typography" }>,
+): ThemeTokenCommand {
+  const id = ThemeTokenId.make(crypto.randomUUID());
+
+  switch (change.kind) {
+    case "opacity":
+      return { kind: "define", tokenKind: "opacity", id, name: change.name, value: change.value };
+    case "radius":
+      return { kind: "define", tokenKind: "radius", id, name: change.name, value: change.value };
+    case "spacing":
+      return { kind: "define", tokenKind: "spacing", id, name: change.name, value: change.value };
+    case "container":
+      return {
+        kind: "define",
+        tokenKind: "container",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "breakpoint":
+      return {
+        kind: "define",
+        tokenKind: "breakpoint",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontFamily":
+      return {
+        kind: "define",
+        tokenKind: "fontFamily",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontWeight":
+      return {
+        kind: "define",
+        tokenKind: "fontWeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontSize":
+      return {
+        kind: "define",
+        tokenKind: "fontSize",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "lineHeight":
+      return {
+        kind: "define",
+        tokenKind: "lineHeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "letterSpacing":
+      return {
+        kind: "define",
+        tokenKind: "letterSpacing",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+  }
+
+  return change satisfies never;
+}
+
 const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
   file: DesignFile,
   call: TokenCall,
@@ -1437,7 +1555,7 @@ const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
       design = yield* changeNumberVariable(design, cmd).pipe(
         Effect.mapError(({ reason }) => reject(reason)),
       );
-    } else {
+    } else if (change.kind === "typography") {
       const cmd = yield* buildTokenCommand(change, design.typographyTokens, () =>
         TypographyTokenId.make(crypto.randomUUID()),
       );
@@ -1445,6 +1563,40 @@ const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
       design = yield* changeTypographyToken(design, cmd).pipe(
         Effect.mapError(({ reason }) => reject(reason)),
       );
+    } else if (!("id" in change)) {
+      const define: ThemeTokenCommand = makeDefineThemeTokenCommand(change);
+
+      design = yield* changeThemeToken(design, define).pipe(
+        Effect.mapError(({ reason }) => reject(reason)),
+      );
+    } else {
+      const current = design.themeTokens?.find(
+        (item) => item.id === change.id && item.kind === change.kind,
+      );
+
+      if ("delete" in change) {
+        if (current === undefined) return yield* reject("Token not found.");
+        design = yield* changeThemeToken(design, { kind: "delete", id: change.id }).pipe(
+          Effect.mapError(({ reason }) => reject(reason)),
+        );
+      } else if (current === undefined) {
+        return yield* reject("Token not found.");
+      } else if (!("value" in change)) {
+        design = yield* changeThemeToken(design, {
+          kind: "alias",
+          id: change.id,
+          name: change.name,
+          target: current.alias ?? null,
+        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+      } else {
+        design = yield* changeThemeToken(design, {
+          kind: "edit",
+          id: change.id,
+          name: change.name ?? current.name,
+          value: change.value,
+          ...(change.modeId !== undefined && { modeId: change.modeId }),
+        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+      }
     }
   }
 
@@ -1722,19 +1874,29 @@ function summarizeChangedNodes(
   return nodes;
 }
 
+function isResponsiveSizing(sizing: Layer["widthSizing"]): boolean {
+  return (
+    sizing !== undefined && (sizing.mode !== "fixed" || sizing.min !== null || sizing.max !== null)
+  );
+}
+
+function hasResponsiveSizing(layer: Layer): boolean {
+  return isResponsiveSizing(layer.widthSizing) || isResponsiveSizing(layer.heightSizing);
+}
+
 function needsLayoutMeasurementForReparent(
   scene: PureScene,
   layer: Layer,
   targetParent: LayerId | null,
 ): boolean {
-  if (layer.widthSizing !== undefined || layer.heightSizing !== undefined) return true;
+  if (hasResponsiveSizing(layer)) return true;
 
   for (const ancestor of [...ancestry(scene, layer.parent), ...ancestry(scene, targetParent)]) {
     if (ancestor.layout !== undefined && ancestor.layout.direction !== "free") {
       return true;
     }
 
-    if (ancestor.widthSizing !== undefined || ancestor.heightSizing !== undefined) {
+    if (hasResponsiveSizing(ancestor)) {
       return true;
     }
   }
@@ -1905,13 +2067,15 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
         if (
           !sameParent &&
-          (source.widthSizing?.mode === "fill" || source.heightSizing?.mode === "fill")
+          [source.widthSizing?.mode, source.heightSizing?.mode].some(
+            (mode) => mode === "fill" || mode === "relative",
+          )
         )
           return yield* new BrowserRequired({
             tool: "duplicate_nodes",
             requires: "browser layout measurement",
             message:
-              "Duplicating a layer that fills its container into another container requires a browser layout engine to keep its shown size.",
+              "Duplicating a layer sized by its container into another container requires a browser layout engine to keep its shown size.",
           });
 
         const copy = copyLayers(branch, freshLayerId, (item) => {
@@ -2392,6 +2556,8 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       const branch = descendants(source, new Set([id]));
       let nextDesign = design;
 
+      const before = siblings[index]?.id ?? null;
+
       if (from !== to || layer.parent !== parent) {
         if (layer.parent !== parent) {
           const originScene = indexPureScene(source);
@@ -2427,7 +2593,12 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           const combined: Sheet =
             from === to ? source : { ...source, layers: [...source.layers, ...dest.layers] };
 
-          const moved = yield* commit(combined, { kind: "reparent", parent, placements });
+          const moved = yield* commit(
+            combined,
+            from === to
+              ? { kind: "reparent", parent, placements, before }
+              : { kind: "reparent", parent, placements },
+          );
 
           if (from === to) {
             dest = moved;
@@ -2435,12 +2606,14 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
             dest = yield* commit(dest, {
               kind: "add",
               layers: moved.layers.filter((item) => branch.has(item.id)),
+              before,
             });
           }
         } else {
           dest = yield* commit(dest, {
             kind: "add",
             layers: source.layers.filter((item) => branch.has(item.id)),
+            before,
           });
         }
 
@@ -2448,15 +2621,11 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           const remaining = yield* commit(source, { kind: "remove", ids: new Set([id]) });
           nextDesign = replaceLayers(design, from.id, remaining.layers);
         }
+      } else {
+        dest = yield* commit(dest, { kind: "insert", id, before });
       }
 
-      const sorted = yield* commit(dest, {
-        kind: "insert",
-        id,
-        before: siblings[index]?.id ?? null,
-      });
-
-      design = replaceLayers(nextDesign, to.id, sorted.layers);
+      design = replaceLayers(nextDesign, to.id, dest.layers);
       affected.add(layer.parent ?? sourceRoot);
       affected.add(parent ?? destRoot);
       changed.add(id);
@@ -2620,18 +2789,26 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
     case "update_styles": {
       const edits = new Map<LayerId, Patch>();
+      const { updates } = call.arguments;
+      const byId = new Map(sheet.layers.map((item) => [item.id, item]));
 
-      for (const { nodeIds, styles } of call.arguments.updates) {
-        for (const id of nodeIds) {
-          const layer = yield* lookup(id);
-          const previous = edits.get(id);
-          const patch = yield* serverStylePatch(call.name, { ...layer, ...previous }, styles);
-          edits.set(id, { ...previous, ...patch });
-        }
+      for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
+        const layer = yield* lookup(id);
+        const parent = layer.parent === null ? undefined : byId.get(layer.parent);
+        const outer = parent && { ...parent, ...edits.get(parent.id) };
+
+        const patch = yield* serverStylePatch(
+          call.name,
+          { ...layer, ...edits.get(id) },
+          styles,
+          outer,
+        );
+
+        edits.set(id, { ...edits.get(id), ...patch });
       }
 
       commands = [{ kind: "change", edits }];
-      changed = [...edits.keys()];
+      changed = updatedIds(updates);
       removed = [];
       break;
     }

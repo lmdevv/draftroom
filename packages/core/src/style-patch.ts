@@ -3,6 +3,12 @@ import { borderInsets } from "./borders.ts";
 import { Color } from "./color.ts";
 import { expandedCorners, parseRadius } from "./corners.ts";
 import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
+import {
+  orderedFills,
+  parseBackgroundBlendMode,
+  primaryIndex,
+  solidFromGradient,
+} from "./fill-css.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
 import { parseGradientCss } from "./gradient-css.ts";
 import { GridAutoTracks, GridTracks } from "./grid.ts";
@@ -10,8 +16,10 @@ import type { Patch } from "./index.ts";
 import { setLayoutAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
   borderStyles,
+  type BlendMode,
   type Border,
   type BorderEdge,
+  type FillPaint,
   type GridDefinition,
   type Layer,
 } from "./model.ts";
@@ -19,24 +27,23 @@ import {
   normalizeOtherStyleProperty,
   OtherStyles,
   parseOtherStyleDeclaration,
+  splitTopLevel,
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { strokeOf } from "./paints.ts";
-import { fixedDimensions } from "./resize.ts";
+import { fixedDimensions, fixedSizing, parentContentBox, relativeSizing } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
+import { axisFields, stretchShares, withShares, type PinAxis } from "./stretch.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
 import {
   FontAxes,
   FontFeatures,
-  genericFontFamilies,
-  googleFamilyOf,
+  fontFamilyFor,
   isLineHeight,
-  LocalFamily,
   typographyOf,
   underlineBounds,
   underlineStyles,
-  webFontFor,
   type TextUnderline,
   type Typography,
 } from "./typography.ts";
@@ -51,7 +58,9 @@ type StyleProperty =
   | "width"
   | "height"
   | "left"
+  | "right"
   | "top"
+  | "bottom"
   | "fontSize"
   | "opacity"
   | "backgroundColor"
@@ -77,7 +86,9 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["width", "width"],
   ["height", "height"],
   ["left", "left"],
+  ["right", "right"],
   ["top", "top"],
+  ["bottom", "bottom"],
   ["fontSize", "fontSize"],
   ["font-size", "fontSize"],
   ["opacity", "opacity"],
@@ -261,6 +272,11 @@ const boxShadowNames: ReadonlySet<string> = new Set(["boxShadow", "box-shadow"])
 
 const backgroundImageNames: ReadonlySet<string> = new Set(["backgroundImage", "background-image"]);
 
+const backgroundBlendModeNames: ReadonlySet<string> = new Set([
+  "backgroundBlendMode",
+  "background-blend-mode",
+]);
+
 const wrapValues: ReadonlyMap<string, NonNullable<TextLayout["textWrap"]>> = new Map([
   ["wrap", "normal"],
   ["nowrap", "none"],
@@ -349,19 +365,19 @@ const defaultFreeLayout: FrameLayout = {
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 
+const percentPattern = /^(\d+(?:\.\d+)?|\.\d+)%$/;
+
+const signedPercentPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/;
+
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
 
 const isOtherStyles = Schema.is(OtherStyles);
 
-const isLocalFamily = Schema.is(LocalFamily);
-
 const decodeAxes = Schema.decodeUnknownOption(FontAxes);
 
 const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
-
-const genericSet = new Set<string>(genericFontFamilies);
 
 const underlineStyleSet = new Set<string>(underlineStyles);
 
@@ -374,6 +390,26 @@ function normalizeZero(value: number): number {
 function parsePixel(value: StyleValue): number | undefined {
   if (Predicate.isNumber(value)) return Number.isFinite(value) ? normalizeZero(value) : undefined;
   const match = pixelPattern.exec(value.trim());
+
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseFloat(match[1]);
+
+  return Number.isFinite(parsed) ? normalizeZero(parsed) : undefined;
+}
+
+function parsePercent(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const match = percentPattern.exec(value.trim());
+
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseFloat(match[1]);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? normalizeZero(parsed) : undefined;
+}
+
+function parseSignedPercent(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const match = signedPercentPattern.exec(value.trim());
 
   if (match?.[1] === undefined) return undefined;
   const parsed = Number.parseFloat(match[1]);
@@ -410,28 +446,7 @@ function parsePaint(value: StyleValue): string | undefined {
 }
 
 function parseFontFamily(value: StyleValue): Typography["family"] | undefined {
-  if (Predicate.isNumber(value)) return undefined;
-
-  const trimmed = value
-    .trim()
-    .replace(/^(['"])(.*)\1$/, "$2")
-    .trim();
-
-  if (trimmed === "") return undefined;
-
-  const web = webFontFor(trimmed);
-
-  if (web !== undefined) return web;
-
-  const lower = trimmed.toLowerCase();
-
-  for (const generic of genericFontFamilies) {
-    if (generic === lower && genericSet.has(lower)) return generic;
-  }
-
-  if (isLocalFamily(trimmed)) return trimmed;
-
-  return googleFamilyOf(trimmed);
+  return Predicate.isNumber(value) ? undefined : fontFamilyFor(value);
 }
 
 function parseFontWeight(value: StyleValue): number | undefined {
@@ -769,6 +784,27 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     return layer.kind !== "Text" || verticalAlign === undefined ? undefined : { verticalAlign };
   }
 
+  if (key === "width" || key === "height") {
+    const pct = parsePercent(value);
+
+    if (pct !== undefined) {
+      if (layer.parent === null) return undefined;
+      const pinAxis = key === "width" ? "horizontal" : "vertical";
+
+      const clearedPin =
+        layer.pins?.[pinAxis] === "scale"
+          ? { pins: { ...layer.pins, [pinAxis]: "start" as const } }
+          : undefined;
+
+      const sized =
+        key === "width"
+          ? { widthSizing: relativeSizing(pct, layer.widthSizing) }
+          : { heightSizing: relativeSizing(pct, layer.heightSizing) };
+
+      return clearedPin === undefined ? sized : { ...sized, ...clearedPin };
+    }
+  }
+
   const px = parsePixel(value);
 
   if (px === undefined) return undefined;
@@ -782,6 +818,9 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
       return { x: px };
     case "top":
       return { y: px };
+    case "right":
+    case "bottom":
+      return undefined;
     case "fontSize":
       return layer.kind === "Text" && px > 0 ? { fontSize: px } : undefined;
   }
@@ -889,26 +928,70 @@ function parseBorderEdgeShorthand(
   };
 }
 
+const borderSideOf = {
+  borderTop: "top",
+  borderRight: "right",
+  borderBottom: "bottom",
+  borderLeft: "left",
+} as const;
+
+type BorderSide = "top" | "right" | "bottom" | "left";
+
+type ExpandedBorderSides = {
+  readonly top: BorderEdge;
+  readonly right: BorderEdge;
+  readonly bottom: BorderEdge;
+  readonly left: BorderEdge;
+  readonly placement?: Border["placement"];
+};
+
+function hiddenSide(edge: BorderEdge): BorderEdge {
+  return edge.width > 0
+    ? { ...edge, visible: false }
+    : { ...Struct.omit(edge, ["visible"]), width: 0 };
+}
+
+/** All four sides. With `asShown`, the sides of a border that is off are hidden one by one. */
+function expandBorderSides(current: Border, asShown: boolean): ExpandedBorderSides {
+  const top: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style", "visible"]);
+  const uniform = Struct.omit(top, ["visible"]);
+  const hide = asShown && current.enabled === false;
+  const side = (edge: BorderEdge) => (hide ? hiddenSide(edge) : edge);
+
+  return {
+    top: side(top),
+    right: side(current.sides?.right ?? uniform),
+    bottom: side(current.sides?.bottom ?? uniform),
+    left: side(current.sides?.left ?? uniform),
+    ...(current.placement !== undefined && { placement: current.placement }),
+  };
+}
+
+function updateBorderSide(current: Border, side: BorderSide, parsed: BorderEdge | null): Border {
+  // Setting one side turns the border on, which must not bring back the other sides.
+  const expanded = expandBorderSides(current, parsed !== null);
+  const edges = { ...expanded, [side]: parsed ?? hiddenSide(expanded[side]) };
+
+  return {
+    ...edges.top,
+    enabled: parsed === null ? (current.enabled ?? true) : true,
+    ...(expanded.placement !== undefined && { placement: expanded.placement }),
+    sides: { right: edges.right, bottom: edges.bottom, left: edges.left },
+  };
+}
+
 function applyBorderProperty(
   current: Border,
   prop: BorderProperty,
   raw: StyleValue,
   parseColor: (value: string) => ParsedCssColor | undefined,
 ): Border | undefined {
-  const baseEdge: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style"]);
-
   if (prop === "border") {
     const parsed = parseBorderEdgeShorthand(raw, parseColor);
 
     if (parsed === undefined) return undefined;
 
-    if (parsed === null) {
-      return {
-        ...Struct.omit(current, ["sides"]),
-        width: 0,
-        enabled: false,
-      };
-    }
+    if (parsed === null) return { ...current, enabled: false };
 
     return {
       ...Struct.pick(current, ["placement"]),
@@ -922,7 +1005,7 @@ function applyBorderProperty(
 
     if (px === undefined) return undefined;
 
-    return { ...Struct.omit(current, ["sides"]), width: px, enabled: px > 0 };
+    return { ...Struct.omit(current, ["sides", "visible"]), width: px, enabled: px > 0 };
   }
 
   if (prop === "borderStyle") {
@@ -963,31 +1046,8 @@ function applyBorderProperty(
   const parsed = parseBorderEdgeShorthand(raw, parseColor);
 
   if (parsed === undefined) return undefined;
-  const edge: BorderEdge = parsed ?? { width: 0, color: baseEdge.color };
-  const sides = current.sides ?? { right: baseEdge, bottom: baseEdge, left: baseEdge };
 
-  if (prop === "borderTop") {
-    return {
-      ...Struct.pick(current, ["placement"]),
-      ...edge,
-      enabled: true,
-      sides,
-    };
-  }
-
-  const sideKeyByProp = {
-    borderRight: "right",
-    borderBottom: "bottom",
-    borderLeft: "left",
-  } as const;
-
-  const sideKey = sideKeyByProp[prop];
-
-  return {
-    ...current,
-    enabled: true,
-    sides: { ...sides, [sideKey]: edge },
-  };
+  return updateBorderSide(current, borderSideOf[prop], parsed);
 }
 
 function setFramePadding(
@@ -1391,17 +1451,85 @@ function applyLayoutUpdates(
   return Effect.succeed(layout);
 }
 
+type InsetKey = "left" | "right" | "top" | "bottom";
+
+type ScaleInsetEntry = { readonly property: string; readonly value: number };
+
+type ScaleInsets = Partial<Record<InsetKey, ScaleInsetEntry>>;
+
+const defaultPins = { horizontal: "start", vertical: "start" } as const;
+
+function applyScaleInsetAxis(
+  layer: Layer,
+  parent: Layer | undefined,
+  axis: PinAxis,
+  startEntry: ScaleInsetEntry | undefined,
+  endEntry: ScaleInsetEntry | undefined,
+  seen: ReadonlySet<StyleProperty>,
+  patch: Patch,
+): string | undefined {
+  if (startEntry === undefined && endEntry === undefined) return undefined;
+  const firstProp = (startEntry ?? endEntry)?.property ?? "left";
+
+  if (layer.parent === null || parent === undefined) return firstProp;
+  const lengthKey = axisFields[axis].length;
+
+  if (seen.has(lengthKey)) return firstProp;
+  const inner = parentContentBox(parent, false)[lengthKey];
+
+  if (inner <= 0) return firstProp;
+  const currentPin = (patch.pins ?? layer.pins)?.[axis];
+  const both = startEntry !== undefined && endEntry !== undefined;
+
+  if (!both && currentPin !== "scale") return firstProp;
+  const { origin, sizing } = axisFields[axis];
+  const kept = stretchShares(layer, axis, inner);
+
+  // A pixel start in the same update replaces the old one. Its share depends on the parent, which
+  // the same call can still resize, so the edit itself turns it into one.
+  const start = startEntry?.value ?? kept?.start;
+  const end = endEntry?.value ?? kept?.end;
+  const at = patch[origin];
+
+  if (start === undefined || end === undefined) return firstProp;
+
+  if ((startEntry === undefined && at !== undefined ? (at / inner) * 100 : start) + end >= 100)
+    return firstProp;
+  const currentSizing = patch[sizing] ?? layer[sizing];
+
+  Object.assign(patch, {
+    pins: withShares({ ...(patch.pins ?? layer.pins ?? defaultPins), [axis]: "scale" }, axis, {
+      start,
+      end,
+    }),
+  });
+
+  if (currentSizing !== undefined && currentSizing.mode !== "fixed") {
+    Object.assign(patch, { [sizing]: fixedSizing(currentSizing) });
+  }
+
+  return undefined;
+}
+
+function withBlendMode(paint: FillPaint, mode: BlendMode): FillPaint {
+  const base = Struct.omit(paint, ["fillBlendMode"]);
+
+  return mode === "normal" ? base : { ...base, fillBlendMode: mode };
+}
+
 /**
  * Translate an `update_styles` payload into a layer patch.
  *
  * The whole update fails if any property is invalid or two names address the same field.
  *
  * @param parseColor - Reads outline colors. Other paints accept only document color syntax.
+ * @param parent - Immediate parent layer, needed to check percentage insets.
  */
 export function stylePatch(
   layer: Layer,
   styles: Readonly<Record<string, StyleValue>>,
   parseColor: (value: string) => ParsedCssColor | undefined,
+  parent?: Layer,
 ): Effect.Effect<Patch, InvalidStyle> {
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
@@ -1416,7 +1544,9 @@ export function stylePatch(
 
   const otherPropsSeen = new Set<string>();
   const shadowUpdate: ParsedShadows = {};
+  const scaleInsets: ScaleInsets = {};
   let backgroundImage: { readonly property: string; readonly value: string } | undefined;
+  let backgroundBlendMode: { readonly property: string; readonly value: string } | undefined;
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
@@ -1427,10 +1557,25 @@ export function stylePatch(
       continue;
     }
 
+    if (backgroundBlendModeNames.has(property)) {
+      if (layer.group === true || backgroundBlendMode !== undefined || Predicate.isNumber(raw))
+        return Effect.fail(new InvalidStyle({ property }));
+      backgroundBlendMode = { property, value: raw };
+      continue;
+    }
+
     const borderProp = borderProperties.get(property);
 
     if (borderProp !== undefined) {
-      if (layer.group === true || layer.kind === "Text" || borderPropsSeen.has(borderProp))
+      const isSide = Object.hasOwn(borderSideOf, borderProp);
+
+      if (
+        layer.group === true ||
+        layer.kind === "Text" ||
+        borderPropsSeen.has(borderProp) ||
+        (isSide && layer.kind === "Path") ||
+        (borderProp === "border" && borderPropsSeen.size > 0)
+      )
         return Effect.fail(new InvalidStyle({ property }));
       const current = patch.border ?? strokeOf(layer);
       const next = applyBorderProperty(current, borderProp, raw, parseColor);
@@ -1630,11 +1775,56 @@ export function stylePatch(
     }
 
     if (seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
+
+    if (key === "left" || key === "right" || key === "top" || key === "bottom") {
+      const pct = parseSignedPercent(raw);
+
+      if (pct !== undefined) {
+        scaleInsets[key] = { property, value: pct };
+        seen.add(key);
+        continue;
+      }
+    }
+
     const change = propertyPatch({ ...layer, ...patch }, key, raw);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);
     seen.add(key);
+  }
+
+  const badHorizontal = applyScaleInsetAxis(
+    layer,
+    parent,
+    "horizontal",
+    scaleInsets.left,
+    scaleInsets.right,
+    seen,
+    patch,
+  );
+
+  if (badHorizontal !== undefined)
+    return Effect.fail(new InvalidStyle({ property: badHorizontal }));
+
+  const badVertical = applyScaleInsetAxis(
+    layer,
+    parent,
+    "vertical",
+    scaleInsets.top,
+    scaleInsets.bottom,
+    seen,
+    patch,
+  );
+
+  if (badVertical !== undefined) return Effect.fail(new InvalidStyle({ property: badVertical }));
+
+  let parsedBlendModes: readonly BlendMode[] | undefined;
+
+  if (backgroundBlendMode !== undefined) {
+    parsedBlendModes = parseBackgroundBlendMode(backgroundBlendMode.value);
+
+    if (parsedBlendModes === undefined)
+      return Effect.fail(new InvalidStyle({ property: backgroundBlendMode.property }));
   }
 
   if (backgroundImage !== undefined) {
@@ -1643,17 +1833,85 @@ export function stylePatch(
     const effective = { ...layer, ...patch };
     const inset = borderInsets(effective.border);
 
-    const parsed = parseGradientCss(backgroundImage.value, parseColor, {
+    const box = {
       width: Math.max(0, effective.width - inset.left - inset.right),
       height: Math.max(0, effective.height - inset.top - inset.bottom),
+    };
+
+    const parts = splitTopLevel(backgroundImage.value, ",");
+
+    if (parts === undefined || parts.length === 0)
+      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+
+    if (parts.length === 1) {
+      const parsed = parseGradientCss(backgroundImage.value, parseColor, box);
+
+      if (parsed === undefined)
+        return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+      const mode = parsedBlendModes?.[0];
+      Object.assign(
+        patch,
+        layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
+      );
+
+      if (mode !== undefined) Object.assign(patch, { fillBlendMode: mode });
+    } else {
+      const paints: FillPaint[] = [];
+
+      for (const [index, part] of parts.entries()) {
+        const parsed = parseGradientCss(part, parseColor, box);
+
+        if (parsed === undefined)
+          return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+        const solid = solidFromGradient(parsed);
+
+        const basePaint: FillPaint =
+          solid === undefined
+            ? { fill: parsed, fillEnabled: true, fillOpacity: 1 }
+            : { fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity };
+
+        const mode = parsedBlendModes?.[index % parsedBlendModes.length] ?? "normal";
+        paints.push(withBlendMode(basePaint, mode));
+      }
+
+      const [first, ...below] = paints;
+
+      if (first === undefined)
+        return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
+
+      Object.assign(patch, {
+        fill: first.fill,
+        fillEnabled: first.fillEnabled,
+        fillOpacity: first.fillOpacity,
+        fillBlendMode: first.fillBlendMode ?? "normal",
+        fillStack: { above: [], below },
+      });
+    }
+  } else if (parsedBlendModes !== undefined) {
+    const effective = { ...layer, ...patch };
+    const rows = orderedFills(effective);
+    const primary = primaryIndex(effective);
+    let visibleIndex = 0;
+
+    const updated = rows.map((row) => {
+      if (!row.fillEnabled) return row;
+      const mode = parsedBlendModes[visibleIndex % parsedBlendModes.length] ?? "normal";
+      visibleIndex += 1;
+
+      return withBlendMode(row, mode);
     });
 
-    if (parsed === undefined)
-      return Effect.fail(new InvalidStyle({ property: backgroundImage.property }));
-    Object.assign(
-      patch,
-      layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
-    );
+    const primaryRow = updated[primary];
+
+    if (primaryRow !== undefined) {
+      Object.assign(patch, { fillBlendMode: primaryRow.fillBlendMode ?? "normal" });
+    }
+
+    if (effective.fillStack !== undefined) {
+      Object.assign(patch, {
+        fillStack: { above: updated.slice(0, primary), below: updated.slice(primary + 1) },
+      });
+    }
   }
 
   if (shadowUpdate.boxShadow !== undefined || shadowUpdate.dropShadow !== undefined) {
@@ -1667,6 +1925,7 @@ export function stylePatch(
     seen.size === 0 &&
     corners.size === 0 &&
     backgroundImage === undefined &&
+    backgroundBlendMode === undefined &&
     shadowUpdate.boxShadow === undefined &&
     filterTargetsSeen.size === 0 &&
     borderPropsSeen.size === 0 &&

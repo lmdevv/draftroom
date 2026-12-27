@@ -18,7 +18,7 @@ import {
   ChevronRight,
   Circle,
   Component,
-  Diamond,
+  Hexagon,
   CodeXml,
   Columns2,
   Copy,
@@ -44,28 +44,32 @@ import {
 } from "lucide-react";
 import {
   activePage,
+  editableRoots,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
   setLayoutAlign,
   setLayoutDirection,
+  sizingLimits,
   typographyOf,
   type BasicAlign,
   type DesignFile,
   type FrameLayout,
   type LayoutDirection,
-  movableLayer,
   type Layer,
   type LayerId,
   type LayerOrder,
+  type LayerSizing,
   type RowAlign,
+  type SizingMode,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
-import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { InstanceInspectorHeader } from "./component-controls.tsx";
+import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
@@ -83,13 +87,23 @@ import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { OtherStylesControls } from "./other-styles-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
-import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
-import { session } from "./session.ts";
+import {
+  MetricInput,
+  NumberField,
+  SelectField,
+  SizeInput,
+  update,
+  type Choice,
+} from "./inspector-fields.tsx";
+import type { SizeFieldValue } from "./number-entry.ts";
+import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
+import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
 const icons = {
@@ -167,15 +181,21 @@ type LayerProps = {
   readOnly?: boolean;
   folded: ReadonlySet<LayerId>;
   toggleFold: (id: LayerId) => void;
+  openFolds: (ids: readonly LayerId[]) => void;
   scene: Scene;
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, click: RowClick) => void;
-  reparent: (id: LayerId, parent: LayerId | null) => void;
+  reparent: (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => void;
+  renamingId: LayerId | null;
+  startRename: (id: LayerId) => void;
+  stopRename: () => void;
   /** Open the layer menu at a point after making the row part of the selection. */
   openMenu: (at: { readonly x: number; readonly y: number }) => void;
 };
 
-type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
+type ActiveDrop =
+  | { readonly kind: "row"; readonly row: LayerId; readonly drop: RowDrop }
+  | { readonly kind: "root" };
 
 const stackIcons = new Map<string | undefined, typeof Rows2>([
   ["row", Columns2],
@@ -186,7 +206,7 @@ const stackIcons = new Map<string | undefined, typeof Rows2>([
 function rowIcon(layer: Layer) {
   if (layer.componentId || layer.variantOf) return Component;
 
-  if (layer.instanceOf) return Diamond;
+  if (layer.instanceOf) return Hexagon;
 
   if (layer.group === true) return Group;
 
@@ -206,53 +226,67 @@ export const Layers = memo(function Layers({
   reparent,
   folded,
   toggleFold,
+  openFolds,
+  renamingId,
+  startRename,
+  stopRename,
   openMenu,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
-  const [dragging, setDragging] = useState<LayerId | null>(null);
-  const [target, setTarget] = useState<Drop | undefined>(undefined);
+  const [dragging, setDragging] = useState<ReadonlySet<LayerId> | null>(null);
+  const [target, setTarget] = useState<ActiveDrop | undefined>(undefined);
 
   function endDrag() {
     setDragging(null);
     setTarget(undefined);
   }
 
-  function dropEvents(id: LayerId | null) {
-    if (dragging === null || dragging === id) return {};
-    const source = scene.byId.get(dragging);
+  function resolveAt(
+    event: DragEvent<HTMLElement>,
+    id: LayerId,
+    depth: number,
+  ): RowDrop | undefined {
+    if (dragging === null) return undefined;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const fraction = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+    const item = event.currentTarget.querySelector<HTMLElement>(".item");
+    const iconLeft = item?.getBoundingClientRect().left ?? rect.left + depth * LAYER_INDENT + 27;
 
-    if (source === undefined) return {};
-    const row = id === null ? undefined : scene.byId.get(id);
-    const canNest = movableLayer(scene.byId, dragging, id) !== undefined;
+    return resolveRowDrop({
+      scene,
+      folded,
+      dragged: dragging,
+      target: id,
+      fraction,
+      x: event.clientX - iconLeft,
+    });
+  }
 
-    const siblings =
-      row !== undefined && row.parent === source.parent
-        ? scene.children.get(source.parent)
-        : undefined;
-
-    if (!canNest && siblings === undefined) return {};
-
-    function edgeAt(event: DragEvent<HTMLElement>): Drop["edge"] | undefined {
-      if (siblings !== undefined) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const ratio = (event.clientY - box.top) / box.height;
-
-        if (ratio < (canNest ? 0.25 : 0.5)) return "above";
-
-        if (ratio > (canNest ? 0.75 : 0.5) || !canNest) return "below";
-      }
-
-      return canNest ? "inside" : undefined;
-    }
+  function rowDropEvents(id: LayerId, depth: number) {
+    if (dragging === null) return {};
 
     function over(event: DragEvent<HTMLElement>) {
-      const edge = edgeAt(event);
+      const drop = resolveAt(event, id, depth);
 
-      if (edge === undefined) return;
+      if (drop === undefined) {
+        setTarget((current) =>
+          current?.kind === "row" && current.row === id ? undefined : current,
+        );
+
+        return;
+      }
+
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       setTarget((current) =>
-        current?.id === id && current.edge === edge ? current : { id, edge },
+        current?.kind === "row" &&
+        current.row === id &&
+        current.drop.parent === drop.parent &&
+        current.drop.before === drop.before &&
+        current.drop.depth === drop.depth &&
+        current.drop.indicator === drop.indicator
+          ? current
+          : { kind: "row", row: id, drop },
       );
     }
 
@@ -265,23 +299,49 @@ export const Layers = memo(function Layers({
           event.currentTarget.contains(event.relatedTarget)
         )
           return;
-        setTarget((current) => (current?.id === id ? undefined : current));
+        setTarget((current) =>
+          current?.kind === "row" && current.row === id ? undefined : current,
+        );
       },
       onDrop(event: DragEvent<HTMLElement>) {
         event.preventDefault();
+        const dragged = dragging;
+        const drop = resolveAt(event, id, depth);
         endDrag();
-        const edge = edgeAt(event);
 
-        if (edge === "inside") reparent(source.id, id);
-        else if (edge !== undefined && siblings !== undefined) {
-          // The tree lists siblings in paint order, so the front layer comes last.
-          const at = siblings.findIndex((layer) => layer.id === id) + (edge === "below" ? 1 : 0);
-          const before = siblings[at]?.id ?? null;
+        if (drop === undefined) return;
 
-          if (before === source.id || siblings[at - 1]?.id === source.id) return;
-          session.dispatch({ kind: "insert", id: source.id, before });
-          select(source, "only");
-        }
+        if (drop.parent !== null && folded.has(drop.parent)) openFolds([drop.parent]);
+        reparent(dragged, drop.parent, drop.before);
+      },
+    };
+  }
+
+  function overRoot(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setTarget((current) => (current?.kind === "root" ? current : { kind: "root" }));
+  }
+
+  function rootDropEvents() {
+    if (dragging === null || !canMoveToCanvas(scene, dragging)) return {};
+
+    return {
+      onDragEnter: overRoot,
+      onDragOver: overRoot,
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setTarget((current) => (current?.kind === "root" ? undefined : current));
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        event.preventDefault();
+        const dragged = dragging;
+        endDrag();
+        reparent(dragged, null);
       },
     };
   }
@@ -294,16 +354,34 @@ export const Layers = memo(function Layers({
 
       const closed = folded.has(id);
       const blockedBranch = ancestorBlocked || locked || hidden;
-      const isDragging = dragging === id;
-      const edge = target?.id === id ? target.edge : undefined;
+      const isRenaming = !readOnly && !blockedBranch && renamingId === id;
+      const isDragging = dragging?.has(id) === true;
+      const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
+      const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
+
+      const iconClass = layer.instanceOf
+        ? "instance-icon"
+        : layer.componentId || layer.variantOf
+          ? "component-icon"
+          : undefined;
 
       return (
         <div key={id}>
           <div
             className={"row" + (selected.has(id) ? " chosen" : "")}
-            style={{ paddingLeft: depth * 14 + 5 }}
+            style={{ paddingLeft: depth * LAYER_INDENT + 5 }}
+            {...(readOnly || renamingId !== null ? {} : rowDropEvents(id, depth))}
           >
+            {activeDrop !== undefined && activeDrop.indicator !== "inside" ? (
+              <div
+                className="drop-line"
+                aria-hidden="true"
+                data-edge={activeDrop.indicator}
+                data-depth={activeDrop.depth}
+                style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
+              />
+            ) : null}
             {scene.children.has(id) ? (
               <button
                 aria-expanded={!closed}
@@ -315,59 +393,93 @@ export const Layers = memo(function Layers({
             ) : (
               <span className="spacer" />
             )}
-            <button
-              className={
-                "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
-              }
-              aria-pressed={selected.has(id)}
-              data-row={id}
-              title={containsSelection.has(id) ? "Contains selection" : undefined}
-              draggable={!readOnly && !blockedBranch}
-              data-edge={edge}
-              data-dragging={isDragging ? "true" : undefined}
-              data-drop-target={isDropTarget ? "true" : undefined}
-              onClick={(e) =>
-                select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
-              }
-              onContextMenu={(event) => {
-                event.preventDefault();
+            {isRenaming ? (
+              <div className="item renaming" data-row={id}>
+                <Icon className={iconClass} />
+                <RowName
+                  key={id}
+                  layer={layer}
+                  onFinish={stopRename}
+                  onStep={(step) => {
+                    const next = nextRenameTarget(scene, folded, id, step);
 
-                if (!selected.has(id)) select(layer, "only");
-                openMenu({ x: event.clientX, y: event.clientY });
-              }}
-              onDragStart={(e) => {
-                if (readOnly || blockedBranch) {
-                  e.preventDefault();
-
-                  return;
-                }
-
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", id);
-                setDragging(id);
-              }}
-              onDragEnd={endDrag}
-              {...(readOnly ? {} : dropEvents(id))}
-              style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
-            >
-              <Icon
-                data-layer-icon={hasShader(layer) ? "shader" : undefined}
+                    if (next === null) stopRename();
+                    else startRename(next);
+                  }}
+                />
+              </div>
+            ) : (
+              <button
                 className={
-                  layer.componentId || layer.variantOf || layer.instanceOf
-                    ? "component-icon"
-                    : undefined
+                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
                 }
-              />
-              <span>{layer.name}</span>
-              {containsSelection.has(id) ? (
-                <span className="selection-dot" aria-hidden="true" />
-              ) : null}
-              {layer.pins != null ? (
-                <span className="pin" title="Absolute position">
-                  <PinIcon aria-hidden="true" />
-                </span>
-              ) : null}
-            </button>
+                aria-pressed={selected.has(id)}
+                data-row={id}
+                title={containsSelection.has(id) ? "Contains selection" : undefined}
+                draggable={!readOnly && !blockedBranch && renamingId === null}
+                data-edge={edge}
+                data-dragging={isDragging ? "true" : undefined}
+                data-drop-target={isDropTarget ? "true" : undefined}
+                onClick={(e) =>
+                  select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+                }
+                onDoubleClick={(e) => {
+                  if (
+                    !readOnly &&
+                    !blockedBranch &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey
+                  )
+                    startRename(id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  if (!selected.has(id)) select(layer, "only");
+                  openMenu({ x: event.clientX, y: event.clientY });
+                }}
+                onDragStart={(e) => {
+                  if (readOnly || blockedBranch || renamingId !== null) {
+                    e.preventDefault();
+
+                    return;
+                  }
+
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", id);
+
+                  if (selected.has(id)) {
+                    // A row inside another selected layer moves with that layer, as on the canvas.
+                    setDragging(
+                      new Set(
+                        editableRoots([...scene.byId.values()], selected).map((item) => item.id),
+                      ),
+                    );
+                  } else {
+                    select(layer, "only");
+                    setDragging(new Set([id]));
+                  }
+                }}
+                onDragEnd={endDrag}
+                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+              >
+                <Icon
+                  className={iconClass}
+                  data-layer-icon={hasShader(layer) ? "shader" : undefined}
+                />
+                <span>{layer.name}</span>
+                {containsSelection.has(id) ? (
+                  <span className="selection-dot" aria-hidden="true" />
+                ) : null}
+                {layer.pins != null ? (
+                  <span className="pin" title="Absolute position">
+                    <PinIcon aria-hidden="true" />
+                  </span>
+                ) : null}
+              </button>
+            )}
             {readOnly ? null : (
               <>
                 <button
@@ -396,12 +508,12 @@ export const Layers = memo(function Layers({
   return (
     <>
       {branch(null, 0, false)}
-      {dragging !== null && movableLayer(scene.byId, dragging, null) !== undefined ? (
+      {dragging !== null && canMoveToCanvas(scene, dragging) ? (
         <div
-          className={"drop-root" + (target?.id === null ? " drop-target" : "")}
+          className={"drop-root" + (target?.kind === "root" ? " drop-target" : "")}
           data-testid="drop-root"
-          data-drop-target={target?.id === null ? "true" : undefined}
-          {...dropEvents(null)}
+          data-drop-target={target?.kind === "root" ? "true" : undefined}
+          {...rootDropEvents()}
         >
           Move to canvas
         </div>
@@ -420,20 +532,17 @@ type LayerPins = NonNullable<Layer["pins"]>;
 
 type Pin = LayerPins["horizontal"];
 
-type LayerSizing = NonNullable<Layer["widthSizing"]>;
-
-export type SizingMode = LayerSizing["mode"];
+export type { SizingMode };
 
 type PositionMode = "flow" | "absolute";
 
 const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
 
-const defaultSizing: LayerSizing = { mode: "fixed", min: null, max: null };
-
 const allSizingOptions: readonly Choice<SizingMode>[] = [
   { value: "fixed", label: "Fixed" },
-  { value: "hug", label: "Hug" },
   { value: "fill", label: "Fill" },
+  { value: "relative", label: "Relative" },
+  { value: "hug", label: "Fit" },
 ];
 
 function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<SizingMode>[] {
@@ -441,11 +550,11 @@ function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<Sizin
     (option) =>
       option.value === "fixed" ||
       (option.value === "hug" && canHug) ||
-      (option.value === "fill" && canFill),
+      ((option.value === "fill" || option.value === "relative") && canFill),
   );
 }
 
-/** Stored hug/fill modes fall back to fixed whenever the layer cannot use them. */
+/** Stored hug/fill/relative modes fall back to fixed whenever the layer cannot use them. */
 function effectiveSizingMode(
   sizing: LayerSizing | undefined,
   canHug: boolean,
@@ -453,7 +562,8 @@ function effectiveSizingMode(
 ): SizingMode {
   const mode = sizing?.mode ?? "fixed";
 
-  if ((mode === "hug" && !canHug) || (mode === "fill" && !canFill)) return "fixed";
+  if ((mode === "hug" && !canHug) || ((mode === "fill" || mode === "relative") && !canFill))
+    return "fixed";
 
   return mode;
 }
@@ -465,6 +575,12 @@ const canFill = (layer: Layer) => layer.parent !== null;
 const modeFor = (layer: Layer, field: "widthSizing" | "heightSizing") =>
   effectiveSizingMode(layer[field], canHug(layer), canFill(layer));
 
+const sizeEditable = (layer: Layer, field: "widthSizing" | "heightSizing") => {
+  const mode = modeFor(layer, field);
+
+  return mode === "fixed" || mode === "relative";
+};
+
 const positionOptions: readonly Choice<PositionMode>[] = [
   { value: "flow", label: "Flow" },
   { value: "absolute", label: "Absolute" },
@@ -472,16 +588,18 @@ const positionOptions: readonly Choice<PositionMode>[] = [
 
 const horizontalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Left" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Right" },
-  { value: "stretch", label: "Left & right" },
+  { value: "stretch", label: "Left + Right" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const verticalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Top" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Bottom" },
-  { value: "stretch", label: "Top & bottom" },
+  { value: "stretch", label: "Top + Bottom" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const starterLayout: FrameLayout = {
@@ -550,7 +668,13 @@ function stackOf(layer: Layer): StackLayout | undefined {
   return layout?.direction === "row" || layout?.direction === "column" ? layout : undefined;
 }
 
-function FrameControls({ layers }: { layers: readonly Layer[] }) {
+function FrameControls({
+  layers,
+  themeTokens,
+}: {
+  layers: readonly Layer[];
+  themeTokens?: DesignFile["themeTokens"];
+}) {
   const first = layers[0];
 
   if (first === undefined) return null;
@@ -741,6 +865,33 @@ function FrameControls({ layers }: { layers: readonly Layer[] }) {
           onChange={(next) => editLayers(layers, () => ({ overflow: next }))}
         />
       </div>
+      {layers.length === 1 && first.layout !== undefined && first.layout.direction !== "free" ? (
+        <>
+          <TokenBindingSelect
+            layerId={first.id}
+            property="padding"
+            label="Padding token"
+            binding={first.tokenBindings?.padding}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={first.id}
+            property="gap"
+            label="Gap token"
+            binding={first.tokenBindings?.gap}
+            tokens={themeTokens}
+          />
+          {first.layout.direction === "grid" || first.layout.wrap?.enabled === true ? (
+            <TokenBindingSelect
+              layerId={first.id}
+              property="lineGap"
+              label="Line gap token"
+              binding={first.tokenBindings?.lineGap}
+              tokens={themeTokens}
+            />
+          ) : null}
+        </>
+      ) : null}
     </section>
   );
 }
@@ -807,7 +958,7 @@ function SizeLimits({ layers }: { layers: readonly Layer[] }) {
         other={opposite}
         onCommit={(next) =>
           editLayers(layers, (layer) => ({
-            [field]: { ...defaultSizing, ...layer[field], [bound]: next },
+            [field]: sizingLimits(layer[field], { [bound]: next }),
           }))
         }
       />
@@ -899,7 +1050,6 @@ type Details = {
   resizeSelection: (action: ResizeAction) => void;
   sample: (channel: SampleTarget, layers?: readonly Layer[]) => void;
   swap: () => void;
-  nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
@@ -919,6 +1069,12 @@ type Details = {
     layers: readonly Layer[],
     field: "widthSizing" | "heightSizing",
     mode: SizingMode,
+  ) => void;
+  setSize: (layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) => void;
+  previewSize: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue | null,
   ) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
@@ -941,7 +1097,6 @@ export function Inspector({
   resizeSelection,
   swap,
   sample,
-  nameRef,
   order,
   arrangement,
   exportControls,
@@ -958,13 +1113,15 @@ export function Inspector({
   remove,
   setAbsolute,
   setSizing,
+  setSize,
+  previewSize,
   group,
   ungroup,
   wrap,
   addsFlex,
   removeLayout,
 }: Details) {
-  const { colorTokens, typographyTokens, numberVariables } = design;
+  const { colorTokens, typographyTokens, numberVariables, themeTokens } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
   const rendered = useRenderedLayers(layers, stage);
@@ -1002,9 +1159,11 @@ export function Inspector({
     const Icon =
       inspected === undefined
         ? undefined
-        : inspected.group === true
-          ? Group
-          : icons[inspected.kind];
+        : inspected.instanceOf !== undefined
+          ? Hexagon
+          : inspected.group === true
+            ? Group
+            : icons[inspected.kind];
 
     return (
       <aside className="right" data-viewer-inspector="true">
@@ -1337,7 +1496,7 @@ export function Inspector({
       layers.filter(
         (layer) =>
           (mode !== "hug" || canHug(layer)) &&
-          (mode !== "fill" || canFill(layer)) &&
+          ((mode !== "fill" && mode !== "relative") || canFill(layer)) &&
           modeFor(layer, field) !== mode,
       ),
       field,
@@ -1349,8 +1508,23 @@ export function Inspector({
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
+  const instanceRoot =
+    layers.length === 1
+      ? ancestry(scene, first.id).find((node) => node.instanceOf !== undefined)
+      : undefined;
+
+  const instanceMain =
+    instanceRoot === undefined
+      ? undefined
+      : design.pages
+          .flatMap((page) => page.layers)
+          .find((node) => node.componentId === instanceRoot.instanceOf);
+
   return (
     <aside className="right" key={id}>
+      {instanceRoot !== undefined && instanceMain !== undefined ? (
+        <InstanceInspectorHeader main={instanceMain} root={instanceRoot} />
+      ) : null}
       <section>
         <h2>
           <Icon size={15} />
@@ -1361,7 +1535,7 @@ export function Inspector({
             : String(layers.length) + " layers"}
         </h2>
         {layers.length === 1 ? (
-          <LayerName key={first.name} layer={first} field={{ kind: "inspector", input: nameRef }} />
+          <LayerName key={first.name} layer={first} field={{ kind: "inspector" }} />
         ) : null}
         <div className="actions">
           <button title="Duplicate" aria-label="Duplicate" onClick={duplicate}>
@@ -1478,17 +1652,23 @@ export function Inspector({
               layers={rendered.filter(isPositioned)}
               nudge={nudge.steps}
             />
-            <MetricInput
+            <SizeInput
               label="W"
               field="width"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
+              onPreview={previewSize}
+              onCommit={setSize}
             />
-            <MetricInput
+            <SizeInput
               label="H"
               field="height"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
+              onPreview={previewSize}
+              onCommit={setSize}
             />
             <SelectField
               label="Width sizing"
@@ -1530,8 +1710,35 @@ export function Inspector({
               </>
             ) : null}
           </div>
+          {layers.length === 1 && first.group !== true ? (
+            <>
+              {widthMode === "fixed" || widthMode === "relative" ? (
+                <TokenBindingSelect
+                  layerId={first.id}
+                  property="width"
+                  label="Width token"
+                  binding={first.tokenBindings?.width}
+                  tokens={themeTokens}
+                />
+              ) : null}
+              <TokenBindingSelect
+                layerId={first.id}
+                property="minWidth"
+                label="Min width token"
+                binding={first.tokenBindings?.minWidth}
+                tokens={themeTokens}
+              />
+              <TokenBindingSelect
+                layerId={first.id}
+                property="maxWidth"
+                label="Max width token"
+                binding={first.tokenBindings?.maxWidth}
+                tokens={themeTokens}
+              />
+            </>
+          ) : null}
         </section>
-        {frames.length > 0 ? <FrameControls layers={frames} /> : null}
+        {frames.length > 0 ? <FrameControls layers={frames} themeTokens={themeTokens} /> : null}
         {layers.length === 1 ? (
           <>
             {isBreakpointArtboard(first) ? (
@@ -1546,10 +1753,11 @@ export function Inspector({
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
         ) : null}
-        <CornerControls layers={layers} />
+        <CornerControls layers={layers} themeTokens={themeTokens} />
         <PaintControls
           visibility={<LayerVisibility scene={scene} selection={selection} />}
           colorTokens={colorTokens}
+          themeTokens={themeTokens}
           paintMode={paintMode}
           styles={styles}
           sample={sample}
@@ -1567,6 +1775,7 @@ export function Inspector({
             layers={texts}
             rendered={rendered.filter((layer) => layer.kind === "Text")}
             tokens={typographyTokens ?? []}
+            themeTokens={themeTokens}
             design={design}
             googleFontsEnabled={googleFonts.enabled}
           />

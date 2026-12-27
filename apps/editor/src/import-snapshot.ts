@@ -4,15 +4,23 @@ import {
   GridPlacement,
   ImageFill,
   blendModes,
+  borderInsets,
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
   newLayer,
   parseFilterCss,
+  fixedSizing,
+  parentContentBox,
+  relativeSizing,
+  sharedPins,
   type BasicAlign,
   type Border,
   type BorderEdge,
+  type StretchShares,
   type Fill,
+  type FillPaint,
+  type GradientBox,
   type Layer,
   type LayerId,
   type Point,
@@ -21,6 +29,7 @@ import {
 } from "@draftroom/core";
 import { parseRadius } from "./corners.ts";
 import { inline } from "./html-tags.ts";
+import { importBackgrounds } from "./import-backgrounds.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows, importStroke } from "./import-paint.ts";
 import { importSvg } from "./import-svg.ts";
@@ -109,9 +118,18 @@ export type SnapshotStyle = {
   readonly maxWidth: string;
   readonly minHeight: string;
   readonly maxHeight: string;
+  readonly authoredWidth?: string;
+  readonly authoredHeight?: string;
+  readonly authoredLeft?: string;
+  readonly authoredRight?: string;
+  readonly authoredTop?: string;
+  readonly authoredBottom?: string;
   readonly backgroundColor: string;
   readonly backgroundImage: string;
+  readonly backgroundBlendMode?: string;
   readonly backgroundSize: string;
+  readonly backgroundPosition: string;
+  readonly backgroundRepeat: string;
   readonly backgroundClip: string;
   readonly borderTopWidth: string;
   readonly borderTopStyle: string;
@@ -885,14 +903,31 @@ function snapshotBorder(
 }
 
 function borderInsetsOf(border: Border | undefined) {
-  if (border === undefined) return { top: 0, right: 0, bottom: 0, left: 0 };
+  return borderInsets(border);
+}
 
-  return {
-    top: border.width,
-    right: border.sides?.right.width ?? border.width,
-    bottom: border.sides?.bottom.width ?? border.width,
-    left: border.sides?.left.width ?? border.width,
-  };
+/** The capture holds one embedded picture per element. */
+function snapshotBackgrounds(
+  style: SnapshotStyle,
+  asset: SnapshotImageAsset | undefined,
+  overColor: boolean,
+  box: GradientBox,
+) {
+  return importBackgrounds(
+    {
+      image: style.backgroundImage,
+      blendMode: style.backgroundBlendMode ?? "",
+      size: style.backgroundSize,
+      position: style.backgroundPosition,
+      repeat: style.backgroundRepeat,
+    },
+    {
+      overColor,
+      box,
+      loadImage: (url) =>
+        asset !== undefined && asset.src === url ? decodeImageFill(asset, "cover") : undefined,
+    },
+  );
 }
 
 function resolveCornerRadius(raw: string, reference: number): number | undefined {
@@ -1250,6 +1285,76 @@ function sizeConstraints(style: SnapshotStyle, axis: "width" | "height") {
   return { min, max };
 }
 
+const authoredPercentPattern =
+  /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
+
+const authoredSignedPercentPattern =
+  /^(?:([+-]?(?:\d+(?:\.\d+)?|\.\d+))%|round\(\s*(?:nearest\s*,\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*,\s*(?:0\.5|1)px\s*\))$/i;
+
+function parseAuthoredPercent(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = authoredPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed + 0 : undefined;
+}
+
+function parseSignedAuthoredPercent(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = authoredSignedPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) ? parsed + 0 : undefined;
+}
+
+/** The canvas rounds sizes to a pixel and insets to half of one. */
+function near(drawn: number, measured: number) {
+  return Math.abs(drawn - measured) <= 1;
+}
+
+/**
+ * The authored percentage, if it draws the size that the browser measured. Siblings, padding and a
+ * parent without a size of its own can all give the element another one.
+ *
+ * @param basis - Size of the box that a percentage resolves against on the canvas, or undefined for
+ *   a grid cell, which the browser and the canvas lay out alike.
+ */
+function drawnPercent(
+  authored: string | undefined,
+  size: number,
+  basis: number | undefined,
+): number | undefined {
+  const percent = parseAuthoredPercent(authored);
+
+  if (percent === undefined || basis === undefined) return percent;
+
+  return near((percent / 100) * basis, size) ? percent : undefined;
+}
+
+/** Authored percentage insets, if they draw the box that the browser measured. */
+function drawnShares(
+  start: string | undefined,
+  end: string | undefined,
+  { origin, length }: { readonly origin: number; readonly length: number },
+  inner: number,
+): StretchShares | undefined {
+  const shares = { start: parseSignedAuthoredPercent(start), end: parseSignedAuthoredPercent(end) };
+
+  if (shares.start === undefined || shares.end === undefined || inner <= 0) return undefined;
+  const from = (shares.start / 100) * inner;
+  const to = ((100 - shares.end) / 100) * inner;
+
+  return near(from, origin) && near(to, origin + length)
+    ? { start: shares.start, end: shares.end }
+    : undefined;
+}
+
 function childSizing(
   style: SnapshotStyle,
   rect: SnapshotRect,
@@ -1260,24 +1365,22 @@ function childSizing(
   parentInnerSize: { readonly width: number; readonly height: number } | undefined,
   pinned: boolean,
   axis: "width" | "height",
+  percent?: number,
 ): NonNullable<Layer["widthSizing"]> {
   const { min, max } = sizeConstraints(style, axis);
-
-  if (parentLayout === undefined || parentLayout.direction === "free" || pinned) {
-    return { mode: "fixed", min, max };
-  }
-
   const horizontal = axis === "width";
+  const inFlow = parentLayout !== undefined && parentLayout.direction !== "free" && !pinned;
+  const along = inFlow && parentLayout.direction === (horizontal ? "row" : "column");
 
-  if (parentLayout.direction === "grid") {
-    return { mode: horizontal ? "fill" : "fixed", min, max };
-  }
+  if (along && Number(style.flexGrow) > 0) return { mode: "fill", min, max };
 
-  const along = parentLayout.direction === (horizontal ? "row" : "column");
+  if (percent !== undefined) return relativeSizing(percent, { mode: "fixed", min, max });
+
+  if (!inFlow) return { mode: "fixed", min, max };
+
+  if (parentLayout.direction === "grid") return { mode: horizontal ? "fill" : "fixed", min, max };
 
   if (along) {
-    if (Number(style.flexGrow) > 0) return { mode: "fill", min, max };
-
     if (kind === "Text") {
       if (!horizontal) return { mode: "hug", min, max };
       const fontSize = pixels(style.fontSize) ?? 16;
@@ -1425,15 +1528,36 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       : { color: "#ffffff", opacity: 1 };
 
   const rootBox = { width: rootWidth, height: rootHeight };
+  const bodyColor = isOpaqueOrVisibleSolid(bodyBgColor) ? bodyBgColor : undefined;
+
+  const bodyBackgrounds = snapshotBackgrounds(
+    body.style,
+    body.backgroundAsset,
+    bodyColor !== undefined,
+    rootBox,
+  );
+
+  const bodyPaint = bodyBackgrounds.paints?.[0];
   const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
   const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
 
   const bodyBgImage =
-    body.backgroundAsset !== undefined
+    body.backgroundAsset !== undefined && bodyBackgrounds.paints === undefined
       ? decodeImageFill(body.backgroundAsset, imageFitFromBackgroundSize(body.style.backgroundSize))
       : undefined;
 
-  const rootPrimaryPaint: Fill = bodyBgImage ?? bodyGradient ?? htmlGradient ?? pageSolid.color;
+  const bodyFill =
+    bodyBackgrounds.paints === undefined ? (bodyBgImage ?? bodyGradient) : bodyPaint?.fill;
+
+  if (
+    bodyBackgrounds.skipped ||
+    (bodyFill === undefined && !["", "none"].includes(body.style.backgroundImage))
+  )
+    addOmission(omissions, "unsupported backgrounds");
+
+  if (bodyBackgrounds.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+  const rootPrimaryPaint: Fill = bodyFill ?? htmlGradient ?? pageSolid.color;
   const rootType = snapshotType(body.style);
   const rootBorder = snapshotBorder(body.style, rootType.current);
 
@@ -1461,18 +1585,17 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       body.style.overflow === "scroll" || body.style.overflow === "auto" ? "scroll" : "hidden",
   };
 
-  if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
+  if (bodyPaint !== undefined) rootLayer = { ...rootLayer, ...bodyPaint };
+  else if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
     rootLayer = { ...rootLayer, fillOpacity: pageSolid.opacity };
 
-  if (!Predicate.isString(rootPrimaryPaint) && isOpaqueOrVisibleSolid(bodyBgColor)) {
-    rootLayer = {
-      ...rootLayer,
-      fillStack: {
-        above: [],
-        below: [{ fill: bodyBgColor.color, fillEnabled: true, fillOpacity: bodyBgColor.opacity }],
-      },
-    };
-  }
+  const rootBelow: FillPaint[] = bodyBackgrounds.paints?.slice(1) ?? [];
+
+  if (bodyColor !== undefined && (bodyFill !== undefined || htmlGradient !== undefined))
+    rootBelow.push({ fill: bodyColor.color, fillEnabled: true, fillOpacity: bodyColor.opacity });
+
+  if (rootBelow.length > 0)
+    rootLayer = { ...rootLayer, fillStack: { above: [], below: rootBelow } };
 
   if (rootBorder.border !== undefined) rootLayer = { ...rootLayer, border: rootBorder.border };
 
@@ -1622,23 +1745,38 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const borderResult = snapshotBorder(style, type.current);
       const insets = borderInsetsOf(borderResult.border);
 
-      // CSS paints a gradient inside the border, so its pixel sizes count from there.
-      const gradient = importGradient(style.backgroundImage, {
+      const bgBox = {
         width: rawWidth - insets.left - insets.right,
         height: rawHeight - insets.top - insets.bottom,
-      });
+      };
+
+      const multiBg = snapshotBackgrounds(
+        style,
+        node.backgroundAsset,
+        solid !== undefined && style.backgroundClip !== "text",
+        bgBox,
+      );
+
+      if (multiBg.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+      if (multiBg.skipped || multiBg.failedImage !== undefined)
+        addOmission(omissions, "unsupported backgrounds");
+
+      // CSS paints a gradient inside the border, so its pixel sizes count from there.
+      const gradient =
+        multiBg.paints !== undefined ? undefined : importGradient(style.backgroundImage, bgBox);
 
       const rasterFill =
         node.image !== undefined
           ? decodeImageFill(node.image, imageFitFromObjectFit(style.objectFit))
-          : node.backgroundAsset !== undefined
+          : node.backgroundAsset !== undefined && multiBg.paints === undefined
             ? decodeImageFill(
                 node.backgroundAsset,
                 imageFitFromBackgroundSize(style.backgroundSize),
               )
             : undefined;
 
-      const backgroundPaint: Fill | undefined = rasterFill ?? gradient;
+      const backgroundPaint: Fill | undefined = rasterFill ?? multiBg.paints?.[0]?.fill ?? gradient;
       const clippedText = backgroundPaint !== undefined && style.backgroundClip === "text";
 
       if (
@@ -1756,6 +1894,60 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const singleInlineButton = !layoutResult.autoLayout && (canFlattenText || isInputElement);
       const effectiveAutoLayout = layoutResult.autoLayout || singleInlineButton;
 
+      const freeChild = pinned || !parent.autoLayout;
+
+      const paddingBox = parentContentBox(parent.layer, false);
+
+      const horizontalShares = freeChild
+        ? drawnShares(
+            style.authoredLeft,
+            style.authoredRight,
+            { origin: localX, length: width },
+            paddingBox.width,
+          )
+        : undefined;
+
+      const verticalShares = freeChild
+        ? drawnShares(
+            style.authoredTop,
+            style.authoredBottom,
+            { origin: localY, length: height },
+            paddingBox.height,
+          )
+        : undefined;
+
+      const inCell = parent.layer.layout?.direction === "grid" && !pinned;
+      const percentBox = parentContentBox(parent.layer, !freeChild);
+
+      const sizingOf = (axis: "width" | "height", stretches: boolean) => {
+        const across = axis === "width";
+        const outer = across ? parent.layer.widthSizing : parent.layer.heightSizing;
+
+        const percent =
+          outer?.mode === "hug"
+            ? undefined
+            : drawnPercent(
+                across ? style.authoredWidth : style.authoredHeight,
+                across ? rawWidth : rawHeight,
+                inCell ? undefined : percentBox[axis],
+              );
+
+        const sizing = childSizing(
+          style,
+          rect,
+          kind,
+          kind === "Frame" && effectiveAutoLayout,
+          parent.layer.layout,
+          parent.style,
+          parent.innerSize,
+          pinned,
+          axis,
+          percent,
+        );
+
+        return stretches ? fixedSizing(sizing) : sizing;
+      };
+
       let layer: Layer = {
         ...base,
         name: node.name ?? defaultElementName(tagName, kind),
@@ -1763,31 +1955,12 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         opacity,
         radius,
         rotation,
-        widthSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "width",
-        ),
-        heightSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "height",
-        ),
+        widthSizing: sizingOf("width", horizontalShares !== undefined),
+        heightSizing: sizingOf("height", verticalShares !== undefined),
       };
 
-      if (pinned) layer = { ...layer, pins: { horizontal: "start", vertical: "start" } };
+      if (pinned || horizontalShares !== undefined || verticalShares !== undefined)
+        layer = { ...layer, pins: sharedPins(horizontalShares, verticalShares) };
 
       if (parent.layer.layout?.direction === "grid" && !pinned) {
         const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
@@ -1814,8 +1987,21 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         if (text === "") return;
         let textLayer: Layer = { ...layer, ...type.fields, text };
 
-        if (clippedText)
-          textLayer = { ...textLayer, fill: backgroundPaint, fillEnabled: true, fillOpacity: 1 };
+        if (clippedText) {
+          const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+          const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+          textLayer = {
+            ...textLayer,
+            fill: backgroundPaint,
+            fillEnabled: true,
+            fillOpacity: firstMulti?.fillOpacity ?? 1,
+            ...(firstMulti?.fillBlendMode !== undefined && {
+              fillBlendMode: firstMulti.fillBlendMode,
+            }),
+            ...(restMulti.length > 0 && { fillStack: { above: [], below: restMulti } }),
+          };
+        }
 
         layers.push(textLayer);
 
@@ -1826,6 +2012,16 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         ? solid?.color
         : (backgroundPaint ?? solid?.color);
 
+      const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+      const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+      const belowMulti: FillPaint[] = [
+        ...restMulti,
+        ...(backgroundPaint !== undefined && solid !== undefined
+          ? [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }]
+          : []),
+      ];
+
       if (kind !== "Frame") {
         let surfaceLayer: Layer = {
           ...layer,
@@ -1833,16 +2029,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
           fillEnabled: paint !== undefined,
         };
 
-        if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+        if (firstMulti !== undefined) {
+          if (firstMulti.fillOpacity < 1)
+            surfaceLayer = { ...surfaceLayer, fillOpacity: firstMulti.fillOpacity };
+
+          if (firstMulti.fillBlendMode !== undefined)
+            surfaceLayer = { ...surfaceLayer, fillBlendMode: firstMulti.fillBlendMode };
+        } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
           surfaceLayer = { ...surfaceLayer, fillOpacity: solid.opacity };
 
-        if (backgroundPaint !== undefined && solid !== undefined) {
+        if (belowMulti.length > 0) {
           surfaceLayer = {
             ...surfaceLayer,
-            fillStack: {
-              above: [],
-              below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-            },
+            fillStack: { above: [], below: belowMulti },
           };
         }
 
@@ -1880,16 +2079,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               : "visible",
       };
 
-      if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+      if (firstMulti !== undefined) {
+        if (firstMulti.fillOpacity < 1)
+          frameLayer = { ...frameLayer, fillOpacity: firstMulti.fillOpacity };
+
+        if (firstMulti.fillBlendMode !== undefined)
+          frameLayer = { ...frameLayer, fillBlendMode: firstMulti.fillBlendMode };
+      } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
         frameLayer = { ...frameLayer, fillOpacity: solid.opacity };
 
-      if (backgroundPaint !== undefined && solid !== undefined) {
+      if (belowMulti.length > 0) {
         frameLayer = {
           ...frameLayer,
-          fillStack: {
-            above: [],
-            below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-          },
+          fillStack: { above: [], below: belowMulti },
         };
       }
 
@@ -1992,7 +2194,10 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     maxHeight: style.maxHeight,
     backgroundColor: style.backgroundColor,
     backgroundImage: style.backgroundImage,
+    backgroundBlendMode: style.backgroundBlendMode,
     backgroundSize: style.backgroundSize,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
     backgroundClip: style.backgroundClip,
     borderTopWidth: style.borderTopWidth,
     borderTopStyle: style.borderTopStyle,
@@ -2147,6 +2352,101 @@ function rectOf(box: DOMRect): SnapshotRect {
   return { x: box.x, y: box.y, width: box.width, height: box.height };
 }
 
+type IndexedStyleRule = {
+  readonly selectorText: string;
+  readonly style: CSSStyleDeclaration;
+  readonly order: number;
+};
+
+function isCssStyleRule(rule: CSSRule): rule is CSSStyleRule {
+  return "selectorText" in rule && "style" in rule;
+}
+
+function isCssMediaRule(rule: CSSRule): rule is CSSMediaRule {
+  return "conditionText" in rule && "cssRules" in rule;
+}
+
+function collectStyleRules(rules: CSSRuleList, win: Window, target: IndexedStyleRule[]): void {
+  for (const rule of Array.from(rules)) {
+    if (isCssStyleRule(rule)) {
+      target.push({ selectorText: rule.selectorText, style: rule.style, order: target.length });
+    } else if (isCssMediaRule(rule) && win.matchMedia(rule.conditionText).matches) {
+      collectStyleRules(rule.cssRules, win, target);
+    }
+  }
+}
+
+function selectorSpecificity(selector: string): readonly [number, number, number] {
+  const cleaned = selector.replace(/::?[a-z-]+(?:\([^)]*\))?/gi, " ");
+  const ids = (cleaned.match(/#[a-zA-Z_-][\w-]*/g) ?? []).length;
+  const classes = (cleaned.match(/(?:\.[a-zA-Z_-][\w-]*|\[[^\]]+\])/g) ?? []).length;
+  const tags = (cleaned.match(/(?:^|[\s>+~])[a-zA-Z][\w-]*/g) ?? []).length;
+
+  return [ids, classes, tags];
+}
+
+function compareWeight(
+  a: readonly [number, number, number, number, number],
+  b: readonly [number, number, number, number, number],
+): number {
+  for (let i = 0; i < 5; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+
+    if (diff !== 0) return diff;
+  }
+
+  return 0;
+}
+
+function authoredCssProperty(
+  element: HTMLElement,
+  rules: readonly IndexedStyleRule[],
+  property: "width" | "height" | "left" | "right" | "top" | "bottom",
+): string | undefined {
+  let winner: string | undefined;
+  let best: readonly [number, number, number, number, number] = [-1, -1, -1, -1, -1];
+
+  const inlineVal = element.style.getPropertyValue(property).trim();
+
+  if (inlineVal !== "") {
+    const important = element.style.getPropertyPriority(property) === "important" ? 1 : 0;
+    winner = inlineVal;
+    best = [important, 1_000_000, 0, 0, Number.MAX_SAFE_INTEGER];
+  }
+
+  for (const entry of rules) {
+    const value = entry.style.getPropertyValue(property).trim();
+
+    if (value === "") continue;
+    const important = entry.style.getPropertyPriority(property) === "important" ? 1 : 0;
+
+    for (const part of entry.selectorText.split(",")) {
+      const selector = part.trim();
+
+      if (selector === "") continue;
+
+      let matched = false;
+
+      try {
+        matched = element.matches(selector);
+      } catch {
+        matched = false;
+      }
+
+      if (!matched) continue;
+      const [ids, classes, tags] = selectorSpecificity(selector);
+      const weight = [important, ids, classes, tags, entry.order] as const;
+
+      if (compareWeight(weight, best) >= 0) {
+        best = weight;
+        winner = value;
+      }
+    }
+  }
+
+  return winner;
+}
+
 function presetHeightFor(viewportWidth: number): number {
   const preset = snapshotViewportPresets.find((item) => item.width === viewportWidth);
 
@@ -2263,6 +2563,16 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             if (decoded !== undefined) bgAssets.set(uri, decoded);
           }
 
+          const indexedRules: IndexedStyleRule[] = [];
+
+          for (const sheet of Array.from(sandboxDoc.styleSheets)) {
+            try {
+              collectStyleRules(sheet.cssRules, sandboxWin, indexedRules);
+            } catch {
+              // Ignore inaccessible stylesheets.
+            }
+          }
+
           let maxBottom = 0;
 
           function collectChildren(container: Node, parentStyle: SnapshotStyle): SnapshotNode[] {
@@ -2317,7 +2627,22 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             const computed = sandboxWin.getComputedStyle(node);
 
             if (computed.display === "none") return [];
-            const style = readComputedStyle(computed);
+            const authoredWidth = authoredCssProperty(node, indexedRules, "width");
+            const authoredHeight = authoredCssProperty(node, indexedRules, "height");
+            const authoredLeft = authoredCssProperty(node, indexedRules, "left");
+            const authoredRight = authoredCssProperty(node, indexedRules, "right");
+            const authoredTop = authoredCssProperty(node, indexedRules, "top");
+            const authoredBottom = authoredCssProperty(node, indexedRules, "bottom");
+
+            const style: SnapshotStyle = {
+              ...readComputedStyle(computed),
+              ...(authoredWidth !== undefined && { authoredWidth }),
+              ...(authoredHeight !== undefined && { authoredHeight }),
+              ...(authoredLeft !== undefined && { authoredLeft }),
+              ...(authoredRight !== undefined && { authoredRight }),
+              ...(authoredTop !== undefined && { authoredTop }),
+              ...(authoredBottom !== undefined && { authoredBottom }),
+            };
 
             if (computed.display === "contents") return collectChildren(node, style);
 

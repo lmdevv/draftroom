@@ -72,6 +72,15 @@
   background: var(--soft);
 }
 
+.menu button[data-danger="true"]:not([aria-disabled="true"]) {
+  color: #a61b1b;
+}
+
+.menu button[data-danger="true"]:not([aria-disabled="true"]):focus {
+  background: #fef2f2;
+  color: #a61b1b;
+}
+
 .menu button svg {
   width: 14px;
   height: 14px;

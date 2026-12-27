@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Schema } from "effect";
+import { Array as Arr, Effect, Predicate, Schema } from "effect";
 import { LayerId, PageId, type Layer } from "./model.ts";
 import { applyMatrix, invertOrthogonal, layerMatrix } from "./transforms.ts";
 
@@ -313,6 +313,9 @@ export const CommentAction = Schema.TaggedUnion({
     threadId: CommentThreadId,
     messageId: CommentMessageId,
   },
+  DeleteThread: {
+    threadId: CommentThreadId,
+  },
   ToggleReaction: {
     threadId: CommentThreadId,
     messageId: CommentMessageId,
@@ -367,15 +370,42 @@ export class CommentLimitExceededError extends Schema.TaggedError<
 /** Role union accepted by pure comment authorization checks. */
 export type CommentAccessRole = "viewer" | "editor" | "admin";
 
+/** Whether an author ID belongs to one person or to everyone who joined with the same room token. */
+export const CommentIdentity = Schema.Literals(["personal", "shared"]);
+
+export type CommentIdentity = typeof CommentIdentity.Type;
+
+/**
+ * True when the author may delete the whole thread. An admin always may. The author of the first
+ * message may too, except that a shared identity cannot delete replies that others may have written.
+ */
+export function canDeleteCommentThread(
+  thread: CommentThread,
+  authorId: CommentAuthorId,
+  role: CommentAccessRole,
+  canComment = true,
+  identity: CommentIdentity = "personal",
+): boolean {
+  if (!canComment) return false;
+
+  if (role === "admin") return true;
+
+  if (thread.messages[0].author.id !== authorId) return false;
+
+  return identity === "personal" || thread.messages.length === 1;
+}
+
 /**
  * Pure server-and-client authorization policy for comment mutations.
  *
  * - Share-link visitors (`canComment === false`, including anonymous visitors and members of
  *   other teams visiting via a public link) are read-only and may not mutate comments.
  * - Authenticated room members (`viewer`, `editor`, `admin`) may create threads, reply, react,
- *   and edit or delete their own messages.
+ *   edit or delete their own messages, and delete threads whose first message they authored.
+ * - People who joined with one room token share an author ID, so they may only delete a thread
+ *   without replies.
  * - `editor` and `admin` may resolve or reopen threads (`SetThreadStatus`).
- * - `admin` may also delete any message (but cannot edit another author's message).
+ * - `admin` may also delete any message or thread (but cannot edit another author's message).
  */
 export function authorizeCommentAction(
   authorId: CommentAuthorId,
@@ -383,6 +413,7 @@ export function authorizeCommentAction(
   threads: readonly CommentThread[],
   action: CommentAction,
   canComment = true,
+  identity: CommentIdentity = "personal",
 ): Effect.Effect<void, CommentUnauthorizedError | CommentNotFoundError> {
   if (!canComment) {
     return Effect.fail(
@@ -450,6 +481,26 @@ export function authorizeCommentAction(
         return Effect.fail(
           new CommentUnauthorizedError({
             reason: "Only message authors or admins can delete comments",
+          }),
+        );
+      }
+
+      return Effect.void;
+    },
+    DeleteThread: ({ threadId }) => {
+      const thread = threads.find((item) => item.id === threadId);
+
+      if (thread === undefined) {
+        return Effect.fail(new CommentNotFoundError({ reason: "Comment thread not found" }));
+      }
+
+      if (!canDeleteCommentThread(thread, authorId, role, canComment, identity)) {
+        return Effect.fail(
+          new CommentUnauthorizedError({
+            reason:
+              thread.messages[0].author.id === authorId
+                ? "Only an admin can delete a thread with replies in a room joined with a shared link"
+                : "Only the thread author or an admin can delete this comment thread",
           }),
         );
       }
@@ -655,6 +706,14 @@ export function applyCommentAction(
           messages: remaining,
         };
       });
+
+      return next === undefined
+        ? Effect.fail(new CommentNotFoundError({ reason: "Comment thread not found" }))
+        : Effect.succeed(next);
+    },
+
+    DeleteThread: ({ threadId }) => {
+      const next = updateThread(threads, threadId, () => null);
 
       return next === undefined
         ? Effect.fail(new CommentNotFoundError({ reason: "Comment thread not found" }))
@@ -1129,13 +1188,29 @@ export function filterAndSortCommentThreads(
   });
 }
 
-/** Check whether a thread has unread activity from another author after `lastReadAt`. */
+/** Per-thread read state combining the last-read timestamp with an explicit manual unread mark. */
+export type CommentThreadReadState = {
+  readonly lastReadAt: number;
+  readonly markedUnread: boolean;
+};
+
+/**
+ * Check whether a thread is unread for `selfAuthorId`.
+ * A manual unread mark always wins, even when the thread only contains `selfAuthorId`'s own
+ * messages. Otherwise a thread is unread when another author posted a non-deleted message
+ * after `lastReadAt`.
+ */
 export function isCommentThreadUnread(
   thread: CommentThread,
-  lastReadAt: number | undefined,
+  readState: number | CommentThreadReadState | undefined,
   selfAuthorId: CommentAuthorId | null,
 ): boolean {
-  const seen = lastReadAt ?? 0;
+  if (readState !== undefined && !Predicate.isNumber(readState) && readState.markedUnread) {
+    return true;
+  }
+
+  const seen =
+    readState === undefined ? 0 : Predicate.isNumber(readState) ? readState : readState.lastReadAt;
 
   for (const msg of thread.messages) {
     if (msg.deleted === true) continue;

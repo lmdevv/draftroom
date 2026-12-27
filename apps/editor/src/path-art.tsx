@@ -1,8 +1,9 @@
 import { hasStack, stackStyle, visibleStroke, type Layer, type VectorPath } from "@draftroom/core";
-import { memo, type CSSProperties } from "react";
+import { memo, useContext, type CSSProperties } from "react";
 import { Predicate } from "effect";
 import { pathData, sizedContours } from "./path-geometry.ts";
 import { shaderSurface } from "./shader-render.ts";
+import { StillPixelRatio } from "./still-pictures.ts";
 
 /** Resolved native SVG path geometry, paint attributes, and optional rich-fill clip surface. */
 export type PathArtwork = {
@@ -99,7 +100,7 @@ export const PathArt = memo(function PathArt({
   readonly layer: Layer;
   readonly path: VectorPath;
 }) {
-  const { viewport, surface, ink } = pathArtwork(layer, path);
+  const { viewport, surface, ink } = pathArtwork(layer, path, useContext(StillPixelRatio));
 
   return (
     <svg {...viewport} style={{ display: "block", pointerEvents: "none" }}>

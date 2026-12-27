@@ -1239,6 +1239,7 @@ type ShaderInspectorProps = {
   readonly onToggleFill: () => void;
   readonly onAddFill: () => void;
   readonly onCommitFillOpacity: (opacity: number) => void;
+  readonly fillOpacityToken: ReactNode;
   readonly paintIndex: number;
   readonly selectPaint: (index: number) => void;
   readonly sample: () => void;
@@ -1265,6 +1266,7 @@ export function ShaderInspector({
   onToggleFill,
   onAddFill,
   onCommitFillOpacity,
+  fillOpacityToken,
   paintIndex,
   selectPaint,
   sample,
@@ -1420,6 +1422,7 @@ export function ShaderInspector({
               onCommit={(value) => onCommitFillOpacity(value / 100)}
             />
           </div>
+          {fillOpacityToken}
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
               <button

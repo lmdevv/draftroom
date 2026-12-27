@@ -26,6 +26,7 @@ The shared state of a room is a `Replica`: a collection of last-writer-wins (LWW
 - **Theme modes** (`ThemeModeId`): `alive`, `name`, `order`.
 - **Tokens** (`ColorTokenId`, `TypographyTokenId`, `NumberVariableId`): `alive`, `name`, `alias`, `value`, `overrides`, `order`.
 - **Layers** (`LayerId`): `alive`, `pageId`, `parent`, `order`, plus one register per top-level `Layer` field.
+- **Fills of a layer** (`FillId`): `alive`, `order`, plus one register per paint field. The document lists fills by position, so these IDs exist only in the replica (`collab-fills.ts`). A layer without stored IDs derives them from the positions of its fills. The layer's own `fill` fields and `layer.set` writes to them always mean the fill the layer started with, wherever it moved. Removed fills stay in the record as up to 16 tombstones per layer. They keep taking edits, so undoing a removal brings back the newest version. A write to the whole `fillStack` is matched against the current fills and applied to each of them. An instance's fill override is still one register.
 - **Per-client state**: `activePageId`, `selection`, and `camera` are never represented in the replica and never synced.
 
 Ordering uses lexicographical base-62 fractional indexing (`order-key.ts`). When diffing sibling or page lists, a longest-increasing-subsequence pass preserves stationary siblings' keys so reordering moves rewrite only the moved entries.
@@ -62,7 +63,7 @@ Every document edit in `apps/editor/src/session.ts` flows through `record`.
 
 ### 5. Per-tab identity, IndexedDB offline durability, and viewer downgrade safety
 
-- Browser room state is stored in IndexedDB (`draftroom.collab.v2`) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
+- Browser room state is stored in IndexedDB (`draftroom.collab.v3`, by server and room, see [ADR 0008](0008-links-and-offline-edits.md)) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
 - Each live tab acquires an exclusive Web Lock (`draftroom.collab.tab.<roomId>.<clientId>`). Opening a second tab or duplicating a tab sees the existing lock held and mints a fresh `clientId` and queue. Closing a tab releases its lock so a newly opened tab adopts any orphaned offline queue and replays it on reconnect.
 - Storage failures surface a visible warning banner rather than silently dropping offline edits. If a client with unsynced offline edits reconnects as a `viewer` (or receives `Unauthorized`), the unsynced document is captured before clearing `pending` and offered as a `.draftroom.json` download.
 

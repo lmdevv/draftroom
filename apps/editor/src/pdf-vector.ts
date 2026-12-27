@@ -1,5 +1,6 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  addBackdropFill,
   dropShadows,
   flattenGradientStops,
   formatFilterCss,
@@ -785,20 +786,7 @@ const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function*
     }
 
     const cleaned = stripBackdropFilters(liveLayer);
-    const existingStack = cleaned.fillStack;
-
-    const withBackdrop: Layer = {
-      ...cleaned,
-      fillStack: {
-        above: existingStack?.above ?? [],
-        below: [
-          ...(existingStack?.below ?? []),
-          { fill: baked, fillEnabled: true, fillOpacity: 1 },
-        ],
-      },
-    };
-
-    const updated = replaceLayerInScene(currentScene, currentRoot, withBackdrop);
+    const updated = replaceLayerInScene(currentScene, currentRoot, addBackdropFill(cleaned, baked));
     currentScene = updated.scene;
     currentRoot = updated.root;
   }
