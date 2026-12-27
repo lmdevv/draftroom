@@ -34,7 +34,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 
 const rows = (page: Page) => page.locator(".row .item");
 
-const expanded = ["Dusk", "Night", "Dawn", "Sky", "Sun"];
+const expanded = ["Dawn", "Sky", "Sun", "Dusk", "Night"];
 
 async function open(page: Page, name = "Solstice") {
   const sheet: Sheet = { name, version: 1, layers };
@@ -61,15 +61,15 @@ test("collapse keeps the canvas selection and marks its nearest visible branch w
   const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
   const before = await saved();
   await page.keyboard.press("Alt+l");
-  await expect(rows(page)).toHaveText(["Dusk", "Dawn"]);
+  await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
   await page.keyboard.press("Alt+l");
   await expect(button(page, "Dawn")).toHaveAccessibleDescription("Contains selection");
   await expect(button(page, "Dawn")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByLabel("Layer name")).toHaveValue("Sun");
   expect(await bounds.boundingBox()).toEqual(position);
   await page.screenshot({ path: info.outputPath("fold-closed.png") });
-  await button(page, "Expand").last().click();
-  await expect(rows(page)).toHaveText(["Dusk", "Dawn", "Sky"]);
+  await button(page, "Expand").first().click();
+  await expect(rows(page)).toHaveText(["Dawn", "Sky", "Dusk"]);
   await expect(button(page, "Sky")).toHaveAccessibleDescription("Contains selection");
   await button(page, "Collapse all layers").click();
   await button(page, "Expand all layers").click();
@@ -86,7 +86,7 @@ test("folds belong to a page and expire when another file reuses its IDs", async
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, "Expand all layers")).toHaveCount(0);
   await button(page, "Switch to Canvas").click();
-  await expect(rows(page)).toHaveText(["Dusk", "Dawn"]);
+  await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
   await open(page, "Equinox");
 });
 

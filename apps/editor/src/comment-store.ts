@@ -183,7 +183,7 @@ export class CommentStore {
   private pending: CommentMutation[] = [];
   private threads: readonly CommentThread[] = [];
   /** Threads as they were when the local file was last loaded or saved. */
-  private savedThreads: readonly CommentThread[] = [];
+  private savedThreads = this.threads;
   private readTimestamps: ReadonlyMap<CommentThreadId, number> = new Map();
   private notice: string | null = null;
 

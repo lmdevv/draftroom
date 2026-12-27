@@ -2433,6 +2433,53 @@ test("Desktop collaboration restores room tabs across quit and reopen including 
   }
 });
 
+test("A tab drag survives a change to another tab", async () => {
+  const info = test.info();
+  const profile = info.outputPath("tab-drag-profile");
+  await mkdir(profile, { recursive: true });
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const page = await firstEditorPage(electronApp);
+    const name = page.getByLabel("Document name");
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    const tabs = shell.locator('[role="tab"]');
+    await shell.getByLabel("New tab").click();
+    await expect(tabs).toHaveCount(2);
+
+    const [from, to] = await Promise.all([
+      tabs.nth(0).locator(".tab-title").boundingBox(),
+      tabs.nth(1).locator(".tab-title").boundingBox(),
+    ]);
+
+    if (from === null || to === null) throw new Error("Expected two visible tabs");
+
+    const rename = async (next: string) => {
+      await name.fill(next);
+      await name.press("Enter");
+      await expect(name).toHaveValue(next);
+      // Let the new title reach the tab strip.
+      await page.waitForTimeout(150);
+    };
+
+    await shell.mouse.move(from.x + 10, from.y + 5);
+    await shell.mouse.down();
+    await rename("Pressed");
+    await shell.mouse.move(from.x + 30, from.y + 5, { steps: 4 });
+    await rename("Dragged");
+    await shell.mouse.move(to.x + 20, to.y + 5, { steps: 4 });
+    // A target that has just been replaced does not accept the drop.
+    await rename("Dropped");
+    await shell.mouse.up();
+    await expect(tabs.nth(1)).toContainText("Dropped");
+    await expect(tabs.nth(0)).not.toContainText("Dropped");
+  } finally {
+    await queueUnsavedClose(electronApp, "discard");
+    await electronApp.close();
+  }
+});
+
 test("Desktop export settings stay with their own file", async () => {
   const info = test.info();
   const profile = info.outputPath("export-settings-profile");

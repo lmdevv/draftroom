@@ -170,6 +170,30 @@ export const shellScript = `(() => {
   let currentTabs = [];
   let renamingTabId = null;
   let draggedTabId = null;
+  // Replacing the pressed tab would cancel its drag, so changes wait until the pointer lets go.
+  let pressed = false;
+  let stale = false;
+
+  function release() {
+    pressed = false;
+    if (!stale) return;
+    stale = false;
+    render();
+  }
+
+  list.addEventListener("pointerdown", (event) => {
+    if (event.button === 0) pressed = true;
+  });
+  // The click that follows still needs the old tab.
+  window.addEventListener("pointerup", () => setTimeout(release));
+  window.addEventListener("pointercancel", () => {
+    // Starting a drag cancels the pointer. That drag ends with its own event.
+    if (!draggedTabId) release();
+  });
+  window.addEventListener("dragend", () => {
+    draggedTabId = null;
+    release();
+  });
 
   function commitRename(tabId, rawValue) {
     const trimmed = rawValue.trim();
@@ -182,7 +206,7 @@ export const shellScript = `(() => {
 
   function render() {
     list.textContent = "";
-    currentTabs.forEach((tab, index) => {
+    currentTabs.forEach((tab) => {
       const item = document.createElement("div");
       item.className = "tab";
       item.setAttribute("role", "tab");
@@ -235,12 +259,9 @@ export const shellScript = `(() => {
         const sourceId = draggedTabId || (event.dataTransfer ? event.dataTransfer.getData("text/plain") : "");
         draggedTabId = null;
         if (sourceId && sourceId !== tab.id) {
-          api.sendAction({ _tag: "ReorderTab", tabId: sourceId, targetIndex: index });
+          const targetIndex = currentTabs.findIndex((item) => item.id === tab.id);
+          if (targetIndex >= 0) api.sendAction({ _tag: "ReorderTab", tabId: sourceId, targetIndex });
         }
-      });
-
-      item.addEventListener("dragend", () => {
-        draggedTabId = null;
       });
 
       if (tab.dirty) {
@@ -312,6 +333,10 @@ export const shellScript = `(() => {
       renamingTabId = null;
     }
     if (renamingTabId && list.querySelector(".tab-rename") !== null) {
+      return;
+    }
+    if (pressed) {
+      stale = true;
       return;
     }
     render();

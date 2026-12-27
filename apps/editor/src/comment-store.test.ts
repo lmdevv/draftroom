@@ -50,6 +50,10 @@ function makeCollabClient(roomId: RoomId, name: string, color: string) {
 }
 
 describe("CommentStore", () => {
+  it("has nothing unsaved before a file is loaded", () => {
+    expect(new CommentStore().getSnapshot().unsaved).toBe(false);
+  });
+
   it("queues offline comments with idempotent OpIds, adopts closed-tab queues, and reconciles on CommentsSync", async () => {
     const roomId = RoomId.make("room-offline-comments");
     const backend = createMemoryCommentStorage();
