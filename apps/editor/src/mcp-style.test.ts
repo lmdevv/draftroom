@@ -2,6 +2,7 @@ import { assert, describe, it } from "vitest";
 import { Effect, Predicate, Schema } from "effect";
 import {
   commit,
+  edgeVisible,
   FontAxisTag,
   FontFeatureTag,
   LayerId,
@@ -34,6 +35,15 @@ function succeedPatch(layer: Layer, styles: Readonly<Record<string, string | num
 function failStyle(layer: Layer, styles: Readonly<Record<string, string | number>>): InvalidStyle {
   return Effect.runSync(Effect.flip(stylePatch(layer, styles)));
 }
+
+const shown = (layer: Layer) => [
+  layer.border !== undefined && edgeVisible(layer.border),
+  ...(["right", "bottom", "left"] as const).map((side) => {
+    const edge = layer.border?.sides?.[side];
+
+    return edge !== undefined && edgeVisible(edge);
+  }),
+];
 
 describe("stylePatch grammar and camelCase/kebab-case mapping", () => {
   it("parses pixel strings, numbers, opacity, and hex colors on non-Text layers", () => {
@@ -877,5 +887,87 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(child, { width: "-5%" }).property, "width");
     assert.equal(failStyle(frame, { width: "50%" }).property, "width");
     assert.equal(failStyle(rect, { height: "50%" }).property, "height");
+  });
+
+  it("updates multi-layer backgroundImage, backgroundBlendMode, and per-side border visibility", () => {
+    const stacked = succeedPatch(rect, {
+      backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+      backgroundBlendMode: "multiply, normal",
+    });
+
+    assert.equal(stacked.fill, "#ff8080");
+    assert.equal(stacked.fillBlendMode, "multiply");
+    assert.deepEqual(stacked.fillStack, {
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    });
+
+    const withStack: Layer = { ...rect, ...stacked };
+    const updatedMode = succeedPatch(withStack, { "background-blend-mode": "screen, normal" });
+    assert.equal(updatedMode.fillBlendMode, "screen");
+
+    const resetMode = succeedPatch(withStack, { backgroundBlendMode: "normal, normal" });
+    assert.equal(resetMode.fillBlendMode, "normal");
+
+    assert.equal(
+      failStyle(withStack, { backgroundBlendMode: "bogus, normal" }).property,
+      "backgroundBlendMode",
+    );
+
+    const bordered = succeedPatch(rect, {
+      borderTop: "6px solid #112233",
+      borderBottom: "4px dashed #445566",
+      borderLeft: "2px dotted #778899",
+    });
+
+    assert.equal(bordered.border?.width, 6);
+    assert.equal(bordered.border?.sides?.bottom.width, 4);
+    assert.equal(bordered.border?.sides?.bottom.style, "dashed");
+    assert.equal(bordered.border?.sides?.left.width, 2);
+
+    const withBorder: Layer = { ...rect, ...bordered };
+    const hiddenTop = succeedPatch(withBorder, { "border-top": "none" });
+    assert.equal(hiddenTop.border?.visible, false);
+    assert.equal(hiddenTop.border?.width, 6);
+    assert.equal(hiddenTop.border?.color, "#112233");
+    assert.equal(hiddenTop.border?.sides?.bottom.width, 4);
+
+    const restoredTop = succeedPatch(
+      { ...withBorder, ...hiddenTop },
+      { borderTop: "6px solid #112233" },
+    );
+
+    assert.equal(restoredTop.border?.visible, undefined);
+    assert.equal(restoredTop.border?.width, 6);
+
+    // A side adjusts the border before it. The other order would drop the side again.
+    const threeSides = succeedPatch(withBorder, { border: "2px solid #000000", borderTop: "none" });
+    assert.equal(threeSides.border?.visible, false);
+    assert.equal(threeSides.border?.sides?.left.width, 2);
+    assert.equal(
+      failStyle(withBorder, { borderTop: "none", border: "2px solid #000000" }).property,
+      "border",
+    );
+  });
+
+  it("shows only the side that is set on a border that is off", () => {
+    const boxed: Layer = { ...rect, border: { width: 4, color: "#123456" } };
+    const off = { ...boxed, ...succeedPatch(boxed, { border: "none" }) };
+    const top = { ...off, ...succeedPatch(off, { borderTop: "2px solid #ff0000" }) };
+    assert.deepEqual(shown(top), [true, false, false, false]);
+    assert.equal(top.border?.enabled, true);
+    assert.equal(top.border?.width, 2);
+    assert.equal(top.border?.sides?.left.width, 4);
+
+    const left = { ...off, ...succeedPatch(off, { "border-left": "2px solid #ff0000" }) };
+    assert.deepEqual(shown(left), [false, false, false, true]);
+
+    const together = succeedPatch(boxed, { border: "none", borderTop: "2px solid #ff0000" });
+    assert.deepEqual(together.border, top.border);
+
+    // Hiding one more side of a border that is off leaves the others for later.
+    const stillOff = { ...off, ...succeedPatch(off, { borderTop: "none" }) };
+    assert.equal(stillOff.border?.enabled, false);
+    assert.equal(stillOff.border?.sides?.left.visible, undefined);
   });
 });

@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LayerId, newLayer, relativeSizing, type Layer } from "@draftroom/core";
+import {
+  fromSheet,
+  LayerId,
+  newLayer,
+  relativeSizing,
+  ThemeTokenId,
+  type DesignFile,
+  type Layer,
+} from "@draftroom/core";
 import { enable, inOrder, invoke } from "./mcp-client.ts";
 
 const hug = { mode: "hug", min: null, max: null } as const;
@@ -37,12 +45,15 @@ async function enter(page: Page, name: string, text: string) {
   await field(page, name).press("Enter");
 }
 
-async function open(page: Page, layers: readonly Layer[]) {
+async function open(page: Page, layers: readonly Layer[], tokens?: DesignFile["themeTokens"]) {
+  const file = fromSheet({ version: 1, name: "Percent", layers });
   await page.goto("/");
   await page.getByLabel("Open file").setInputFiles({
     name: "percent.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Percent", layers })),
+    buffer: Buffer.from(
+      JSON.stringify({ ...file, ...(tokens !== undefined && { themeTokens: tokens }) }),
+    ),
   });
 }
 
@@ -212,6 +223,90 @@ test("adding a layout keeps a Relative child where it was", async ({ page }) => 
   await page.keyboard.press("Shift+A");
   await expect(button(page, "Remove flex")).toBeVisible();
   expect(await half.boundingBox()).toEqual(before);
+});
+
+test("a Relative or Stretch layer dropped into a Fit stack keeps its size on screen", async ({
+  page,
+}) => {
+  await open(page, [
+    layer("board", "Frame", { x: 0, y: 0, width: 400, height: 200 }),
+    layer("half", "Rectangle", { x: 10, y: 10, width: 200, height: 50 }, "board", {
+      widthSizing: relativeSizing(50),
+    }),
+    layer("span", "Rectangle", { x: 40, y: 100, width: 120, height: 50 }, "board", {
+      pins: stretch,
+    }),
+    layer("stack", "Frame", { x: 0, y: 300, width: 200, height: 80 }, null, {
+      layout: row,
+      widthSizing: hug,
+      heightSizing: hug,
+    }),
+    layer("first", "Rectangle", { x: 0, y: 0, width: 100, height: 80 }, "stack"),
+    layer("last", "Rectangle", { x: 0, y: 0, width: 100, height: 80 }, "stack"),
+  ]);
+
+  await inOrder(["half", "span"], async (name) => {
+    const node = page.locator('[data-id="' + name + '"]');
+    const before = await node.boundingBox();
+    const target = await page.locator('[data-id="last"]').boundingBox();
+
+    if (before === null || target === null) throw new Error("Missing layers");
+    await button(page, name).click();
+    await page.mouse.move(before.x + 20, before.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 8, target.y + 30, { steps: 8 });
+    await expect(page.locator('[data-id="stack"]')).toHaveAttribute("data-drop-target", "true");
+    const held = await node.boundingBox();
+    expect(held?.width).toBeCloseTo(before.width, 1);
+    await page.mouse.up();
+    await expect(node).toHaveCSS("position", "relative");
+    expect((await node.boundingBox())?.width).toBeCloseTo(before.width, 1);
+    await button(page, name).click();
+    await expect(page.getByLabel("Width sizing")).toHaveValue("fixed");
+  });
+
+  expect((await span(page, "stack"))[1]).toBe(520);
+  await button(page, "stack").click();
+  await expect(page.getByLabel("Width sizing")).toHaveValue("hug");
+});
+
+test("a size token and a percentage replace each other", async ({ page }) => {
+  await open(
+    page,
+    [
+      layer("board", "Frame", { x: 0, y: 0, width: 400, height: 200 }),
+      layer("card", "Rectangle", { x: 40, y: 10, width: 200, height: 50 }, "board", {
+        widthSizing: relativeSizing(50),
+      }),
+      layer("span", "Rectangle", { x: 40, y: 100, width: 120, height: 50 }, "board", {
+        pins: stretch,
+      }),
+    ],
+    [{ id: ThemeTokenId.make("wide"), kind: "container", name: "wide", value: 240 }],
+  );
+  const token = page.getByLabel("Width token", { exact: true });
+
+  await inOrder(
+    [
+      ["card", 40],
+      ["span", 40],
+    ] as const,
+    async ([name, x]) => {
+      await button(page, name).click();
+      await token.selectOption({ value: "wide" });
+      await expect(page.getByLabel("Width sizing")).toHaveValue("fixed");
+      await expect.poll(() => span(page, name)).toEqual([x, 240]);
+      await expect(token).toHaveValue("wide");
+    },
+  );
+
+  await page.getByLabel("Width sizing").selectOption("relative");
+  await expect(token).toHaveValue("");
+  await expect.poll(() => span(page, "span")).toEqual([40, 240]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+z");
+  await button(page, "span").click();
+  await expect(token).toHaveValue("wide");
 });
 
 test("agents keep percentages, and a Relative child fixes a Fit stack", async ({ page }) => {

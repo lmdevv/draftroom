@@ -272,11 +272,36 @@ export function isShaderFill(fill: Fill): fill is ShaderFill {
   return !Predicate.isString(fill) && isShaderKind(fill.kind);
 }
 
+/** Supported layer and fill compositing blend modes, in inspector menu order. */
+export const blendModes = [
+  "normal",
+  "darken",
+  "multiply",
+  "color-burn",
+  "lighten",
+  "screen",
+  "plus-lighter",
+  "color-dodge",
+  "overlay",
+  "soft-light",
+  "hard-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+] as const;
+
+/** Compositing blend mode shared by layer `mix-blend-mode` and per-fill `background-blend-mode`. */
+export type BlendMode = (typeof blendModes)[number];
+
 /** One independently visible paint in a front-to-back fill stack. */
 export const FillPaint = Schema.Struct({
   fill: Fill,
   fillEnabled: Schema.Boolean,
   fillOpacity: opacity,
+  fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
 });
 
 /** A paint with explicit visibility and opacity, including the resolved defaults of older layers. */
@@ -297,6 +322,406 @@ export const NumberVariable = Schema.Struct({
 });
 
 export type NumberVariable = typeof NumberVariable.Type;
+
+/** Branded identifier for typed Tailwind v4 design tokens (non-color kinds). */
+export const ThemeTokenId = tokenId.pipe(Schema.brand("ThemeTokenId"));
+
+export type ThemeTokenId = typeof ThemeTokenId.Type;
+
+/** All typed design token kinds stored in `DesignFile.themeTokens` (Color stays in `colorTokens`). */
+export const themeTokenKinds = [
+  "opacity",
+  "radius",
+  "spacing",
+  "container",
+  "breakpoint",
+  "fontFamily",
+  "fontWeight",
+  "fontSize",
+  "lineHeight",
+  "letterSpacing",
+] as const;
+
+export type ThemeTokenKind = (typeof themeTokenKinds)[number];
+
+/** Numeric typed token kinds that a legacy untyped `NumberVariable` can be converted to. */
+export const numericThemeTokenKinds = [
+  "opacity",
+  "radius",
+  "spacing",
+  "container",
+  "breakpoint",
+  "fontWeight",
+  "fontSize",
+] as const;
+
+export type NumericThemeTokenKind = (typeof numericThemeTokenKinds)[number];
+
+/** Tailwind v4 CSS custom property prefix (without leading `--` or trailing `-`) for each kind. */
+export const themeTokenCssPrefix: Readonly<Record<ThemeTokenKind, string>> = {
+  opacity: "opacity",
+  radius: "radius",
+  spacing: "spacing",
+  container: "container",
+  breakpoint: "breakpoint",
+  fontFamily: "font",
+  fontWeight: "font-weight",
+  fontSize: "text",
+  lineHeight: "leading",
+  letterSpacing: "tracking",
+};
+
+/** Owning Effect Schema for each `ThemeTokenKind` value. */
+export const themeTokenValueSchemas = {
+  opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  radius: spacing,
+  spacing,
+  container: dimension,
+  breakpoint: dimension,
+  fontFamily: Typography.fields.family,
+  fontWeight: Typography.fields.weight,
+  fontSize: dimension,
+  lineHeight: Typography.fields.lineHeight,
+  letterSpacing: Typography.fields.letterSpacing,
+} as const;
+
+function themeTokenVariant<const Kind extends ThemeTokenKind>(kind: Kind) {
+  return Schema.Struct({
+    id: ThemeTokenId,
+    kind: Schema.Literal(kind),
+    alias: Schema.optionalKey(ThemeTokenId),
+    name: tokenName,
+    ...values(themeTokenValueSchemas[kind]),
+  });
+}
+
+/** Discriminated union of all 10 non-color Tailwind v4 design token kinds. */
+export const ThemeToken = Schema.Union([
+  themeTokenVariant("opacity"),
+  themeTokenVariant("radius"),
+  themeTokenVariant("spacing"),
+  themeTokenVariant("container"),
+  themeTokenVariant("breakpoint"),
+  themeTokenVariant("fontFamily"),
+  themeTokenVariant("fontWeight"),
+  themeTokenVariant("fontSize"),
+  themeTokenVariant("lineHeight"),
+  themeTokenVariant("letterSpacing"),
+]);
+
+export type ThemeToken = typeof ThemeToken.Type;
+
+export type ThemeTokenOf<Kind extends ThemeTokenKind> = Extract<
+  ThemeToken,
+  { readonly kind: Kind }
+>;
+
+export type ThemeTokenValue<Kind extends ThemeTokenKind> = ThemeTokenOf<Kind>["value"];
+
+/** Resolve the active value of any `ThemeToken` for a given theme mode. */
+export function themeTokenValue(
+  token: ThemeToken,
+  modeId: ThemeModeId | null | undefined,
+): ThemeToken["value"] {
+  const overrides:
+    | readonly { readonly modeId: ThemeModeId; readonly value: ThemeToken["value"] }[]
+    | undefined = token.overrides;
+
+  return overrides?.find((entry) => entry.modeId === modeId)?.value ?? token.value;
+}
+
+/** Update shared metadata (`name`, `alias`) on a `ThemeToken` while preserving its variant type. */
+export function mapThemeTokenMeta(
+  token: ThemeToken,
+  update: (base: {
+    readonly id: ThemeTokenId;
+    readonly name: string;
+    readonly alias?: ThemeTokenId;
+  }) => {
+    readonly id: ThemeTokenId;
+    readonly name: string;
+    readonly alias?: ThemeTokenId;
+  },
+): ThemeToken {
+  const common = update({
+    id: token.id,
+    name: token.name,
+    ...(token.alias !== undefined && { alias: token.alias }),
+  });
+
+  switch (token.kind) {
+    case "opacity":
+      return {
+        ...common,
+        kind: "opacity",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "radius":
+      return {
+        ...common,
+        kind: "radius",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "spacing":
+      return {
+        ...common,
+        kind: "spacing",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "container":
+      return {
+        ...common,
+        kind: "container",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "breakpoint":
+      return {
+        ...common,
+        kind: "breakpoint",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "fontWeight":
+      return {
+        ...common,
+        kind: "fontWeight",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "fontSize":
+      return {
+        ...common,
+        kind: "fontSize",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "fontFamily":
+      return {
+        ...common,
+        kind: "fontFamily",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "lineHeight":
+      return {
+        ...common,
+        kind: "lineHeight",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+    case "letterSpacing":
+      return {
+        ...common,
+        kind: "letterSpacing",
+        value: token.value,
+        ...(token.overrides !== undefined && { overrides: token.overrides }),
+      };
+  }
+
+  return token satisfies never;
+}
+
+/** Remove one theme mode override from a `ThemeToken` while preserving its discriminated type. */
+export function removeThemeTokenOverride(token: ThemeToken, modeId: ThemeModeId): ThemeToken {
+  if (token.overrides === undefined) return token;
+
+  switch (token.kind) {
+    case "opacity": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "radius": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "spacing": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "container": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "breakpoint": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "fontWeight": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "fontSize": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "fontFamily": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "lineHeight": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+
+    case "letterSpacing": {
+      const overrides = token.overrides.filter((entry) => entry.modeId !== modeId);
+
+      if (overrides.length === token.overrides.length) return token;
+
+      return overrides.length > 0 ? { ...token, overrides } : Struct.omit(token, ["overrides"]);
+    }
+  }
+
+  return token satisfies never;
+}
+
+/** Clear all mode overrides on a `ThemeToken` while preserving its discriminated type. */
+export function clearThemeTokenOverrides(token: ThemeToken): ThemeToken {
+  if (token.overrides === undefined) return token;
+
+  switch (token.kind) {
+    case "opacity":
+      return Struct.omit(token, ["overrides"]);
+    case "radius":
+      return Struct.omit(token, ["overrides"]);
+    case "spacing":
+      return Struct.omit(token, ["overrides"]);
+    case "container":
+      return Struct.omit(token, ["overrides"]);
+    case "breakpoint":
+      return Struct.omit(token, ["overrides"]);
+    case "fontWeight":
+      return Struct.omit(token, ["overrides"]);
+    case "fontSize":
+      return Struct.omit(token, ["overrides"]);
+    case "fontFamily":
+      return Struct.omit(token, ["overrides"]);
+    case "lineHeight":
+      return Struct.omit(token, ["overrides"]);
+    case "letterSpacing":
+      return Struct.omit(token, ["overrides"]);
+  }
+
+  return token satisfies never;
+}
+
+/** Convert a 0–100 percentage token value to a 0–1 layer/fill opacity without float drift. */
+export function opacityFromPercent(percent: number): number {
+  return Math.round(percent * 10000) / 1000000;
+}
+
+/** Convert a 0–1 layer/fill opacity to a 0–100 percentage token value without float drift. */
+export function percentFromOpacity(alpha: number): number {
+  return Math.round(alpha * 1000000) / 10000;
+}
+
+const tokenLink = Schema.optionalKey(ThemeTokenId);
+
+const tokenBindings = Schema.Struct({
+  opacity: tokenLink,
+  fillOpacity: tokenLink,
+  radius: tokenLink,
+  topLeft: tokenLink,
+  topRight: tokenLink,
+  bottomRight: tokenLink,
+  bottomLeft: tokenLink,
+  padding: tokenLink,
+  gap: tokenLink,
+  lineGap: tokenLink,
+  width: tokenLink,
+  minWidth: tokenLink,
+  maxWidth: tokenLink,
+  fontFamily: tokenLink,
+  fontWeight: tokenLink,
+  fontSize: tokenLink,
+  lineHeight: tokenLink,
+  letterSpacing: tokenLink,
+});
+
+export type TokenBindingProperty = keyof typeof tokenBindings.fields;
+
+/** Typed tokens on one slot of a component instance, which takes its size from the main component. */
+const SlotTokenBindings = Schema.Struct(
+  Struct.omit(tokenBindings.fields, ["width", "minWidth", "maxWidth"]),
+).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Property of an instance slot that a typed token can drive. */
+export type SlotTokenProperty = keyof typeof SlotTokenBindings.fields;
+
+export const tokenBindingProperties: readonly TokenBindingProperty[] = Struct.keys(
+  tokenBindings.fields,
+);
+
+export const textTokenBindingProperties = [
+  "fontFamily",
+  "fontWeight",
+  "fontSize",
+  "lineHeight",
+  "letterSpacing",
+] as const satisfies readonly TokenBindingProperty[];
+
+export type TextTokenBindingProperty = (typeof textTokenBindingProperties)[number];
+
+/** The typed `ThemeTokenKind` accepted by each bindable layer property. Breakpoint has none. */
+export const tokenBindingKind = {
+  opacity: "opacity",
+  fillOpacity: "opacity",
+  radius: "radius",
+  topLeft: "radius",
+  topRight: "radius",
+  bottomRight: "radius",
+  bottomLeft: "radius",
+  padding: "spacing",
+  gap: "spacing",
+  lineGap: "spacing",
+  width: "container",
+  minWidth: "container",
+  maxWidth: "container",
+  fontFamily: "fontFamily",
+  fontWeight: "fontWeight",
+  fontSize: "fontSize",
+  lineHeight: "lineHeight",
+  letterSpacing: "letterSpacing",
+} as const satisfies Record<TokenBindingProperty, Exclude<ThemeTokenKind, "breakpoint">>;
 
 const link = Schema.optionalKey(NumberVariableId);
 
@@ -365,27 +790,6 @@ const layoutGuide = Schema.Union([
 /** Visual grid, column, or row layout guide attached to a frame layer. */
 export type LayoutGuide = typeof layoutGuide.Type;
 
-/** Supported layer compositing blend modes. */
-export const blendModes = [
-  "normal",
-  "multiply",
-  "screen",
-  "overlay",
-  "darken",
-  "lighten",
-  "color-dodge",
-  "color-burn",
-  "hard-light",
-  "soft-light",
-  "difference",
-  "exclusion",
-  "hue",
-  "saturation",
-  "color",
-  "luminosity",
-  "plus-lighter",
-] as const;
-
 const stroke = Schema.Struct({
   width: spacing,
   color: Color,
@@ -400,6 +804,7 @@ const edge = Schema.Struct({
   color: Color,
   opacity: Schema.optionalKey(opacity),
   style: Schema.optionalKey(Schema.Literals(borderStyles)),
+  visible: Schema.optionalKey(Schema.Boolean),
 });
 
 export type BorderEdge = typeof edge.Type;
@@ -632,6 +1037,7 @@ export const SlotOverridesSchema = Schema.Struct({
       fill: Fill,
       fillEnabled: Schema.optionalKey(Schema.Boolean),
       fillOpacity: Schema.optionalKey(opacity),
+      fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
       fillStack: Schema.optionalKey(fillStack),
       fillToken: Schema.optionalKey(ColorTokenId),
     }),
@@ -658,6 +1064,7 @@ export const SlotOverridesSchema = Schema.Struct({
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   layout: Schema.optionalKey(LayoutOverrides),
   numberBindings: Schema.optionalKey(SlotNumberBindings),
+  tokenBindings: Schema.optionalKey(SlotTokenBindings),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
@@ -683,9 +1090,11 @@ const layerFields = {
   fillStack: Schema.optionalKey(fillStack),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
+  fillBlendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   fillToken: Schema.optionalKey(ColorTokenId),
   themeMode: Schema.optionalKey(Schema.NullOr(ThemeModeId)),
   numberBindings: Schema.optionalKey(numberBindings),
+  tokenBindings: Schema.optionalKey(tokenBindings),
   border: Schema.optionalKey(border),
   outline: Schema.optionalKey(Outline),
   textStroke: Schema.optionalKey(stroke),
@@ -881,6 +1290,91 @@ export function canSize(variable: NumberVariable) {
   return variable.value > 0 && variable.overrides?.some((entry) => entry.value === 0) !== true;
 }
 
+/** Read the current layer value corresponding to a typed token binding property, if active. */
+export function tokenBindingValue(
+  layer: Layer,
+  property: TokenBindingProperty,
+): ThemeToken["value"] | undefined {
+  switch (property) {
+    case "opacity":
+      return percentFromOpacity(layer.opacity);
+    case "fillOpacity":
+      return layer.group === true ? undefined : percentFromOpacity(layer.fillOpacity ?? 1);
+    case "radius":
+    case "topLeft":
+    case "topRight":
+    case "bottomRight":
+    case "bottomLeft":
+    case "padding":
+    case "gap":
+    case "lineGap":
+    case "width":
+      return numberValue(layer, property);
+    case "minWidth":
+      return layer.group === true ? undefined : (layer.widthSizing?.min ?? undefined);
+    case "maxWidth":
+      return layer.group === true ? undefined : (layer.widthSizing?.max ?? undefined);
+    case "fontFamily":
+      return layer.kind === "Text" ? typographyOf(layer).family : undefined;
+    case "fontWeight":
+      return layer.kind === "Text" ? typographyOf(layer).weight : undefined;
+    case "fontSize":
+      return layer.kind === "Text" ? layer.fontSize : undefined;
+    case "lineHeight":
+      return layer.kind === "Text" ? typographyOf(layer).lineHeight : undefined;
+    case "letterSpacing":
+      return layer.kind === "Text" ? typographyOf(layer).letterSpacing : undefined;
+  }
+
+  return property satisfies never;
+}
+
+/** Whether a layer can bind or detach a typed token on `property` (min/max width may start null). */
+export function canBindTokenProperty(layer: Layer, property: TokenBindingProperty): boolean {
+  if (property === "minWidth" || property === "maxWidth") return layer.group !== true;
+
+  return tokenBindingValue(layer, property) !== undefined;
+}
+
+/** A number variable or a type style on the same property wins over a typed token. */
+export function hasOlderLink(layer: Layer, property: TokenBindingProperty): boolean {
+  return (
+    numberProperties.some((key) => key === property && layer.numberBindings?.[key] !== undefined) ||
+    (layer.typographyToken !== undefined &&
+      textTokenBindingProperties.some((key) => key === property))
+  );
+}
+
+/** Validate that a single typed token binding on `layer` points to a matching token and value. */
+export function validTokenBinding(
+  layer: Layer,
+  property: TokenBindingProperty,
+  tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  const id = layer.tokenBindings?.[property];
+
+  if (id === undefined) return true;
+  const token = tokens.get(id);
+
+  if (!token || token.kind !== tokenBindingKind[property]) return false;
+
+  if (hasOlderLink(layer, property)) return false;
+
+  const current = tokenBindingValue(layer, property);
+  const expected = themeTokenValue(token, mode);
+
+  if (property === "opacity" || property === "fillOpacity") {
+    return (
+      Predicate.isNumber(current) &&
+      Predicate.isNumber(expected) &&
+      opacityFromPercent(current) === opacityFromPercent(expected)
+    );
+  }
+
+  return current === expected;
+}
+
 export function typeStyleOf(layer: Layer): TypographyToken["value"] {
   return { fontSize: layer.fontSize, typography: typographyOf(layer) };
 }
@@ -997,7 +1491,8 @@ export function validTree(doc: Pick<Sheet, "layers">) {
         layer.textStroke !== undefined ||
         layer.textWrap !== undefined ||
         layer.keepWords !== undefined ||
-        layer.verticalAlign !== undefined)
+        layer.verticalAlign !== undefined ||
+        textTokenBindingProperties.some((prop) => layer.tokenBindings?.[prop] !== undefined))
     )
       return false;
 
@@ -1005,7 +1500,11 @@ export function validTree(doc: Pick<Sheet, "layers">) {
       layer.group === true &&
       (!Predicate.isString(layer.fill) ||
         layer.fillToken !== undefined ||
-        layer.fillStack !== undefined)
+        layer.fillBlendMode !== undefined ||
+        layer.fillStack !== undefined ||
+        tokenBindingProperties.some(
+          (prop) => prop !== "opacity" && layer.tokenBindings?.[prop] !== undefined,
+        ))
     )
       return false;
 

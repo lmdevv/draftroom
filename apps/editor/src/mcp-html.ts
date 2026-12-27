@@ -21,7 +21,7 @@ export const importMcpHtml = Effect.fn("mcp.importHtml")(function* (
     ...(parent !== undefined && { parent }),
   });
 
-  if (imported.skipped) return yield* reject("Unsupported markup");
+  if (imported.skipped) return yield* reject(["Unsupported markup", ...imported.notes].join(". "));
 
   if (imported.failedImages.length > 0)
     return yield* reject(failedImagesText(imported.failedImages));

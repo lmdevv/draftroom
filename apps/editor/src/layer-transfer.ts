@@ -55,19 +55,19 @@ function meets(a: Box, b: Box) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-/** The first free place to the right of a frame, past every top-level layer in the way. */
-function besideFrame(scene: Scene, source: Layer): Point {
+/** The place itself when it is free, or the next one to its right past every top-level layer. */
+export function freePlace(scene: Scene, place: Box): Point {
   const taken = (scene.children.get(null) ?? [])
-    .filter((layer) => !layer.hidden)
-    .map((layer) => enclosingBox([layer]))
+    // The page can show a fitted frame at another size than the saved one.
+    .flatMap((layer) => (layer.hidden ? [] : [enclosingBox([scene.byId.get(layer.id) ?? layer])]))
     .toSorted((a, b) => a.x - b.x);
 
-  let x = source.x + source.width + frameGap;
+  let { x } = place;
 
   for (const box of taken)
-    if (meets(box, { ...source, x })) x = Math.max(x, box.x + box.width + frameGap);
+    if (meets(box, { ...place, x })) x = Math.max(x, box.x + box.width + frameGap);
 
-  return { x, y: source.y };
+  return { x, y: place.y };
 }
 
 /** A selected frame holds the copy. Any other selected layer gets it as its next sibling. */
@@ -113,7 +113,7 @@ function framePlacement(
   );
 
   if (source === undefined || !matches) return undefined;
-  const { x, y } = besideFrame(scene, source);
+  const { x, y } = freePlace(scene, { ...source, x: source.x + source.width + frameGap });
   const { before } = destination(scene, selection, [target]);
 
   return { parent: null, before, delta: { x: x - root.x, y: y - root.y } };

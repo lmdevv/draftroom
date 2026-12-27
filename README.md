@@ -19,7 +19,7 @@ Double-click a path or select it and press Enter to edit its points. Click a seg
 
 Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
-Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
+Press F to see phone, tablet, desktop, presentation, smartwatch, paper and social media sizes in the right panel. Open a group and pick a size, or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears in the middle of the view, or to the right of artwork in its way. Select a frame and choose **Layout** in the inspector to give it one of these sizes later. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
 Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter, Escape or a click elsewhere keeps the new name. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Press N or Shift+N to go to the next or previous artboard, row by row. The first press shows the artboard of the selected layer. Locked artboards are view-only.
 
@@ -29,15 +29,15 @@ The hover outline shows what a click will select. A nested frame or group stays 
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
-Press Alt or Option with L to collapse every branch on the current page. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
+Press Alt or Option with L to collapse every branch on the current page except the one with the selected layer. Selecting a layer on the canvas opens its branch. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
 
-Select one editable layer and press Ctrl or Command with R to edit its name in the inspector. Enter or a click outside saves the name. Escape cancels.
+Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
 
 Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
-Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
+Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The inspector opens while a layer is selected, and the button beside the file name switches pages. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
 
 Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser and are also in the zoom menu, beside the zoom percentage. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
 
@@ -81,7 +81,7 @@ Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a 
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
-Use **Fit content** in the inspector or double-click the resize handle. Text and flex frames switch to Hug on both axes. Freeform frames resize once to enclose their visible children. **Fill container** or Alt/Option-double-click fills both axes inside a parent. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
+Use **Fit content** in the inspector or double-click a corner handle to fit both directions. Double-click an edge handle to fit only that direction. Text and flex frames switch to Hug. Freeform frames resize once to enclose their visible children. **Fill container** fills both axes inside a parent. Alt/Option-double-click does the same for the directions of the handle. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
 
 From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** to fit content or **F** to fill the container. The command applies to eligible layers in the selection as one undo step.
 
@@ -89,23 +89,23 @@ In **Variables**, choose a property and **Create number variable** to name its c
 
 The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
 
-For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
+For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines. While you edit, undo goes back one burst of typing or one format at a time. After you leave the text, one undo reverses the whole edit.
 
 Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
+Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
-Drag a layer or a selection of freely positioned layers into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Layers dropped into a stack keep their positions as absolute children. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
+Drag a layer or selection into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Loose layers, free-frame children and flow children from another stack join a target stack’s flow at the slot under the pointer in layer order (with Alt or Option copies following the same rule); an absolute child dragged from one stack to another stays absolute at its screen position. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
 
-In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
+In **Layers**, drag a selected row to move the whole selection (or an unselected row to select and move only that one) into any gap between visible rows across parents and depths. Move horizontally below a frame’s last child to choose whether to stay inside the frame or step out to an ancestor; drop on the middle of a closed or empty frame to open and nest inside it, or drop on **Move to canvas** to lift layers out. Moving between free parents keeps screen positions, while moving into a stack joins its flow at that gap.
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
-Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Drag a page or a divider to move it. Right-click a divider to duplicate or delete it, or tab to its remove button. Click the **Pages** heading to fold the list. Each page remembers which layers were selected.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
@@ -119,13 +119,15 @@ Select one editable layer and choose **Copy styles** in the inspector or right-c
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
 
+Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
+
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
-Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
 
@@ -208,6 +210,16 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
+### Comments
+
+Press **C** or pick the **Comment** tool, then click the canvas or a layer to leave a pinned comment thread. Open **Comments** in the top bar to browse, search, filter, sort, or resolve threads across pages.
+
+Each thread card and each row in the **Comments** panel has a **Comment thread actions** menu (`⋯`) with **Mark as unread**, **Copy link**, and **Delete comment**, and each panel row also has its own resolve button. **Mark as unread** marks the thread unread for you only (updating its pin ring, panel row dot, and toolbar unread count) and persists across reloads until you open the thread again; marking from an open card leaves the card open without marking it read again. **Copy link** copies a secret-free link (`#...&page=...&comment=...`) that opens the file, switches to the thread’s page, centers its pin, and opens the card (or opens the page with a notice if the thread was deleted). **Delete comment** asks for confirmation and permanently removes the whole thread for everyone outside design undo history; only the author of the thread’s first message or a room admin can delete a thread. People who share one room token count as the same author, so they can delete a thread only until someone replies to it.
+
+If someone deletes a thread while you are writing a reply, a notice gives your text back to copy.
+
+Rooms keep working when the app and the server are different versions. If the server is older and cannot read a change, the app says which kind of change it cannot share. A comment change is refused, and design edits stay in this browser until the server is updated.
+
 ### Personal files
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
@@ -265,7 +277,7 @@ In browsers with local font access, enable **Allow local font lookup** in the co
 
 ### Read design tokens
 
-Call `get_tokens` without arguments to read `colorTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
+Call `get_tokens` without arguments to read `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
 
 `get_tokens`, `get_basic_info` and `get_node_info` return `document.themeModes` with the available IDs and names. `document.themeMode` gives the file default. The ID is `null` for Base.
 
@@ -314,7 +326,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `delete_nodes`            | `nodeIds` identifying branches to remove                                                                                                  |
 | `finish_working_on_nodes` | Optional `nodeIds` with 1 to 100 artboard or descendant IDs. Unknown IDs have no effect.                                                  |
 
-Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
+Both token tools return the resulting `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` lists. A list without tokens is empty. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`. The `themeTokens` list holds the typed kinds `opacity`, `radius`, `spacing`, `container`, `breakpoint`, `fontFamily`, `fontWeight`, `fontSize`, `lineHeight` and `letterSpacing`.
 
 Update each token once per batch. A value changes Base unless you supply a `modeId`. Rename an alias without changing its target. To change its value, edit the source token. Deleting a token keeps each layer’s current appearance. An edit that would modify a hidden or locked layer on any page rejects the entire batch.
 

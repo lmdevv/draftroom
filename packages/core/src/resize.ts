@@ -216,6 +216,14 @@ function frameSize(layer: Layer, shown: Shown): Layer {
   return atSize({ ...layer, width, height }, undefined);
 }
 
+/** Whether a variable or a token sets the length, so nothing around the layer may change it. */
+function hasLinkedLength(layer: Layer, length: "width" | "height") {
+  return (
+    layer.numberBindings?.[length] !== undefined ||
+    (length === "width" && layer.tokenBindings?.width !== undefined)
+  );
+}
+
 /** Scale an unpinned child proportionally when its enclosing group container resizes. */
 function scaleInGroup(layer: Layer, { before, after }: ParentResize): Layer {
   const scaleX = after.width / before.width;
@@ -228,12 +236,12 @@ function scaleInGroup(layer: Layer, { before, after }: ParentResize): Layer {
   const fixedY = layer.heightSizing?.mode !== "fill" && layer.heightSizing?.mode !== "relative";
 
   const width =
-    fixedX && layer.numberBindings?.width === undefined && scaleX !== 1
+    fixedX && !hasLinkedLength(layer, "width") && scaleX !== 1
       ? constrained(layer.width * scaleX, layer.widthSizing)
       : layer.width;
 
   const height =
-    fixedY && layer.numberBindings?.height === undefined && scaleY !== 1
+    fixedY && !hasLinkedLength(layer, "height") && scaleY !== 1
       ? constrained(layer.height * scaleY, layer.heightSizing)
       : layer.height;
 
@@ -273,7 +281,7 @@ function followParent(layer: Layer, parent: ParentResize): Layer {
     next = {
       ...next,
       [origin]: span.origin,
-      [length]: layer.numberBindings?.[length] === undefined ? span.length : layer[length],
+      [length]: hasLinkedLength(layer, length) ? layer[length] : span.length,
     };
   }
 
@@ -294,7 +302,7 @@ function resizesItself(layer: Layer, next: Layer) {
   );
 }
 
-type WrittenLayers = {
+export type WrittenLayers = {
   /** What a command wrote, for the layers it wrote to. */
   readonly written: ReadonlyMap<LayerId, Partial<Layer>>;
   readonly shown: Shown;
@@ -345,13 +353,13 @@ export function updateLayers(
     const before = atSize(layer, parent?.before);
     const after = atSize(next, parent?.after);
 
-    // Without a browser the saved size of a Relative side is the best one there is.
+    // Without a browser the saved size of a Relative or Stretch side is the best one there is.
     if (parent !== undefined) {
       for (const axis of pinAxes) {
         const { length, sizing } = axisFields[axis];
+        const shared = next[sizing]?.mode === "relative" || next.pins?.[axis] === "scale";
 
-        if (next[sizing]?.mode === "relative" && next[length] !== after[length])
-          next = { ...next, [length]: after[length] };
+        if (shared && next[length] !== after[length]) next = { ...next, [length]: after[length] };
       }
     }
 

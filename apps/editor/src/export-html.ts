@@ -4,9 +4,10 @@ import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  colorSpaceOf,
   cssDeclarations,
   googleFamilyName,
   isBreakpointArtboard,
@@ -59,10 +60,11 @@ const fontLoaders = {
   },
 } satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
 
-class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: unique symbol }>()(
-  "HtmlFailure",
-  { reason: Schema.String },
-) {}
+/** Typed failure returned when HTML rendering or font embedding fails. */
+export class HtmlFailure extends Schema.TaggedError<
+  HtmlFailure,
+  { readonly brand: unique symbol }
+>()("HtmlFailure", { reason: Schema.String }) {}
 
 /** Normalize the renderer’s React properties for CSS and Tailwind output. */
 export function declarations(properties: CSSProperties) {
@@ -333,6 +335,201 @@ function resolveInstanceProps(
   return result;
 }
 
+function cssVarRef(prefix: string, id: string | undefined, fallback: string) {
+  return id === undefined ? fallback : "var(--" + prefix + "-" + id + ", " + fallback + ")";
+}
+
+/**
+ * Write token variables into the styles of one element.
+ *
+ * A layer can export as several elements, and each token belongs on the one whose styles already
+ * have its property. A path has no box paint, since its shape carries the fill.
+ */
+function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
+  const tokens = node.tokenBindings;
+  const numbers = node.numberBindings;
+
+  if (node.fillToken === undefined && tokens === undefined && numbers === undefined) return styles;
+  const next: CSSProperties = { ...styles };
+
+  const painted = node.kind === "Text" ? styles.color : styles.backgroundColor;
+
+  if (
+    painted !== undefined &&
+    node.fillEnabled !== false &&
+    Predicate.isString(node.fill) &&
+    !hasStack(node) &&
+    (node.fillToken !== undefined || tokens?.fillOpacity !== undefined)
+  ) {
+    const colorExpr =
+      node.fillToken !== undefined
+        ? "var(--color-" + node.fillToken + ", " + node.fill + ")"
+        : node.fill;
+
+    const alpha = node.fillOpacity ?? 1;
+    const alphaPct = String(Number((alpha * 100).toFixed(4))) + "%";
+
+    const fillOpacityExpr =
+      tokens?.fillOpacity !== undefined
+        ? "var(--opacity-" + tokens.fillOpacity + ", " + alphaPct + ")"
+        : alphaPct;
+
+    const paint =
+      alpha === 1 && tokens?.fillOpacity === undefined
+        ? colorExpr
+        : "color-mix(in " +
+          colorSpaceOf(node.fill) +
+          ", " +
+          colorExpr +
+          " " +
+          fillOpacityExpr +
+          ", transparent)";
+
+    if (node.kind === "Text") next.color = paint;
+    else next.backgroundColor = paint;
+  }
+
+  if (tokens?.opacity !== undefined && next.opacity !== undefined) {
+    const pct = String(Number((node.opacity * 100).toFixed(4))) + "%";
+    next.opacity = cssVarRef("opacity", tokens.opacity, pct);
+  }
+
+  if (tokens?.width !== undefined && next.width !== undefined) {
+    next.width = cssVarRef("container", tokens.width, String(node.width) + "px");
+  } else if (numbers?.width !== undefined && next.width !== undefined) {
+    next.width = cssVarRef("number", numbers.width, String(node.width) + "px");
+  }
+
+  if (
+    tokens?.minWidth !== undefined &&
+    next.minWidth !== undefined &&
+    node.widthSizing?.min != null
+  ) {
+    next.minWidth = cssVarRef("container", tokens.minWidth, String(node.widthSizing.min) + "px");
+  }
+
+  if (
+    tokens?.maxWidth !== undefined &&
+    next.maxWidth !== undefined &&
+    node.widthSizing?.max != null
+  ) {
+    next.maxWidth = cssVarRef("container", tokens.maxWidth, String(node.widthSizing.max) + "px");
+  }
+
+  if (numbers?.height !== undefined && next.height !== undefined) {
+    next.height = cssVarRef("number", numbers.height, String(node.height) + "px");
+  }
+
+  if (next.borderRadius !== undefined) {
+    if (Predicate.isNumber(node.radius)) {
+      if (tokens?.radius !== undefined)
+        next.borderRadius = cssVarRef("radius", tokens.radius, String(node.radius) + "px");
+      else if (numbers?.radius !== undefined)
+        next.borderRadius = cssVarRef("number", numbers.radius, String(node.radius) + "px");
+    } else if (
+      tokens?.topLeft !== undefined ||
+      tokens?.topRight !== undefined ||
+      tokens?.bottomRight !== undefined ||
+      tokens?.bottomLeft !== undefined ||
+      numbers?.topLeft !== undefined ||
+      numbers?.topRight !== undefined ||
+      numbers?.bottomRight !== undefined ||
+      numbers?.bottomLeft !== undefined
+    ) {
+      const r = node.radius;
+
+      next.borderRadius = (["topLeft", "topRight", "bottomRight", "bottomLeft"] as const)
+        .map((key) =>
+          tokens?.[key] !== undefined
+            ? cssVarRef("radius", tokens[key], String(r[key]) + "px")
+            : cssVarRef("number", numbers?.[key], String(r[key]) + "px"),
+        )
+        .join(" ");
+    }
+  }
+
+  if (next.padding !== undefined && node.layout !== undefined) {
+    if (tokens?.padding !== undefined)
+      next.padding = cssVarRef("spacing", tokens.padding, String(node.layout.padding) + "px");
+    else if (numbers?.padding !== undefined)
+      next.padding = cssVarRef("number", numbers.padding, String(node.layout.padding) + "px");
+  }
+
+  if (next.gap !== undefined && node.layout !== undefined) {
+    const layout = node.layout;
+
+    if (layout.direction === "grid") {
+      if (
+        tokens?.gap !== undefined ||
+        tokens?.lineGap !== undefined ||
+        numbers?.gap !== undefined ||
+        numbers?.lineGap !== undefined
+      ) {
+        const rowExpr =
+          tokens?.lineGap !== undefined
+            ? cssVarRef("spacing", tokens.lineGap, String(layout.grid.rowGap) + "px")
+            : cssVarRef("number", numbers?.lineGap, String(layout.grid.rowGap) + "px");
+
+        const colExpr =
+          tokens?.gap !== undefined
+            ? cssVarRef("spacing", tokens.gap, String(layout.gap) + "px")
+            : cssVarRef("number", numbers?.gap, String(layout.gap) + "px");
+
+        next.gap = rowExpr + " " + colExpr;
+      }
+    } else if (layout.wrap?.enabled === true) {
+      if (
+        tokens?.gap !== undefined ||
+        tokens?.lineGap !== undefined ||
+        numbers?.gap !== undefined ||
+        numbers?.lineGap !== undefined
+      ) {
+        const gapExpr =
+          tokens?.gap !== undefined
+            ? cssVarRef("spacing", tokens.gap, String(layout.gap) + "px")
+            : cssVarRef("number", numbers?.gap, String(layout.gap) + "px");
+
+        const lineExpr =
+          tokens?.lineGap !== undefined
+            ? cssVarRef("spacing", tokens.lineGap, String(layout.wrap.gap) + "px")
+            : cssVarRef("number", numbers?.lineGap, String(layout.wrap.gap) + "px");
+
+        next.gap = layout.direction === "row" ? lineExpr + " " + gapExpr : gapExpr + " " + lineExpr;
+      }
+    } else if (tokens?.gap !== undefined) {
+      next.gap = cssVarRef("spacing", tokens.gap, String(layout.gap) + "px");
+    } else if (numbers?.gap !== undefined) {
+      next.gap = cssVarRef("number", numbers.gap, String(layout.gap) + "px");
+    }
+  }
+
+  if (tokens?.fontFamily !== undefined && Predicate.isString(next.fontFamily)) {
+    next.fontFamily = cssVarRef("font", tokens.fontFamily, next.fontFamily);
+  }
+
+  if (tokens?.fontWeight !== undefined && next.fontWeight !== undefined) {
+    next.fontWeight = cssVarRef("font-weight", tokens.fontWeight, String(next.fontWeight));
+  }
+
+  if (tokens?.fontSize !== undefined && next.fontSize !== undefined) {
+    next.fontSize = cssVarRef("text", tokens.fontSize, String(node.fontSize) + "px");
+  }
+
+  if (tokens?.lineHeight !== undefined && next.lineHeight !== undefined) {
+    next.lineHeight = cssVarRef("leading", tokens.lineHeight, String(next.lineHeight));
+  }
+
+  if (tokens?.letterSpacing !== undefined && next.letterSpacing !== undefined) {
+    const fallback = Predicate.isNumber(next.letterSpacing)
+      ? String(next.letterSpacing) + "px"
+      : next.letterSpacing;
+
+    next.letterSpacing = cssVarRef("tracking", tokens.letterSpacing, fallback);
+  }
+
+  return next;
+}
+
 function render(
   scene: Scene,
   source: Layer | SampleViewport,
@@ -369,6 +566,7 @@ function render(
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
+  const preservedBlends = new Map<HTMLElement, string>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const linked = new Map<Element, LinkedInstance>();
   const liveShaderBindings = new Map<Element, LiveShaderBinding>();
@@ -387,6 +585,13 @@ function render(
 
       if (target === "html" && Predicate.isString(properties.WebkitBackdropFilter))
         webkitBackdrops.set(element, properties.WebkitBackdropFilter);
+
+      if (
+        target === "html" &&
+        Predicate.isString(properties.backgroundBlendMode) &&
+        element.style.getPropertyValue("background-blend-mode") === ""
+      )
+        preservedBlends.set(element, properties.backgroundBlendMode);
     }
   }
 
@@ -469,7 +674,12 @@ function render(
       if (bpTarget.varyWidth) baseLayerStyle.width = undefined;
     }
 
-    style(element, { boxSizing: "border-box", ...baseLayerStyle });
+    style(
+      element,
+      target === "tsx"
+        ? applyTsxTokenVars(node, { boxSizing: "border-box", ...baseLayerStyle })
+        : { boxSizing: "border-box", ...baseLayerStyle },
+    );
 
     const edge = borderOverlay(node);
 
@@ -484,11 +694,15 @@ function render(
           position: "relative",
           borderRadius: "inherit",
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
+          minHeight: innerMinHeight(node),
         });
         element.append(content);
       }
 
-      style(content, frameStyle(node));
+      style(
+        content,
+        target === "tsx" ? applyTsxTokenVars(node, frameStyle(node)) : frameStyle(node),
+      );
 
       const scroll = target === "image" ? activeScene.scroll.get(node.id) : undefined;
 
@@ -525,7 +739,13 @@ function render(
         });
       }
 
-      style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
+      const textStyles: CSSProperties = {
+        margin: 0,
+        fontSize: node.fontSize,
+        ...typeStyle(type, node.runs),
+      };
+
+      style(element, target === "tsx" ? applyTsxTokenVars(node, textStyles) : textStyles);
 
       const copy = doc.createElement("span");
       style(copy, {
@@ -669,6 +889,18 @@ function render(
       element.setAttribute(
         "style",
         (current === "" ? "" : current + separator) + "-webkit-backdrop-filter: " + value + ";",
+      );
+    }
+  }
+
+  for (const [element, value] of preservedBlends) {
+    const current = element.getAttribute("style") ?? "";
+
+    if (!current.includes("background-blend-mode:")) {
+      const separator = current === "" || current.trimEnd().endsWith(";") ? " " : "; ";
+      element.setAttribute(
+        "style",
+        (current === "" ? "" : current + separator) + "background-blend-mode: " + value + ";",
       );
     }
   }

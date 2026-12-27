@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +34,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils xvfb
       - run: pnpm build
       - run: pnpm --filter @draftroom/editor exec playwright install --with-deps chromium
-      - run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" pnpm --filter @draftroom/editor exec playwright test --shard=${{ matrix.shard }}/6
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" pnpm --filter @draftroom/editor exec playwright test --shard=${{ matrix.shard }}/8
       - name: Typecheck exported TSX
         run: |
           if find apps/editor/test-results -name '*.tsx' -print -quit | grep -q .; then

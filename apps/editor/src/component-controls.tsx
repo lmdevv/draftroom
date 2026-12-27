@@ -237,6 +237,10 @@ const keys: readonly (keyof SlotOverrides)[] = [
   "exports",
 ];
 
+const resetLabels: Partial<Record<keyof SlotOverrides, string>> = {
+  hidden: "visibility",
+};
+
 function Instance({
   main,
   root,
@@ -340,7 +344,7 @@ function Instance({
               onClick={() => run({ kind: "reset", id, field: { slot, key } })}
             >
               <RotateCcw />
-              Reset {key === "hidden" ? "visibility" : key}
+              Reset {resetLabels[key] ?? key}
               <small>{node.name}</small>
             </button>
           ),

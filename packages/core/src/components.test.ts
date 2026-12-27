@@ -1093,3 +1093,34 @@ it.effect(
       }
     }),
 );
+
+it.effect("keeps the fill blend mode an instance chose, also when it chose Normal", () =>
+  Effect.gen(function* () {
+    const blended = edit(start, {
+      kind: "change",
+      edits: new Map([[title.id, { fillBlendMode: "overlay" }]]),
+    });
+
+    const main = yield* changeComponent(blended, { kind: "promote", id: card.id });
+    const pair = yield* place(yield* place(main, first), second);
+
+    const custom = edit(pair, {
+      kind: "change",
+      edits: new Map([
+        [get(pair, first, title.id).id, { fillBlendMode: "screen" }],
+        [get(pair, second, title.id).id, { fillBlendMode: "normal" }],
+      ]),
+    });
+
+    const stored = yield* readDesign(yield* writeDesign(custom));
+
+    const updated = edit(stored, {
+      kind: "change",
+      edits: new Map([[title.id, { fillBlendMode: "darken", fontSize: 30 }]]),
+    });
+
+    assert.equal(get(updated, first, title.id).fillBlendMode, "screen");
+    assert.isUndefined(get(updated, second, title.id).fillBlendMode);
+    assert.equal(get(updated, second, title.id).fontSize, 30);
+  }),
+);

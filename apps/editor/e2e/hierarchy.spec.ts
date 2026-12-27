@@ -61,7 +61,7 @@ async function bounds(node: Locator) {
   return box;
 }
 
-test("drag a pinned layer into a stack and out to the canvas at 125% zoom", async ({
+test("drag a free-frame layer with edge pins into a stack flow and out to the canvas at 125% zoom", async ({
   page,
 }, info) => {
   await open(page);
@@ -81,13 +81,16 @@ test("drag a pinned layer into a stack and out to the canvas at 125% zoom", asyn
   await page.mouse.down();
   await page.mouse.move(x, y, { steps: 8 });
   await expect(target).toHaveAttribute("data-drop-target", "true");
+  await expect(page.locator('[data-id="third"]')).toHaveAttribute("data-insertion", "row-end");
   await page.screenshot({ path: info.outputPath("drop.png") });
   await page.mouse.up();
   await expect(target.locator('[data-id="first"]')).toHaveCount(1);
-  await expect(page.getByLabel("Position", { exact: true })).toHaveValue("absolute");
-  expect(await bounds(badge)).toMatchObject({ x: x - grip.x, y: y - grip.y });
+  await expect(page.getByLabel("Position", { exact: true })).toHaveValue("flow");
+  const joined = await bounds(badge);
+  expect(joined.x).toBeCloseTo(tile.x + tile.width + 12 * 1.25, 1);
+  expect(joined.y).toBeCloseTo(tile.y, 1);
   expect(await bounds(page.locator('[data-id="third"]'))).toEqual(tile);
-  await page.mouse.move(x, y);
+  await page.mouse.move(joined.x + joined.width / 2, joined.y + joined.height / 2);
   await page.mouse.down();
   await page.mouse.move(x, y - 260, { steps: 8 });
   await page.mouse.up();
@@ -145,7 +148,7 @@ test("moving from a rotated scroll frame in Layers preserves screen geometry", a
       source,
       { ...first, y: 140 },
       { ...second, y: 370 },
-      { ...right, rotation: -10 },
+      { ...left, id: right.id, x: right.x, name: right.name, rotation: -10 },
       third,
     ],
   });
@@ -200,11 +203,12 @@ test("Layers lists back to front, so dropping below a sibling brings the whole b
 }) => {
   await open(page);
   const source = button(page, "Source");
-  const target = button(page, "Target");
+  const tileRow = page.locator(".row").filter({ has: button(page, "Tile") });
   const rows = page.locator("[data-row]");
   await expect(rows.first()).toHaveAttribute("data-row", "left");
-  const height = (await target.boundingBox())?.height ?? 0;
-  await source.dragTo(target, { targetPosition: { x: 16, y: height - 2 } });
+  const height = (await tileRow.boundingBox())?.height ?? 0;
+  // Left of Tile's icon on its bottom gap targets root depth after Target.
+  await source.dragTo(tileRow, { targetPosition: { x: 8, y: height - 2 } });
   await expect(rows.first()).not.toHaveAttribute("data-row", "left");
   const roots = page.locator(".camera > [data-id]");
   await expect(roots.last()).toHaveAttribute("data-id", "left");

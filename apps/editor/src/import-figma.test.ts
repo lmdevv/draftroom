@@ -409,3 +409,32 @@ it("imports Figma SCALE constraints as proportional scale pins without omissions
     pins: { horizontal: "scale", vertical: "scale" },
   });
 });
+
+it("imports per-fill blend modes from Figma JSON in front-to-back order", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        type: "RECTANGLE",
+        name: "BlendedCard",
+        width: 160,
+        height: 100,
+        fills: [
+          { type: "SOLID", color: { r: 0.5, g: 0.75, b: 1 }, blendMode: "NORMAL" },
+          { type: "SOLID", color: { r: 0.2, g: 0.6, b: 0.4 }, blendMode: "LINEAR_DODGE" },
+          { type: "SOLID", color: { r: 1, g: 0.5, b: 0.5 }, blendMode: "MULTIPLY" },
+        ],
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  // A single fill cannot use Linear Dodge, so it gets Screen and a notice.
+  expect(omissions).toEqual(["blend modes"]);
+  const card = design.pages[0].layers[0];
+  expect(card?.fill).toBe("#ff8080");
+  expect(card?.fillBlendMode).toBe("multiply");
+  expect(card?.fillStack?.below).toEqual([
+    { fill: "#339966", fillEnabled: true, fillOpacity: 1, fillBlendMode: "screen" },
+    { fill: "#80bfff", fillEnabled: true, fillOpacity: 1 },
+  ]);
+});

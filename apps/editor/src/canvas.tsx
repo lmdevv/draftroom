@@ -21,6 +21,7 @@ import {
   apply,
   LayerId,
   editableRoots,
+  freezeFill,
   toWorld,
   zoomAt,
   type Camera,
@@ -30,6 +31,7 @@ import {
   type Patch,
   type Point,
   type Sheet,
+  type Shown,
   nameFromText,
 } from "@draftroom/core";
 import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
@@ -42,7 +44,7 @@ import {
   insideParent,
   type Scene,
 } from "./geometry.ts";
-import { drawnBefore, flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion, stackDropBefore } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { nextZoom, selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
@@ -70,6 +72,82 @@ import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
 import { session } from "./session.ts";
+
+function isStackFrame(layer: Layer | undefined): boolean {
+  return layer?.layout !== undefined && layer.layout.direction !== "free";
+}
+
+const previewPins = { horizontal: "start", vertical: "start" } as const;
+
+/** Lift layers out of the flow of their stack, at the size on screen that the stack gives them. */
+function floatPreviewLayers(
+  layers: readonly Layer[],
+  pinned: (layer: Layer) => boolean,
+  measured: (layer: Layer) => Layer | undefined,
+): readonly Layer[] {
+  const result: Layer[] = [];
+
+  for (const layer of layers) {
+    result.push(
+      pinned(layer)
+        ? { ...layer, ...freezeFill(layer, measured(layer)), pins: previewPins }
+        : layer,
+    );
+  }
+
+  return result;
+}
+
+/**
+ * Keep layers dragged over a stack floating under the pointer while previewing so existing stack
+ * siblings do not jump around before release.
+ */
+function previewSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): Sheet {
+  if (pending.kind === "reparent" && pending.before !== undefined) {
+    const next = apply(
+      doc,
+      { kind: "reparent", parent: pending.parent, placements: pending.placements },
+      shown,
+    );
+
+    return {
+      ...next,
+      layers: floatPreviewLayers(
+        next.layers,
+        (layer) =>
+          pending.placements.has(layer.id) && layer.parent === pending.parent && layer.pins == null,
+        (layer) => shown?.().get(layer.id),
+      ),
+    };
+  }
+
+  if (
+    pending.kind === "copy" &&
+    pending.marker.kind === "reparent" &&
+    pending.marker.before !== undefined
+  ) {
+    const originals = new Map(pending.roots.map((id, index) => [id, pending.sources[index]?.id]));
+
+    return apply(
+      doc,
+      {
+        kind: "add",
+        layers: floatPreviewLayers(
+          pending.command.layers,
+          (layer) => originals.has(layer.id) && layer.pins == null,
+          (layer) => {
+            const original = originals.get(layer.id);
+
+            return original === undefined ? undefined : shown?.().get(original);
+          },
+        ),
+      },
+      shown,
+    );
+  }
+
+  return apply(doc, pending.kind === "copy" ? pending.command : pending, shown);
+}
 
 export function fresh() {
   return LayerId.make(crypto.randomUUID());
@@ -509,12 +587,11 @@ export function Canvas({
 
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
-    const command = pending.kind === "copy" ? pending.command : pending;
 
-    if (held === undefined) return apply(doc, command);
+    if (held === undefined) return previewSheet(doc, pending);
     const shown = () => held.byId;
 
-    return keepEmptiedStacks(doc, apply(doc, command, shown), shown);
+    return keepEmptiedStacks(doc, previewSheet(doc, pending, shown), shown);
   }, [doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
@@ -617,7 +694,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, dialog, [role=menu]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .fill-rows, .border-side-rows, dialog, [role=menu]",
         ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
@@ -1055,6 +1132,8 @@ export function Canvas({
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
 
       if (direction !== undefined) {
+        const layers = editableRoots(doc.layers, next);
+        const moving = new Map(layers.map((item) => [item.id, item]));
         start({
           kind: "reorder",
           click,
@@ -1062,7 +1141,7 @@ export function Canvas({
           scene,
           pixels,
           id: hit.id,
-          moving: new Map([[hit.id, hit]]),
+          moving: moving.has(hit.id) ? moving : new Map([[hit.id, hit]]),
           parent: hit.parent,
           insert: flowInsertion(
             (scene.children.get(hit.parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
@@ -1153,10 +1232,35 @@ export function Canvas({
           !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
       ) {
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
+        const target = parent === null ? undefined : current.scene.byId.get(parent);
+
+        // A grabbed layer that stays in its stack moves by itself, and so do the others.
+        const joinsFlow =
+          current.moving.get(current.id)?.parent !== parent &&
+          isStackFrame(target) &&
+          [...current.moving.values()].some((item) => {
+            const oldParent =
+              item.parent === null ? undefined : current.scene.byId.get(item.parent);
+
+            return !isStackFrame(oldParent) || item.pins == null;
+          });
+
+        const before =
+          joinsFlow && target !== undefined && parent !== null
+            ? stackDropBefore(
+                target,
+                (current.scene.children.get(parent) ?? []).map(
+                  (item) => current.scene.byId.get(item.id) ?? item,
+                ),
+                insideParent(current.scene, parent, end),
+                new Set(current.moving.keys()),
+              )
+            : undefined;
 
         const command = relocate(current.scene, current.id, parent, delta, {
           moving: current.moving.keys(),
           snap: current.pixels.point,
+          ...(before !== undefined && { before }),
         });
 
         if (command !== null) return command;

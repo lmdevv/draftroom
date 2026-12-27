@@ -97,11 +97,9 @@ test("exported component modules type check when names collide", async ({ page }
     expect(modules.get("Card-tailwind-still")).toContain("CardProps as CardProps2");
     expect(modules.get("MeshGradient-inline-live")).toContain("MeshGradient as MeshGradient2");
 
-    // The blank last line needs both the attribute and the rule that gives it height.
+    // The blank last line needs a character that gives it height.
     for (const styles of ["inline", "tailwind"]) {
-      const lines = modules.get("Lines-" + styles + "-still");
-      expect(lines).toMatch(/<span data-final-line/);
-      expect(lines).toContain("[data-final-line]");
+      expect(modules.get("Lines-" + styles + "-still")).toContain("line<br />&#8203;");
     }
 
     expect(await typecheckModules(info.outputPath(), modules)).toBe("");

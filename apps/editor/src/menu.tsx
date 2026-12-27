@@ -14,6 +14,7 @@ export type MenuItem = {
   /** Extra detail beside the label, such as the scale of an image. */
   readonly detail?: string | undefined;
   readonly disabled?: boolean | undefined;
+  readonly danger?: boolean | undefined;
 } & (
   | { readonly run: () => void; readonly checked?: boolean | undefined }
   | { readonly items: readonly (readonly MenuItem[])[] }
@@ -179,6 +180,7 @@ function MenuColumn({
                   tabIndex={-1}
                   data-menu-item={item.id}
                   data-label={item.label}
+                  data-danger={item.danger === true ? "true" : undefined}
                   aria-label={item.label}
                   aria-checked={checked}
                   aria-disabled={item.disabled === true ? true : undefined}

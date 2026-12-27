@@ -5,9 +5,15 @@ import { Effect, Option, Predicate, Redacted, Schema, type Layer } from "effect"
 import { WebSocket, WebSocketServer } from "ws";
 import {
   canEditRole,
+  canReadCommentAction,
   ClientMessage,
+  CommentSeq,
+  parseRoomVersion,
+  ROOM_VERSION,
   RoomId,
+  roomVersionParameter,
   ServerMessage,
+  UNSTATED_ROOM_VERSION,
   type AccessRole,
   type ClientId,
   type CommentThread,
@@ -18,11 +24,12 @@ import {
   type PatchRejectReason,
   type PeerPresence,
   type PresencePayload,
+  type RoomVersion,
   type ServerErrorCode,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
 import { openAgentCredentialsStore, type AgentCredentialsStore } from "./agent-credentials.ts";
-import { resolveCommentAuthor } from "./comments-author.ts";
+import { commentIdentityOf, resolveCommentAuthor } from "./comments-author.ts";
 import {
   createCommentRateLimiter,
   handleCommentsHttpRequest,
@@ -219,6 +226,7 @@ type RoomClient = {
   readonly socket: WebSocket;
   readonly roomId: RoomId;
   readonly clientId: ClientId;
+  readonly roomVersion: RoomVersion;
   role: AccessRole;
   identity: Access.ConnectionIdentity;
   grant: Access.AccessGrant;
@@ -242,7 +250,10 @@ type RoomClient = {
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
   readonly roomId: RoomId;
+  readonly roomVersion: RoomVersion;
   readonly messages: string[];
+  /** A comment changed in a way the joiner's version cannot read, so it needs the comments again. */
+  staleComments: boolean;
 };
 
 type WsAccessRejection = {
@@ -271,12 +282,12 @@ function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
   return error.code satisfies never;
 }
 
-/** Path of a request, or null when its target is malformed (`//` is not a valid URL, for example). */
-function requestPathname(req: IncomingMessage): string | null {
+/** Address of a request, or null when its target is malformed (`//` is not a valid URL, for example). */
+function requestUrl(req: IncomingMessage): URL | null {
   const base = "http://127.0.0.1";
   const target = req.url ?? "/";
 
-  return URL.canParse(target, base) ? new URL(target, base).pathname : null;
+  return URL.canParse(target, base) ? new URL(target, base) : null;
 }
 
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
@@ -522,8 +533,27 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     return set;
   }
 
+  /** Send every comment again to a client that cannot read a single change. */
+  async function resendComments(client: RoomClient): Promise<void> {
+    const message = await loadRoomCommentsMessage(
+      commentStore,
+      client.roomId,
+      resolveCommentAuthor({ grant: client.grant, presenceColor: client.presence.color }),
+      CommentSeq.make(0),
+    );
+
+    // Reconnecting loads the comments again.
+    if (message === null) {
+      sendServerError(client.socket, "InternalError", "Could not load room comments", 1011);
+    } else if (!client.revoked) sendJson(client.socket, message);
+  }
+
   function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
     const encoded = encodeServerMessage(message);
+
+    const canRead = (version: RoomVersion): boolean =>
+      !Predicate.isTagged(message, "CommentAccepted") ||
+      canReadCommentAction(version, message.event.action);
 
     // `Welcome` lists the current peers, so a joiner only needs the other messages it missed.
     if (
@@ -531,7 +561,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       !Predicate.isTagged(message, "PeerLeft")
     ) {
       for (const backlog of joinBacklogs) {
-        if (backlog.roomId === roomId) backlog.messages.push(encoded);
+        if (backlog.roomId !== roomId) continue;
+
+        if (canRead(backlog.roomVersion)) backlog.messages.push(encoded);
+        else backlog.staleComments = true;
       }
     }
 
@@ -544,7 +577,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         continue;
       }
 
-      member.socket.send(encoded);
+      if (canRead(member.roomVersion)) member.socket.send(encoded);
+      else void resendComments(member);
     }
   }
 
@@ -795,6 +829,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   wss.on("connection", (socket: WebSocket, req: IncomingMessage) => {
     const headerToken = parseBearer(req.headers.authorization);
+    const statedVersion = requestUrl(req)?.searchParams.get(roomVersionParameter) ?? null;
+    const roomVersion = parseRoomVersion(statedVersion);
     let activeClient: RoomClient | null = null;
     let aborted = false;
     let queue: Promise<void> = Promise.resolve();
@@ -939,7 +975,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               await options.onBeforeLoadRoom(roomId);
             }
 
-            joinBacklog = { roomId, messages: [] };
+            joinBacklog = { roomId, roomVersion, messages: [], staleComments: false };
             joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
@@ -1027,6 +1063,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               socket,
               roomId,
               clientId,
+              roomVersion,
               role: grant.role,
               identity,
               grant,
@@ -1166,6 +1203,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
                 snapshot: loadedResult.loaded.snapshot,
                 patches: [...loadedResult.loaded.patches],
                 peers,
+                ...(roomVersion > UNSTATED_ROOM_VERSION && {
+                  roomVersion: ROOM_VERSION,
+                  commentIdentity: commentIdentityOf(client.grant),
+                }),
               }),
             );
 
@@ -1173,6 +1214,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             // Clients ignore edits and comment events already included in `Welcome` / `CommentsSync`.
             for (const encoded of joinBacklog.messages) socket.send(encoded);
+
+            if (joinBacklog.staleComments) void resendComments(client);
 
             broadcast(
               roomId,
@@ -1630,9 +1673,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   const httpServer = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
-    const pathname = requestPathname(req);
+    const pathname = requestUrl(req)?.pathname;
 
-    if (pathname === null) {
+    if (pathname === undefined) {
       res.writeHead(400).end();
 
       return;
@@ -1736,7 +1779,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       return;
     }
 
-    const pathname = requestPathname(req);
+    const pathname = requestUrl(req)?.pathname;
 
     if (pathname !== "/ws" && pathname !== "/collab") {
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n");

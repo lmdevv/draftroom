@@ -63,7 +63,7 @@
 .artboard-presets-groups {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 2px;
   padding: 12px 8px 16px;
 }
 
@@ -73,12 +73,20 @@
 }
 
 .artboard-presets-group-title {
-  margin: 0 0 3px;
-  padding: 0 8px;
-  color: var(--muted);
-  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
   font-weight: 600;
   line-height: 16px;
+}
+
+.artboard-presets-group-title:hover {
+  background: #ededf1;
+}
+
+.artboard-presets-group-title:focus-visible {
+  outline-offset: -2px;
 }
 
 .artboard-presets-list {

@@ -92,3 +92,129 @@ export function orderKeysBetween(
 export function initialOrderKeys(count: number): readonly OrderKey[] {
   return orderKeysBetween(count, null, null);
 }
+
+/** Code-unit comparison, so every replica sorts alike. */
+export function stableCompare(a: string, b: string): number {
+  if (a < b) return -1;
+
+  if (a > b) return 1;
+
+  return 0;
+}
+
+/** Sort by order key. Entries that people added at the same place at once sort by ID. */
+export function compareByOrderThenId<T extends { readonly order: OrderKey; readonly id: string }>(
+  a: T,
+  b: T,
+): number {
+  const ord = compareOrderKeys(a.order, b.order);
+
+  return ord !== 0 ? ord : stableCompare(a.id, b.id);
+}
+
+/** Longest strictly increasing subsequence indices by `OrderKey` comparison. */
+function lisIndices(keys: readonly OrderKey[]): ReadonlySet<number> {
+  const n = keys.length;
+
+  if (n === 0) return new Set();
+
+  const tails: number[] = [];
+  const prev = Array.from({ length: n }, () => -1);
+
+  for (let i = 0; i < n; i++) {
+    const key = keys[i];
+
+    if (key === undefined) continue;
+    let lo = 0;
+    let hi = tails.length;
+
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const tailIndex = tails[mid];
+      const tailKey = tailIndex === undefined ? undefined : keys[tailIndex];
+
+      if (tailKey !== undefined && compareOrderKeys(tailKey, key) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+
+    if (lo > 0) {
+      const predecessor = tails[lo - 1];
+
+      if (predecessor !== undefined) prev[i] = predecessor;
+    }
+
+    tails[lo] = i;
+  }
+
+  const kept = new Set<number>();
+  let cursor = tails.at(-1) ?? -1;
+
+  while (cursor !== -1) {
+    kept.add(cursor);
+    cursor = prev[cursor] ?? -1;
+  }
+
+  return kept;
+}
+
+/**
+ * Assign fractional order keys to `desiredIds` while preserving as many existing order keys
+ * from `existing` as possible (minimal order-key writes on reorder).
+ */
+export function planOrderKeys<Id extends string>(
+  desiredIds: readonly Id[],
+  existing: ReadonlyMap<Id, OrderKey>,
+): ReadonlyMap<Id, OrderKey> {
+  const presentPositions: number[] = [];
+  const presentKeys: OrderKey[] = [];
+
+  for (let i = 0; i < desiredIds.length; i++) {
+    const id = desiredIds[i];
+    const key = id === undefined ? undefined : existing.get(id);
+
+    if (key !== undefined) {
+      presentPositions.push(i);
+      presentKeys.push(key);
+    }
+  }
+
+  const keptPresent = lisIndices(presentKeys);
+  const assigned = Array.from<OrderKey | undefined>({ length: desiredIds.length });
+
+  for (const posIndex of keptPresent) {
+    const desiredIndex = presentPositions[posIndex];
+    const key = presentKeys[posIndex];
+
+    if (desiredIndex !== undefined && key !== undefined) assigned[desiredIndex] = key;
+  }
+
+  let i = 0;
+
+  while (i < desiredIds.length) {
+    if (assigned[i] !== undefined) {
+      i += 1;
+      continue;
+    }
+
+    const start = i;
+
+    while (i < desiredIds.length && assigned[i] === undefined) i += 1;
+    const end = i;
+    const before = start > 0 ? (assigned[start - 1] ?? null) : null;
+    const after = end < desiredIds.length ? (assigned[end] ?? null) : null;
+    const generated = orderKeysBetween(end - start, before, after);
+
+    for (let j = 0; j < generated.length; j++) assigned[start + j] = generated[j];
+  }
+
+  const result = new Map<Id, OrderKey>();
+
+  for (let idx = 0; idx < desiredIds.length; idx++) {
+    const id = desiredIds[idx];
+    const key = assigned[idx];
+
+    if (id !== undefined && key !== undefined) result.set(id, key);
+  }
+
+  return result;
+}

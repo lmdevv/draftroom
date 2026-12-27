@@ -5,6 +5,7 @@ import {
   type Camera,
   type CommentAuthorId,
   type CommentThreadId,
+  type CommentThreadReadState,
   type PageId,
   type ResolvedCommentThread,
 } from "@draftroom/core";
@@ -17,7 +18,7 @@ type CommentPinsProps = {
   readonly showResolved: boolean;
   readonly activeThreadId: CommentThreadId | null;
   readonly selfAuthorId: CommentAuthorId;
-  readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
+  readonly readState: ReadonlyMap<CommentThreadId, CommentThreadReadState>;
   readonly onSelectThread: (threadId: CommentThreadId) => void;
 };
 
@@ -46,7 +47,7 @@ export function CommentPins({
   showResolved,
   activeThreadId,
   selfAuthorId,
-  readTimestamps,
+  readState,
   onSelectThread,
 }: CommentPinsProps): ReactElement | null {
   if (hidden) return null;
@@ -73,7 +74,7 @@ export function CommentPins({
         const root = thread.messages[0];
         const screenX = resolved.x * camera.zoom + camera.x;
         const screenY = resolved.y * camera.zoom + camera.y;
-        const unread = isCommentThreadUnread(thread, readTimestamps.get(thread.id), selfAuthorId);
+        const unread = isCommentThreadUnread(thread, readState.get(thread.id), selfAuthorId);
         const active = thread.id === activeThreadId;
         const replyCount = Math.max(0, thread.messages.length - 1);
 
