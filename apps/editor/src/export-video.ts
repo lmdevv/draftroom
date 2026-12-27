@@ -4,7 +4,7 @@ import { collectVisibleSubtree, renderBranch, standalone } from "./export-html.t
 import { imageDimensions, type ExportSize } from "./export-size.ts";
 import type { Scene } from "./geometry.ts";
 import {
-  hasGifFill,
+  hasMovingGif,
   layerWithGifTime,
   prepareAnimatedGifs,
   type GifTimeline,
@@ -197,9 +197,9 @@ function isAnimatedShader(fill: ShaderFill): boolean {
   return def.animated && !fill.paused && fill.speed > 0;
 }
 
-/** Whether a video export could find motion, before any GIF has been decoded. */
+/** Whether a video export would find motion, without decoding any GIF pixels. */
 export function mayAnimate(layers: readonly Layer[]): boolean {
-  return hasAnimatedLayers(layers, new Map()) || hasGifFill(layers);
+  return hasAnimatedLayers(layers, new Map()) || hasMovingGif(layers);
 }
 
 /** Check whether any visible layer in `layers` has time-varying shader or GIF content. */

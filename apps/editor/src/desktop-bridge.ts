@@ -88,6 +88,8 @@ type EditorActions = {
   renameSelection: () => void;
   pasteReplace: () => void;
   renameDocument: (name: string) => void;
+  /** The open document now belongs to another file. */
+  moved: (from: string, to: string) => void;
   onCollabContinuation?: (continuation: typeof IpcCollabContinuationPayload.Type) => void;
 };
 
@@ -666,6 +668,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setSaved(pending.current);
         pending.current = null;
         pendingSaveCopy.current = false;
+
+        if (next.path !== path) actions.moved(path, next.path);
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);

@@ -2474,6 +2474,13 @@ test("A tab drag survives a change to another tab", async () => {
     await shell.mouse.up();
     await expect(tabs.nth(1)).toContainText("Dropped");
     await expect(tabs.nth(0)).not.toContainText("Dropped");
+
+    // A release that the window never sees must not freeze the strip.
+    await tabs.nth(1).dispatchEvent("pointerdown", { button: 0, buttons: 1 });
+    await rename("Missed");
+    await expect(tabs.nth(1)).toContainText("Dropped");
+    await tabs.nth(1).dispatchEvent("pointermove", { buttons: 0 });
+    await expect(tabs.nth(1)).toContainText("Missed");
   } finally {
     await queueUnsavedClose(electronApp, "discard");
     await electronApp.close();
@@ -2518,6 +2525,46 @@ test("Desktop export settings stay with their own file", async () => {
     await button(page, "Sign").click();
     await expect(exports).toBeVisible();
     await expect(exports).not.toContainText("again");
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test("Desktop export settings of an unsaved file stay in its tab and follow it when saved", async () => {
+  const info = test.info();
+  const profile = info.outputPath("unsaved-export-profile");
+  const saved = info.outputPath("Poster.draftroom");
+  await mkdir(profile, { recursive: true });
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    const again = "exports WebP · 2× again";
+    await button(page, "FORMA").click();
+    await page.getByLabel("Export format").selectOption("webp");
+    await button(page, "Download WebP").click();
+    const exports = page.getByRole("region", { name: "Export" });
+    await expect(exports).toContainText(again);
+
+    // A second untitled tab holds the same sample layers.
+    await shell.getByLabel("New tab").click();
+    const tabs = shell.locator('[role="tab"]');
+    await expect(tabs).toHaveCount(2);
+    const tabId = await tabs.nth(1).getAttribute("data-tab-id");
+
+    if (tabId === null) throw new Error("Missing second tab ID");
+    const other = await editorPageForTab(electronApp, tabId);
+    await button(other, "FORMA").click();
+    await expect(other.getByRole("region", { name: "Export" })).toBeVisible();
+    await expect(other.getByRole("region", { name: "Export" })).not.toContainText("again");
+
+    await tabs.nth(0).click();
+    await queueSave(electronApp, saved);
+    await page.keyboard.press("Control+s");
+    await expect(tabs.nth(0)).toHaveAttribute("title", saved);
+    await expect(exports).toContainText(again);
   } finally {
     await electronApp.close();
   }

@@ -165,7 +165,7 @@ import {
 } from "./comment-overlay.tsx";
 import { CommentPanel, type CommentPanelFilters } from "./comment-panel.tsx";
 import { parseInviteFragment, parseRoomLink, type InviteLinkConfig } from "./collab-config.ts";
-import { desktopKey } from "./desktop-access.ts";
+import { desktopFileKey, desktopKey } from "./desktop-access.ts";
 import { IpcCollabContinuationAction } from "./desktop-protocol.ts";
 import { presence } from "./presence.ts";
 import {
@@ -1571,6 +1571,7 @@ function Editor() {
   > | null>(null);
 
   const desktop = useDesktop(design, {
+    moved: (from, to) => exportMemory.copy(desktopFileKey(from), desktopFileKey(to)),
     step,
     stepZoom,
     zoom,
@@ -1631,7 +1632,7 @@ function Editor() {
 
   // Desktop files and rooms all use the same directory entry, so they need a key of their own.
   const exportMemory = useExportMemory(
-    collabState.roomId ?? (desktop === null ? directory.current.id : "desktop:" + desktop.path),
+    collabState.roomId ?? (desktop === null ? directory.current.id : desktopFileKey(desktop.path)),
   );
 
   const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;

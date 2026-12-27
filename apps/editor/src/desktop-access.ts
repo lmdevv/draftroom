@@ -28,6 +28,11 @@ export function desktopTabId(): string | undefined {
   return id !== null && id.length > 0 ? id : "default";
 }
 
+/** Name a desktop document in this browser's storage. An unsaved one belongs to its tab. */
+export function desktopFileKey(path: string): string {
+  return path === "" ? "desktop-tab:" + (desktopTabId() ?? "") : "desktop:" + path;
+}
+
 let activeDesktopFonts: readonly (typeof DesktopFont.Type)[] = [];
 
 /** Update the active desktop local font descriptors for vector PDF printing. */

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { encode } from "effect/encoding/Base64";
 import { encodeGif } from "./gif-encoder.ts";
-import { decodeAnimatedGif, decodeGifBytesPure, gifFrameAtTime } from "./gif-frames.ts";
+import { LayerId, newLayer } from "@draftroom/core";
+import {
+  decodeAnimatedGif,
+  decodeGifBytesPure,
+  gifFrameAtTime,
+  hasMovingGif,
+} from "./gif-frames.ts";
 
 const palette = [
   "#ff0000",
@@ -13,6 +19,28 @@ const palette = [
   "#ffffff",
   "#000000",
 ] as const;
+
+const filled = (frames: number) => {
+  const bytes = encodeGif({
+    width: 40,
+    height: 40,
+    frames,
+    delay: 100,
+    palette,
+    render: (index) => new Uint8Array(1600).map((_value, pixel) => (pixel + index) % 8),
+  });
+
+  return {
+    ...newLayer(LayerId.make("gif"), "Text", { x: 0, y: 0, width: 40, height: 40 }),
+    fill: {
+      kind: "image" as const,
+      src: "data:image/gif;base64," + encode(bytes),
+      width: 40,
+      height: 40,
+      fit: "fill" as const,
+    },
+  };
+};
 
 describe("gif-frames", () => {
   it("decodes multi-frame GIF89a bytes and selects the exact frame for each timestamp", async () => {
@@ -46,6 +74,12 @@ describe("gif-frames", () => {
     expect(f0).not.toBe(f1);
     expect(f1).not.toBe(f2);
     expect(fWrap).toBe(f1);
+  });
+
+  it("tells a moving GIF fill from a still one", () => {
+    expect(hasMovingGif([filled(1)])).toBe(false);
+    expect(hasMovingGif([filled(2)])).toBe(true);
+    expect(hasMovingGif([{ ...filled(2), fillEnabled: false }])).toBe(false);
   });
 
   it("returns undefined for static single-frame GIFs and invalid bytes", () => {

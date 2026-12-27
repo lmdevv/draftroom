@@ -13,7 +13,7 @@ import { Artwork } from "./artwork.ts";
 import { generateSvg } from "./generate-svg.ts";
 import { generateGif } from "./generate-gif.ts";
 import { importSvg } from "./import-svg.ts";
-import { paintLayer, paintPatch } from "./fill-stack.ts";
+import { orderedFills, paintPatch } from "./fill-stack.ts";
 
 /** A failed preview leaves document and selection untouched. */
 export class ArtworkFailure extends Schema.TaggedError<
@@ -176,11 +176,21 @@ export function unchangedImage(
   const [layer] = editableRoots(layers, new Set([id]));
 
   if (layer === undefined) return undefined;
-  const { fill } = paintLayer(layer, index);
+  const rows = orderedFills(layer);
 
-  return !Predicate.isString(fill) && fill.kind === "image" && fill.src === image.src
-    ? { layer, index, image: fill }
-    : undefined;
+  // Fills above or below it may have come or gone, so look for the image itself.
+  const places = [index, ...rows.keys()].flatMap((place) => {
+    const fill = rows[place]?.fill;
+
+    return fill !== undefined &&
+      !Predicate.isString(fill) &&
+      fill.kind === "image" &&
+      fill.src === image.src
+      ? [{ layer, index: place, image: fill }]
+      : [];
+  });
+
+  return places[0];
 }
 
 /** Tell a user or an agent why paid artwork is not where they asked for it. */

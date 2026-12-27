@@ -69,6 +69,14 @@ export function useExportMemory(file: string) {
           ),
         ].slice(0, limit),
       ),
+    /** Give another file the same settings, for example the file a document is saved to. */
+    copy: (from: string, to: string) =>
+      change((current) =>
+        [
+          ...current.flatMap((entry) => (entry.file === from ? [{ ...entry, file: to }] : [])),
+          ...current.filter((entry) => entry.file !== to),
+        ].slice(0, limit),
+      ),
   };
 }
 

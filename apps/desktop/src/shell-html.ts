@@ -190,6 +190,15 @@ export const shellScript = `(() => {
     // Starting a drag cancels the pointer. That drag ends with its own event.
     if (!draggedTabId) release();
   });
+  // The window can miss a release, for example when it loses focus.
+  window.addEventListener("pointermove", (event) => {
+    if (!pressed || event.buttons !== 0) return;
+    draggedTabId = null;
+    release();
+  });
+  window.addEventListener("blur", () => {
+    if (!draggedTabId) release();
+  });
   window.addEventListener("dragend", () => {
     draggedTabId = null;
     release();

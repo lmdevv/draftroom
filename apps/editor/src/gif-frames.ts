@@ -476,13 +476,43 @@ function collectLayerGifs(layer: Layer, urls: Set<string>): void {
   }
 }
 
-/** Whether any visible fill is a GIF. Only decoding it tells whether it moves. */
-export function hasGifFill(layers: readonly Layer[]): boolean {
+/** The bytes of the color table that a packed field announces. */
+function tableBytes(packed: number): number {
+  return (packed & 0x80) === 0 ? 0 : 3 * (1 << ((packed & 0x07) + 1));
+}
+
+/** Count image blocks up to the second one, without decoding any pixels. */
+function hasSecondFrame(bytes: Uint8Array): boolean {
+  let pos = 13 + tableBytes(bytes[10] ?? 0);
+  let frames = 0;
+
+  while (pos < bytes.length) {
+    const block = bytes[pos];
+
+    if (block === 0x21) pos = readSubBlocks(bytes, pos + 2).next;
+    else if (block === 0x2c) {
+      frames += 1;
+
+      if (frames === 2) return true;
+      // The image header is ten bytes, then its colors and the code size.
+      pos = readSubBlocks(bytes, pos + 11 + tableBytes(bytes[pos + 9] ?? 0)).next;
+    } else return false;
+  }
+
+  return false;
+}
+
+/** Whether any visible fill is a GIF with several frames. */
+export function hasMovingGif(layers: readonly Layer[]): boolean {
   const urls = new Set<string>();
 
   for (const layer of layers) collectLayerGifs(layer, urls);
 
-  return urls.size > 0;
+  return [...urls].some((url) => {
+    const bytes = decodeGifBase64(url);
+
+    return bytes !== undefined && hasSecondFrame(bytes);
+  });
 }
 
 /** Decode all unique animated GIF fills present in `layers` once before video rendering. */
