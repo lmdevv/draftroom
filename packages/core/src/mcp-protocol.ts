@@ -199,7 +199,7 @@ export const tools = [
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(
     "get_node_info",
-    "Inspect up to 100 nodes across pages and 500 descendants. Each layer reports effectiveModeId (null for Base), bindings by property (token IDs, aliases and resolved values), and for component instances its overrides map (including border, radius, outline, shadows, filters, layout, and explicit null removals). Check truncated and notFound for omissions.",
+    "Inspect up to 100 nodes across pages and 500 descendants. Each layer reports effectiveModeId (null for Base), bindings by property (token IDs, aliases and resolved values), and for component instances its overrides map (including border, radius, outline, shadows, filters, layout, explicit null removals, and numberBindings for overridden values that follow a variable). Check truncated and notFound for omissions.",
     infoBatch,
   ),
   tool(
@@ -561,7 +561,7 @@ export const editTools = [
   ),
   tool(
     "update_props",
-    "Update variant, text and boolean prop values and/or per-slot overrides (border, radius, outline, shadows, filters, layout, fill, opacity, hidden, typography, text, exports; pass null for border/outline or empty arrays for shadows/filters to override with none) on one or more component instances in one undo step without affecting sibling instances.",
+    "Update variant, text and boolean prop values and/or per-slot overrides (border, radius, outline, shadows, filters, layout, fill, opacity, hidden, typography, text, exports, numberBindings to follow a number variable; pass null for border/outline or empty arrays for shadows/filters to override with none) on one or more component instances in one undo step without affecting sibling instances.",
     Schema.Struct({ updates: Schema.NonEmptyArray(propUpdate) }),
   ),
   tool(

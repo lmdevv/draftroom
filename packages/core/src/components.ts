@@ -2,6 +2,7 @@ import { applyTextEdit } from "./rich-text.ts";
 import { Array as Arr, Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { indexBranches } from "./copy.ts";
 import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
+import { assignNumber, followTokens, reconcileTokens } from "./token-links.ts";
 import {
   ComponentId,
   ComponentPropId,
@@ -13,8 +14,11 @@ import {
   type GridDefinition,
   Layer,
   type LayoutOverrides,
-  type NumberProperty,
+  numberProperties,
+  numberValue,
   type PaddingOverride,
+  type NumberVariableId,
+  type SlotNumberProperty,
   validTree,
   ordinaryLayer,
   type SlotOverrides,
@@ -157,16 +161,7 @@ export function validComponents(pages: Pages): boolean {
 
         if (!source || matching.length !== 1) return false;
 
-        if (layer.instanceOf) {
-          projected.set(layer.id, source);
-
-          if (layer.overrides !== undefined) {
-            const rootOverride = layer.overrides[main.id];
-
-            if (rootOverride !== undefined && !validSlotOverride(source, rootOverride))
-              return false;
-          }
-        }
+        if (layer.instanceOf) projected.set(layer.id, source);
       }
 
       const source = projected.get(layer.id);
@@ -186,24 +181,6 @@ export function validComponents(pages: Pages): boolean {
         }
       }
 
-      if (layer.instanceOf && layer.overrides !== undefined) {
-        const queue = [...(children.get(layer.id) ?? [])];
-
-        while (queue.length > 0) {
-          const item = queue.shift();
-
-          if (item === undefined) break;
-
-          if (item.sourceNodeId !== undefined) {
-            const slotOverride = layer.overrides[item.sourceNodeId];
-
-            if (slotOverride !== undefined && !validSlotOverride(item, slotOverride)) return false;
-          }
-
-          queue.push(...(children.get(item.id) ?? []));
-        }
-      }
-
       if (layer.componentProps) {
         const props = layer.componentProps;
 
@@ -216,7 +193,84 @@ export function validComponents(pages: Pages): boolean {
     }
   }
 
-  return true;
+  return overridesWithoutSlot(pages).size === 0;
+}
+
+/**
+ * Drop the override fields that no layer in the slot could ever hold.
+ *
+ * Rectangles and ellipses turn into each other, so an override can stop fitting its slot and stays
+ * stored until it fits again. No edit turns a layer into a frame, or text into a rectangle.
+ */
+function possibleOverride(kind: Layer["kind"], value: SlotOverrides): SlotOverrides {
+  const lost: (keyof SlotOverrides)[] = [];
+
+  if (value.layout !== undefined && kind !== "Frame") lost.push("layout");
+
+  if (
+    value.radius !== undefined &&
+    !Predicate.isNumber(value.radius) &&
+    (kind === "Text" || kind === "Path")
+  )
+    lost.push("radius");
+
+  return lost.length === 0 ? value : Struct.omit(value, lost);
+}
+
+/** Overrides of every instance that stores a field its slot could never hold, without that field. */
+function overridesWithoutSlot(pages: Pages): ReadonlyMap<LayerId, Overrides> {
+  const repaired = new Map<LayerId, Overrides>();
+  let kinds: Map<string, Layer["kind"]> | undefined;
+
+  for (const page of pages) {
+    for (const { id, overrides } of page.layers) {
+      if (overrides === undefined) continue;
+
+      kinds ??= new Map(
+        pages.flatMap(({ layers }) =>
+          layers.map((layer) => [layer.sourceNodeId ?? layer.slotId ?? layer.id, layer.kind]),
+        ),
+      );
+
+      const next: Record<LayerId, SlotOverrides> = {};
+      let changed = false;
+
+      for (const slot of Struct.keys(overrides)) {
+        const value = overrides[slot];
+        const kind = kinds.get(slot);
+
+        if (value === undefined) continue;
+        const kept = kind === undefined ? value : possibleOverride(kind, value);
+        changed ||= kept !== value;
+
+        if (Object.keys(kept).length > 0) next[slot] = kept;
+      }
+
+      if (changed) repaired.set(id, next);
+    }
+  }
+
+  return repaired;
+}
+
+/** Remove override fields that {@link validComponents} refuses, so one bad write in a shared room cannot unlink instances. */
+export function dropImpossibleOverrides(file: DesignFile): DesignFile {
+  return withOverrides(file, overridesWithoutSlot(file.pages));
+}
+
+function withOverrides(file: DesignFile, repaired: ReadonlyMap<LayerId, Overrides>): DesignFile {
+  if (repaired.size === 0) return file;
+
+  const pages = Arr.map(file.pages, (page) => ({
+    ...page,
+    layers: page.layers.map((layer) => {
+      const overrides = repaired.get(layer.id);
+
+      return overrides === undefined ? layer : { ...layer, overrides };
+    }),
+  }));
+
+  return { ...file, pages };
 }
 
 const paints = ["fill", "fillToken", "fillStack", "fillEnabled", "fillOpacity"] as const;
@@ -231,13 +285,9 @@ const typeFields = [
   "verticalAlign",
 ] as const;
 
-const radiusBindingKeys: readonly NumberProperty[] = [
-  "radius",
-  "topLeft",
-  "topRight",
-  "bottomRight",
-  "bottomLeft",
-];
+const radiusLinks = ["radius", "topLeft", "topRight", "bottomRight", "bottomLeft"] as const;
+
+const layoutLinks = ["padding", "gap", "lineGap"] as const;
 
 const defaultFreeLayout: FrameLayout = {
   direction: "free",
@@ -247,6 +297,7 @@ const defaultFreeLayout: FrameLayout = {
   justify: "start",
 };
 
+/** Check that a new override applies to its slot now. Stored overrides may wait for a fitting slot. */
 function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
   if (target.kind !== "Text" && (value.text !== undefined || value.typography !== undefined))
     return false;
@@ -263,7 +314,8 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
 
   if (
     target.group === true &&
-    (value.border !== undefined ||
+    (value.fill !== undefined ||
+      value.border !== undefined ||
       value.outline !== undefined ||
       value.filters !== undefined ||
       (value.shadows !== undefined &&
@@ -427,55 +479,109 @@ function defaultGridOf(layout: FrameLayout): typeof GridDefinition.Type {
   };
 }
 
+/** Two layers follow the same variable, or neither does. */
+function sameLinks(a: Layer, b: Layer, properties: readonly SlotNumberProperty[]): boolean {
+  return properties.every((key) => a.numberBindings?.[key] === b.numberBindings?.[key]);
+}
+
+/** A frame without this property active, such as a free layout, says nothing about its link. */
+function relinked(before: Layer, node: Layer, property: SlotNumberProperty): boolean {
+  return (
+    numberValue(before, property) !== undefined &&
+    numberValue(node, property) !== undefined &&
+    !sameLinks(before, node, [property])
+  );
+}
+
+/**
+ * Show `node` with the values that `other` has wherever both follow the same token.
+ *
+ * A token resolves differently in each theme mode, so those differences are nobody's edit.
+ */
+function alignTokens(node: Layer, other: Layer): Layer {
+  let result = node;
+
+  if (node.fillToken !== undefined && node.fillToken === other.fillToken)
+    result = { ...result, fill: other.fill };
+
+  if (node.typographyToken !== undefined && node.typographyToken === other.typographyToken)
+    result = {
+      ...Struct.omit(result, ["typography"]),
+      ...Struct.pick(other, ["fontSize", "bold", "typography"]),
+    };
+
+  if (node.numberBindings === undefined) return result;
+
+  for (const key of numberProperties) {
+    const id = node.numberBindings[key];
+    const value = numberValue(other, key);
+
+    if (
+      id !== undefined &&
+      id === other.numberBindings?.[key] &&
+      value !== undefined &&
+      numberValue(result, key) !== undefined
+    )
+      result = assignNumber(result, key, value);
+  }
+
+  return result;
+}
+
 function captureLayout(
-  before: FrameLayout | undefined,
-  node: FrameLayout | undefined,
-  source: FrameLayout | undefined,
-  existing: LayoutOverrides | undefined,
-): LayoutOverrides | undefined {
-  const b = before ?? defaultFreeLayout;
-  const n = node ?? defaultFreeLayout;
-  const s = source ?? defaultFreeLayout;
+  before: Layer,
+  node: Layer,
+  source: Layer | undefined,
+  existing: SlotOverrides,
+): SlotOverrides {
+  const b = before.layout ?? defaultFreeLayout;
+  const stored = node.layout ?? defaultFreeLayout;
+  const n = alignTokens(node, before).layout ?? defaultFreeLayout;
+  const own = source === undefined ? stored : (alignTokens(node, source).layout ?? stored);
+  const s = source?.layout ?? defaultFreeLayout;
 
-  let direction = existing?.direction;
-  let padding = existing?.padding;
-  let gap = existing?.gap;
-  let align = existing?.align;
-  let justify = existing?.justify;
-  let wrap = existing?.wrap;
-  let grid = existing?.grid;
+  let { direction, padding, gap, align, justify, wrap, grid } = existing.layout ?? {};
+  let result = existing;
 
-  if (b.direction !== n.direction) {
+  const inherits = (property: SlotNumberProperty) =>
+    source !== undefined && sameLinks(node, source, [property]);
+
+  if (b.direction !== n.direction)
     direction = source !== undefined && n.direction === s.direction ? undefined : n.direction;
+
+  if (relinked(before, node, "padding") || !Equal.equals(paddingOfLayout(b), paddingOfLayout(n))) {
+    const inherited = inherits("padding") && Equal.equals(paddingOfLayout(own), paddingOfLayout(s));
+
+    padding = inherited ? undefined : paddingOfLayout(stored);
+    result = withLinks(result, ["padding"], inherited ? undefined : node.numberBindings);
   }
 
-  const beforePadding = paddingOfLayout(b);
-  const nextPadding = paddingOfLayout(n);
-
-  if (!Equal.equals(beforePadding, nextPadding)) {
-    padding =
-      source !== undefined && Equal.equals(nextPadding, paddingOfLayout(s))
-        ? undefined
-        : nextPadding;
-  }
-
-  if (b.gap !== n.gap) {
-    gap = source !== undefined && n.gap === s.gap ? undefined : n.gap;
+  if (relinked(before, node, "gap") || b.gap !== n.gap) {
+    const inherited = inherits("gap") && own.gap === s.gap;
+    gap = inherited ? undefined : stored.gap;
+    result = withLinks(result, ["gap"], inherited ? undefined : node.numberBindings);
   }
 
   const beforeAlign = logicalAlign(b);
   const nextAlign = logicalAlign(n);
 
-  if (beforeAlign !== nextAlign) {
+  if (beforeAlign !== nextAlign)
     align = source !== undefined && nextAlign === logicalAlign(s) ? undefined : nextAlign;
-  }
 
-  if (b.justify !== n.justify) {
+  if (b.justify !== n.justify)
     justify = source !== undefined && n.justify === s.justify ? undefined : n.justify;
-  }
 
-  if (!sameWrap(b.wrap, n.wrap)) {
-    wrap = source !== undefined && sameWrap(n.wrap, s.wrap) ? undefined : (n.wrap ?? null);
+  const lines = relinked(before, node, "lineGap");
+  const isGrid = n.direction === "grid";
+
+  if ((lines && !isGrid) || !sameWrap(b.wrap, n.wrap)) {
+    const inherited =
+      source !== undefined && (isGrid || inherits("lineGap")) && sameWrap(own.wrap, s.wrap);
+
+    wrap = inherited ? undefined : (stored.wrap ?? null);
+
+    if (!isGrid)
+      result = withLinks(result, ["lineGap"], inherited ? undefined : node.numberBindings);
   }
 
   const synthesizedDefaultGrid =
@@ -484,8 +590,14 @@ function captureLayout(
     b.grid === undefined &&
     sameGrid(n.grid, defaultGridOf(b));
 
-  if (!synthesizedDefaultGrid && !sameGrid(b.grid, n.grid)) {
-    grid = source !== undefined && sameGrid(n.grid, s.grid) ? undefined : (n.grid ?? null);
+  if (!synthesizedDefaultGrid && ((lines && isGrid) || !sameGrid(b.grid, n.grid))) {
+    const inherited =
+      source !== undefined && (!isGrid || inherits("lineGap")) && sameGrid(own.grid, s.grid);
+
+    grid = inherited ? undefined : (stored.grid ?? null);
+
+    if (isGrid)
+      result = withLinks(result, ["lineGap"], inherited ? undefined : node.numberBindings);
   }
 
   const next: LayoutOverrides = {
@@ -498,7 +610,9 @@ function captureLayout(
     ...(grid !== undefined && { grid }),
   };
 
-  return Object.keys(next).length === 0 ? undefined : next;
+  return Object.keys(next).length === 0
+    ? Struct.omit(result, ["layout"])
+    : { ...result, layout: next };
 }
 
 function resolveLayout(base: FrameLayout | undefined, override: LayoutOverrides): FrameLayout {
@@ -577,13 +691,59 @@ function resolveLayout(base: FrameLayout | undefined, override: LayoutOverrides)
   };
 }
 
-function omitNumberBindings(layer: Layer, keys: readonly NumberProperty[]): Layer {
-  if (layer.numberBindings === undefined || keys.length === 0) return layer;
-  const remaining = Struct.omit(layer.numberBindings, keys);
+type Links = Partial<Record<SlotNumberProperty, NumberVariableId>>;
 
-  return Object.keys(remaining).length === 0
-    ? Struct.omit(layer, ["numberBindings"])
-    : { ...layer, numberBindings: remaining };
+/** Record which of these properties follow a variable, next to the values that override the main. */
+function withLinks(
+  value: SlotOverrides,
+  properties: readonly SlotNumberProperty[],
+  next: Layer["numberBindings"],
+): SlotOverrides {
+  const links: Links = { ...value.numberBindings };
+
+  for (const key of properties) {
+    const id = next?.[key];
+
+    if (id === undefined) delete links[key];
+    else links[key] = id;
+  }
+
+  const rest = Struct.omit(value, ["numberBindings"]);
+
+  return Object.keys(links).length === 0 ? rest : { ...rest, numberBindings: links };
+}
+
+/** Let the override decide which of these properties follow a variable, instead of the main. */
+function overrideLinks(
+  layer: Layer,
+  links: SlotOverrides["numberBindings"],
+  properties: readonly SlotNumberProperty[],
+): Layer {
+  const next = { ...layer.numberBindings };
+
+  for (const key of properties) {
+    const id = links?.[key];
+
+    if (id === undefined) delete next[key];
+    else next[key] = id;
+  }
+
+  return { ...layer, numberBindings: next };
+}
+
+/** A property that is not in use, such as the gap of a free layout, cannot follow a variable. */
+function dropIdleLinks(layer: Layer): Layer {
+  if (layer.numberBindings === undefined) return layer;
+
+  const idle = numberProperties.filter(
+    (key) => layer.numberBindings?.[key] !== undefined && numberValue(layer, key) === undefined,
+  );
+
+  const links = Struct.omit(layer.numberBindings, idle);
+
+  if (Object.keys(links).length === 0) return Struct.omit(layer, ["numberBindings"]);
+
+  return idle.length === 0 ? layer : { ...layer, numberBindings: links };
 }
 
 function capture(
@@ -593,6 +753,8 @@ function capture(
   existing: SlotOverrides,
 ): SlotOverrides {
   let result = existing;
+  const current = alignTokens(node, before);
+  const own = source === undefined ? node : alignTokens(node, source);
 
   if (before.text !== node.text || !Equal.equals(before.runs, node.runs)) {
     result =
@@ -619,18 +781,24 @@ function capture(
 
   const fill = Struct.pick(node, paints);
 
-  if (!Equal.equals(Struct.pick(before, paints), fill)) {
+  if (
+    node.group !== true &&
+    !Equal.equals(Struct.pick(before, paints), Struct.pick(current, paints))
+  ) {
     result =
-      source !== undefined && sameFill(node, source)
+      source !== undefined && sameFill(own, source)
         ? Struct.omit(result, ["fill"])
         : { ...result, fill };
   }
 
   const typography = Struct.pick(node, typeFields);
 
-  if (!Equal.equals(Struct.pick(before, typeFields), typography)) {
+  if (
+    node.kind === "Text" &&
+    !Equal.equals(Struct.pick(before, typeFields), Struct.pick(current, typeFields))
+  ) {
     result =
-      source !== undefined && sameTypography(node, source)
+      source !== undefined && sameTypography(own, source)
         ? Struct.omit(result, ["typography"])
         : { ...result, typography };
   }
@@ -649,11 +817,20 @@ function capture(
         : { ...result, border: node.border ?? null };
   }
 
-  if (!Equal.equals(before.radius, node.radius)) {
-    result =
-      source !== undefined && Equal.equals(node.radius, source.radius)
-        ? Struct.omit(result, ["radius"])
-        : { ...result, radius: node.radius };
+  if (
+    !Equal.equals(before.radius, current.radius) ||
+    radiusLinks.some((key) => relinked(before, node, key))
+  ) {
+    const inherited =
+      source !== undefined &&
+      sameLinks(node, source, radiusLinks) &&
+      Equal.equals(own.radius, source.radius);
+
+    result = withLinks(
+      inherited ? Struct.omit(result, ["radius"]) : { ...result, radius: node.radius },
+      radiusLinks,
+      inherited ? undefined : node.numberBindings,
+    );
   }
 
   if (node.group !== true && !Equal.equals(before.outline, node.outline)) {
@@ -687,14 +864,13 @@ function capture(
         : { ...result, filters: node.filters ?? [] };
   }
 
-  if (node.kind === "Frame" && node.group !== true && !Equal.equals(before.layout, node.layout)) {
-    const nextLayout = captureLayout(before.layout, node.layout, source?.layout, result.layout);
-
-    result =
-      nextLayout === undefined
-        ? Struct.omit(result, ["layout"])
-        : { ...result, layout: nextLayout };
-  }
+  if (
+    node.kind === "Frame" &&
+    node.group !== true &&
+    (!Equal.equals(before.layout, current.layout) ||
+      layoutLinks.some((key) => relinked(before, node, key)))
+  )
+    result = captureLayout(before, node, source, result);
 
   return result;
 }
@@ -702,15 +878,20 @@ function capture(
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
 
-  const { fill, typography, exports, border, radius, outline, shadows, filters, layout, ...rest } =
-    override;
+  const { fill, typography, exports, border, radius, outline, shadows, filters, layout } = override;
+  const links = override.numberBindings;
 
-  let result = { ...node, ...rest };
+  let result: Layer = { ...node, ...Struct.pick(override, ["hidden", "opacity"]) };
 
-  if (override.text !== undefined && override.runs === undefined && node.runs !== undefined)
-    result = { ...result, runs: applyTextEdit(node.text, override.text, node.runs) };
+  if (override.text !== undefined && node.kind === "Text") {
+    const runs =
+      override.runs ??
+      (node.runs === undefined ? undefined : applyTextEdit(node.text, override.text, node.runs));
 
-  if (fill) result = { ...Struct.omit(result, paints), ...fill };
+    result = { ...result, text: override.text, ...(runs !== undefined && { runs }) };
+  }
+
+  if (fill && node.group !== true) result = { ...Struct.omit(result, paints), ...fill };
 
   if (typography && node.kind === "Text")
     result = { ...Struct.omit(result, typeFields), ...typography };
@@ -721,13 +902,12 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = border === null ? Struct.omit(result, ["border"]) : { ...result, border };
   }
 
-  if (
-    radius !== undefined &&
-    (Predicate.isNumber(radius) ||
-      (result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle")))
-  ) {
-    result = omitNumberBindings({ ...result, radius }, radiusBindingKeys);
-  }
+  const fits = result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle");
+
+  if (radius !== undefined && (fits || Predicate.isNumber(radius))) result = { ...result, radius };
+
+  if (radius !== undefined || radiusLinks.some((key) => links?.[key] !== undefined))
+    result = overrideLinks(result, links, radiusLinks);
 
   if (outline !== undefined && result.group !== true) {
     result = outline === null ? Struct.omit(result, ["outline"]) : { ...result, outline };
@@ -746,22 +926,21 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = { ...result, filters };
   }
 
-  if (layout !== undefined && result.kind === "Frame" && result.group !== true) {
-    const resolvedLayout = resolveLayout(result.layout, layout);
-    const detached: NumberProperty[] = [];
+  if (result.kind === "Frame" && result.group !== true) {
+    if (layout !== undefined) result = { ...result, layout: resolveLayout(result.layout, layout) };
 
-    if (layout.padding !== undefined || resolvedLayout.direction === "free")
-      detached.push("padding");
+    const lines = result.layout?.direction === "grid" ? layout?.grid : layout?.wrap;
 
-    if (layout.gap !== undefined || resolvedLayout.direction === "free") detached.push("gap");
+    const values = { padding: layout?.padding, gap: layout?.gap, lineGap: lines };
 
-    if (layout.wrap !== undefined || layout.grid !== undefined || layout.direction !== undefined)
-      detached.push("lineGap");
-
-    result = omitNumberBindings({ ...result, layout: resolvedLayout }, detached);
+    result = overrideLinks(
+      result,
+      links,
+      layoutLinks.filter((key) => values[key] !== undefined || links?.[key] !== undefined),
+    );
   }
 
-  return result;
+  return dropIdleLinks(result);
 }
 
 function collectOverrides(
@@ -889,15 +1068,18 @@ export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
  * Invalid structural moves (including cycles) leave the previous revision intact.
  */
-export function propagateComponents(file: DesignFile, previous: DesignFile): DesignFile {
+export function propagateComponents(edited: DesignFile, previous: DesignFile): DesignFile {
   if (
-    !file.pages.some((page) =>
+    !edited.pages.some((page) =>
       page.layers.some(
         (node) => node.componentId ?? node.variantOf ?? node.instanceOf ?? node.sourceNodeId,
       ),
     )
   )
-    return file;
+    return edited;
+
+  // From here a layer names a token only when its value comes from that token.
+  const file = reconcileTokens(edited, previous);
   const index = componentIndex(file.pages);
 
   if (!index) return previous;
@@ -976,35 +1158,72 @@ export function propagateComponents(file: DesignFile, previous: DesignFile): Des
     next = replaceBranches(next, replacements);
   }
 
-  return validComponents(next.pages) ? next : previous;
+  // A main and its instances can sit in different theme modes.
+  const settled = followTokens(
+    next,
+    (layer) => layer.instanceOf !== undefined || layer.sourceNodeId !== undefined,
+  );
+
+  return validComponents(settled.pages) ? settled : previous;
 }
 
+/** The layer already shows the last value of a token it lost, so the override takes that value. */
 function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
-  const { fill, typography } = value;
+  const { fill, typography, numberBindings } = value;
   let next = value;
 
-  if (fill?.fillToken !== undefined && layer.fillToken === undefined)
-    next = { ...next, fill: Struct.omit(fill, ["fillToken"]) };
+  if (fill?.fillToken !== undefined && layer.fillToken === undefined && layer.group !== true)
+    next = { ...next, fill: Struct.pick(layer, paints) };
 
-  if (typography?.typographyToken !== undefined && layer.typographyToken === undefined)
-    next = { ...next, typography: Struct.omit(typography, ["typographyToken"]) };
+  if (
+    typography?.typographyToken !== undefined &&
+    layer.typographyToken === undefined &&
+    layer.kind === "Text"
+  )
+    next = { ...next, typography: Struct.pick(layer, typeFields) };
 
-  return next;
+  const lost = [...radiusLinks, ...layoutLinks].filter(
+    (key) =>
+      numberBindings?.[key] !== undefined &&
+      layer.numberBindings?.[key] === undefined &&
+      numberValue(layer, key) !== undefined,
+  );
+
+  if (lost.length === 0) return next;
+  next = withLinks(next, lost, undefined);
+
+  if (radiusLinks.some((key) => lost.includes(key))) next = { ...next, radius: layer.radius };
+
+  if (layer.layout === undefined || !layoutLinks.some((key) => lost.includes(key))) return next;
+  const { direction, gap, wrap, grid } = layer.layout;
+  const lines = direction === "grid" ? { grid } : { wrap: wrap ?? null };
+
+  return {
+    ...next,
+    layout: {
+      ...next.layout,
+      ...(lost.includes("gap") && { gap }),
+      ...(lost.includes("padding") && { padding: paddingOfLayout(layer.layout) }),
+      ...(lost.includes("lineGap") && lines),
+    },
+  };
 }
 
 /**
  * Drop token links from overrides whose layer no longer has them.
  *
- * An override is captured before a changed value is detached from its token, so it can still name
- * the token. A shared room rebuilds instances from overrides and trusts tokens over saved values,
- * so such an override would put the token's value back.
+ * Deleting a token unlinks the layers that use it, and files from older versions can hold an
+ * override that names a token its layer no longer has. A shared room rebuilds instances from
+ * overrides and trusts tokens over saved values, so such an override would bring back an old value.
  */
 export function dropLostOverrideTokens(file: DesignFile): DesignFile {
   const roots = file.pages.flatMap((page) =>
     page.layers.filter((layer) =>
       Object.values(layer.overrides ?? {}).some(
-        ({ fill, typography }) =>
-          fill?.fillToken !== undefined || typography?.typographyToken !== undefined,
+        ({ fill, typography, numberBindings }) =>
+          fill?.fillToken !== undefined ||
+          typography?.typographyToken !== undefined ||
+          numberBindings !== undefined,
       ),
     ),
   );
@@ -1036,18 +1255,7 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
     if (changed) repaired.set(root.id, next);
   }
 
-  if (repaired.size === 0) return file;
-
-  const pages = Arr.map(file.pages, (page) => ({
-    ...page,
-    layers: page.layers.map((layer) => {
-      const overrides = repaired.get(layer.id);
-
-      return overrides === undefined ? layer : { ...layer, overrides };
-    }),
-  }));
-
-  return { ...file, pages };
+  return withOverrides(file, repaired);
 }
 
 /** Mutations address frames by layer ID. New frames are placed on the active page. */
@@ -1072,6 +1280,7 @@ export type ComponentCommand =
   | { kind: "property"; id: LayerId; property: ComponentProp }
   | { kind: "option"; id: LayerId; axis: ComponentPropId; value: string }
   | { kind: "switch"; id: LayerId; frame: LayerId }
+  /** Pins every given value on the instance, also one that the main component has now. */
   | { kind: "override"; id: LayerId; slot: LayerId; value: SlotOverrides }
   | { kind: "reset"; id: LayerId; field?: { slot: LayerId; key: keyof SlotOverrides } }
   | {
@@ -1139,12 +1348,48 @@ function setProperty(main: Layer, property: ComponentProp): Layer {
   return { ...main, componentProps };
 }
 
+/** New values replace the stored ones, together with the variable links of the same properties. */
+function mergeOverrides(prior: SlotOverrides, value: SlotOverrides): SlotOverrides {
+  const { layout, numberBindings } = value;
+  const lines = layout?.wrap !== undefined || layout?.grid !== undefined;
+
+  const replaced: readonly SlotNumberProperty[] = [
+    ...(value.radius === undefined ? [] : radiusLinks),
+    ...(layout?.padding === undefined ? [] : (["padding"] as const)),
+    ...(layout?.gap === undefined ? [] : (["gap"] as const)),
+    ...(lines ? (["lineGap"] as const) : []),
+    ...(numberBindings === undefined ? [] : Struct.keys(numberBindings)),
+  ];
+
+  const links = withLinks(prior, replaced, numberBindings);
+
+  return {
+    ...links,
+    ...Struct.omit(value, ["numberBindings"]),
+    ...(layout !== undefined && { layout: { ...prior.layout, ...layout } }),
+  };
+}
+
+/** A reset value stops following the variable that the override linked it to. */
+function withoutFields(
+  value: SlotOverrides,
+  keys: readonly (keyof SlotOverrides)[],
+): SlotOverrides {
+  let next = value;
+
+  if (keys.includes("radius")) next = withLinks(next, radiusLinks, undefined);
+
+  if (keys.includes("layout")) next = withLinks(next, layoutLinks, undefined);
+
+  return Struct.omit(next, keys.includes("text") ? [...keys, "runs"] : keys);
+}
+
 function reset(
   overrides: Overrides,
   field: { slot: LayerId; key: keyof SlotOverrides },
 ): Overrides {
   const { slot, key } = field;
-  const rest = Struct.omit(overrides[slot] ?? {}, key === "text" ? ["text", "runs"] : [key]);
+  const rest = withoutFields(overrides[slot] ?? {}, [key]);
 
   return Object.keys(rest).length === 0
     ? Struct.omit(overrides, [slot])
@@ -1168,7 +1413,7 @@ function resetSlots(
       continue;
     }
 
-    const rest = Struct.omit(existing, keys);
+    const rest = withoutFields(existing, keys);
     next = Object.keys(rest).length === 0 ? Struct.omit(next, [slot]) : { ...next, [slot]: rest };
   }
 
@@ -1317,37 +1562,34 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
 
     case "override": {
       if (!node.instanceOf) return undefined;
-      const slot = command.slot;
+      const { slot, value } = command;
       const main = componentIndex(file.pages)?.mains.get(node.instanceOf);
 
       const target =
         slot === main?.id ? node : lookup(node.id)?.find((child) => child.sourceNodeId === slot);
 
-      if (!target || !validSlotOverride(target, command.value)) return undefined;
+      if (!target || !validSlotOverride(target, value)) return undefined;
+      const next = resolve(target, value);
+      const variables = new Set(file.numberVariables?.map((variable) => variable.id));
 
-      const prior = node.overrides?.[slot];
+      for (const key of [...radiusLinks, ...layoutLinks]) {
+        const id = value.numberBindings?.[key];
 
-      const mergedLayout =
-        prior?.layout !== undefined && command.value.layout !== undefined
-          ? { ...prior.layout, ...command.value.layout }
-          : (command.value.layout ?? prior?.layout);
+        if (id !== undefined && (!variables.has(id) || next.numberBindings?.[key] !== id))
+          return undefined;
+      }
 
-      let value: SlotOverrides = {
-        ...prior,
-        ...command.value,
-        ...(mergedLayout !== undefined && { layout: mergedLayout }),
-      };
-
-      if (
-        command.value.text !== undefined &&
-        command.value.runs === undefined &&
-        target.runs !== undefined
-      )
-        value = { ...value, runs: applyTextEdit(target.text, command.value.text, target.runs) };
+      const stored = mergeOverrides(node.overrides?.[slot] ?? {}, value);
 
       return revise(file, {
         ...node,
-        overrides: { ...node.overrides, [slot]: value },
+        overrides: {
+          ...node.overrides,
+          [slot]:
+            value.text === undefined || next.runs === undefined
+              ? stored
+              : { ...stored, runs: next.runs },
+        },
       });
     }
 

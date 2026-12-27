@@ -21,6 +21,7 @@ import {
   type Layer,
   type LayerId,
 } from "./model.ts";
+import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 import { applyType, assignNumber, detachNumber, mapPages } from "./token-links.ts";
 
@@ -218,7 +219,7 @@ function updateToken<Id extends string, Value>(
         items
           .filter((item) => item !== token)
           .map((item) => (item.alias === token.id ? Struct.omit(item, ["alias"]) : item)),
-      );
+      ).pipe(Effect.map(dropLostOverrideTokens));
 
     if (command.kind === "alias") {
       const nextName = command.name.trim();

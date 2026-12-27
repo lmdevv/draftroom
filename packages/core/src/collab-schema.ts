@@ -8,6 +8,7 @@ import {
   NumberVariable,
   NumberVariableId,
   SlotOverridesSchema,
+  type SlotNumberProperty,
   ThemeMode,
   ThemeModeId,
   TypographyToken,
@@ -413,6 +414,21 @@ const textOverrideValue = Schema.Struct({
   runs: Schema.optionalKey(Schema.Array(TextRun)),
 }).check(Schema.makeFilter(({ text, runs }) => runs === undefined || validTextRuns(text, runs)));
 
+/** Registers for the variable that each overridden pixel property follows. */
+const overrideLinkKeys = [
+  "numberBindings.gap",
+  "numberBindings.lineGap",
+  "numberBindings.padding",
+  "numberBindings.radius",
+  "numberBindings.topLeft",
+  "numberBindings.topRight",
+  "numberBindings.bottomRight",
+  "numberBindings.bottomLeft",
+] as const;
+
+/** Register key of one variable link in a component override. */
+export type OverrideLinkKey = (typeof overrideLinkKeys)[number];
+
 /** Granular per-slot, per-property write for concurrent instance override merging. */
 export const LayerOverrideFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("text"), value: textOverrideValue }),
@@ -448,6 +464,7 @@ export const LayerOverrideFieldSet = Schema.Union([
   }),
   Schema.Struct({ field: Schema.Literal("layout.wrap"), value: layoutOverrideFields.wrap.schema }),
   Schema.Struct({ field: Schema.Literal("layout.grid"), value: layoutOverrideFields.grid.schema }),
+  Schema.Struct({ field: Schema.Literals(overrideLinkKeys), value: NumberVariableId }),
 ]);
 
 export type LayerOverrideFieldSet = typeof LayerOverrideFieldSet.Type;
@@ -472,6 +489,7 @@ const layerOverrideFieldKeys = [
   "layout.justify",
   "layout.wrap",
   "layout.grid",
+  ...overrideLinkKeys,
 ] as const;
 
 export type LayerOverrideFieldKey = (typeof layerOverrideFieldKeys)[number];
@@ -479,8 +497,9 @@ export type LayerOverrideFieldKey = (typeof layerOverrideFieldKeys)[number];
 const LayerOverrideFieldKeySchema = Schema.Literals(layerOverrideFieldKeys);
 
 type ExpectedOverrideKeys =
-  | Exclude<keyof typeof SlotOverridesSchema.Type, "runs" | "layout">
-  | `layout.${keyof LayoutOverrides}`;
+  | Exclude<keyof typeof SlotOverridesSchema.Type, "runs" | "layout" | "numberBindings">
+  | `layout.${keyof LayoutOverrides}`
+  | `numberBindings.${SlotNumberProperty}`;
 
 type OverrideFieldSchemaProof = RequireAllTrue<{
   readonly overrideKeysMatchModel: ExactEqual<LayerOverrideFieldKey, ExpectedOverrideKeys>;

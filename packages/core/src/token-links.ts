@@ -1,7 +1,9 @@
 import { Array as Arr, Predicate, Struct } from "effect";
 import {
+  canSize,
   layerModes,
   numberProperties,
+  numberValue,
   tokenValue,
   validFillToken,
   validNumberBinding,
@@ -97,7 +99,11 @@ export function assignNumber(layer: Layer, property: NumberProperty, value: numb
   return property satisfies never;
 }
 
-/** Match an edit against the old scope before resolving the new parent or document mode. */
+/**
+ * Match an edit against the old scope before resolving the new parent or document mode.
+ *
+ * A value that already fits the new scope keeps its token, so reconciling twice changes nothing.
+ */
 export function reconcileTokens(file: DesignFile, previous?: DesignFile): DesignFile {
   const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
   const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
@@ -131,6 +137,7 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
 
       const matches = (valid: (candidate: ThemeModeId | null) => boolean) =>
         valid(source) ||
+        valid(mode) ||
         (old === undefined &&
           previous !== undefined &&
           themes.size > 0 &&
@@ -177,6 +184,49 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
     },
     unchanged,
   );
+
+  return pages === file.pages ? file : { ...file, pages };
+}
+
+/** Give every selected layer the value its tokens have in the theme mode around it. */
+export function followTokens(file: DesignFile, selects: (layer: Layer) => boolean): DesignFile {
+  const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const types = new Map((file.typographyTokens ?? []).map((token) => [token.id, token]));
+  const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
+
+  const pages = mapPages(file, (layer, mode) => {
+    if (!selects(layer)) return layer;
+    let result = layer;
+    const color = layer.fillToken === undefined ? undefined : colors.get(layer.fillToken);
+
+    if (
+      color !== undefined &&
+      layer.group !== true &&
+      Predicate.isString(layer.fill) &&
+      !validFillToken(layer, colors, mode)
+    )
+      result = { ...result, fill: tokenValue(color, mode) };
+
+    const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
+
+    if (type !== undefined && layer.kind === "Text" && !validTypographyToken(layer, types, mode))
+      result = applyType(result, type.id, tokenValue(type, mode));
+
+    for (const key of layer.numberBindings === undefined ? [] : numberProperties) {
+      const id = layer.numberBindings?.[key];
+      const variable = id === undefined ? undefined : numbers.get(id);
+
+      if (
+        variable !== undefined &&
+        numberValue(result, key) !== undefined &&
+        (canSize(variable) || (key !== "width" && key !== "height")) &&
+        !validNumberBinding(result, key, numbers, mode)
+      )
+        result = assignNumber(result, key, tokenValue(variable, mode));
+    }
+
+    return result;
+  });
 
   return pages === file.pages ? file : { ...file, pages };
 }

@@ -293,6 +293,14 @@ const numberBindings = Schema.Struct({
 
 export type NumberProperty = keyof typeof numberBindings.fields;
 
+/** Variable links that an instance can override. Its size always comes from the main component. */
+const SlotNumberBindings = Schema.Struct(
+  Struct.omit(numberBindings.fields, ["width", "height"]),
+).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Pixel property of an instance slot that a variable can drive. */
+export type SlotNumberProperty = keyof typeof SlotNumberBindings.fields;
+
 export const numberProperties: readonly NumberProperty[] = Struct.keys(numberBindings.fields);
 
 const corners = Schema.Struct({
@@ -611,6 +619,7 @@ export const SlotOverridesSchema = Schema.Struct({
   ),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   layout: Schema.optionalKey(LayoutOverrides),
+  numberBindings: Schema.optionalKey(SlotNumberBindings),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),

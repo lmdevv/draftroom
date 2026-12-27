@@ -1,6 +1,6 @@
 import { Array as Arr, Predicate, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
-import { propagateComponents, validComponents } from "./components.ts";
+import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
   layerModes,
@@ -24,6 +24,7 @@ import {
   type NumberProperty,
   type NumberVariable,
   type NumberVariableId,
+  type SlotNumberProperty,
   type SlotOverrides,
   type ThemeMode,
   type ThemeModeId,
@@ -56,6 +57,7 @@ import {
   type LayerRecord,
   type OpId,
   type OptionalLayerField,
+  type OverrideLinkKey,
   type PageRecord,
   type PatchOp,
   type Replica,
@@ -928,6 +930,17 @@ function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): 
   return Struct.omit(fields, [field]);
 }
 
+const overrideLinks: Readonly<Record<OverrideLinkKey, SlotNumberProperty>> = {
+  "numberBindings.gap": "gap",
+  "numberBindings.lineGap": "lineGap",
+  "numberBindings.padding": "padding",
+  "numberBindings.radius": "radius",
+  "numberBindings.topLeft": "topLeft",
+  "numberBindings.topRight": "topRight",
+  "numberBindings.bottomRight": "bottomRight",
+  "numberBindings.bottomLeft": "bottomLeft",
+};
+
 function readSlotOverrideField(
   override: SlotOverrides | undefined,
   field: LayerOverrideFieldKey,
@@ -1011,6 +1024,18 @@ function readSlotOverrideField(
       return override.layout?.grid === undefined
         ? undefined
         : { field: "layout.grid", value: override.layout.grid };
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft": {
+      const id = override.numberBindings?.[overrideLinks[field]];
+
+      return id === undefined ? undefined : { field, value: id };
+    }
   }
 
   return field satisfies never;
@@ -1061,6 +1086,18 @@ function writeSlotOverrideField(
       return { ...base, layout: { ...base.layout, wrap: set.value } };
     case "layout.grid":
       return { ...base, layout: { ...base.layout, grid: set.value } };
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft":
+      return {
+        ...base,
+        numberBindings: { ...base.numberBindings, [overrideLinks[set.field]]: set.value },
+      };
   }
 
   return set satisfies never;
@@ -1120,6 +1157,23 @@ function unsetSlotOverrideField(
     case "layout.grid":
       next = omitLayoutOverrideKey(override, "grid");
       break;
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft": {
+      const { numberBindings, ...rest } = override;
+
+      const remaining =
+        numberBindings === undefined ? {} : Struct.omit(numberBindings, [overrideLinks[field]]);
+
+      next = Object.keys(remaining).length === 0 ? rest : { ...rest, numberBindings: remaining };
+      break;
+    }
+
     default:
       return field satisfies never;
   }
@@ -2331,7 +2385,7 @@ function sanitizeComponents(file: DesignFile): DesignFile {
     return { ...page, layers };
   });
 
-  const candidate: DesignFile = { ...file, pages };
+  const candidate = dropImpossibleOverrides({ ...file, pages });
   const propagated = propagateComponents(candidate, candidate);
 
   if (validComponents(propagated.pages)) return propagated;

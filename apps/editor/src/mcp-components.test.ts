@@ -17,6 +17,7 @@ import {
   writeDesign,
   type DesignFile,
   type Layer,
+  type SlotOverrides,
 } from "@draftroom/core";
 import { EditCall, ReadCall } from "./mcp-protocol.ts";
 import { findNodes } from "./mcp-search.ts";
@@ -347,6 +348,8 @@ describe("find_nodes component and token search", () => {
   });
 });
 
+const headerInstance = (file: DesignFile) => indexBranches(file)(headerInstId)?.[0];
+
 describe("planComponentEdit", () => {
   it("updates variant, text and boolean props on one instance without touching siblings, then resets overrides", () => {
     const file = buildComponentFixture();
@@ -604,5 +607,30 @@ describe("planComponentEdit", () => {
         },
       }),
     );
+  });
+
+  it("keeps earlier layout overrides and follows a variable set through an override", () => {
+    const update = (file: DesignFile, value: SlotOverrides) =>
+      Effect.runSync(
+        planComponentEdit(
+          {
+            name: "update_props",
+            arguments: { updates: [{ nodeId: headerInstId, overrides: { [cardId]: value } }] },
+          },
+          file,
+        ),
+      ).design;
+
+    const file = buildComponentFixture();
+
+    const directed = update(file, { layout: { direction: "row", gap: 9 } });
+    const padded = update(directed, { layout: { padding: { padding: 7 } } });
+    assert.deepEqual(headerInstance(padded)?.overrides, {
+      [cardId]: { layout: { direction: "row", gap: 9, padding: { padding: 7 } } },
+    });
+
+    const linked = update(padded, { numberBindings: { gap: spaceMd } });
+    assert.strictEqual(headerInstance(linked)?.layout?.gap, 12);
+    assert.strictEqual(headerInstance(linked)?.numberBindings?.gap, spaceMd);
   });
 });
