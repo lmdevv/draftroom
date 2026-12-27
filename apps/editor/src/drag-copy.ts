@@ -78,7 +78,9 @@ export function prepareCopies(
     const command: CopyCommit["command"] =
       motion.kind === "insert"
         ? { kind: "add", layers: placed, before: motion.before }
-        : { kind: "duplicate", layers: placed, sources: origins };
+        : motion.kind === "reparent" && motion.before !== undefined
+          ? { kind: "add", layers: placed, before: motion.before }
+          : { kind: "duplicate", layers: placed, sources: origins };
 
     return { kind: "copy", command, marker, roots, sources };
   }

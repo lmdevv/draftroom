@@ -42,7 +42,7 @@ import {
   insideParent,
   type Scene,
 } from "./geometry.ts";
-import { drawnBefore, flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion, stackDropBefore } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { nextZoom, selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
@@ -70,6 +70,66 @@ import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
 import { session } from "./session.ts";
+
+function isStackFrame(layer: Layer | undefined): boolean {
+  return layer?.layout !== undefined && layer.layout.direction !== "free";
+}
+
+const previewPins = { horizontal: "start", vertical: "start" } as const;
+
+function floatPreviewLayers(
+  layers: readonly Layer[],
+  pinned: (layer: Layer) => boolean,
+): readonly Layer[] {
+  const result: Layer[] = [];
+
+  for (const layer of layers) {
+    result.push(pinned(layer) ? { ...layer, pins: previewPins } : layer);
+  }
+
+  return result;
+}
+
+/**
+ * Keep layers dragged over a stack floating under the pointer while previewing so existing stack
+ * siblings do not jump around before release.
+ */
+function previewSheet(doc: Sheet, pending: Command | CopyDrop): Sheet {
+  if (pending.kind === "reparent" && pending.before !== undefined) {
+    const next = apply(doc, {
+      kind: "reparent",
+      parent: pending.parent,
+      placements: pending.placements,
+    });
+
+    return {
+      ...next,
+      layers: floatPreviewLayers(
+        next.layers,
+        (layer) =>
+          pending.placements.has(layer.id) && layer.parent === pending.parent && layer.pins == null,
+      ),
+    };
+  }
+
+  if (
+    pending.kind === "copy" &&
+    pending.marker.kind === "reparent" &&
+    pending.marker.before !== undefined
+  ) {
+    const copiedRoots = new Set(pending.roots);
+
+    return apply(doc, {
+      kind: "add",
+      layers: floatPreviewLayers(
+        pending.command.layers,
+        (layer) => copiedRoots.has(layer.id) && layer.pins == null,
+      ),
+    });
+  }
+
+  return apply(doc, pending.kind === "copy" ? pending.command : pending);
+}
 
 export function fresh() {
   return LayerId.make(crypto.randomUUID());
@@ -500,7 +560,7 @@ export function Canvas({
 
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
-    const next = apply(doc, pending.kind === "copy" ? pending.command : pending);
+    const next = previewSheet(doc, pending);
 
     return held === undefined ? next : keepEmptiedStacks(doc, next, () => held);
   }, [doc, held, pending]);
@@ -1040,6 +1100,8 @@ export function Canvas({
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
 
       if (direction !== undefined) {
+        const layers = editableRoots(doc.layers, next);
+        const moving = new Map(layers.map((item) => [item.id, item]));
         start({
           kind: "reorder",
           click,
@@ -1047,7 +1109,7 @@ export function Canvas({
           scene,
           pixels,
           id: hit.id,
-          moving: new Map([[hit.id, hit]]),
+          moving: moving.has(hit.id) ? moving : new Map([[hit.id, hit]]),
           parent: hit.parent,
           insert: flowInsertion(
             (scene.children.get(hit.parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
@@ -1138,10 +1200,33 @@ export function Canvas({
           !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
       ) {
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
+        const target = parent === null ? undefined : current.scene.byId.get(parent);
+
+        const joinsFlow =
+          isStackFrame(target) &&
+          [...current.moving.values()].some((item) => {
+            const oldParent =
+              item.parent === null ? undefined : current.scene.byId.get(item.parent);
+
+            return !isStackFrame(oldParent) || item.pins == null;
+          });
+
+        const before =
+          joinsFlow && target !== undefined && parent !== null
+            ? stackDropBefore(
+                target,
+                (current.scene.children.get(parent) ?? []).map(
+                  (item) => current.scene.byId.get(item.id) ?? item,
+                ),
+                insideParent(current.scene, parent, end),
+                new Set(current.moving.keys()),
+              )
+            : undefined;
 
         const command = relocate(current.scene, current.id, parent, delta, {
           moving: current.moving.keys(),
           snap: current.pixels.point,
+          ...(before !== undefined && { before }),
         });
 
         if (command !== null) return command;
