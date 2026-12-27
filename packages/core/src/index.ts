@@ -663,7 +663,13 @@ export {
   type RequiredLayerField,
 } from "./collab-schema.ts";
 
-export { fillIds } from "./collab-fills.ts";
+export {
+  fillIds,
+  reconcileFillNames,
+  samePaint,
+  type NamedFill,
+  type NamedFills,
+} from "./collab-fills.ts";
 
 export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 

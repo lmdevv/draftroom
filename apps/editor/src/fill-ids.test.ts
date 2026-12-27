@@ -40,21 +40,21 @@ describe("reconcileFillIds", () => {
     const start = makeLayer([paint("#ff0000"), paint("#00ff00"), paint("#0000ff")], 1);
     const initial = reconcileFillIds(undefined, start, nextId);
     assert.deepEqual(
-      initial.map((row) => row.id),
+      initial.rows.map((row) => row.id),
       ["fill-1", "base", "fill-2"],
     );
 
     const moved = { ...start, ...changeStack(start, { kind: "move", from: 0, to: 2 })?.patch };
     const afterMove = reconcileFillIds(initial, moved, nextId, { from: 0, to: 2 });
     assert.deepEqual(
-      afterMove.map((row) => row.id),
+      afterMove.rows.map((row) => row.id),
       ["base", "fill-2", "fill-1"],
     );
 
     // Undo restores the original order without an explicit move hint.
     const afterUndo = reconcileFillIds(afterMove, start, nextId);
     assert.deepEqual(
-      afterUndo.map((row) => row.id),
+      afterUndo.rows.map((row) => row.id),
       ["fill-1", "base", "fill-2"],
     );
   });
@@ -66,7 +66,7 @@ describe("reconcileFillIds", () => {
     const moved = { ...start, ...changeStack(start, { kind: "move", from: 0, to: 1 })?.patch };
     const afterMove = reconcileFillIds(initial, moved, nextId, { from: 0, to: 1 });
     assert.deepEqual(
-      afterMove.map((row) => row.id),
+      afterMove.rows.map((row) => row.id),
       ["base", "fill-1", "fill-2"],
     );
   });
@@ -88,7 +88,7 @@ describe("reconcileFillIds", () => {
 
     const afterEdit = reconcileFillIds(initial, edited, nextId);
     assert.deepEqual(
-      afterEdit.map((row) => row.id),
+      afterEdit.rows.map((row) => row.id),
       ["fill-1", "base"],
     );
   });
@@ -98,14 +98,14 @@ describe("reconcileFillIds", () => {
     const start = makeLayer([paint("#ff0000"), paint("#00ff00"), paint("#0000ff")], 0);
     const initial = reconcileFillIds(undefined, start, nextId);
     assert.deepEqual(
-      initial.map((row) => row.id),
+      initial.rows.map((row) => row.id),
       ["base", "fill-1", "fill-2"],
     );
 
     const removed = { ...start, ...changeStack(start, { kind: "remove", index: 0 })?.patch };
     const afterRemove = reconcileFillIds(initial, removed, nextId);
     assert.deepEqual(
-      afterRemove.map((row) => row.id),
+      afterRemove.rows.map((row) => row.id),
       ["fill-1", "fill-2"],
     );
   });

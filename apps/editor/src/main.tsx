@@ -6,7 +6,7 @@ import {
   primaryIndex,
   orderedFills,
 } from "./fill-stack.ts";
-import { reconcileFillIds, type TrackedFillRow } from "./fill-ids.ts";
+import { useFillNames } from "./use-fill-names.ts";
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
@@ -386,15 +386,6 @@ function Editor() {
     /** The stable ID of the focused fill across reorders and remote edits. */
     id: string | undefined;
   }>();
-
-  const localFillsRef = useRef<{
-    file: symbol;
-    layerId: LayerId;
-    layer: Layer;
-    rows: readonly TrackedFillRow[];
-    seq: number;
-    pendingMove?: { readonly from: number; readonly to: number };
-  } | null>(null);
 
   const [gradientSelection, setGradientSelection] = useState<ReadonlySet<LayerId> | null>(null);
   const [sample, setSample] = useState<SampleRequest | null>(null);
@@ -1278,48 +1269,7 @@ function Editor() {
       ? sharedReplica?.layers[firstSurface.id]
       : undefined;
 
-  let fillNames: readonly string[] = [];
-
-  if (fillRecord !== undefined) {
-    fillNames = fillIds(fillRecord);
-  } else if (firstSurface !== undefined) {
-    const current = localFillsRef.current;
-    let tracked = current;
-
-    if (tracked === null || tracked.file !== activeFile || tracked.layerId !== firstSurface.id) {
-      let seq = tracked?.seq ?? 0;
-
-      const nextId = () => {
-        seq += 1;
-
-        return "fill-" + String(seq);
-      };
-
-      const rows = reconcileFillIds(undefined, firstSurface, nextId);
-      tracked = { file: activeFile, layerId: firstSurface.id, layer: firstSurface, rows, seq };
-      localFillsRef.current = tracked;
-    } else if (tracked.layer !== firstSurface) {
-      let seq = tracked.seq;
-
-      const nextId = () => {
-        seq += 1;
-
-        return "fill-" + String(seq);
-      };
-
-      const rows = reconcileFillIds(tracked.rows, firstSurface, nextId, tracked.pendingMove);
-      tracked = {
-        file: activeFile,
-        layerId: firstSurface.id,
-        layer: firstSurface,
-        rows,
-        seq,
-      };
-      localFillsRef.current = tracked;
-    }
-
-    fillNames = tracked.rows.map((row) => row.id);
-  }
+  const { fillNames, noteFillMove } = useFillNames(activeFile, firstSurface, fillRecord);
 
   const fillIndex = firstSurface
     ? (focusedFill(
@@ -1341,12 +1291,6 @@ function Editor() {
     activePaint.fill.kind === "image"
       ? { layer: first, index: fillIndex, image: activePaint.fill }
       : undefined;
-
-  function noteFillMove(from: number, to: number) {
-    if (localFillsRef.current !== null && firstSurface !== undefined) {
-      localFillsRef.current.pendingMove = { from, to };
-    }
-  }
 
   function focusPaint(index: number, id?: string) {
     const latestRecord =
