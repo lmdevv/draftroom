@@ -545,7 +545,32 @@ export const ComponentLink = Schema.Struct({
 /** Code import binding for a main component frame. */
 export type ComponentLink = typeof ComponentLink.Type;
 
-const overrides = Schema.Struct({
+const paddingOverride = Schema.Struct({
+  padding: spacing,
+  paddingSides: Schema.optionalKey(
+    Schema.Struct({ right: spacing, bottom: spacing, left: spacing }),
+  ),
+});
+
+/** Uniform or four-sided pixel padding override on an instance frame slot. */
+export type PaddingOverride = typeof paddingOverride.Type;
+
+/** Independent per-property layout overrides so editing one field never freezes the others. */
+export const LayoutOverrides = Schema.Struct({
+  direction: Schema.optionalKey(Schema.Literals(["free", "row", "column", "grid"])),
+  padding: Schema.optionalKey(paddingOverride),
+  gap: Schema.optionalKey(spacing),
+  align: Schema.optionalKey(rowAlign),
+  justify: Schema.optionalKey(Schema.Literals(["start", "center", "end", "space-between"])),
+  wrap: Schema.optionalKey(Schema.NullOr(lineLayout)),
+  grid: Schema.optionalKey(Schema.NullOr(GridDefinition)),
+}).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Per-property layout overrides stored for an instance frame slot. */
+export type LayoutOverrides = typeof LayoutOverrides.Type;
+
+/** Validated per-slot override record attached to a component instance root. */
+export const SlotOverridesSchema = Schema.Struct({
   runs: Schema.optionalKey(Schema.Array(TextRun)),
   text: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Boolean),
@@ -569,6 +594,17 @@ const overrides = Schema.Struct({
     }),
   ),
   exports: Schema.optionalKey(LayerExports),
+  border: Schema.optionalKey(Schema.NullOr(border)),
+  radius: Schema.optionalKey(radius),
+  outline: Schema.optionalKey(Schema.NullOr(Outline)),
+  shadows: Schema.optionalKey(
+    Schema.Struct({
+      shadows: Schema.Array(shadow),
+      shadowType: Schema.optionalKey(Schema.Literals(shadowTypes)),
+    }),
+  ),
+  filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  layout: Schema.optionalKey(LayoutOverrides),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
@@ -576,7 +612,7 @@ const overrides = Schema.Struct({
 );
 
 /** Only explicit edits mask values inherited from a source slot. */
-export type SlotOverrides = typeof overrides.Type;
+export type SlotOverrides = typeof SlotOverridesSchema.Type;
 
 const layerFields = {
   componentId: Schema.optionalKey(ComponentId),
@@ -588,7 +624,7 @@ const layerFields = {
   slotId: Schema.optionalKey(LayerId),
   instanceOf: Schema.optionalKey(ComponentId),
   sourceNodeId: Schema.optionalKey(LayerId),
-  overrides: Schema.optionalKey(Schema.Record(LayerId, overrides)),
+  overrides: Schema.optionalKey(Schema.Record(LayerId, SlotOverridesSchema)),
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillStack: Schema.optionalKey(fillStack),
