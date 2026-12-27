@@ -232,4 +232,96 @@ describe("remote calls that need a browser", () => {
 
     assert.strictEqual(data.total, 4);
   });
+
+  it("reads and writes gradient mixing, hints, and radial radii via update_styles, get_node_info, and find_nodes", async () => {
+    const updated = await Effect.runPromise(
+      Effect.gen(function* () {
+        let current = yield* fixture;
+
+        current = yield* edit(
+          current,
+          "update_styles",
+          style("pill", {
+            backgroundImage:
+              "radial-gradient(25px 20px at 50% 25% in oklab, #112233 0%, 28.91%, #ffd680 100%)",
+          }),
+        );
+
+        current = yield* edit(current, "create_artboard", {
+          name: "GradientBoard",
+          styles: {
+            width: "120px",
+            height: "80px",
+            left: "500px",
+            backgroundImage: "linear-gradient(90deg in oklch, #ff0000 0%, #0000ff 100%)",
+          },
+        });
+
+        return current;
+      }),
+    );
+
+    const pill = layerIn(updated, "pill");
+
+    // pill is 100x40 in fixture, so 25px = 25%, 20px = 50%
+    assert.deepStrictEqual(pill.fill, {
+      kind: "radial",
+      radius: { x: 25, y: 50 },
+      x: 50,
+      y: 25,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+        { position: 100, color: "#ffd680", opacity: 1 },
+      ],
+    });
+
+    const info = await Effect.runPromise(
+      Effect.gen(function* () {
+        const call = yield* decodeRead({ name: "get_node_info", arguments: { nodeIds: ["pill"] } });
+        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+        return yield* executeServerReadTool(call, updated);
+      }),
+    );
+
+    const infoNodes = Schema.decodeUnknownSync(
+      Schema.Array(Schema.Struct({ fill: Schema.Unknown })),
+    )(info.data.nodes);
+
+    assert.deepStrictEqual(infoNodes[0]?.fill, pill.fill);
+
+    const found = await Effect.runPromise(
+      Effect.gen(function* () {
+        const call = yield* decodeRead({
+          name: "find_nodes",
+          arguments: {
+            nodeId: "pill",
+            filters: [
+              { styleName: "backgroundImage", styleValue: "*25% 50% at 50% 25% in oklab*28.91%*" },
+            ],
+          },
+        });
+
+        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+        return yield* executeServerReadTool(call, updated);
+      }),
+    );
+
+    assert.strictEqual(found.data.total, 1);
+
+    const unsupportedMix = await attempt(
+      "update_styles",
+      style("pill", { backgroundImage: "linear-gradient(in lab, #ff0000, #0000ff)" }),
+    );
+
+    const browserColor = await attempt(
+      "update_styles",
+      style("pill", { backgroundImage: "linear-gradient(in oklab, hwb(0 0% 0%), #0000ff)" }),
+    );
+
+    assert.instanceOf(unsupportedMix, RemoteInvalidStyle);
+    assert.instanceOf(browserColor, BrowserRequired);
+  });
 });

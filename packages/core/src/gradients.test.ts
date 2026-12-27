@@ -9,21 +9,29 @@ import {
   encodeLayers,
   encodeStyles,
   fromSheet,
+  gradientCss,
+  hintFactor,
   layerClipboardMarker,
   LayerId,
   newLayer,
   PageId,
   paintEdits,
+  parseCssColor,
+  parseGradientCss,
   pasteStyles,
   readDesign,
   readSheet,
+  sampleGradientAt,
+  sampleGradientStopsForSvg,
   swapPaints,
   withSheet,
   writeDesign,
   writeSheet,
+  type Gradient,
   type Layer,
   type Sheet,
 } from "./index.ts";
+import { srgbChannelsOf } from "./color.ts";
 
 type GradientFill = Exclude<Layer["fill"], string>;
 
@@ -468,3 +476,396 @@ it.effect(
       assert.deepEqual(byIdFill.get(hiddenLayerGrad.id)?.fill, linear);
     }),
 );
+
+it.effect(
+  "round-trips mix, hints, and explicit radial radii and rejects invalid combinations",
+  () =>
+    Effect.gen(function* () {
+      const oklabLinear: Gradient = {
+        kind: "linear",
+        angle: 180,
+        mix: "oklab",
+        stops: [
+          { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+          { position: 100, color: "#ffd680", opacity: 0.75 },
+        ],
+      };
+
+      const sizedRadial: Gradient = {
+        kind: "radial",
+        radius: { x: 33.335, y: 50 },
+        x: 50,
+        y: 18.75,
+        mix: "oklch",
+        stops: [
+          { position: 0, color: "color(display-p3 1 0.2 0.1)", opacity: 1, hint: 0 },
+          { position: 50, color: "oklch(0.7 0.2 150)", opacity: 0.5, hint: 50 },
+          { position: 50, color: "#00aa88", opacity: 0.5, hint: 100 },
+          { position: 100, color: "#112233", opacity: 0 },
+        ],
+      };
+
+      const zeroWidthRadial: Gradient = {
+        kind: "radial",
+        radius: { x: 0, y: 120 },
+        x: 50,
+        y: 50,
+        stops: [
+          { position: 0, color: "#ff0000", opacity: 1 },
+          { position: 100, color: "#0000ff", opacity: 1 },
+        ],
+      };
+
+      const oklabConic: Gradient = {
+        kind: "conic",
+        angle: 180,
+        x: 40,
+        y: 60,
+        mix: "oklab",
+        stops: [
+          { position: 0, color: "#ff0000", opacity: 1, hint: 15 },
+          { position: 100, color: "#0000ff", opacity: 1 },
+        ],
+      };
+
+      const original = sheetOf([
+        make("lin", "Rectangle", { fill: oklabLinear }),
+        make("rad", "Rectangle", { fill: sizedRadial }),
+        make("zero", "Ellipse", { fill: zeroWidthRadial }),
+        make("con", "Frame", { fill: oklabConic }),
+      ]);
+
+      assert.deepEqual(yield* readSheet(yield* writeSheet(original)), original);
+      const design = fromSheet(original);
+      assert.deepEqual(yield* readDesign(yield* writeDesign(design)), design);
+      assert.deepEqual(yield* decodeLayers(yield* encodeLayers(original.layers)), original.layers);
+
+      const rect = make("rect", "Rectangle");
+      const first = { position: 0, color: "#112233", opacity: 1 };
+      const mid = { position: 50, color: "#8899aa", opacity: 1 };
+      const last = { position: 100, color: "#445566", opacity: 1 };
+
+      const invalidPayloads = [
+        { ...oklabLinear, mix: "srgb" },
+        { ...oklabLinear, mix: "lab" },
+        { ...oklabLinear, stops: [first, { ...last, hint: 100 }] },
+        { ...oklabLinear, stops: [{ ...first, position: 20, hint: 19.9 }, last] },
+        { ...oklabLinear, stops: [{ ...first, hint: 50.1 }, mid, last] },
+        { ...oklabLinear, stops: [{ ...first, hint: -1 }, last] },
+        { ...oklabLinear, stops: [{ ...first, hint: Number.NaN }, last] },
+        {
+          kind: "radial",
+          contour: "circle",
+          radius: { x: 50, y: 50 },
+          x: 50,
+          y: 50,
+          stops: [first, last],
+        },
+        { kind: "radial", x: 50, y: 50, stops: [first, last] },
+        { kind: "radial", radius: { x: -1, y: 50 }, x: 50, y: 50, stops: [first, last] },
+        { kind: "radial", radius: { x: 50, y: Infinity }, x: 50, y: 50, stops: [first, last] },
+      ];
+
+      for (const bad of invalidPayloads) {
+        const layers = [{ ...rect, fill: bad }];
+        yield* expectSchemaFailure(readDesign(JSON.stringify({ version: 1, name: "Bad", layers })));
+        yield* expectSchemaFailure(
+          decodeLayers(layerClipboardMarker + "1\n" + JSON.stringify(layers)),
+        );
+      }
+    }),
+);
+
+it("formats and parses gradient CSS with mixing, hints, and percent or pixel radial sizes", () => {
+  const linearWithHint: Gradient = {
+    kind: "linear",
+    angle: 180,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+      { position: 100, color: "#445566", opacity: 1 },
+    ],
+  };
+
+  const linearExactMiddle: Gradient = {
+    kind: "linear",
+    angle: 90,
+    mix: "oklch",
+    stops: [
+      { position: 0, color: "#112233", opacity: 1, hint: 50 },
+      { position: 100, color: "#445566", opacity: 1 },
+    ],
+  };
+
+  assert.strictEqual(
+    gradientCss(linearWithHint),
+    "linear-gradient(180deg in oklab, #112233 0%, 28.91%, #445566 100%)",
+  );
+  assert.strictEqual(
+    gradientCss(linearExactMiddle),
+    "linear-gradient(90deg in oklch, #112233 0%, #445566 100%)",
+  );
+  assert.deepEqual(parseGradientCss(gradientCss(linearWithHint), parseCssColor), linearWithHint);
+  assert.deepEqual(
+    parseGradientCss("linear-gradient(in oklab, #112233 0%, 28.91%, #445566 100%)", parseCssColor),
+    linearWithHint,
+  );
+  assert.deepEqual(
+    parseGradientCss(
+      "linear-gradient(in oklch shorter hue 90deg, #112233 0%, 50%, #445566 100%)",
+      parseCssColor,
+    ),
+    {
+      kind: "linear",
+      angle: 90,
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "#112233", opacity: 1 },
+        { position: 100, color: "#445566", opacity: 1 },
+      ],
+    },
+  );
+
+  const radialSized: Gradient = {
+    kind: "radial",
+    radius: { x: 33.335, y: 50 },
+    x: 50,
+    y: 18.75,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#ff0000", opacity: 1, hint: 20 },
+      { position: 100, color: "#0000ff", opacity: 1 },
+    ],
+  };
+
+  assert.strictEqual(
+    gradientCss(radialSized),
+    "radial-gradient(33.335% 50% at 50% 18.75% in oklab, #ff0000 0%, 20%, #0000ff 100%)",
+  );
+  assert.deepEqual(parseGradientCss(gradientCss(radialSized), parseCssColor), radialSized);
+
+  // Explicit radial sizes in px convert using the box size.
+  const fromPx = parseGradientCss(
+    "radial-gradient(40px 40px at 60px 20px in oklab, #ff0000 0%, #0000ff 100%)",
+    parseCssColor,
+    { width: 120, height: 80 },
+  );
+
+  assert.isDefined(fromPx);
+  assert.strictEqual(fromPx.kind, "radial");
+  assert.isTrue(fromPx.kind === "radial" && "radius" in fromPx);
+
+  if (fromPx.kind === "radial" && "radius" in fromPx) {
+    assert.isTrue(Math.abs(fromPx.radius.x - (40 / 120) * 100) < 1e-6);
+    assert.strictEqual(fromPx.radius.y, 50);
+    assert.strictEqual(fromPx.x, 50);
+    assert.strictEqual(fromPx.y, 25);
+    assert.strictEqual(fromPx.mix, "oklab");
+  }
+
+  // Single circle px radius also converts using the box size.
+  const circlePx = parseGradientCss(
+    "radial-gradient(circle 40px in oklch, #ff0000, #0000ff)",
+    parseCssColor,
+    { width: 120, height: 80 },
+  );
+
+  assert.isTrue(circlePx?.kind === "radial" && "radius" in circlePx);
+
+  if (circlePx?.kind === "radial" && "radius" in circlePx) {
+    assert.isTrue(Math.abs(circlePx.radius.x - (40 / 120) * 100) < 1e-6);
+    assert.strictEqual(circlePx.radius.y, 50);
+  }
+
+  // Zero radius works even without box dimensions.
+  assert.deepEqual(parseGradientCss("radial-gradient(0% 50%, #ff0000, #0000ff)", parseCssColor), {
+    kind: "radial",
+    radius: { x: 0, y: 50 },
+    x: 50,
+    y: 50,
+    stops: [
+      { position: 0, color: "#ff0000", opacity: 1 },
+      { position: 100, color: "#0000ff", opacity: 1 },
+    ],
+  });
+
+  // Conic with mix and hint round-trips cleanly.
+  const conicHint: Gradient = {
+    kind: "conic",
+    angle: 180,
+    x: 50,
+    y: 50,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#ff0000", opacity: 1, hint: 25 },
+      { position: 100, color: "#0000ff", opacity: 1 },
+    ],
+  };
+
+  assert.deepEqual(parseGradientCss(gradientCss(conicHint), parseCssColor), conicHint);
+
+  // Unsupported mixing methods, invalid hints, and missing box sizes for px fail cleanly.
+  const rejected = [
+    "linear-gradient(in lab, #ff0000, #0000ff)",
+    "linear-gradient(in lch, #ff0000, #0000ff)",
+    "linear-gradient(in hsl, #ff0000, #0000ff)",
+    "linear-gradient(in hwb, #ff0000, #0000ff)",
+    "linear-gradient(in srgb-linear, #ff0000, #0000ff)",
+    "linear-gradient(in display-p3, #ff0000, #0000ff)",
+    "linear-gradient(in oklch longer hue, #ff0000, #0000ff)",
+    "linear-gradient(in oklch increasing hue, #ff0000, #0000ff)",
+    "linear-gradient(in oklch decreasing hue, #ff0000, #0000ff)",
+    "linear-gradient(in oklab in oklch, #ff0000, #0000ff)",
+    "linear-gradient(25%, #ff0000, #0000ff)",
+    "linear-gradient(#ff0000, #0000ff, 75%)",
+    "linear-gradient(#ff0000, 25%, 50%, #0000ff)",
+    "linear-gradient(#ff0000 30%, 20%, #0000ff 80%)",
+    "radial-gradient(40px 40px, #ff0000, #0000ff)",
+    "radial-gradient(50%, #ff0000, #0000ff)",
+    "radial-gradient(circle 50% 50%, #ff0000, #0000ff)",
+    "radial-gradient(closest-side, #ff0000, #0000ff)",
+  ];
+
+  for (const css of rejected) {
+    assert.isUndefined(parseGradientCss(css, parseCssColor), css);
+  }
+});
+
+/** Evaluate piecewise linear premultiplied sRGB interpolation on expanded SVG stops. */
+function evalSvgStopsAt(
+  svgStops: ReturnType<typeof sampleGradientStopsForSvg>,
+  position: number,
+): readonly [number, number, number, number] {
+  for (let i = 0; i < svgStops.length - 1; i++) {
+    const a = svgStops[i];
+    const b = svgStops[i + 1];
+
+    if (a === undefined || b === undefined) continue;
+
+    if (position < a.position) continue;
+
+    if (position === a.position && b.position === a.position) continue;
+
+    if (position <= b.position) {
+      const span = b.position - a.position;
+      const t = span <= 0 ? 1 : (position - a.position) / span;
+      const [r0, g0, b0] = srgbChannelsOf(a.color);
+      const [r1, g1, b1] = srgbChannelsOf(b.color);
+      const alpha = a.opacity + (b.opacity - a.opacity) * t;
+
+      return [
+        r0 * a.opacity * (1 - t) + r1 * b.opacity * t,
+        g0 * a.opacity * (1 - t) + g1 * b.opacity * t,
+        b0 * a.opacity * (1 - t) + b1 * b.opacity * t,
+        alpha,
+      ];
+    }
+  }
+
+  const last = svgStops.at(-1);
+  const [r, g, b] = srgbChannelsOf(last?.color ?? "#000000");
+  const alpha = last?.opacity ?? 1;
+
+  return [r * alpha, g * alpha, b * alpha, alpha];
+}
+
+it("samples SVG stops within 2/255 per channel for OKLAB, OKLCH, hints, alpha, and wide gamut", () => {
+  // Legacy sRGB without hints produces no extra stops.
+  const plain = sampleGradientStopsForSvg([
+    { position: 0, color: "#ea6d51", opacity: 1 },
+    { position: 100, color: "#f8cf72", opacity: 1 },
+  ]);
+
+  assert.strictEqual(plain.length, 2);
+  assert.strictEqual(hintFactor(0.2891, 0.2891), 0.5);
+
+  const cases: readonly {
+    readonly name: string;
+    readonly mix: Gradient["mix"];
+    readonly stops: Gradient["stops"];
+  }[] = [
+    {
+      name: "oklab red-to-blue",
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    },
+    {
+      name: "oklch red-to-cyan with hint",
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "#ff2244", opacity: 1, hint: 28.91 },
+        { position: 100, color: "#00d4ff", opacity: 1 },
+      ],
+    },
+    {
+      name: "steep hint near start",
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#183644", opacity: 1, hint: 4 },
+        { position: 100, color: "#ffd680", opacity: 1 },
+      ],
+    },
+    {
+      name: "hint equal to left stop and right stop",
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1, hint: 0 },
+        { position: 50, color: "#00ff00", opacity: 1, hint: 100 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    },
+    {
+      name: "transparent stop premultiplication in oklab",
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1, hint: 30 },
+        { position: 100, color: "#0000ff", opacity: 0 },
+      ],
+    },
+    {
+      name: "P3 and OKLCH stops with coincident hard edge",
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "color(display-p3 1 0.1 0.2)", opacity: 1, hint: 15 },
+        { position: 40, color: "oklch(0.75 0.2 140)", opacity: 0.8 },
+        { position: 40, color: "#112233", opacity: 1 },
+        { position: 100, color: "oklch(0.6 0.15 280)", opacity: 0.4 },
+      ],
+    },
+  ];
+
+  for (const item of cases) {
+    const svgStops = sampleGradientStopsForSvg(item.stops, item.mix);
+    assert.isTrue(svgStops.length > item.stops.length, item.name);
+
+    for (let step = 1; step < 500; step++) {
+      const pos = (step / 500) * 100;
+
+      // Skip exact step discontinuities where left and right limits differ.
+      if (item.stops.some((s) => Math.abs(s.position - pos) < 0.05)) continue;
+      const expected = sampleGradientAt(item.stops, pos, item.mix);
+      const [er, eg, eb] = srgbChannelsOf(expected.color);
+      const ea = expected.opacity;
+      const expectedPremul = [er * ea, eg * ea, eb * ea, ea] as const;
+      const actualPremul = evalSvgStopsAt(svgStops, pos);
+
+      for (let channel = 0; channel < 4; channel++) {
+        const diff = Math.abs((actualPremul[channel] ?? 0) - (expectedPremul[channel] ?? 0)) * 255;
+        assert.isAtMost(
+          diff,
+          2,
+          item.name +
+            " at " +
+            String(pos) +
+            "% channel " +
+            String(channel) +
+            " diff=" +
+            String(diff),
+        );
+      }
+    }
+  }
+});

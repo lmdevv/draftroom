@@ -1,7 +1,7 @@
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import type { Layer, Point, Command } from "@draftroom/core";
 import { paddingBox, insideParent, localPoint, type Scene } from "./geometry.ts";
-import { isGradient, type Gradient } from "./gradients.ts";
+import { isGradient, isSizedRadial, type Gradient } from "./gradients.ts";
 import { dragGradient, gradientTrack, type GradientHandle } from "./gradient-motion.ts";
 import "./gradient-handles.css";
 
@@ -9,7 +9,8 @@ function handleAt(target: EventTarget): GradientHandle | undefined {
   if (!(target instanceof HTMLElement)) return undefined;
   const kind = target.dataset.gradientHandle;
 
-  if (kind === "center" || kind === "angle") return { kind };
+  if (kind === "center" || kind === "angle" || kind === "radius-x" || kind === "radius-y")
+    return { kind };
   const index = Number(target.dataset.gradientStop);
 
   return Number.isInteger(index) && index >= 0 ? { kind: "stop", index } : undefined;
@@ -24,10 +25,30 @@ function reading(handle: GradientHandle, fill: Gradient) {
     return stop ? percent(stop.position) : undefined;
   }
 
+  if ((handle.kind === "radius-x" || handle.kind === "radius-y") && isSizedRadial(fill))
+    return percent(fill.radius.x) + " × " + percent(fill.radius.y);
+
   if (handle.kind === "center" && fill.kind !== "linear")
     return percent(fill.x) + " · " + percent(fill.y);
 
   return fill.kind === "radial" ? undefined : String(Number(fill.angle.toFixed(1))) + "°";
+}
+
+function trackOrigin(track: ReturnType<typeof gradientTrack>, handle: GradientHandle) {
+  switch (handle.kind) {
+    case "stop":
+      return track.stops[handle.index];
+    case "center":
+      return track.center;
+    case "angle":
+      return track.angle;
+    case "radius-x":
+      return track.radiusX;
+    case "radius-y":
+      return track.radiusY;
+  }
+
+  return handle satisfies never;
 }
 
 /** Capture measured layer coordinates once so previews never accumulate rounding errors. */
@@ -45,7 +66,7 @@ export function gradientDrag(
   if (!handle || !isGradient(fill) || fillEnabled === false) return undefined;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
-  const origin = handle.kind === "stop" ? track.stops[handle.index] : track[handle.kind];
+  const origin = trackOrigin(track, handle);
 
   if (!origin) return undefined;
   const local = localPoint(layer);
@@ -98,7 +119,7 @@ export function GradientHandles({ layer, zoom }: { layer: Layer; zoom: number })
   if (!isGradient(fill) || layer.fillEnabled === false) return null;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
-  const { start, end, center, angle } = track;
+  const { start, end, center, angle, radiusX, radiusY } = track;
 
   const place = (at: Point) => ({
     left: at.x,
@@ -111,6 +132,21 @@ export function GradientHandles({ layer, zoom }: { layer: Layer; zoom: number })
       <svg width={width} height={height} aria-hidden="true">
         {fill.kind === "conic" ? (
           <circle cx={center.x} cy={center.y} r={track.radius} />
+        ) : radiusX && radiusY ? (
+          <>
+            {track.rx > 0 && track.ry > 0 ? (
+              <ellipse
+                className="radial-ring"
+                cx={center.x}
+                cy={center.y}
+                rx={track.rx}
+                ry={track.ry}
+                strokeDasharray={String(4 / zoom)}
+              />
+            ) : null}
+            <line x1={center.x} y1={center.y} x2={radiusY.x} y2={radiusY.y} />
+            <line x1={center.x} y1={center.y} x2={radiusX.x} y2={radiusX.y} />
+          </>
         ) : (
           <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
         )}
@@ -134,6 +170,16 @@ export function GradientHandles({ layer, zoom }: { layer: Layer; zoom: number })
       {fill.kind === "linear" ? null : (
         <span title="Drag gradient center" data-gradient-handle="center" style={place(center)} />
       )}
+      {radiusX ? (
+        <span
+          title="Drag horizontal radius"
+          data-gradient-handle="radius-x"
+          style={place(radiusX)}
+        />
+      ) : null}
+      {radiusY ? (
+        <span title="Drag vertical radius" data-gradient-handle="radius-y" style={place(radiusY)} />
+      ) : null}
       {separateStops(track, zoom).map((point, index) => (
         <span
           key={index}

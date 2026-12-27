@@ -1399,8 +1399,9 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       ? htmlBgColor
       : { color: "#ffffff", opacity: 1 };
 
-  const bodyGradient = importGradient(body.style.backgroundImage);
-  const htmlGradient = importGradient(doc.htmlBackgroundImage);
+  const rootBox = { width: rootWidth, height: rootHeight };
+  const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
+  const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
 
   const bodyBgImage =
     body.backgroundAsset !== undefined
@@ -1592,7 +1593,11 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const type = snapshotType(style);
       const bgColor = importColor(style.backgroundColor);
       const solid = isOpaqueOrVisibleSolid(bgColor) ? bgColor : undefined;
-      const gradient = importGradient(style.backgroundImage);
+
+      const gradient = importGradient(style.backgroundImage, {
+        width: rawWidth,
+        height: rawHeight,
+      });
 
       const rasterFill =
         node.image !== undefined

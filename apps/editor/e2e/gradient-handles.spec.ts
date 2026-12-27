@@ -228,3 +228,75 @@ test("a conic stop follows the ring and a radial stop follows the farthest corne
   await page.mouse.up();
   await expect(field(page, "Stop 2 position")).toHaveValue("50");
 });
+
+test("sized radial handles scale width, both radii, and vertical center while allowing free sideways center", async ({
+  page,
+}, info) => {
+  const html = '<div layer-name="Beacon" style="width:120px;height:80px;background:#3366ff"></div>';
+
+  await page.goto("/");
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "radial-sized.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(html),
+  });
+  await expect(layer(page)).toBeVisible();
+  await field(page, "Fill type").selectOption("radial");
+  await mode(page).click();
+
+  const radiusX = page.locator('[data-gradient-handle="radius-x"]');
+  const radiusY = page.locator('[data-gradient-handle="radius-y"]');
+  const centerHandle = page.locator('[data-gradient-handle="center"]');
+
+  await expect(radiusX).toHaveCount(1);
+  await expect(radiusY).toHaveCount(1);
+  await expect(centerHandle).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("radial-handles-sized.png") });
+
+  // Drag left end 20 px outward -> width becomes 50%, height stays 50%.
+  const leftStart = await begin(page, radiusX);
+  await page.mouse.move(leftStart.x - 20, leftStart.y, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await field(page, "Gradient radius W").inputValue())).toBeCloseTo(50, 0);
+  expect(Number(await field(page, "Gradient radius H").inputValue())).toBeCloseTo(50, 0);
+
+  // Undo restores initial nearest-side circle (33.33% x 50%).
+  await button(page, "Undo").click();
+  await button(page, "Beacon").click();
+  expect(Number(await field(page, "Gradient radius W").inputValue())).toBeCloseTo(33.33, 1);
+  expect(Number(await field(page, "Gradient radius H").inputValue())).toBeCloseTo(50, 1);
+
+  // Drag bottom end 20 px down -> both radii scale 1.5x (50% x 75%).
+  await mode(page).click();
+  const bottomStart = await begin(page, radiusY);
+  await page.mouse.move(bottomStart.x, bottomStart.y + 20, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await field(page, "Gradient radius W").inputValue())).toBeCloseTo(50, 0);
+  expect(Number(await field(page, "Gradient radius H").inputValue())).toBeCloseTo(75, 0);
+
+  // Undo back to 33.33% x 50%, then drag center 25 px up -> bottom stays, both radii scale.
+  await button(page, "Undo").click();
+  await button(page, "Beacon").click();
+  await mode(page).click();
+  const centerStart = await begin(page, centerHandle);
+  await page.keyboard.down("Control");
+  await page.mouse.move(centerStart.x, centerStart.y - 25, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  expect(Number(await field(page, "Gradient center Y").inputValue())).toBeCloseTo(18.75, 0);
+  expect(Number(await field(page, "Gradient radius W").inputValue())).toBeCloseTo(54.17, 0);
+  expect(Number(await field(page, "Gradient radius H").inputValue())).toBeCloseTo(81.25, 0);
+
+  // Moving center sideways keeps radii unchanged.
+  const rwBefore = await field(page, "Gradient radius W").inputValue();
+  const rhBefore = await field(page, "Gradient radius H").inputValue();
+  const shiftedStart = await begin(page, centerHandle);
+  await page.keyboard.down("Control");
+  await page.mouse.move(shiftedStart.x + 18, shiftedStart.y, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  expect(Number(await field(page, "Gradient center X").inputValue())).toBeCloseTo(65, 0);
+  await expect(field(page, "Gradient radius W")).toHaveValue(rwBefore);
+  await expect(field(page, "Gradient radius H")).toHaveValue(rhBefore);
+});

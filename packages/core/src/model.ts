@@ -114,45 +114,88 @@ const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })
 
 const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 
+const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Explicit CSS color interpolation spaces stored on gradients. Omitted means legacy sRGB. */
+export const gradientMixes = ["oklab", "oklch"] as const;
+
+/** Color interpolation space for gradient fills. */
+export type GradientMix = (typeof gradientMixes)[number];
+
+const gradientMix = Schema.Literals(gradientMixes);
+
+const radialRadius = Schema.Struct({
+  x: spacing,
+  y: spacing,
+});
+
+/** Explicit horizontal and vertical radial gradient radii as percentages of the layer box. */
+export type RadialRadius = typeof radialRadius.Type;
+
 const gradientStop = Schema.Struct({
   position: percentage,
   color: Color,
   opacity,
+  hint: Schema.optionalKey(percentage),
 });
+
+/** Single color stop on a gradient, with an optional transition hint before the next stop. */
+export type GradientStop = typeof gradientStop.Type;
 
 const gradientStops = Schema.Array(gradientStop).check(
   Schema.makeFilter((stops) => {
     if (stops.length < 2) return false;
 
-    let previous = -Infinity;
+    for (let index = 0; index < stops.length; index++) {
+      const stop = stops[index];
 
-    for (const stop of stops) {
-      if (stop.position < previous) return false;
-      previous = stop.position;
+      if (stop === undefined) return false;
+      const previous = stops[index - 1];
+
+      if (previous !== undefined && stop.position < previous.position) return false;
+
+      if (stop.hint !== undefined) {
+        const next = stops[index + 1];
+
+        if (next === undefined || stop.hint < stop.position || stop.hint > next.position)
+          return false;
+      }
     }
 
     return true;
   }),
 );
 
+const radialBase = {
+  kind: Schema.Literal("radial"),
+  x: percentage,
+  y: percentage,
+  mix: Schema.optionalKey(gradientMix),
+  stops: gradientStops,
+};
+
+// A radial gradient uses either legacy farthest-corner `contour` or explicit `radius`, never both.
 const gradient = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("linear"),
     angle: Schema.Finite,
+    mix: Schema.optionalKey(gradientMix),
     stops: gradientStops,
   }),
   Schema.Struct({
-    kind: Schema.Literal("radial"),
+    ...radialBase,
     contour: Schema.Literals(["circle", "ellipse"]),
-    x: percentage,
-    y: percentage,
-    stops: gradientStops,
+  }),
+  Schema.Struct({
+    ...radialBase,
+    radius: radialRadius,
   }),
   Schema.Struct({
     kind: Schema.Literal("conic"),
     angle: Schema.Finite,
     x: percentage,
     y: percentage,
+    mix: Schema.optionalKey(gradientMix),
     stops: gradientStops,
   }),
 ]);
@@ -212,8 +255,6 @@ export type FillPaint = typeof FillPaint.Type;
 
 // Anchor other paints around the existing fill so moving a row never detaches a color token.
 const fillStack = Schema.Struct({ above: Schema.Array(FillPaint), below: Schema.Array(FillPaint) });
-
-const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const NumberVariableId = tokenId.pipe(Schema.brand("NumberVariableId"));
 
