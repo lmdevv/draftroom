@@ -2599,6 +2599,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const expected = {
       colorTokens: [{ id: leaf, name: "Grove / Leaf", value: "#3e6953" }],
+      themeTokens: [],
       numberVariables: [{ id: gap, name: "Grove / Gap", value: 16 }],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2650,6 +2651,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const edited = {
       colorTokens: [{ id: leaf, name: "Grove / Fern", value: "#238966" }],
+      themeTokens: [],
       numberVariables: [],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
