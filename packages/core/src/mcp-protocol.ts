@@ -31,6 +31,11 @@ export const artworkFields = {
   width: artworkDimension,
   height: artworkDimension,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4294967295 })),
+  model: Schema.NonEmptyString.check(
+    Schema.isPattern(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i),
+    Schema.isMaxLength(128),
+  ),
+  aspectRatio: Schema.Literals(["1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"]),
 };
 
 /** Quality preset controlling embedded raster image downsampling during vector PDF export. */
@@ -438,13 +443,15 @@ const setShaderFill = Schema.Struct({
 export const editTools = [
   tool(
     "generate_image",
-    "Generate offline artwork from a prompt. Defaults to 512 × 512 PNG. Use svg for editable paths or gif for a loop. Omit targetNodeId to add beside the active page’s layers, target a frame to insert a child, or target an image to replace its raster fill in place. Returns affected nodes.",
+    "Generate artwork from a prompt. Defaults to offline 512 × 512 PNG (or svg for editable paths, gif for a loop). Pass model (and optional aspectRatio) to use a live OpenRouter model when a key is configured on the host. Omit targetNodeId to add beside the active page’s layers, target a frame to insert a child, or target an image to replace its raster fill in place. Returns affected nodes.",
     Schema.Struct({
       prompt: artworkFields.prompt,
       width: Schema.optionalKey(artworkFields.width),
       height: Schema.optionalKey(artworkFields.height),
       format: Schema.optionalKey(artworkFields.format),
       seed: Schema.optionalKey(artworkFields.seed),
+      model: Schema.optionalKey(artworkFields.model),
+      aspectRatio: Schema.optionalKey(artworkFields.aspectRatio),
       targetNodeId: Schema.optionalKey(LayerId),
     }),
   ),

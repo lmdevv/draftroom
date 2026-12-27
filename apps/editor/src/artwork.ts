@@ -3,7 +3,13 @@ import { Schema } from "effect";
 
 /** Bound animation work by total pixels, independent of the frame aspect ratio. */
 export const Artwork = Schema.Struct({
-  ...artworkFields,
+  prompt: artworkFields.prompt,
+  format: artworkFields.format,
+  width: artworkFields.width,
+  height: artworkFields.height,
+  seed: artworkFields.seed,
+  model: Schema.optionalKey(artworkFields.model),
+  aspectRatio: Schema.optionalKey(artworkFields.aspectRatio),
   style: Schema.Literals(["poster", "flat", "ink"]),
   frames: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 48 })),
   delay: Schema.Int.check(

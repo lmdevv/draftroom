@@ -1,4 +1,5 @@
-import { Context, Effect, Schema } from "effect";
+import { Base64 } from "effect/encoding";
+import { Context, Effect, Result, Schema } from "effect";
 import {
   ImageFill,
   newLayer,
@@ -7,6 +8,8 @@ import {
   type Command,
   type Point,
 } from "@draftroom/core";
+import { generateLiveAiArtwork } from "./ai-client.ts";
+import { verifyProviderImageBytes } from "./ai-models.ts";
 import { Artwork } from "./artwork.ts";
 import { generateSvg } from "./generate-svg.ts";
 import { generateGif } from "./generate-gif.ts";
@@ -62,10 +65,37 @@ interface Generator {
   readonly generate: (input: Artwork) => Effect.Effect<string, ArtworkFailure>;
 }
 
-/** Both entrypoints use the offline renderer unless the host provides another generator. */
+const generateLive = Effect.fn("artwork.live")(function* (
+  input: Artwork & { readonly model: string },
+) {
+  let outputFormat: "svg" | "gif" | undefined;
+
+  if (input.format === "svg") outputFormat = "svg";
+  else if (input.format === "gif") outputFormat = "gif";
+
+  const result = yield* generateLiveAiArtwork({
+    model: input.model,
+    prompt: input.prompt,
+    ...(input.aspectRatio !== undefined && { aspectRatio: input.aspectRatio }),
+    ...(outputFormat !== undefined && { outputFormat }),
+    ...(input.format === "gif" && {
+      frameCount: input.frames,
+      frameDurationMs: input.delay,
+    }),
+    seed: input.seed,
+  }).pipe(Effect.mapError((error) => new ArtworkFailure({ reason: error.message })));
+
+  return result.kind === "svg" ? result.svg : result.dataUrl;
+});
+
+/** Both entrypoints use the offline renderer unless a live model is requested or overridden. */
 export const artworkProvider = Context.Reference<Generator>("draftroom/ArtworkProvider", {
   defaultValue: () => ({
     generate: (input) => {
+      if (input.model !== undefined) {
+        return generateLive({ ...input, model: input.model });
+      }
+
       switch (input.format) {
         case "png":
           return generateImage(input);
@@ -117,17 +147,42 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
     return { src: svgSource(source), layers, fill: null };
   }
 
-  if (!source.startsWith("data:image/" + format + ";base64,")) return yield* failed();
+  let naturalWidth = width;
+  let naturalHeight = height;
+
+  if (input.model !== undefined) {
+    if (!Schema.is(ImageFill.fields.src)(source)) return yield* failed();
+
+    if (format === "gif" && !source.startsWith("data:image/gif;base64,")) return yield* failed();
+
+    const comma = source.indexOf(",");
+    const decoded = Base64.decode(source.slice(comma + 1));
+
+    if (Result.isFailure(decoded)) return yield* failed();
+
+    const verified = verifyProviderImageBytes(decoded.success, format === "gif" ? "gif" : "raster");
+
+    if (verified === undefined || verified.kind !== "raster") return yield* failed();
+    naturalWidth = verified.width;
+    naturalHeight = verified.height;
+  } else if (!source.startsWith("data:image/" + format + ";base64,")) {
+    return yield* failed();
+  }
 
   const fill = yield* Schema.decodeEffect(ImageFill)({
     kind: "image",
     src: source,
-    width,
-    height,
+    width: naturalWidth,
+    height: naturalHeight,
     fit: "cover",
   }).pipe(Effect.mapError(failed));
 
-  const layer = newLayer(fresh(), "Rectangle", { x: 0, y: 0, width, height });
+  const layer = newLayer(fresh(), "Rectangle", {
+    x: 0,
+    y: 0,
+    width: naturalWidth,
+    height: naturalHeight,
+  });
 
   return {
     src: source,

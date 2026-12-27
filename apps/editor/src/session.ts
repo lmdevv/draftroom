@@ -9,8 +9,10 @@ import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   ClientId,
+  ColorTokenId,
   OperationSeq,
   PageId,
+  type Color,
   type ComponentCommand,
   changeComponent,
   propagateComponents,
@@ -1531,6 +1533,106 @@ export const session = {
           SchemaError: () => report("Invalid vector paths. No layers changed."),
         }),
       ),
+    ),
+  /**
+   * Commit one AI generation or background-removal command in a single undo step only if the
+   * file, active page, and edit permissions have not changed since submission.
+   */
+  commitAiBatch: (expectedFile: symbol, expectedPageId: PageId, command: Command): boolean =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) => {
+        if (
+          current.file !== expectedFile ||
+          current.design.activePageId !== expectedPageId ||
+          collab.isReadOnly()
+        ) {
+          return Effect.succeed<readonly [boolean, State]>([false, current]);
+        }
+
+        return commit(current.sheet, command).pipe(
+          Effect.matchEffect({
+            onFailure: () => Effect.succeed<readonly [boolean, State]>([false, current]),
+            onSuccess: (sheet) =>
+              sheet === current.sheet
+                ? Effect.succeed<readonly [boolean, State]>([false, current])
+                : replace(current, sheet).pipe(
+                    Effect.map((next): readonly [boolean, State] => [true, next]),
+                  ),
+          }),
+        );
+      }),
+    ),
+  /** Add a batch of extracted image colors as file color tokens in one undo step. */
+  addExtractedColorTokens: (
+    expectedFile: symbol,
+    entries: readonly { readonly name: string; readonly value: Color }[],
+  ): number =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) => {
+        if (current.file !== expectedFile || collab.isReadOnly() || entries.length === 0) {
+          return Effect.succeed([0, current] as const);
+        }
+
+        const existingNames = new Set(
+          (current.design.colorTokens ?? []).map((item) => item.name.toLowerCase()),
+        );
+
+        const existingIds = new Set((current.design.colorTokens ?? []).map((item) => item.id));
+
+        let nextDesign = current.design;
+        let added = 0;
+
+        for (const entry of entries) {
+          let candidateName = entry.name.trim();
+
+          if (candidateName.length === 0) continue;
+
+          if (existingNames.has(candidateName.toLowerCase())) {
+            let suffix = 2;
+
+            while (existingNames.has((candidateName + " " + String(suffix)).toLowerCase())) {
+              suffix += 1;
+            }
+
+            candidateName = candidateName + " " + String(suffix);
+          }
+
+          let slug = candidateName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+
+          if (slug.length === 0) slug = "color";
+
+          let candidateId = ColorTokenId.make(slug);
+          let idSuffix = 2;
+
+          while (existingIds.has(candidateId)) {
+            candidateId = ColorTokenId.make(slug + "-" + String(idSuffix));
+            idSuffix += 1;
+          }
+
+          const updated = Effect.runSync(
+            changeColorToken(nextDesign, {
+              kind: "define",
+              id: candidateId,
+              name: candidateName,
+              value: entry.value,
+            }).pipe(Effect.option),
+          );
+
+          if (Option.isSome(updated)) {
+            nextDesign = updated.value;
+            existingNames.add(candidateName.toLowerCase());
+            existingIds.add(candidateId);
+            added += 1;
+          }
+        }
+
+        if (added === 0) return Effect.succeed([0, current] as const);
+
+        return record(current, nextDesign).pipe(Effect.map((next) => [added, next] as const));
+      }),
     ),
   importHtml: (source: string | File, center: Point, fresh: () => LayerId) =>
     Effect.runPromise(
