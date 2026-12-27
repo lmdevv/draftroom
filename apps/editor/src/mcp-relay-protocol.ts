@@ -59,6 +59,8 @@ export const RelayTabHostMessage = Schema.TaggedUnion({
     expectedFileToken: Schema.NullOr(Schema.NonEmptyString),
     call: BridgeCall,
   },
+  /** The agent cancelled this call or went away, so nobody waits for the reply. */
+  RelayCancel: { id: Schema.NonEmptyString },
 });
 
 export type RelayTabHostMessage = typeof RelayTabHostMessage.Type;

@@ -6,7 +6,7 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { enable, inOrder, invoke, openDesign } from "./mcp-client.ts";
 
@@ -244,4 +244,63 @@ test("export reports a file without saved rows", async ({ page }) => {
   } finally {
     await client.close();
   }
+});
+
+/** Count encoded frames on the page's root element, where the test can read them. */
+async function countFrames(page: Page) {
+  await page.addInitScript(() => {
+    let frames = 0;
+
+    globalThis.VideoEncoder = class extends VideoEncoder {
+      override encode(frame: VideoFrame, options?: VideoEncoderEncodeOptions) {
+        frames += 1;
+        document.documentElement.dataset.frames = String(frames);
+        super.encode(frame, options);
+      }
+    };
+  });
+
+  return () => page.evaluate(() => Number(document.documentElement.dataset.frames ?? 0));
+}
+
+test("cancelling an export or closing the client stops the encoder", async ({ page }) => {
+  const frames = await countFrames(page);
+  await openDesign(page, fixture);
+  const { client } = await enable(page);
+  const long = { nodeId: "glow", format: "mp4", durationSeconds: 60, fps: 60 };
+
+  async function expectStopped() {
+    await expect
+      .poll(async () => {
+        const before = await frames();
+        await page.waitForTimeout(500);
+
+        return (await frames()) - before;
+      })
+      .toBe(0);
+  }
+
+  await page.keyboard.press("Escape");
+  const cancel = new AbortController();
+
+  const cancelled = expect(
+    client.callTool({ name: "export", arguments: long }, undefined, { signal: cancel.signal }),
+  ).rejects.toThrow();
+
+  await expect.poll(frames).toBeGreaterThan(2);
+  cancel.abort();
+  await cancelled;
+  await expectStopped();
+  const first = await frames();
+  expect(first).toBeLessThan(3600);
+
+  // The tab still serves the client after a cancelled call.
+  await invoke(client, "export", { nodeId: "board", format: "svg" });
+
+  const closed = expect(client.callTool({ name: "export", arguments: long })).rejects.toThrow();
+  await expect.poll(frames).toBeGreaterThan(first + 2);
+  await client.close();
+  await closed;
+  await expectStopped();
+  expect(await frames()).toBeLessThan(first + 3600);
 });

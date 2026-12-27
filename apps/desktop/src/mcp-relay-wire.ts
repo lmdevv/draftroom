@@ -52,6 +52,8 @@ export const RelayToHostMessage = Schema.TaggedUnion({
     name: Schema.NonEmptyString,
     arguments: Schema.JsonObject,
   },
+  /** The agent cancelled this call, so it needs no result. */
+  Cancel: { callId: Schema.NonEmptyString },
   Ping: {},
 });
 

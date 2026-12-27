@@ -29,6 +29,7 @@ import { indexFile, layoutsFor, reject } from "./mcp-pages.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { collab } from "./collab-client.ts";
 import { session } from "./session.ts";
+import { createCallRunner } from "./mcp-calls.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
 import type { RelayPanelState } from "./mcp-relay-panel.tsx";
@@ -531,6 +532,7 @@ export function McpConnection(editor: LiveEditor) {
   useEffect(() => {
     if (desktopKey === undefined || !local) return undefined;
     const lifetime = new AbortController();
+    const calls = createCallRunner(lifetime.signal);
 
     const ws = new WebSocket(
       "ws://" + location.host + "/mcp/relay-tab?tab=" + encodeURIComponent(currentTabId),
@@ -554,8 +556,10 @@ export function McpConnection(editor: LiveEditor) {
           setRelaySessions(state.sessions);
           setRelayTrusted(state.trustedClients);
         },
+        RelayCancel: ({ id }) => calls.cancel(id),
         RelayCall: (incoming) => {
-          Effect.runFork(
+          calls.run(
+            incoming,
             answerRelay(incoming).pipe(
               Effect.tap((reply) =>
                 Effect.sync(() => {
@@ -572,7 +576,6 @@ export function McpConnection(editor: LiveEditor) {
                 }),
               ),
             ),
-            { signal: lifetime.signal },
           );
         },
       });
@@ -645,6 +648,7 @@ export function McpConnection(editor: LiveEditor) {
   useEffect(() => {
     if (!socketActive || !local) return undefined;
     const lifetime = new AbortController();
+    const calls = createCallRunner(lifetime.signal);
 
     const socket = new WebSocket(
       "ws://" + location.host + mcpPaths[mode],
@@ -686,6 +690,7 @@ export function McpConnection(editor: LiveEditor) {
       if (Option.isNone(incoming)) return fail();
 
       if ("kind" in incoming.value) {
+        if (incoming.value.kind === "cancel") return calls.cancel(incoming.value.id);
         const connectedPeer = incoming.value.client;
         setConnection((current) =>
           current.status === "connected" ? { ...current, peer: connectedPeer } : current,
@@ -694,7 +699,8 @@ export function McpConnection(editor: LiveEditor) {
         return;
       }
 
-      Effect.runFork(
+      calls.run(
+        incoming.value,
         answer(incoming.value).pipe(
           Effect.tap((reply) =>
             Effect.sync(() => {
@@ -702,7 +708,6 @@ export function McpConnection(editor: LiveEditor) {
             }),
           ),
         ),
-        { signal: lifetime.signal },
       );
     }
 

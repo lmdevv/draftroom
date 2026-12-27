@@ -841,8 +841,11 @@ const ClientEvent = Schema.Struct({
   client: ClientInfo,
 });
 
+/** The agent cancelled this query or went away, so nobody waits for the reply. */
+const CancelEvent = Schema.Struct({ kind: Schema.Literal("cancel"), id: Schema.String });
+
 /** Messages sent from the local MCP HTTP bridge to the connected editor tab. */
-export const McpServerMessage = Schema.Union([Query, ClientEvent]);
+export const McpServerMessage = Schema.Union([Query, ClientEvent, CancelEvent]);
 
 /** Single binary attachment carried on an MCP tool reply. */
 export const ReplyAttachment = Schema.Struct({

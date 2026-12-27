@@ -410,6 +410,9 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
 
       const onAbort = () => {
         if (!pendingCalls.delete(callId)) return;
+
+        if (activeSocket.readyState === WebSocket.OPEN)
+          activeSocket.send(JSON.stringify(RelayToHostMessage.cases.Cancel.make({ callId })));
         resolveCall(
           isEdit
             ? toolResult(true, {

@@ -74,6 +74,8 @@ type RelaySession = {
   editFileToken: string | null;
   editFileName: string | null;
   readonly connectedAt: number;
+  /** Running calls by the ID the relay gave them. */
+  readonly calls: Map<string, AbortController>;
 };
 
 type PendingTabCall = {
@@ -333,8 +335,10 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
         if (error != null) finish(undefined);
       });
 
+      // Interrupted by the agent or the deadline. The tab must stop working on it too.
       return Effect.sync(() => {
         tab.pending.delete(id);
+        sendJson(tab.socket, RelayTabHostMessage.cases.RelayCancel.make({ id }));
       });
     }).pipe(
       Effect.timeoutOption(call.name === "generate_image" ? "150 seconds" : deadline),
@@ -480,7 +484,11 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
       ),
     );
 
-    Effect.runFork(workflow);
+    const canceller = new AbortController();
+    session.calls.set(callId, canceller);
+    Effect.runFork(workflow, { signal: canceller.signal }).addObserver(() =>
+      session.calls.delete(callId),
+    );
   }
 
   function findSession(sessionId: string): RelaySession | undefined {
@@ -626,12 +634,15 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
         editFileToken: null,
         editFileName: null,
         connectedAt: Date.now(),
+        calls: new Map(),
       };
 
       sessions.add(session);
       ws.on("error", () => ws.terminate());
       ws.once("close", () => {
         sessions.delete(session);
+
+        for (const call of session.calls.values()) call.abort();
         broadcastState();
       });
 
@@ -658,6 +669,7 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
           Call: ({ callId, name, arguments: args }) => {
             handleRelayCall(session, callId, name, args);
           },
+          Cancel: ({ callId }) => session.calls.get(callId)?.abort(),
           Ping: () => {
             sendJson(ws, HostToRelayMessage.cases.Pong.make({}));
           },
