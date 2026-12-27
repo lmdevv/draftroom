@@ -3073,7 +3073,9 @@ async function openAndKeep(page: Page, name: string, profile: string) {
 
   await expect
     .poll(async () => {
-      const [file] = await readdir(directory).catch(() => []);
+      // A copy that is still being written has another ending, and a crash would lose it.
+      const names = await readdir(directory).catch(() => []);
+      const file = names.find((item) => item.endsWith(".json"));
 
       if (file === undefined) return "";
       const text = await readFile(resolve(directory, file), "utf8").catch(() => "");
