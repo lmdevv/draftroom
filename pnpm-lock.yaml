@@ -334,6 +334,22 @@ importers:
         specifier: 8.2.2
         version: 8.2.2(@types/node@26.4.1)(jiti@2.7.0)(yaml@2.9.1)
 
+  apps/extension:
+    dependencies:
+      '@draftroom/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      effect:
+        specifier: 'catalog:'
+        version: 4.0.3
+    devDependencies:
+      vite:
+        specifier: 8.2.2
+        version: 8.2.2(@types/node@26.4.1)(jiti@2.7.0)(yaml@2.9.1)
+      vitest:
+        specifier: 5.0.3
+        version: 5.0.3(@types/node@26.4.1)(vite@8.2.2(@types/node@26.4.1)(jiti@2.7.0)(yaml@2.9.1))
+
   apps/server:
     dependencies:
       '@draftroom/core':

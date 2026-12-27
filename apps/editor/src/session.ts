@@ -10,6 +10,7 @@ import {
   Duration,
   Effect,
   Fiber,
+  Match,
   Option,
   Predicate,
   Schema,
@@ -106,6 +107,7 @@ import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
+  importClipboardSnapshot,
   importWebSnapshot,
   isWebSnapshotMarkup,
   type SnapshotCaptureOptions,
@@ -1170,15 +1172,29 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
 ) {
   const target = yield* SubscriptionRef.get(state);
 
-  const imported =
-    input.format === "figma"
-      ? yield* figmaLayers(input.text, fresh)
-      : {
-          layers: yield* decodeLayers(input.text),
-          omissions: [],
+  const imported = yield* Match.value(input.format).pipe(
+    Match.when("figma", () => figmaLayers(input.text, fresh)),
+    Match.when("snapshot", () =>
+      importClipboardSnapshot(input.text, fresh).pipe(
+        Effect.map(({ layers, omissions }) => ({
+          layers,
+          omissions,
           missingImages: noMissingImages,
-          fileKey: null,
-        };
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+    Match.orElse(() =>
+      decodeLayers(input.text).pipe(
+        Effect.map((layers) => ({
+          layers,
+          omissions: noOmissions,
+          missingImages: noMissingImages,
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+  );
 
   const placed = placeBranches(imported.layers, scene, selection, view, fresh);
   const { layers, roots, before } = placed;
@@ -1198,7 +1214,12 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
       const next = yield* runCommand(current, { kind: "add", layers, before });
       const outcome: PasteOutcome = { roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      const updated =
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported.omissions)
+          : withOmissions(next, imported.omissions);
+
+      return [outcome, updated] as const;
     }),
   );
 });
@@ -1230,6 +1251,22 @@ const targetSource = Effect.fn("document.targetSource")(function* (
       });
 
     return imported;
+  }
+
+  if (input.format === "snapshot") {
+    const imported = yield* importClipboardSnapshot(input.text, fresh);
+
+    if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
+      return yield* new PasteSourceError({
+        reason: "Cannot paste protected snapshot layers here.",
+      });
+
+    return {
+      layers: imported.layers,
+      omissions: imported.omissions,
+      missingImages: noMissingImages,
+      fileKey: noFileKey,
+    };
   }
 
   if (input.format === "unsupported")
@@ -1298,7 +1335,12 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
 
       const outcome: PasteOutcome = { roots: result.roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      return [
+        outcome,
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported.omissions)
+          : withOmissions(next, imported.omissions),
+      ] as const;
     }),
   );
 });
@@ -1744,6 +1786,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           PasteTargetError: (error) => report(error.reason),
           HtmlImportError: (error) => report(error.reason),
@@ -1807,6 +1851,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),
         }),

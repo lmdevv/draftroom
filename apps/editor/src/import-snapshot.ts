@@ -1,19 +1,31 @@
 import { Array as Arr, Effect, Equal, Match, Option, Predicate, Schema, Struct } from "effect";
 import {
+  FontAxes,
+  FontFeatures,
   GridDefinition,
   GridPlacement,
   ImageFill,
+  SafeUrl,
+  TextUnderline,
   blendModes,
   borderInsets,
   borderStyles,
   colorSpaceOf,
+  decodeWebSnapshot,
+  fontFamilyFor,
+  forbiddenWebSnapshotTags,
   isTypeMetric,
   newLayer,
+  outlineStyles,
   parseFilterCss,
   fixedSizing,
   parentContentBox,
   relativeSizing,
   sharedPins,
+  sliceTextRuns,
+  underlineBounds,
+  underlineStyles,
+  validTextRuns,
   type BasicAlign,
   type Border,
   type BorderEdge,
@@ -23,9 +35,18 @@ import {
   type GradientBox,
   type Layer,
   type LayerId,
+  type Outline,
   type Point,
   type RowAlign,
+  type TextLayout,
+  type TextRun,
   type Typography,
+  type WebSnapshotDocument,
+  type WebSnapshotExternalImage,
+  type WebSnapshotImage,
+  type WebSnapshotMode,
+  type WebSnapshotRect,
+  type WebSnapshotStyle,
 } from "@draftroom/core";
 import { parseRadius } from "./corners.ts";
 import { inline } from "./html-tags.ts";
@@ -79,122 +100,32 @@ export type SnapshotCaptureOptions = {
 };
 
 /** Measured viewport-space bounding box of a DOM node inside the sandboxed iframe. */
-type SnapshotRect = {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-};
+type SnapshotRect = WebSnapshotRect;
 
 /** Subset of computed CSS properties extracted from `getComputedStyle()` for layer conversion. */
-export type SnapshotStyle = {
-  readonly display: string;
-  readonly position: string;
-  readonly visibility: string;
-  readonly opacity: string;
-  readonly flexDirection: string;
-  readonly flexWrap: string;
-  readonly flexGrow: string;
-  readonly alignItems: string;
-  readonly alignSelf: string;
-  readonly alignContent: string;
-  readonly justifyContent: string;
-  readonly rowGap: string;
-  readonly columnGap: string;
-  readonly gridTemplateColumns: string;
-  readonly gridTemplateRows: string;
-  readonly gridAutoFlow: string;
-  readonly gridAutoColumns: string;
-  readonly gridAutoRows: string;
-  readonly gridColumnStart: string;
-  readonly gridColumnEnd: string;
-  readonly gridRowStart: string;
-  readonly gridRowEnd: string;
-  readonly paddingTop: string;
-  readonly paddingRight: string;
-  readonly paddingBottom: string;
-  readonly paddingLeft: string;
-  readonly minWidth: string;
-  readonly maxWidth: string;
-  readonly minHeight: string;
-  readonly maxHeight: string;
-  readonly authoredWidth?: string;
-  readonly authoredHeight?: string;
-  readonly authoredLeft?: string;
-  readonly authoredRight?: string;
-  readonly authoredTop?: string;
-  readonly authoredBottom?: string;
-  readonly backgroundColor: string;
-  readonly backgroundImage: string;
-  readonly backgroundBlendMode?: string;
-  readonly backgroundSize: string;
-  readonly backgroundPosition: string;
-  readonly backgroundRepeat: string;
-  readonly backgroundClip: string;
-  readonly borderTopWidth: string;
-  readonly borderTopStyle: string;
-  readonly borderTopColor: string;
-  readonly borderRightWidth: string;
-  readonly borderRightStyle: string;
-  readonly borderRightColor: string;
-  readonly borderBottomWidth: string;
-  readonly borderBottomStyle: string;
-  readonly borderBottomColor: string;
-  readonly borderLeftWidth: string;
-  readonly borderLeftStyle: string;
-  readonly borderLeftColor: string;
-  readonly borderTopLeftRadius: string;
-  readonly borderTopRightRadius: string;
-  readonly borderBottomRightRadius: string;
-  readonly borderBottomLeftRadius: string;
-  readonly boxShadow: string;
-  readonly filter: string;
-  readonly backdropFilter: string;
-  readonly mixBlendMode: string;
-  readonly transform: string;
-  readonly overflow: string;
-  readonly overflowX: string;
-  readonly overflowY: string;
-  readonly color: string;
-  readonly fontFamily: string;
-  readonly fontSize: string;
-  readonly fontWeight: string;
-  readonly fontStyle: string;
-  readonly lineHeight: string;
-  readonly letterSpacing: string;
-  readonly textAlign: string;
-  readonly textTransform: string;
-  readonly textDecorationLine: string;
-  readonly textOverflow: string;
-  readonly whiteSpace: string;
-  readonly lineClamp: string;
-  readonly webkitTextFillColor: string;
-  readonly webkitTextStrokeWidth: string;
-  readonly webkitTextStrokeColor: string;
-  readonly paintOrder?: string;
-  readonly objectFit: string;
-};
+export type SnapshotStyle = WebSnapshotStyle;
 
 /** Decoded inline raster data URI and its intrinsic pixel dimensions. */
-type SnapshotImageAsset = {
-  readonly src: string;
-  readonly width: number;
-  readonly height: number;
-};
+type SnapshotImageAsset = WebSnapshotImage;
 
-/** Measured node captured from the sandboxed document tree. */
+/** Measured node captured from a live page or the sandboxed document tree. */
 export type SnapshotNode =
   | {
       readonly kind: "element";
       readonly tagName: string;
-      readonly name: string | undefined;
+      readonly name?: string | undefined;
       readonly rect: SnapshotRect;
       readonly unrotatedSize?: { readonly width: number; readonly height: number };
       readonly style: SnapshotStyle;
       readonly children: readonly SnapshotNode[];
       readonly image?: SnapshotImageAsset;
+      readonly externalImage?: WebSnapshotExternalImage;
       readonly backgroundAsset?: SnapshotImageAsset;
       readonly inputText?: string;
+      readonly inputType?: string;
+      readonly checked?: boolean;
+      readonly href?: SafeUrl;
+      readonly pseudo?: "before" | "after";
     }
   | {
       readonly kind: "text";
@@ -204,7 +135,7 @@ export type SnapshotNode =
     }
   | {
       readonly kind: "svg";
-      readonly name: string | undefined;
+      readonly name?: string | undefined;
       readonly markup: string;
       readonly rect: SnapshotRect;
       readonly style: SnapshotStyle;
@@ -212,7 +143,9 @@ export type SnapshotNode =
 
 /** Complete measured web snapshot ready for pure conversion into native Draftroom layers. */
 export type SnapshotDocument = {
-  readonly title: string | undefined;
+  readonly mode?: WebSnapshotMode;
+  readonly title?: string | undefined;
+  readonly sourceUrl?: SafeUrl;
   readonly viewportWidth: number;
   readonly contentHeight: number;
   readonly htmlBackgroundColor: string;
@@ -257,8 +190,13 @@ type SnapshotLayoutResult = {
 type ElementNodeExtras = {
   unrotatedSize?: { readonly width: number; readonly height: number };
   image?: SnapshotImageAsset;
+  externalImage?: WebSnapshotExternalImage;
   backgroundAsset?: SnapshotImageAsset;
   inputText?: string;
+  inputType?: string;
+  checked?: boolean;
+  href?: SafeUrl;
+  pseudo?: "before" | "after";
 };
 
 /** Result of importing a web snapshot into validated native Draftroom layers. */
@@ -726,6 +664,287 @@ export function prepareSnapshotDocument(source: string): PreparedSnapshotDocumen
   return "DOMParser" in globalThis ? sanitizeInertDom(source) : sanitizeHtmlString(source);
 }
 
+const forbiddenSvgTags = new Set([
+  "SCRIPT",
+  "FOREIGNOBJECT",
+  "IFRAME",
+  "FRAME",
+  "FRAMESET",
+  "OBJECT",
+  "EMBED",
+  "APPLET",
+  "PORTAL",
+  "AUDIO",
+  "VIDEO",
+]);
+
+function sanitizeSvgString(markup: string, omissions: Set<string>): string {
+  let cleaned = markup.replace(
+    /<(script|foreignObject|iframe|frame|frameset|object|embed|applet|portal|audio|video)\b[^>]*>(?:[\s\S]*?<\/\1>)?/gi,
+    (_full, tag: string) => {
+      addOmission(
+        omissions,
+        tag.toLowerCase() === "script" ? "scripts" : "unsupported SVG elements",
+      );
+
+      return "";
+    },
+  );
+
+  cleaned = cleaned.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_full, css: string) => {
+    const result = sanitizeSnapshotStylesheet(css);
+
+    for (const item of result.omissions) addOmission(omissions, item);
+
+    return result.css.trim() === "" ? "" : "<style>" + result.css + "</style>";
+  });
+
+  cleaned = cleaned.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
+    addOmission(omissions, "scripts");
+
+    return "";
+  });
+
+  cleaned = cleaned.replace(
+    /\s+(href|xlink:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (
+      full,
+      _name: string,
+      dq: string | undefined,
+      sq: string | undefined,
+      bare: string | undefined,
+    ) => {
+      const value = (dq ?? sq ?? bare ?? "").trim();
+
+      if (value === "" || value.startsWith("#") || isAllowedDataUrl(value)) return full;
+
+      if (isDangerousUri(value)) addOmission(omissions, "scripts");
+      else addOmission(omissions, "external assets");
+
+      return "";
+    },
+  );
+
+  cleaned = cleaned.replace(
+    /\s+style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (_full, dq: string | undefined, sq: string | undefined) => {
+      const result = sanitizeSnapshotStylesheet(dq ?? sq ?? "");
+
+      for (const item of result.omissions) addOmission(omissions, item);
+
+      return ' style="' + escapeHtmlAttr(result.css) + '"';
+    },
+  );
+
+  return cleaned;
+}
+
+/**
+ * Strip scripts, event handlers, foreign objects, and external subresources from inline SVG
+ * markup before handing it to the SVG importer.
+ */
+export function sanitizeSnapshotSvg(markup: string, omissions: Set<string>): string {
+  if (!("DOMParser" in globalThis)) return sanitizeSvgString(markup, omissions);
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(markup, "image/svg+xml");
+
+  if (parsed.querySelector("parsererror") !== null) return sanitizeSvgString(markup, omissions);
+  const root = parsed.documentElement;
+
+  if (root.localName.toLowerCase() !== "svg") return "";
+
+  for (const element of Array.from(root.querySelectorAll("*"))) {
+    const upper = element.tagName.toUpperCase();
+
+    if (forbiddenSvgTags.has(upper)) {
+      addOmission(omissions, upper === "SCRIPT" ? "scripts" : "unsupported SVG elements");
+      element.remove();
+      continue;
+    }
+
+    if (upper === "STYLE") {
+      const cleaned = sanitizeSnapshotStylesheet(element.textContent);
+
+      for (const item of cleaned.omissions) addOmission(omissions, item);
+      element.textContent = cleaned.css;
+      continue;
+    }
+
+    for (const attr of Array.from(element.attributes)) {
+      const lower = attr.name.toLowerCase();
+      const value = attr.value.trim();
+
+      if (lower.startsWith("on")) {
+        addOmission(omissions, "scripts");
+        element.removeAttribute(attr.name);
+        continue;
+      }
+
+      if (lower === "style") {
+        const cleaned = sanitizeSnapshotStylesheet(value);
+
+        for (const item of cleaned.omissions) addOmission(omissions, item);
+        element.setAttribute("style", cleaned.css);
+        continue;
+      }
+
+      if (lower === "href" || lower === "xlink:href" || lower === "src") {
+        if (value !== "" && !value.startsWith("#") && !isAllowedDataUrl(value)) {
+          if (isDangerousUri(value)) addOmission(omissions, "scripts");
+          else addOmission(omissions, "external assets");
+          element.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+
+  for (const attr of Array.from(root.attributes)) {
+    const lower = attr.name.toLowerCase();
+
+    if (lower.startsWith("on")) {
+      addOmission(omissions, "scripts");
+      root.removeAttribute(attr.name);
+    } else if (lower === "style") {
+      const cleaned = sanitizeSnapshotStylesheet(attr.value);
+
+      for (const item of cleaned.omissions) addOmission(omissions, item);
+      root.setAttribute("style", cleaned.css);
+    }
+  }
+
+  return new XMLSerializer().serializeToString(root);
+}
+
+function sanitizeSnapshotStyle(style: SnapshotStyle, omissions: Set<string>): SnapshotStyle {
+  if (style.backgroundImage === "" || style.backgroundImage === "none") return style;
+  const cleaned = sanitizeSnapshotStylesheet(style.backgroundImage);
+
+  for (const item of cleaned.omissions) addOmission(omissions, item);
+
+  return cleaned.css === style.backgroundImage ? style : { ...style, backgroundImage: cleaned.css };
+}
+
+function sanitizeSnapshotNode(
+  node: SnapshotNode,
+  omissions: Set<string>,
+): SnapshotNode | undefined {
+  if (node.kind === "text") return node;
+
+  if (node.kind === "svg") {
+    const markup = sanitizeSnapshotSvg(node.markup, omissions);
+
+    if (markup.trim() === "") return undefined;
+
+    return {
+      ...node,
+      markup,
+      style: sanitizeSnapshotStyle(node.style, omissions),
+    };
+  }
+
+  if (forbiddenWebSnapshotTags.has(node.tagName)) {
+    addOmission(omissions, node.tagName === "SCRIPT" ? "scripts" : "embedded frames");
+
+    return undefined;
+  }
+
+  if (forbiddenMediaTags.has(node.tagName)) {
+    addOmission(omissions, "unsupported media");
+
+    return undefined;
+  }
+
+  const style = sanitizeSnapshotStyle(node.style, omissions);
+  const children: SnapshotNode[] = [];
+
+  for (const child of node.children) {
+    const cleaned = sanitizeSnapshotNode(child, omissions);
+
+    if (cleaned !== undefined) children.push(cleaned);
+  }
+
+  const image =
+    node.image !== undefined && isValidRasterDataUri(node.image.src) ? node.image : undefined;
+
+  if (node.image !== undefined && image === undefined) addOmission(omissions, "external images");
+
+  const backgroundAsset =
+    node.backgroundAsset !== undefined && isValidRasterDataUri(node.backgroundAsset.src)
+      ? node.backgroundAsset
+      : undefined;
+
+  if (node.backgroundAsset !== undefined && backgroundAsset === undefined)
+    addOmission(omissions, "external assets");
+
+  if (node.externalImage !== undefined) {
+    const label = Match.value(node.externalImage.reason).pipe(
+      Match.when("cross-origin", () => "cross-origin images"),
+      Match.when("too-large", () => "oversized images"),
+      Match.when("not-loaded", () => "unloaded images"),
+      Match.exhaustive,
+    );
+
+    addOmission(omissions, label);
+  }
+
+  const href = node.href !== undefined && Schema.is(SafeUrl)(node.href) ? node.href : undefined;
+
+  return {
+    kind: "element",
+    tagName: node.tagName,
+    ...(node.name !== undefined && { name: node.name }),
+    rect: node.rect,
+    ...(node.unrotatedSize !== undefined && { unrotatedSize: node.unrotatedSize }),
+    style,
+    children,
+    ...(image !== undefined && { image }),
+    ...(node.externalImage !== undefined && { externalImage: node.externalImage }),
+    ...(backgroundAsset !== undefined && { backgroundAsset }),
+    ...(node.inputText !== undefined && { inputText: node.inputText }),
+    ...(node.inputType !== undefined && { inputType: node.inputType }),
+    ...(node.checked !== undefined && { checked: node.checked }),
+    ...(href !== undefined && { href }),
+    ...(node.pseudo !== undefined && { pseudo: node.pseudo }),
+  };
+}
+
+/**
+ * Sanitize an untrusted decoded {@link WebSnapshotDocument} with the same rules applied to
+ * pasted HTML: strip scripts, event handlers, dangerous URIs, external CSS assets, and
+ * unsafe SVG content while preserving valid captured geometry and styles.
+ */
+function sanitizeWebSnapshotDocument(doc: WebSnapshotDocument): SnapshotDocument {
+  const omissions = new Set<string>(doc.omissions);
+  const cleanedHtmlBg = sanitizeSnapshotStylesheet(doc.htmlBackgroundImage);
+
+  for (const item of cleanedHtmlBg.omissions) addOmission(omissions, item);
+
+  const sanitizedBody = sanitizeSnapshotNode(doc.body, omissions);
+
+  const body: Extract<SnapshotNode, { readonly kind: "element" }> =
+    sanitizedBody !== undefined && sanitizedBody.kind === "element"
+      ? sanitizedBody
+      : {
+          kind: "element",
+          tagName: "DIV",
+          rect: doc.body.rect,
+          style: sanitizeSnapshotStyle(doc.body.style, omissions),
+          children: [],
+        };
+
+  return {
+    mode: doc.mode,
+    title: doc.title,
+    ...(doc.sourceUrl !== undefined && { sourceUrl: doc.sourceUrl }),
+    viewportWidth: doc.viewportWidth,
+    contentHeight: doc.contentHeight,
+    htmlBackgroundColor: doc.htmlBackgroundColor,
+    htmlBackgroundImage: cleanedHtmlBg.css,
+    body,
+    omissions: Array.from(omissions),
+  };
+}
+
 function cleanNumber(value: number) {
   const rounded = Number(value.toFixed(2));
 
@@ -1004,17 +1223,224 @@ function snapshotRadius(
 
 function parseFontFamily(raw: string): Typography["family"] {
   for (const part of raw.split(",")) {
-    const normalized = part
-      .trim()
-      .replace(/^["']|["']$/g, "")
-      .toLowerCase();
+    const trimmed = part.trim().replace(/^["']|["']$/g, "");
 
-    const matched = webFontFor(normalized) ?? fontFamilies.get(normalized);
+    if (trimmed === "") continue;
+    const normalized = trimmed.toLowerCase();
+
+    const matched =
+      webFontFor(normalized) ?? fontFamilies.get(normalized) ?? fontFamilyFor(trimmed);
 
     if (matched !== undefined) return matched;
   }
 
   return "Inter Variable";
+}
+
+const decodeAxes = Schema.decodeUnknownOption(FontAxes);
+
+const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
+
+const decodeUnderline = Schema.decodeUnknownOption(TextUnderline);
+
+const underlineStyleSet = new Set<string>(underlineStyles);
+
+function parseSnapshotOpticalSizing(raw: string | undefined): Typography["opticalSizing"] {
+  const value = raw?.trim().toLowerCase();
+
+  return value === "auto" || value === "none" ? value : undefined;
+}
+
+function parseSnapshotAxes(raw: string | undefined): Typography["axes"] {
+  const value = raw?.trim() ?? "";
+
+  if (value === "" || value.toLowerCase() === "normal") return undefined;
+  const entries: Record<string, number> = {};
+
+  for (const part of value.split(",")) {
+    const match = /^\s*["']([^"']{4})["']\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(part);
+
+    if (match?.[1] === undefined || match[2] === undefined) return undefined;
+    const num = Number.parseFloat(match[2]);
+
+    if (!Number.isFinite(num)) return undefined;
+    entries[match[1]] = num;
+  }
+
+  if (Object.keys(entries).length === 0) return undefined;
+
+  return Option.getOrUndefined(decodeAxes(entries));
+}
+
+function parseSnapshotFeatures(style: SnapshotStyle): Typography["features"] {
+  const entries: Record<string, number> = {};
+
+  const ligatures = (style.fontVariantLigatures ?? "").trim().toLowerCase().split(/\s+/);
+
+  for (const token of ligatures) {
+    if (token === "no-common-ligatures") entries["liga"] = 0;
+    else if (token === "discretionary-ligatures") entries["dlig"] = 1;
+    else if (token === "no-discretionary-ligatures") entries["dlig"] = 0;
+    else if (token === "historical-ligatures") entries["hlig"] = 1;
+    else if (token === "no-contextual") entries["calt"] = 0;
+  }
+
+  const numeric = (style.fontVariantNumeric ?? "").trim().toLowerCase().split(/\s+/);
+
+  for (const token of numeric) {
+    if (token === "lining-nums") entries["lnum"] = 1;
+    else if (token === "oldstyle-nums") entries["onum"] = 1;
+    else if (token === "proportional-nums") entries["pnum"] = 1;
+    else if (token === "tabular-nums") entries["tnum"] = 1;
+    else if (token === "diagonal-fractions") entries["frac"] = 1;
+    else if (token === "stacked-fractions") entries["afrc"] = 1;
+    else if (token === "ordinal") entries["ordn"] = 1;
+    else if (token === "slashed-zero") entries["zero"] = 1;
+  }
+
+  const caps = (style.fontVariantCaps ?? "").trim().toLowerCase();
+
+  if (caps === "small-caps") entries["smcp"] = 1;
+  else if (caps === "all-small-caps") {
+    entries["smcp"] = 1;
+    entries["c2sc"] = 1;
+  } else if (caps === "petite-caps") entries["pcap"] = 1;
+  else if (caps === "titling-caps") entries["titl"] = 1;
+
+  const raw = (style.fontFeatureSettings ?? "").trim();
+
+  if (raw !== "" && raw.toLowerCase() !== "normal") {
+    for (const part of raw.split(",")) {
+      const match = /^\s*["']([^"']{4})["'](?:\s+(on|off|\d+))?\s*$/i.exec(part);
+
+      if (match?.[1] === undefined) continue;
+      const rawVal = match[2]?.toLowerCase();
+
+      const num =
+        rawVal === undefined || rawVal === "on"
+          ? 1
+          : rawVal === "off"
+            ? 0
+            : Number.parseInt(rawVal, 10);
+
+      if (Number.isInteger(num)) entries[match[1]] = num;
+    }
+  }
+
+  if (Object.keys(entries).length === 0) return undefined;
+
+  return Option.getOrUndefined(decodeFeatures(entries));
+}
+
+function parseSnapshotUnderline(
+  style: SnapshotStyle,
+  textColor: { readonly color: string; readonly opacity: number },
+): Typography["underline"] {
+  const rawColor = (style.textDecorationColor ?? "").trim();
+  const rawStyle = (style.textDecorationStyle ?? "").trim().toLowerCase();
+  const rawThickness = (style.textDecorationThickness ?? "").trim().toLowerCase();
+  const rawOffset = (style.textUnderlineOffset ?? "").trim().toLowerCase();
+
+  let color: string | undefined;
+  let opacity: number | undefined;
+  let thickness: number | undefined;
+  let offset: number | undefined;
+  let lineStyle: NonNullable<Typography["underline"]>["style"];
+
+  if (rawColor !== "") {
+    const paint = importColor(rawColor);
+
+    if (
+      paint !== undefined &&
+      (paint.color !== textColor.color || Math.abs(paint.opacity - textColor.opacity) > 1e-3)
+    ) {
+      color = paint.color;
+      opacity = paint.opacity < 1 ? paint.opacity : undefined;
+    }
+  }
+
+  if (rawStyle !== "" && rawStyle !== "solid" && underlineStyleSet.has(rawStyle)) {
+    const matched = underlineStyles.find((item) => item === rawStyle);
+
+    if (matched !== undefined) lineStyle = matched;
+  }
+
+  const thicknessPx = pixels(rawThickness);
+
+  if (
+    thicknessPx !== undefined &&
+    thicknessPx >= underlineBounds.thicknessMin &&
+    thicknessPx <= underlineBounds.thicknessMax
+  ) {
+    thickness = cleanNumber(thicknessPx);
+  }
+
+  const offsetPx = pixels(rawOffset);
+
+  if (
+    offsetPx !== undefined &&
+    offsetPx >= underlineBounds.offsetMin &&
+    offsetPx <= underlineBounds.offsetMax
+  ) {
+    offset = cleanNumber(offsetPx);
+  }
+
+  const next = {
+    ...(color !== undefined && { color }),
+    ...(color !== undefined && opacity !== undefined && { opacity }),
+    ...(thickness !== undefined && { thickness }),
+    ...(offset !== undefined && { offset }),
+    ...(lineStyle !== undefined && { style: lineStyle }),
+  };
+
+  if (Object.keys(next).length === 0) return undefined;
+
+  return Option.getOrUndefined(decodeUnderline(next));
+}
+
+function snapshotTextLayout(style: SnapshotStyle, tagName?: string): TextLayout {
+  let layout: TextLayout = {};
+  const ws = style.whiteSpace.trim().toLowerCase();
+  const wrap = (style.textWrap ?? "").trim().toLowerCase();
+  const wordBreak = (style.wordBreak ?? "").trim().toLowerCase();
+
+  if (ws === "nowrap" || ws === "pre") layout = { textWrap: "none" };
+  else if (wrap === "pretty" || wrap === "balance") layout = { textWrap: wrap };
+
+  if (wordBreak === "keep-all") layout = { ...layout, keepWords: true };
+
+  if (tagName === "TD" || tagName === "TH") {
+    const vAlign = (style.verticalAlign ?? "").trim().toLowerCase();
+
+    if (vAlign === "middle") layout = { ...layout, verticalAlign: "middle" };
+    else if (vAlign === "bottom") layout = { ...layout, verticalAlign: "bottom" };
+  }
+
+  return layout;
+}
+
+function snapshotOutline(
+  style: SnapshotStyle,
+  current: { readonly color: string; readonly opacity: number },
+): Outline | undefined {
+  const kind = (style.outlineStyle ?? "").trim().toLowerCase();
+
+  if (kind === "" || kind === "none" || kind === "auto") return undefined;
+  const matched = outlineStyles.find((value) => value === kind);
+  const width = pixels(style.outlineWidth ?? "");
+
+  if (matched === undefined || width === undefined || width <= 0) return undefined;
+  const paint = importColor(style.outlineColor ?? "") ?? current;
+  const offset = pixels(style.outlineOffset ?? "");
+
+  return {
+    width: cleanNumber(width),
+    color: paint.color,
+    enabled: true,
+    ...(matched !== "solid" && { style: matched }),
+    ...(paint.opacity < 1 && { opacity: paint.opacity }),
+    ...(offset !== undefined && offset !== 0 && { offset: cleanNumber(offset) }),
+  };
 }
 
 function parseWeight(raw: string): number {
@@ -1106,6 +1532,13 @@ function snapshotType(style: SnapshotStyle) {
   const strokeWidth = nonNegativePixels(style.webkitTextStrokeWidth);
   const strokeColor = importColor(style.webkitTextStrokeColor) ?? colorPaint;
 
+  const opticalSizing = parseSnapshotOpticalSizing(style.fontOpticalSizing);
+  const axes = parseSnapshotAxes(style.fontVariationSettings);
+  const features = parseSnapshotFeatures(style);
+
+  const underline =
+    decoration === "underline" ? parseSnapshotUnderline(style, textFill) : undefined;
+
   const typography: Typography = {
     family,
     weight,
@@ -1117,6 +1550,10 @@ function snapshotType(style: SnapshotStyle) {
     decoration,
     overflow,
     lines,
+    ...(opticalSizing !== undefined && { opticalSizing }),
+    ...(axes !== undefined && { axes }),
+    ...(features !== undefined && { features }),
+    ...(underline !== undefined && { underline }),
   };
 
   let fields: Pick<
@@ -1461,18 +1898,154 @@ function isPlainInlineElement(node: SnapshotNode): boolean {
   return node.children.every(isPlainInlineElement);
 }
 
-function collectInlineText(node: SnapshotNode, preserve: boolean): string {
-  if (node.kind === "text") return preserve ? node.text : node.text.replace(/[ \r\t\n]+/g, " ");
+type InlineRunStyle = Omit<TextRun, "start" | "end">;
 
-  if (node.kind !== "element") return "";
+function inlineRunOverride(
+  nodeStyle: SnapshotStyle,
+  tagName: string,
+  href: SafeUrl | undefined,
+  base: {
+    readonly weight: number;
+    readonly italic: boolean;
+    readonly color: string;
+    readonly opacity: number;
+    readonly decoration: Typography["decoration"];
+  },
+): InlineRunStyle {
+  let override: InlineRunStyle = {};
+  const weight = parseWeight(nodeStyle.fontWeight);
+  const italic = nodeStyle.fontStyle === "italic" || nodeStyle.fontStyle.startsWith("oblique");
 
-  if (node.tagName === "BR") return "\n";
-  let result = "";
+  if (weight !== base.weight) {
+    if (weight === 700 && base.weight === 400) override = { ...override, bold: true };
+    else if (weight === 400 && base.weight >= 700) override = { ...override, bold: false };
+    else override = { ...override, weight };
+  }
 
-  for (const child of node.children) result += collectInlineText(child, preserve);
+  if (italic !== base.italic) override = { ...override, italic };
 
-  return result;
+  const colorPaint = importColor(nodeStyle.color);
+  const rawFill = importColor(nodeStyle.webkitTextFillColor);
+
+  const effective =
+    rawFill !== undefined &&
+    colorPaint !== undefined &&
+    (rawFill.color !== colorPaint.color || rawFill.opacity !== colorPaint.opacity)
+      ? rawFill
+      : colorPaint;
+
+  if (
+    effective !== undefined &&
+    (effective.color !== base.color || Math.abs(effective.opacity - base.opacity) > 1e-3)
+  ) {
+    override = {
+      ...override,
+      color: effective.color,
+      ...(effective.opacity < 1 && { colorOpacity: effective.opacity }),
+    };
+  }
+
+  const decTokens = nodeStyle.textDecorationLine.trim().toLowerCase().split(/\s+/);
+
+  const decoration: Typography["decoration"] = decTokens.includes("underline")
+    ? "underline"
+    : decTokens.includes("line-through")
+      ? "line-through"
+      : tagName === "U"
+        ? "underline"
+        : tagName === "S"
+          ? "line-through"
+          : "none";
+
+  if (decoration !== base.decoration) override = { ...override, decoration };
+
+  if (href !== undefined && Schema.is(SafeUrl)(href)) override = { ...override, href };
+
+  return override;
 }
+
+function collectInlineTextWithRuns(
+  root: Extract<SnapshotNode, { readonly kind: "element" }>,
+  preserve: boolean,
+  base: {
+    readonly weight: number;
+    readonly italic: boolean;
+    readonly color: string;
+    readonly opacity: number;
+    readonly decoration: Typography["decoration"];
+  },
+) {
+  let raw = "";
+  const runs: TextRun[] = [];
+
+  function append(value: string, style: InlineRunStyle) {
+    const start = raw.length;
+    raw += value;
+
+    if (raw.length > start && Object.keys(style).length > 0)
+      runs.push({ ...style, start, end: raw.length });
+  }
+
+  function walk(node: SnapshotNode, inherited: InlineRunStyle) {
+    if (node.kind === "text") {
+      append(preserve ? node.text : node.text.replace(/[ \r\t\n]+/g, " "), inherited);
+
+      return;
+    }
+
+    if (node.kind !== "element") return;
+
+    if (node.tagName === "BR") {
+      append("\n", inherited);
+
+      return;
+    }
+
+    const nextStyle =
+      node === root
+        ? inherited
+        : { ...inherited, ...inlineRunOverride(node.style, node.tagName, node.href, base) };
+
+    for (const child of node.children) walk(child, nextStyle);
+  }
+
+  walk(root, {});
+  const text = preserve ? raw : raw.trim();
+  const offset = preserve ? 0 : raw.length - raw.trimStart().length;
+  const sliced = sliceTextRuns(runs, offset, offset + text.length);
+
+  return { text, textRuns: validTextRuns(text, sliced) ? sliced : [] };
+}
+
+function paintOrderTier(node: SnapshotNode) {
+  if (node.kind === "text") return { tier: 1, z: 0 };
+  const pos = node.style.position.trim().toLowerCase();
+  const positioned = pos !== "" && pos !== "static";
+  const rawZ = (node.style.zIndex ?? "").trim().toLowerCase();
+  const parsedZ = rawZ === "" || rawZ === "auto" ? undefined : Number.parseInt(rawZ, 10);
+  const z = parsedZ !== undefined && Number.isFinite(parsedZ) ? parsedZ : undefined;
+
+  if (z !== undefined && z < 0) return { tier: 0, z };
+
+  if (z !== undefined && z > 0) return { tier: 3, z };
+
+  if (positioned || z === 0) return { tier: 2, z: 0 };
+
+  return { tier: 1, z: 0 };
+}
+
+function orderChildrenByPaintOrder(children: readonly SnapshotNode[]): readonly SnapshotNode[] {
+  if (children.length < 2) return children;
+  const indexed = children.map((node, index) => ({ node, index, ...paintOrderTier(node) }));
+
+  if (indexed.every((entry) => entry.tier === 1)) return children;
+
+  return indexed
+    .toSorted((a, b) => a.tier - b.tier || a.z - b.z || a.index - b.index)
+    .map((entry) => entry.node);
+}
+
+const tableTags = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "CAPTION"]);
 
 function defaultElementName(tagName: string, kind: Layer["kind"]): string {
   const friendly: ReadonlyMap<string, string> = new Map([
@@ -1497,7 +2070,18 @@ function defaultElementName(tagName: string, kind: Layer["kind"]): string {
     ["OL", "List"],
     ["LI", "List item"],
     ["FORM", "Form"],
+    ["LABEL", "Label"],
     ["INPUT", "Input"],
+    ["TEXTAREA", "Text area"],
+    ["SELECT", "Select"],
+    ["TABLE", "Table"],
+    ["THEAD", "Table head"],
+    ["TBODY", "Table body"],
+    ["TFOOT", "Table footer"],
+    ["TR", "Table row"],
+    ["TH", "Header cell"],
+    ["TD", "Table cell"],
+    ["CAPTION", "Caption"],
   ]);
 
   return friendly.get(tagName) ?? kind;
@@ -1532,124 +2116,132 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
   const rootWidth = Math.max(1, cleanNumber(doc.viewportWidth));
   const rootHeight = Math.max(1, cleanNumber(doc.contentHeight));
   const rootTitle = nonEmpty(options.name) ?? nonEmpty(doc.title) ?? "Web snapshot";
-
   const body = doc.body;
-  const bodyLayoutResult = snapshotLayout(body.style, omissions);
-  const bodyBgColor = importColor(body.style.backgroundColor);
-  const htmlBgColor = importColor(doc.htmlBackgroundColor);
+  const elementRootMode = doc.mode === "element";
 
-  const pageSolid = isOpaqueOrVisibleSolid(bodyBgColor)
-    ? bodyBgColor
-    : isOpaqueOrVisibleSolid(htmlBgColor)
-      ? htmlBgColor
-      : { color: "#ffffff", opacity: 1 };
+  let rootContext: ParentContext | null = null;
 
-  const rootBox = { width: rootWidth, height: rootHeight };
-  const bodyColor = isOpaqueOrVisibleSolid(bodyBgColor) ? bodyBgColor : undefined;
+  if (!elementRootMode) {
+    const bodyLayoutResult = snapshotLayout(body.style, omissions);
+    const bodyBgColor = importColor(body.style.backgroundColor);
+    const htmlBgColor = importColor(doc.htmlBackgroundColor);
 
-  const bodyBackgrounds = snapshotBackgrounds(
-    body.style,
-    body.backgroundAsset,
-    bodyColor !== undefined,
-    rootBox,
-  );
+    const pageSolid = isOpaqueOrVisibleSolid(bodyBgColor)
+      ? bodyBgColor
+      : isOpaqueOrVisibleSolid(htmlBgColor)
+        ? htmlBgColor
+        : { color: "#ffffff", opacity: 1 };
 
-  const bodyPaint = bodyBackgrounds.paints?.[0];
-  const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
-  const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
+    const rootBox = { width: rootWidth, height: rootHeight };
+    const bodyColor = isOpaqueOrVisibleSolid(bodyBgColor) ? bodyBgColor : undefined;
 
-  const bodyBgImage =
-    body.backgroundAsset !== undefined && bodyBackgrounds.paints === undefined
-      ? decodeImageFill(body.backgroundAsset, imageFitFromBackgroundSize(body.style.backgroundSize))
-      : undefined;
+    const bodyBackgrounds = snapshotBackgrounds(
+      body.style,
+      body.backgroundAsset,
+      bodyColor !== undefined,
+      rootBox,
+    );
 
-  const bodyFill =
-    bodyBackgrounds.paints === undefined ? (bodyBgImage ?? bodyGradient) : bodyPaint?.fill;
+    const bodyPaint = bodyBackgrounds.paints?.[0];
+    const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
+    const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
 
-  if (
-    bodyBackgrounds.skipped ||
-    (bodyFill === undefined && !["", "none"].includes(body.style.backgroundImage))
-  )
-    addOmission(omissions, "unsupported backgrounds");
+    const bodyBgImage =
+      body.backgroundAsset !== undefined && bodyBackgrounds.paints === undefined
+        ? decodeImageFill(
+            body.backgroundAsset,
+            imageFitFromBackgroundSize(body.style.backgroundSize),
+          )
+        : undefined;
 
-  if (bodyBackgrounds.invalidBlend) addOmission(omissions, "unsupported blend modes");
+    const bodyFill =
+      bodyBackgrounds.paints === undefined ? (bodyBgImage ?? bodyGradient) : bodyPaint?.fill;
 
-  const rootPrimaryPaint: Fill = bodyFill ?? htmlGradient ?? pageSolid.color;
-  const rootType = snapshotType(body.style);
-  const rootBorder = snapshotBorder(body.style, rootType.current);
+    if (
+      bodyBackgrounds.skipped ||
+      (bodyFill === undefined && !["", "none"].includes(body.style.backgroundImage))
+    )
+      addOmission(omissions, "unsupported backgrounds");
 
-  if (rootBorder.skipped) addOmission(omissions, "unsupported borders");
-  const rootInsets = borderInsetsOf(rootBorder.border);
-  const rootId = fresh();
+    if (bodyBackgrounds.invalidBlend) addOmission(omissions, "unsupported blend modes");
 
-  let rootLayer: Layer = {
-    ...newLayer(
-      rootId,
-      "Frame",
-      {
-        x: cleanNumber(options.origin.x),
-        y: cleanNumber(options.origin.y),
-        width: rootWidth,
-        height: rootHeight,
+    const rootPrimaryPaint: Fill = bodyFill ?? htmlGradient ?? pageSolid.color;
+    const rootType = snapshotType(body.style);
+    const rootBorder = snapshotBorder(body.style, rootType.current);
+
+    if (rootBorder.skipped) addOmission(omissions, "unsupported borders");
+    const rootInsets = borderInsetsOf(rootBorder.border);
+    const rootId = fresh();
+
+    let rootLayer: Layer = {
+      ...newLayer(
+        rootId,
+        "Frame",
+        {
+          x: cleanNumber(options.origin.x),
+          y: cleanNumber(options.origin.y),
+          width: rootWidth,
+          height: rootHeight,
+        },
+        null,
+      ),
+      name: rootTitle,
+      fill: rootPrimaryPaint,
+      fillEnabled: true,
+      layout: bodyLayoutResult.layout,
+      overflow:
+        body.style.overflow === "scroll" || body.style.overflow === "auto" ? "scroll" : "hidden",
+    };
+
+    if (bodyPaint !== undefined) rootLayer = { ...rootLayer, ...bodyPaint };
+    else if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
+      rootLayer = { ...rootLayer, fillOpacity: pageSolid.opacity };
+
+    const rootBelow: FillPaint[] = bodyBackgrounds.paints?.slice(1) ?? [];
+
+    if (bodyColor !== undefined && (bodyFill !== undefined || htmlGradient !== undefined))
+      rootBelow.push({ fill: bodyColor.color, fillEnabled: true, fillOpacity: bodyColor.opacity });
+
+    if (rootBelow.length > 0)
+      rootLayer = { ...rootLayer, fillStack: { above: [], below: rootBelow } };
+
+    if (rootBorder.border !== undefined) rootLayer = { ...rootLayer, border: rootBorder.border };
+
+    layers.push(rootLayer);
+
+    const rootPadding = bodyLayoutResult.autoLayout
+      ? {
+          top: nonNegativePixels(body.style.paddingTop),
+          right: nonNegativePixels(body.style.paddingRight),
+          bottom: nonNegativePixels(body.style.paddingBottom),
+          left: nonNegativePixels(body.style.paddingLeft),
+        }
+      : { top: 0, right: 0, bottom: 0, left: 0 };
+
+    const rootOriginRect: SnapshotRect = bodyLayoutResult.autoLayout
+      ? body.rect
+      : { x: 0, y: 0, width: rootWidth, height: rootHeight };
+
+    rootContext = {
+      layer: rootLayer,
+      rect: rootOriginRect,
+      borderInsets: rootInsets,
+      innerSize: {
+        width: Math.max(
+          0,
+          rootWidth - rootInsets.left - rootInsets.right - rootPadding.left - rootPadding.right,
+        ),
+        height: Math.max(
+          0,
+          rootHeight - rootInsets.top - rootInsets.bottom - rootPadding.top - rootPadding.bottom,
+        ),
       },
-      null,
-    ),
-    name: rootTitle,
-    fill: rootPrimaryPaint,
-    fillEnabled: true,
-    layout: bodyLayoutResult.layout,
-    overflow:
-      body.style.overflow === "scroll" || body.style.overflow === "auto" ? "scroll" : "hidden",
-  };
+      style: body.style,
+      autoLayout: bodyLayoutResult.autoLayout,
+    };
+  }
 
-  if (bodyPaint !== undefined) rootLayer = { ...rootLayer, ...bodyPaint };
-  else if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
-    rootLayer = { ...rootLayer, fillOpacity: pageSolid.opacity };
-
-  const rootBelow: FillPaint[] = bodyBackgrounds.paints?.slice(1) ?? [];
-
-  if (bodyColor !== undefined && (bodyFill !== undefined || htmlGradient !== undefined))
-    rootBelow.push({ fill: bodyColor.color, fillEnabled: true, fillOpacity: bodyColor.opacity });
-
-  if (rootBelow.length > 0)
-    rootLayer = { ...rootLayer, fillStack: { above: [], below: rootBelow } };
-
-  if (rootBorder.border !== undefined) rootLayer = { ...rootLayer, border: rootBorder.border };
-
-  layers.push(rootLayer);
-
-  const rootPadding = bodyLayoutResult.autoLayout
-    ? {
-        top: nonNegativePixels(body.style.paddingTop),
-        right: nonNegativePixels(body.style.paddingRight),
-        bottom: nonNegativePixels(body.style.paddingBottom),
-        left: nonNegativePixels(body.style.paddingLeft),
-      }
-    : { top: 0, right: 0, bottom: 0, left: 0 };
-
-  const rootOriginRect: SnapshotRect = bodyLayoutResult.autoLayout
-    ? body.rect
-    : { x: 0, y: 0, width: rootWidth, height: rootHeight };
-
-  const rootContext: ParentContext = {
-    layer: rootLayer,
-    rect: rootOriginRect,
-    borderInsets: rootInsets,
-    innerSize: {
-      width: Math.max(
-        0,
-        rootWidth - rootInsets.left - rootInsets.right - rootPadding.left - rootPadding.right,
-      ),
-      height: Math.max(
-        0,
-        rootHeight - rootInsets.top - rootInsets.bottom - rootPadding.top - rootPadding.bottom,
-      ),
-    },
-    style: body.style,
-    autoLayout: bodyLayoutResult.autoLayout,
-  };
-
-  const visit = (node: SnapshotNode, parent: ParentContext): Effect.Effect<void> =>
+  const visit = (node: SnapshotNode, parent: ParentContext | null): Effect.Effect<void> =>
     Effect.gen(function* () {
       if (node.kind === "svg") {
         if (node.rect.width <= 0 || node.rect.height <= 0) return;
@@ -1670,17 +2262,25 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         const [svgRoot, ...svgChildren] = imported.value.layers;
 
         const pinned =
+          parent !== null &&
           parent.autoLayout &&
           (node.style.position === "absolute" || node.style.position === "fixed");
 
-        const localX = cleanNumber(node.rect.x - parent.rect.x - parent.borderInsets.left);
-        const localY = cleanNumber(node.rect.y - parent.rect.y - parent.borderInsets.top);
+        const localX =
+          parent === null
+            ? cleanNumber(options.origin.x)
+            : cleanNumber(node.rect.x - parent.rect.x - parent.borderInsets.left);
+
+        const localY =
+          parent === null
+            ? cleanNumber(options.origin.y)
+            : cleanNumber(node.rect.y - parent.rect.y - parent.borderInsets.top);
 
         let placedRoot: Layer = {
           ...svgRoot,
-          parent: parent.layer.id,
-          x: parent.autoLayout && !pinned ? 0 : localX,
-          y: parent.autoLayout && !pinned ? 0 : localY,
+          parent: parent === null ? null : parent.layer.id,
+          x: parent !== null && parent.autoLayout && !pinned ? 0 : localX,
+          y: parent !== null && parent.autoLayout && !pinned ? 0 : localY,
           name: node.name ?? svgRoot.name,
         };
 
@@ -1697,8 +2297,18 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
         if (content === "" || node.rect.width <= 0 || node.rect.height <= 0) return;
         const type = snapshotType(node.style);
-        const localX = cleanNumber(node.rect.x - parent.rect.x - parent.borderInsets.left);
-        const localY = cleanNumber(node.rect.y - parent.rect.y - parent.borderInsets.top);
+        const textLayout = snapshotTextLayout(node.style);
+
+        const localX =
+          parent === null
+            ? cleanNumber(options.origin.x)
+            : cleanNumber(node.rect.x - parent.rect.x - parent.borderInsets.left);
+
+        const localY =
+          parent === null
+            ? cleanNumber(options.origin.y)
+            : cleanNumber(node.rect.y - parent.rect.y - parent.borderInsets.top);
+
         const width = Math.max(1, Math.ceil(node.rect.width));
         const height = Math.max(1, Math.ceil(node.rect.height));
 
@@ -1707,14 +2317,15 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
             fresh(),
             "Text",
             {
-              x: parent.autoLayout ? 0 : localX,
-              y: parent.autoLayout ? 0 : localY,
+              x: parent !== null && parent.autoLayout ? 0 : localX,
+              y: parent !== null && parent.autoLayout ? 0 : localY,
               width,
               height,
             },
-            parent.layer.id,
+            parent === null ? null : parent.layer.id,
           ),
           ...type.fields,
+          ...textLayout,
           name: content.slice(0, 32),
           text: content,
           widthSizing: childSizing(
@@ -1722,9 +2333,9 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
             node.rect,
             "Text",
             false,
-            parent.layer.layout,
-            parent.style,
-            parent.innerSize,
+            parent?.layer.layout,
+            parent?.style,
+            parent?.innerSize,
             false,
             "width",
           ),
@@ -1760,6 +2371,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const solid = isOpaqueOrVisibleSolid(bgColor) ? bgColor : undefined;
 
       const borderResult = snapshotBorder(style, type.current);
+      const outline = snapshotOutline(style, type.current);
       const insets = borderInsetsOf(borderResult.border);
 
       const bgBox = {
@@ -1835,28 +2447,48 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         nonNegativePixels(style.paddingBottom) > 0 ||
         nonNegativePixels(style.paddingLeft) > 0;
 
+      const isExternalImagePlaceholder =
+        tagName === "IMG" && rasterFill === undefined && node.externalImage !== undefined;
+
       const hasBoxDecoration =
         solid !== undefined ||
         (backgroundPaint !== undefined && !clippedText) ||
         borderResult.border !== undefined ||
+        outline !== undefined ||
         shadows.shadows !== undefined ||
-        filters.length > 0;
+        filters.length > 0 ||
+        isExternalImagePlaceholder;
 
-      const isImageElement = tagName === "IMG" && rasterFill !== undefined;
-      const isInputElement = tagName === "INPUT" && node.inputText !== undefined;
+      const isImageElement =
+        tagName === "IMG" && (rasterFill !== undefined || isExternalImagePlaceholder);
+
+      const isToggleControl =
+        tagName === "INPUT" && (node.inputType === "checkbox" || node.inputType === "radio");
+
+      const isFormControl = tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
+
+      const isInputElement = isFormControl && !isToggleControl;
+      const isTablePart = tableTags.has(tagName);
 
       const canFlattenText =
         !isImageElement &&
-        !isInputElement &&
+        !isFormControl &&
         !layoutResult.autoLayout &&
         node.children.length > 0 &&
         node.children.every(isPlainInlineElement);
 
-      const plainText = canFlattenText && !hasBoxDecoration && !hasBoxPadding;
-      const empty = !isImageElement && !isInputElement && node.children.length === 0;
+      const plainText = canFlattenText && !hasBoxDecoration && !hasBoxPadding && !isTablePart;
+      const empty = !isImageElement && !isFormControl && node.children.length === 0;
 
       // Skip invisible, empty structural divs when outside auto-layout.
-      if (empty && !hasBoxDecoration && !layoutResult.autoLayout && !parent.autoLayout) return;
+      if (
+        empty &&
+        !hasBoxDecoration &&
+        !layoutResult.autoLayout &&
+        !isTablePart &&
+        (parent === null || !parent.autoLayout)
+      )
+        return;
 
       const width = Math.max(1, plainText ? Math.ceil(rawWidth) : cleanNumber(rawWidth));
       const height = Math.max(1, plainText ? Math.ceil(rawHeight) : cleanNumber(rawHeight));
@@ -1865,30 +2497,40 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         ? "Text"
         : isImageElement
           ? "Rectangle"
-          : empty && !layoutResult.autoLayout
-            ? hasBoxDecoration && isCircularCorners(style, width, height)
-              ? "Ellipse"
-              : "Rectangle"
-            : "Frame";
+          : isFormControl
+            ? "Frame"
+            : empty && !layoutResult.autoLayout && !isTablePart
+              ? hasBoxDecoration && isCircularCorners(style, width, height)
+                ? "Ellipse"
+                : "Rectangle"
+              : "Frame";
 
       const pinned =
-        parent.autoLayout && (style.position === "absolute" || style.position === "fixed");
+        parent !== null &&
+        parent.autoLayout &&
+        (style.position === "absolute" || style.position === "fixed");
 
       // Center-preserve local coordinates when rotated because rect is the axis-aligned bounds.
       const boxCenterX = rect.x + rect.width / 2;
       const boxCenterY = rect.y + rect.height / 2;
 
-      const localX = cleanNumber(
-        (rotation === 0 ? rect.x : boxCenterX - width / 2) -
-          parent.rect.x -
-          parent.borderInsets.left,
-      );
+      const localX =
+        parent === null
+          ? cleanNumber(options.origin.x)
+          : cleanNumber(
+              (rotation === 0 ? rect.x : boxCenterX - width / 2) -
+                parent.rect.x -
+                parent.borderInsets.left,
+            );
 
-      const localY = cleanNumber(
-        (rotation === 0 ? rect.y : boxCenterY - height / 2) -
-          parent.rect.y -
-          parent.borderInsets.top,
-      );
+      const localY =
+        parent === null
+          ? cleanNumber(options.origin.y)
+          : cleanNumber(
+              (rotation === 0 ? rect.y : boxCenterY - height / 2) -
+                parent.rect.y -
+                parent.borderInsets.top,
+            );
 
       const { radius, supported: supportedRadius } = snapshotRadius(style, width, height, kind);
 
@@ -1900,43 +2542,52 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         id,
         kind,
         {
-          x: parent.autoLayout && !pinned ? 0 : localX,
-          y: parent.autoLayout && !pinned ? 0 : localY,
+          x: parent !== null && parent.autoLayout && !pinned ? 0 : localX,
+          y: parent !== null && parent.autoLayout && !pinned ? 0 : localY,
           width,
           height,
         },
-        parent.layer.id,
+        parent === null ? null : parent.layer.id,
       );
 
       const singleInlineButton = !layoutResult.autoLayout && (canFlattenText || isInputElement);
+
       const effectiveAutoLayout = layoutResult.autoLayout || singleInlineButton;
+      const freeChild = parent === null || pinned || !parent.autoLayout;
 
-      const freeChild = pinned || !parent.autoLayout;
+      const paddingBox = parent === null ? undefined : parentContentBox(parent.layer, false);
 
-      const paddingBox = parentContentBox(parent.layer, false);
+      const horizontalShares =
+        freeChild && paddingBox !== undefined
+          ? drawnShares(
+              style.authoredLeft,
+              style.authoredRight,
+              { origin: localX, length: width },
+              paddingBox.width,
+            )
+          : undefined;
 
-      const horizontalShares = freeChild
-        ? drawnShares(
-            style.authoredLeft,
-            style.authoredRight,
-            { origin: localX, length: width },
-            paddingBox.width,
-          )
-        : undefined;
+      const verticalShares =
+        freeChild && paddingBox !== undefined
+          ? drawnShares(
+              style.authoredTop,
+              style.authoredBottom,
+              { origin: localY, length: height },
+              paddingBox.height,
+            )
+          : undefined;
 
-      const verticalShares = freeChild
-        ? drawnShares(
-            style.authoredTop,
-            style.authoredBottom,
-            { origin: localY, length: height },
-            paddingBox.height,
-          )
-        : undefined;
+      const inCell = parent !== null && parent.layer.layout?.direction === "grid" && !pinned;
 
-      const inCell = parent.layer.layout?.direction === "grid" && !pinned;
-      const percentBox = parentContentBox(parent.layer, !freeChild);
+      const percentBox = parent === null ? undefined : parentContentBox(parent.layer, !freeChild);
 
       const sizingOf = (axis: "width" | "height", stretches: boolean) => {
+        if (parent === null) {
+          const { min, max } = sizeConstraints(style, axis);
+
+          return { mode: "fixed" as const, min, max };
+        }
+
         const across = axis === "width";
         const outer = across ? parent.layer.widthSizing : parent.layer.heightSizing;
 
@@ -1946,7 +2597,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
             : drawnPercent(
                 across ? style.authoredWidth : style.authoredHeight,
                 across ? rawWidth : rawHeight,
-                inCell ? undefined : percentBox[axis],
+                inCell ? undefined : percentBox?.[axis],
               );
 
         const sizing = childSizing(
@@ -1965,9 +2616,18 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         return stretches ? fixedSizing(sizing) : sizing;
       };
 
+      const resolvedName =
+        node.name ??
+        (parent === null && nonEmpty(options.name) !== undefined
+          ? nonEmpty(options.name)
+          : undefined) ??
+        (isExternalImagePlaceholder
+          ? (nonEmpty(node.externalImage.alt) ?? "Image (external)")
+          : defaultElementName(tagName, kind));
+
       let layer: Layer = {
         ...base,
-        name: node.name ?? defaultElementName(tagName, kind),
+        name: resolvedName,
         hidden,
         opacity,
         radius,
@@ -1976,10 +2636,13 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         heightSizing: sizingOf("height", verticalShares !== undefined),
       };
 
-      if (pinned || horizontalShares !== undefined || verticalShares !== undefined)
+      if (
+        parent !== null &&
+        (pinned || horizontalShares !== undefined || verticalShares !== undefined)
+      )
         layer = { ...layer, pins: sharedPins(horizontalShares, verticalShares) };
 
-      if (parent.layer.layout?.direction === "grid" && !pinned) {
+      if (parent !== null && parent.layer.layout?.direction === "grid" && !pinned) {
         const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
         const row = gridPlacement(style.gridRowStart, style.gridRowEnd);
 
@@ -1996,13 +2659,31 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       if (borderResult.border !== undefined) layer = { ...layer, border: borderResult.border };
 
+      if (outline !== undefined) layer = { ...layer, outline };
+
       if (kind === "Text") {
         const preserve = style.whiteSpace.startsWith("pre") || tagName === "PRE";
-        const rawText = collectInlineText(node, preserve);
-        const text = preserve ? rawText : rawText.trim();
+
+        const baseTypography = type.fields.typography;
+
+        const { text, textRuns } = collectInlineTextWithRuns(node, preserve, {
+          weight: baseTypography?.weight ?? 400,
+          italic: baseTypography?.italic === true,
+          color: Predicate.isString(type.fields.fill) ? type.fields.fill : type.current.color,
+          opacity: type.fields.fillOpacity ?? 1,
+          decoration: baseTypography?.decoration ?? "none",
+        });
 
         if (text === "") return;
-        let textLayer: Layer = { ...layer, ...type.fields, text };
+        const textLayout = snapshotTextLayout(style, tagName);
+
+        let textLayer: Layer = {
+          ...layer,
+          ...type.fields,
+          ...textLayout,
+          text,
+          ...(textRuns.length > 0 && { runs: textRuns }),
+        };
 
         if (clippedText) {
           const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
@@ -2025,9 +2706,13 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         return;
       }
 
+      const fallbackPlaceholderPaint: Fill | undefined = isExternalImagePlaceholder
+        ? "#e2e8f0"
+        : undefined;
+
       const paint: Fill | undefined = clippedText
         ? solid?.color
-        : (backgroundPaint ?? solid?.color);
+        : (backgroundPaint ?? solid?.color ?? fallbackPlaceholderPaint);
 
       const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
       const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
@@ -2073,10 +2758,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         Match.orElse(() => "start" as const),
       );
 
+      const tableCellAlign: BasicAlign =
+        isTablePart && (style.verticalAlign ?? "").trim().toLowerCase() === "top"
+          ? "start"
+          : isTablePart && (style.verticalAlign ?? "").trim().toLowerCase() === "bottom"
+            ? "end"
+            : tagName === "TEXTAREA"
+              ? "start"
+              : "center";
+
       const frameLayout: NonNullable<Layer["layout"]> = singleInlineButton
         ? {
             direction: "row",
-            align: "center",
+            align: tableCellAlign,
             justify: inlineJustify,
             gap: 0,
             ...paddingFields(style),
@@ -2096,6 +2790,16 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               : "visible",
       };
 
+      if (isToggleControl && frameLayer.border === undefined && frameLayer.fillEnabled !== true) {
+        frameLayer = {
+          ...frameLayer,
+          fill: "#ffffff",
+          fillEnabled: true,
+          border: { width: 1.5, color: "#94a3b8" },
+          radius: node.inputType === "radio" ? Math.round(Math.min(width, height) / 2) : 4,
+        };
+      }
+
       if (firstMulti !== undefined) {
         if (firstMulti.fillOpacity < 1)
           frameLayer = { ...frameLayer, fillOpacity: firstMulti.fillOpacity };
@@ -2113,6 +2817,33 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       }
 
       layers.push(frameLayer);
+
+      if (isToggleControl) {
+        if (node.checked === true) {
+          const inset = Math.max(2, Math.round(Math.min(width, height) * 0.25));
+          const markSize = Math.max(4, Math.round(Math.min(width, height) - inset * 2));
+
+          layers.push({
+            ...newLayer(
+              fresh(),
+              node.inputType === "radio" ? "Ellipse" : "Rectangle",
+              {
+                x: Math.round((width - markSize) / 2),
+                y: Math.round((height - markSize) / 2),
+                width: markSize,
+                height: markSize,
+              },
+              frameLayer.id,
+            ),
+            name: "Checked mark",
+            fill: "#4f46e5",
+            fillEnabled: true,
+            radius: node.inputType === "radio" ? 0 : 2,
+          });
+        }
+
+        return;
+      }
 
       const padLeft = effectiveAutoLayout ? nonNegativePixels(style.paddingLeft) : 0;
       const padRight = effectiveAutoLayout ? nonNegativePixels(style.paddingRight) : 0;
@@ -2132,17 +2863,28 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       };
 
       if (singleInlineButton) {
-        const text = isInputElement
-          ? (node.inputText ?? "").trim()
-          : collectInlineText(node, style.whiteSpace.startsWith("pre")).trim();
+        const baseTypography = type.fields.typography;
 
-        if (text !== "") {
+        const emptyRuns: readonly TextRun[] = [];
+
+        const inlineContent = isInputElement
+          ? { text: (node.inputText ?? "").trim(), textRuns: emptyRuns }
+          : collectInlineTextWithRuns(node, style.whiteSpace.startsWith("pre"), {
+              weight: baseTypography?.weight ?? 400,
+              italic: baseTypography?.italic === true,
+              color: Predicate.isString(type.fields.fill) ? type.fields.fill : type.current.color,
+              opacity: type.fields.fillOpacity ?? 1,
+              decoration: baseTypography?.decoration ?? "none",
+            });
+
+        if (inlineContent.text !== "") {
           const textWidth = Math.max(
             1,
             Math.ceil(context.innerSize.width > 0 ? context.innerSize.width : width),
           );
 
           const textHeight = Math.max(1, Math.ceil(type.fontSize * 1.2));
+          const textLayout = snapshotTextLayout(style, tagName);
 
           layers.push({
             ...newLayer(
@@ -2152,9 +2894,14 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               frameLayer.id,
             ),
             ...type.fields,
-            name: text.slice(0, 32),
-            text,
-            widthSizing: { mode: "hug", min: null, max: null },
+            ...textLayout,
+            name: inlineContent.text.slice(0, 32),
+            text: inlineContent.text,
+            ...(inlineContent.textRuns.length > 0 && { runs: inlineContent.textRuns }),
+            widthSizing:
+              tagName === "TEXTAREA"
+                ? { mode: "fill", min: null, max: null }
+                : { mode: "hug", min: null, max: null },
             heightSizing: { mode: "hug", min: null, max: null },
           });
         }
@@ -2162,10 +2909,22 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         return;
       }
 
-      for (const child of node.children) yield* visit(child, context);
+      const orderedChildren = effectiveAutoLayout
+        ? node.children
+        : orderChildrenByPaintOrder(node.children);
+
+      for (const child of orderedChildren) yield* visit(child, context);
     });
 
-  for (const child of body.children) yield* visit(child, rootContext);
+  if (elementRootMode) {
+    yield* visit(body, null);
+  } else if (rootContext !== null) {
+    const orderedRootChildren = rootContext.autoLayout
+      ? body.children
+      : orderChildrenByPaintOrder(body.children);
+
+    for (const child of orderedRootChildren) yield* visit(child, rootContext);
+  }
 
   if (!Arr.isArrayNonEmpty(layers))
     return yield* new SnapshotImportError({ reason: "No supported web snapshot layers found." });
@@ -2232,6 +2991,10 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     borderTopRightRadius: style.borderTopRightRadius,
     borderBottomRightRadius: style.borderBottomRightRadius,
     borderBottomLeftRadius: style.borderBottomLeftRadius,
+    outlineWidth: style.outlineWidth,
+    outlineStyle: style.outlineStyle,
+    outlineColor: style.outlineColor,
+    outlineOffset: style.outlineOffset,
     boxShadow: style.boxShadow,
     filter: style.filter,
     backdropFilter: style.backdropFilter,
@@ -2250,14 +3013,29 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     textAlign: style.textAlign,
     textTransform: style.textTransform,
     textDecorationLine: style.textDecorationLine,
+    textDecorationColor: style.textDecorationColor,
+    textDecorationStyle: style.textDecorationStyle,
+    textDecorationThickness: style.textDecorationThickness,
+    textUnderlineOffset: style.textUnderlineOffset,
     textOverflow: style.textOverflow,
     whiteSpace: style.whiteSpace,
+    textWrap: style.getPropertyValue("text-wrap"),
+    wordBreak: style.wordBreak,
+    overflowWrap: style.overflowWrap,
+    verticalAlign: style.verticalAlign,
     lineClamp: style.getPropertyValue("-webkit-line-clamp") || style.getPropertyValue("line-clamp"),
+    fontOpticalSizing: style.getPropertyValue("font-optical-sizing"),
+    fontVariationSettings: style.fontVariationSettings,
+    fontFeatureSettings: style.fontFeatureSettings,
+    fontVariantLigatures: style.fontVariantLigatures,
+    fontVariantNumeric: style.fontVariantNumeric,
+    fontVariantCaps: style.fontVariantCaps,
     webkitTextFillColor: style.webkitTextFillColor,
     webkitTextStrokeWidth: style.webkitTextStrokeWidth,
     webkitTextStrokeColor: style.webkitTextStrokeColor,
     paintOrder: style.getPropertyValue("paint-order"),
     objectFit: style.objectFit,
+    zIndex: style.zIndex,
   };
 }
 
@@ -2346,6 +3124,10 @@ function isHtmlInputElement(node: HTMLElement): node is HTMLInputElement {
 
 function isHtmlTextAreaElement(node: HTMLElement): node is HTMLTextAreaElement {
   return node.tagName.toUpperCase() === "TEXTAREA";
+}
+
+function isHtmlSelectElement(node: HTMLElement): node is HTMLSelectElement {
+  return node.tagName.toUpperCase() === "SELECT";
 }
 
 function serializeSvgElement(svg: SVGElement, rect: SnapshotRect): string {
@@ -2492,10 +3274,20 @@ function makeElementNode(
 
   if (extras.image !== undefined) node = { ...node, image: extras.image };
 
+  if (extras.externalImage !== undefined) node = { ...node, externalImage: extras.externalImage };
+
   if (extras.backgroundAsset !== undefined)
     node = { ...node, backgroundAsset: extras.backgroundAsset };
 
   if (extras.inputText !== undefined) node = { ...node, inputText: extras.inputText };
+
+  if (extras.inputType !== undefined) node = { ...node, inputType: extras.inputType };
+
+  if (extras.checked !== undefined) node = { ...node, checked: extras.checked };
+
+  if (extras.href !== undefined) node = { ...node, href: extras.href };
+
+  if (extras.pseudo !== undefined) node = { ...node, pseudo: extras.pseudo };
 
   return node;
 }
@@ -2717,11 +3509,19 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
                 ? { width: node.offsetWidth, height: node.offsetHeight }
                 : undefined;
 
+            const inputType = isHtmlInputElement(node) ? node.type.toLowerCase() : undefined;
+
+            if (inputType === "hidden") return [];
+
             const inputText = isHtmlInputElement(node)
-              ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
+              ? inputType === "password"
+                ? nonEmpty(node.placeholder)
+                : (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
               : isHtmlTextAreaElement(node)
                 ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
-                : undefined;
+                : isHtmlSelectElement(node)
+                  ? nonEmpty(node.selectedOptions[0]?.textContent ?? undefined)
+                  : undefined;
 
             const extras: ElementNodeExtras = {};
 
@@ -2730,6 +3530,17 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             if (backgroundAsset !== undefined) extras.backgroundAsset = backgroundAsset;
 
             if (inputText !== undefined) extras.inputText = inputText;
+
+            if (inputType !== undefined) extras.inputType = inputType;
+
+            if (isHtmlInputElement(node) && (inputType === "checkbox" || inputType === "radio"))
+              extras.checked = node.checked;
+
+            if (node.tagName.toUpperCase() === "A") {
+              const rawHref = node.getAttribute("href")?.trim();
+
+              if (rawHref !== undefined && Schema.is(SafeUrl)(rawHref)) extras.href = rawHref;
+            }
 
             return [
               makeElementNode(
@@ -2816,4 +3627,22 @@ export const importWebSnapshot = Effect.fn("snapshot.import")(function* (
     });
 
   return yield* convertSnapshotDocument(measured, options, fresh);
+});
+
+/**
+ * Decode, sanitize, and convert an untrusted clipboard web snapshot produced by the browser
+ * extension into validated native Draftroom layers ready for direct placement on the canvas.
+ */
+export const importClipboardSnapshot = Effect.fn("snapshot.importClipboard")(function* (
+  text: string,
+  fresh: () => LayerId,
+) {
+  const decoded = yield* decodeWebSnapshot(text);
+  const sanitized = sanitizeWebSnapshotDocument(decoded);
+
+  return yield* convertSnapshotDocument(
+    sanitized,
+    { origin: { x: 0, y: 0 }, viewportWidth: sanitized.viewportWidth },
+    fresh,
+  );
 });

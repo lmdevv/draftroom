@@ -12,6 +12,10 @@
     "apps/server": {
       "project": ["src/**/*.ts"]
     },
+    "apps/extension": {
+      "project": ["src/**/*.ts"],
+      "entry": ["src/background.ts", "src/content.ts"]
+    },
     "apps/desktop": {
       "project": ["src/**/*.ts"],
       "entry": [

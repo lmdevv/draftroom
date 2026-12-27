@@ -166,6 +166,39 @@ export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
+export {
+  decodeWebSnapshot,
+  encodeWebSnapshot,
+  forbiddenWebSnapshotTags,
+  maxWebSnapshotBytes,
+  maxWebSnapshotDepth,
+  maxWebSnapshotImageChars,
+  maxWebSnapshotNodes,
+  maxWebSnapshotOmissions,
+  maxWebSnapshotSvgChars,
+  maxWebSnapshotTextChars,
+  maxWebSnapshotTitleChars,
+  maxWebSnapshotTotalImageChars,
+  stripTrackingParams,
+  webSnapshotClipboardMarker,
+  webSnapshotClipboardVersion,
+  webSnapshotImageOmissionReasons,
+  webSnapshotModes,
+  WebSnapshotDocument,
+  WebSnapshotError,
+  WebSnapshotExternalImage,
+  WebSnapshotImage,
+  WebSnapshotRect,
+  WebSnapshotSize,
+  WebSnapshotStyle,
+  WebSnapshotSvgNode,
+  WebSnapshotTextNode,
+  type WebSnapshotElementNode,
+  type WebSnapshotImageOmissionReason,
+  type WebSnapshotMode,
+  type WebSnapshotNode,
+} from "./web-snapshot.ts";
+
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 
 export { parentsFirst, updatedIds } from "./style-updates.ts";
@@ -869,6 +902,7 @@ export {
   webFontFamilies,
   webFontFor,
   webFonts,
+  fontFamilyFor,
   matchFontWeight,
   type WebFamily,
   genericFontFamilies,

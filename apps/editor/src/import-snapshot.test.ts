@@ -1,12 +1,24 @@
-import { commit, LayerId, orderedFills, type Sheet } from "@draftroom/core";
+import {
+  commit,
+  encodeWebSnapshot,
+  LayerId,
+  orderedFills,
+  SafeUrl,
+  webSnapshotClipboardMarker,
+  webSnapshotClipboardVersion,
+  type Sheet,
+  type WebSnapshotDocument,
+} from "@draftroom/core";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   convertSnapshotDocument,
+  importClipboardSnapshot,
   importWebSnapshot,
   isWebSnapshotMarkup,
   prepareSnapshotDocument,
   sanitizeSnapshotStylesheet,
+  sanitizeSnapshotSvg,
   type SnapshotDocument,
   type SnapshotNode,
   type SnapshotStyle,
@@ -1040,5 +1052,336 @@ describe("convertSnapshotDocument", () => {
       above: [],
       below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
     });
+  });
+
+  it("imports clipboard snapshots in element mode with rich text runs, OpenType features, word breaks, web fonts, forms, tables, and z-index stacking", () => {
+    const richHeading: WebSnapshotDocument["body"]["children"][number] = {
+      kind: "element",
+      tagName: "P",
+      name: "rich-copy",
+      rect: { x: 24, y: 24, width: 320, height: 48 },
+      style: makeStyle({
+        fontFamily: '"Playfair Display", Georgia, serif',
+        fontSize: "20px",
+        fontWeight: "400",
+        color: "rgb(15, 23, 42)",
+        webkitTextFillColor: "rgb(15, 23, 42)",
+        textWrap: "balance",
+        wordBreak: "keep-all",
+        fontOpticalSizing: "none",
+        fontVariationSettings: '"opsz" 24',
+        fontFeatureSettings: '"ss01" 1',
+        fontVariantNumeric: "tabular-nums",
+      }),
+      children: [
+        {
+          kind: "text",
+          text: "Hello ",
+          rect: { x: 24, y: 24, width: 50, height: 24 },
+          style: makeStyle(),
+        },
+        {
+          kind: "element",
+          tagName: "STRONG",
+          rect: { x: 74, y: 24, width: 60, height: 24 },
+          style: makeStyle({
+            fontWeight: "700",
+            color: "rgb(99, 70, 237)",
+            webkitTextFillColor: "rgb(99, 70, 237)",
+          }),
+          children: [
+            {
+              kind: "text",
+              text: "bold",
+              rect: { x: 74, y: 24, width: 60, height: 24 },
+              style: makeStyle({ fontWeight: "700" }),
+            },
+          ],
+        },
+        {
+          kind: "text",
+          text: " and ",
+          rect: { x: 134, y: 24, width: 36, height: 24 },
+          style: makeStyle(),
+        },
+        {
+          kind: "element",
+          tagName: "A",
+          rect: { x: 170, y: 24, width: 48, height: 24 },
+          style: makeStyle({
+            textDecorationLine: "underline",
+            color: "rgb(37, 99, 235)",
+            webkitTextFillColor: "rgb(37, 99, 235)",
+          }),
+          href: SafeUrl.make("https://example.test/docs"),
+          children: [
+            {
+              kind: "text",
+              text: "docs",
+              rect: { x: 170, y: 24, width: 48, height: 24 },
+              style: makeStyle(),
+            },
+          ],
+        },
+      ],
+    };
+
+    const formArea: WebSnapshotDocument["body"]["children"][number] = {
+      kind: "element",
+      tagName: "TEXTAREA",
+      name: "notes-field",
+      rect: { x: 24, y: 88, width: 280, height: 84 },
+      style: makeStyle({
+        backgroundColor: "rgb(255, 255, 255)",
+        borderTopWidth: "1px",
+        borderTopStyle: "solid",
+        borderTopColor: "rgb(203, 213, 225)",
+        borderRightWidth: "1px",
+        borderRightStyle: "solid",
+        borderRightColor: "rgb(203, 213, 225)",
+        borderBottomWidth: "1px",
+        borderBottomStyle: "solid",
+        borderBottomColor: "rgb(203, 213, 225)",
+        borderLeftWidth: "1px",
+        borderLeftStyle: "solid",
+        borderLeftColor: "rgb(203, 213, 225)",
+        paddingTop: "8px",
+        paddingRight: "12px",
+        paddingBottom: "8px",
+        paddingLeft: "12px",
+      }),
+      children: [],
+      inputText: "Add a note...",
+    };
+
+    const frontBadge: WebSnapshotDocument["body"]["children"][number] = {
+      kind: "element",
+      tagName: "DIV",
+      name: "front-badge",
+      rect: { x: 240, y: 12, width: 80, height: 28 },
+      style: makeStyle({
+        position: "absolute",
+        zIndex: "10",
+        backgroundColor: "rgb(99, 70, 237)",
+      }),
+      children: [],
+    };
+
+    const backPanel: WebSnapshotDocument["body"]["children"][number] = {
+      kind: "element",
+      tagName: "DIV",
+      name: "back-panel",
+      rect: { x: 220, y: 12, width: 100, height: 48 },
+      style: makeStyle({
+        position: "absolute",
+        zIndex: "1",
+        backgroundColor: "rgb(241, 245, 249)",
+      }),
+      children: [],
+    };
+
+    const extImg: WebSnapshotDocument["body"]["children"][number] = {
+      kind: "element",
+      tagName: "IMG",
+      name: "remote-photo",
+      rect: { x: 24, y: 184, width: 120, height: 64 },
+      style: makeStyle({
+        borderTopLeftRadius: "8px",
+        borderTopRightRadius: "8px",
+        borderBottomRightRadius: "8px",
+        borderBottomLeftRadius: "8px",
+      }),
+      children: [],
+      externalImage: {
+        url: SafeUrl.make("https://cdn.example/photo.jpg"),
+        alt: "Remote photo",
+        reason: "cross-origin",
+      },
+    };
+
+    const payload: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "element",
+      title: "Feature card",
+      viewportWidth: 368,
+      contentHeight: 272,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "ARTICLE",
+        name: "feature-card",
+        rect: { x: 0, y: 0, width: 368, height: 272 },
+        style: makeStyle({
+          backgroundColor: "rgb(255, 255, 255)",
+          borderTopLeftRadius: "16px",
+          borderTopRightRadius: "16px",
+          borderBottomRightRadius: "16px",
+          borderBottomLeftRadius: "16px",
+          outlineWidth: "2px",
+          outlineStyle: "dashed",
+          outlineColor: "rgb(99, 70, 237)",
+          outlineOffset: "4px",
+        }),
+        children: [frontBadge, backPanel, richHeading, formArea, extImg],
+      },
+    };
+
+    const encoded = Effect.runSync(encodeWebSnapshot(payload));
+    const imported = Effect.runSync(importClipboardSnapshot(encoded, freshIds()));
+    const emptyDoc: Sheet = { version: 1, name: "Clipboard Snapshot", layers: [] };
+    const committed = Effect.runSync(commit(emptyDoc, { kind: "add", layers: imported.layers }));
+
+    expect(committed.layers[0]).toMatchObject({
+      parent: null,
+      name: "feature-card",
+      radius: 16,
+      outline: { width: 2, style: "dashed", color: "#6346ed", offset: 4, enabled: true },
+    });
+
+    const rich = committed.layers.find((layer) => layer.name === "rich-copy");
+    expect(rich).toMatchObject({
+      kind: "Text",
+      text: "Hello bold and docs",
+      textWrap: "balance",
+      keepWords: true,
+      typography: {
+        family: "google:Playfair Display",
+        opticalSizing: "none",
+        axes: { opsz: 24 },
+        features: { ss01: 1, tnum: 1 },
+      },
+    });
+    expect(rich?.runs).toEqual([
+      { start: 6, end: 10, bold: true, color: "#6346ed" },
+      {
+        start: 15,
+        end: 19,
+        color: "#2563eb",
+        decoration: "underline",
+        href: "https://example.test/docs",
+      },
+    ]);
+
+    const textarea = committed.layers.find((layer) => layer.name === "notes-field");
+    expect(textarea?.kind).toBe("Frame");
+
+    const textareaCopy = committed.layers.find(
+      (layer) => layer.parent === textarea?.id && layer.kind === "Text",
+    );
+
+    expect(textareaCopy?.text).toBe("Add a note...");
+
+    const backIdx = committed.layers.findIndex((layer) => layer.name === "back-panel");
+    const frontIdx = committed.layers.findIndex((layer) => layer.name === "front-badge");
+    expect(backIdx).toBeGreaterThan(-1);
+    expect(frontIdx).toBeGreaterThan(backIdx);
+
+    // Flex auto-layout preserves DOM flow order even when a child uses `position: relative`.
+    const flexOrderDoc: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "element",
+      title: "FlexOrder",
+      viewportWidth: 300,
+      contentHeight: 40,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "DIV",
+        name: "flex-row",
+        rect: { x: 0, y: 0, width: 300, height: 40 },
+        style: makeStyle({
+          display: "flex",
+          flexDirection: "row",
+          justifyContent: "space-between",
+        }),
+        children: [
+          {
+            kind: "element",
+            tagName: "SPAN",
+            name: "first-relative",
+            rect: { x: 0, y: 0, width: 80, height: 24 },
+            style: makeStyle({ position: "relative", backgroundColor: "rgb(238, 242, 255)" }),
+            children: [],
+          },
+          {
+            kind: "element",
+            tagName: "DIV",
+            name: "second-static",
+            rect: { x: 260, y: 0, width: 24, height: 24 },
+            style: makeStyle({ position: "static", backgroundColor: "rgb(99, 70, 237)" }),
+            children: [],
+          },
+        ],
+      },
+    };
+
+    const flexImported = Effect.runSync(
+      importClipboardSnapshot(Effect.runSync(encodeWebSnapshot(flexOrderDoc)), freshIds()),
+    );
+
+    const firstFlexIdx = flexImported.layers.findIndex((layer) => layer.name === "first-relative");
+    const secondFlexIdx = flexImported.layers.findIndex((layer) => layer.name === "second-static");
+    expect(firstFlexIdx).toBeGreaterThan(0);
+    expect(secondFlexIdx).toBeGreaterThan(firstFlexIdx);
+
+    const placeholder = committed.layers.find((layer) => layer.name === "remote-photo");
+    expect(placeholder).toMatchObject({ kind: "Rectangle", fill: "#e2e8f0", radius: 8 });
+    expect(imported.omissions).toContain("cross-origin images");
+  });
+
+  it("sanitizes hostile clipboard snapshots and rejects malformed payloads safely", () => {
+    const omissions = new Set<string>();
+
+    const cleanedSvg = sanitizeSnapshotSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="evil()" width="24" height="24"><script>alert(1)</script><foreignObject><div>x</div></foreignObject><a href="javascript:evil()"><circle cx="12" cy="12" r="10" onclick="evil()" fill="#6346ed"/></a></svg>',
+      omissions,
+    );
+
+    expect(cleanedSvg).not.toContain("<script");
+    expect(cleanedSvg).not.toContain("foreignObject");
+    expect(cleanedSvg).not.toContain("onload");
+    expect(cleanedSvg).not.toContain("onclick");
+    expect(cleanedSvg).not.toContain("javascript:");
+    expect(cleanedSvg).toContain("circle");
+    expect(Array.from(omissions)).toEqual(
+      expect.arrayContaining(["scripts", "unsupported SVG elements"]),
+    );
+
+    const hostileDoc: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "element",
+      title: "Hostile",
+      viewportWidth: 200,
+      contentHeight: 120,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: 'url("javascript:alert(1)")',
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "DIV",
+        name: "hostile-box",
+        rect: { x: 0, y: 0, width: 200, height: 120 },
+        style: makeStyle({
+          backgroundColor: "rgb(255, 255, 255)",
+          backgroundImage: 'url("https://tracker.invalid/px.png")',
+        }),
+        children: [],
+      },
+    };
+
+    const encoded = Effect.runSync(encodeWebSnapshot(hostileDoc));
+    const imported = Effect.runSync(importClipboardSnapshot(encoded, freshIds()));
+    expect(imported.omissions).toEqual(expect.arrayContaining(["scripts", "external assets"]));
+    expect(imported.layers[0].fill).toBe("#ffffff");
+
+    const invalid = Effect.runSync(
+      Effect.result(importClipboardSnapshot(webSnapshotClipboardMarker + "99\n{}", freshIds())),
+    );
+
+    expect(Result.isFailure(invalid)).toBe(true);
   });
 });
