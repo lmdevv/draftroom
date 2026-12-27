@@ -28,7 +28,7 @@ import {
   type TextRun,
   type Typography,
 } from "@draftroom/core";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight } from "./borders.ts";
 import {
   exportGradientCss,
   exportLayerFilterCss,
@@ -52,7 +52,8 @@ import {
   twRadius,
   twSize,
 } from "./code-tailwind.ts";
-import type { Scene } from "./geometry.ts";
+import { clipsBaseline, fillMinimum, needsFittedWidth, needsStacking } from "./code-fit.ts";
+import { paddingBox, type Scene } from "./geometry.ts";
 import { cssFontFamily } from "./typography.ts";
 
 /** One key/value entry in a React inline `style` object. */
@@ -151,6 +152,14 @@ function exportFontStack(family: Typography["family"]): string {
 /** True when text content needs `white-space: pre-wrap` to keep line breaks or spaces intact. */
 function textNeedsPreWrap(text: string): boolean {
   return /\n|\t|^ | $| {2}/.test(text);
+}
+
+/**
+ * Chrome looks for the previous letter outside a positioned element, so its first word would stay
+ * lowercase after another label. A block inside the element ends that search.
+ */
+function startsMidWord(text: string, { transform }: Typography): boolean {
+  return transform === "capitalize" && /^\s*\p{Ll}/u.test(text);
 }
 
 function resolveLineHeight(type: Typography, fontSize: number): string {
@@ -429,6 +438,21 @@ function addInsideBorderTailwind(classes: string[], border: Border) {
   }
 }
 
+function addOverflow(
+  node: Layer,
+  scene: Scene,
+  styleMode: "inline" | "tailwind",
+  react: Map<string, string | number>,
+  classes: string[],
+) {
+  if (node.overflow === "visible") return;
+  const clip = clipsBaseline(scene, node) ? "hidden" : "clip";
+  const overflow = node.overflow === "scroll" ? "auto" : clip;
+
+  if (styleMode === "tailwind") classes.push("overflow-" + overflow);
+  else react.set("overflow", overflow);
+}
+
 function addFrameLayout(
   node: Layer,
   scene: Scene,
@@ -438,7 +462,6 @@ function addFrameLayout(
 ) {
   const direction = axis(node);
   const layout = node.layout;
-  const overflow = node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden");
 
   if (layout?.direction === "grid") {
     const { grid } = layout;
@@ -446,13 +469,7 @@ function addFrameLayout(
     if (styleMode === "tailwind") classes.push("grid");
     else react.set("display", "grid");
 
-    if (overflow === "hidden") {
-      if (styleMode === "tailwind") classes.push("overflow-clip");
-      else react.set("overflow", "clip");
-    } else if (overflow === "auto") {
-      if (styleMode === "tailwind") classes.push("overflow-auto");
-      else react.set("overflow", "auto");
-    }
+    addOverflow(node, scene, styleMode, react, classes);
 
     if (grid.columns !== "none") {
       if (styleMode === "tailwind") {
@@ -536,13 +553,7 @@ function addFrameLayout(
       if (direction === "column") react.set("flexDirection", "column");
     }
 
-    if (overflow === "hidden") {
-      if (styleMode === "tailwind") classes.push("overflow-clip");
-      else react.set("overflow", "clip");
-    } else if (overflow === "auto") {
-      if (styleMode === "tailwind") classes.push("overflow-auto");
-      else react.set("overflow", "auto");
-    }
+    addOverflow(node, scene, styleMode, react, classes);
 
     const wrap = layout.wrap?.enabled === true ? layout.wrap : undefined;
 
@@ -579,13 +590,7 @@ function addFrameLayout(
   }
 
   // Free frame
-  if (overflow === "hidden") {
-    if (styleMode === "tailwind") classes.push("overflow-clip");
-    else react.set("overflow", "clip");
-  } else if (overflow === "auto") {
-    if (styleMode === "tailwind") classes.push("overflow-auto");
-    else react.set("overflow", "auto");
-  }
+  addOverflow(node, scene, styleMode, react, classes);
 }
 
 function addAlignItems(
@@ -669,6 +674,9 @@ function addOtherStyles(
   if (node.otherStyles === undefined) return;
 
   for (const [property, value] of Object.entries(node.otherStyles)) {
+    // The canvas wraps text by its own field, which wins over this one.
+    if (property === "text-wrap" && value === "nowrap") continue;
+
     if (styleMode === "tailwind") {
       classes.push(twArbitrary(property, value));
     } else {
@@ -724,7 +732,14 @@ export function buildLayerPresentation(
   const isFreeChild = !isRoot && flow === undefined;
   const isGridChild = flow !== undefined && parent?.layout?.direction === "grid";
   const isStackChild = flow !== undefined && !isGridChild;
-  const needsRelative = !isFreeChild && (hasPositionedChild || edge !== undefined || liveShader);
+  const placed = isRoot || parent === undefined ? undefined : { scene, parent, node };
+
+  const needsRelative =
+    !isFreeChild &&
+    (hasPositionedChild ||
+      edge !== undefined ||
+      liveShader ||
+      (placed !== undefined && needsStacking(placed)));
 
   if (isFreeChild) {
     if (styleMode === "tailwind") {
@@ -744,6 +759,13 @@ export function buildLayerPresentation(
   }
 
   const intrinsic = isText || (axis(node) !== undefined && !hollow);
+  const fitted = intrinsic && node.widthSizing?.mode === "hug";
+
+  const fittedWidth =
+    isText || (fitted && placed !== undefined && needsFittedWidth(placed))
+      ? "max-content"
+      : undefined;
+
   const fillX = !isRoot && node.widthSizing?.mode === "fill";
   const fillY = !isRoot && node.heightSizing?.mode === "fill";
   const grow = isStackChild && (flow === "row" ? fillX : fillY);
@@ -767,9 +789,7 @@ export function buildLayerPresentation(
     }
 
     if (!fillX) {
-      if (isText && node.widthSizing?.mode === "hug") widthVal = "max-content";
-      else if (intrinsic && node.widthSizing?.mode === "hug") widthVal = undefined;
-      else widthVal = node.width;
+      widthVal = fitted ? fittedWidth : node.width;
     }
 
     if (!fillY) {
@@ -792,11 +812,7 @@ export function buildLayerPresentation(
     if (fillX) {
       if (styleMode === "tailwind") classes.push("justify-self-stretch");
       else react.set("justifySelf", "stretch");
-    } else if (isText && node.widthSizing?.mode === "hug") {
-      widthVal = "max-content";
-    } else if (!(intrinsic && node.widthSizing?.mode === "hug")) {
-      widthVal = node.width;
-    }
+    } else widthVal = fitted ? fittedWidth : node.width;
 
     if (fillY) {
       if (styleMode === "tailwind") classes.push("self-stretch");
@@ -807,9 +823,7 @@ export function buildLayerPresentation(
   } else {
     // Root or free child
     if (fillX) widthVal = "100%";
-    else if (isText && node.widthSizing?.mode === "hug") widthVal = "max-content";
-    else if (intrinsic && node.widthSizing?.mode === "hug") widthVal = undefined;
-    else widthVal = node.width;
+    else widthVal = fitted ? fittedWidth : node.width;
 
     if (fillY) heightVal = "100%";
     else if (intrinsic && node.heightSizing?.mode === "hug") heightVal = undefined;
@@ -824,6 +838,17 @@ export function buildLayerPresentation(
 
     if (heightVal !== undefined)
       react.set("height", Predicate.isNumber(heightVal) ? pxString(heightVal) : heightVal);
+  }
+
+  // A browser keeps flex and grid items at least as large as their content. The canvas does not.
+  for (const side of ["width", "height"] as const) {
+    const least = placed === undefined ? undefined : fillMinimum(placed, side);
+
+    if (least === undefined) continue;
+
+    if (styleMode === "tailwind")
+      classes.push(twLength(side === "width" ? "min-w" : "min-h", least));
+    else react.set(side === "width" ? "minWidth" : "minHeight", least);
   }
 
   // Explicit min/max constraints only (omit synthetic 1px defaults)
@@ -868,6 +893,13 @@ export function buildLayerPresentation(
         contentReact.set("borderRadius", "inherit");
 
         if (node.heightSizing?.mode !== "hug") contentReact.set("height", "100%");
+      }
+
+      const innerMin = innerMinHeight(node);
+
+      if (innerMin !== undefined) {
+        if (styleMode === "tailwind") contentClasses.push(twLength("min-h", innerMin));
+        else contentReact.set("minHeight", pxString(innerMin));
       }
 
       addFrameLayout(node, scene, styleMode, contentReact, contentClasses);
@@ -1089,9 +1121,13 @@ export function buildLayerPresentation(
       if (isText || !liveShader) {
         const raster = shader(
           fill,
-          { width: node.width, height: node.height },
+          isText ? { width: node.width, height: node.height } : paddingBox(node),
           node.fillOpacity ?? 1,
         );
+
+        // Without this, its corners would show through a rounded translucent border.
+        const roundsShader =
+          !isText && visibleBorder !== undefined && (isEllipse || node.radius !== 0);
 
         if (styleMode === "tailwind") {
           twStyle.set("backgroundImage", raster.backgroundImage);
@@ -1106,8 +1142,9 @@ export function buildLayerPresentation(
 
           if (raster.backgroundRepeat === "no-repeat") classes.push("bg-no-repeat");
 
-          if (raster.backgroundOrigin === "border-box" && visibleBorder !== undefined)
-            classes.push("bg-origin-border");
+          // The canvas mounts a shader inside the border. Only text paints it as a background.
+          if (isText && visibleBorder !== undefined) classes.push("bg-origin-border");
+          else if (roundsShader) classes.push("bg-clip-padding");
 
           if (isText) classes.push("bg-clip-text", "text-transparent");
         } else {
@@ -1120,8 +1157,9 @@ export function buildLayerPresentation(
           if (raster.backgroundRepeat !== undefined)
             react.set("backgroundRepeat", raster.backgroundRepeat);
 
-          if (raster.backgroundOrigin !== "padding-box" && visibleBorder !== undefined)
+          if (isText && visibleBorder !== undefined)
             react.set("backgroundOrigin", raster.backgroundOrigin);
+          else if (roundsShader) react.set("backgroundClip", "padding-box");
 
           if (isText) {
             react.set("backgroundClip", "text");
@@ -1196,7 +1234,21 @@ export function buildLayerPresentation(
     const variation = formatVariationSettings(type);
     const features = formatFeatureSettings(type);
     const vAlign = verticalAlignCss(node);
-    const needsInnerSpan = vAlign !== undefined && type.overflow === "clamp";
+    const hugsHeight = node.heightSizing?.mode === "hug" && node.heightSizing.min == null;
+
+    // Clamped lines hide only in a box of their own height, and a border around text must not clip.
+    const needsInnerSpan =
+      (type.overflow === "clamp" && !hugsHeight) ||
+      (isFreeChild && startsMidWord(node.text, type)) ||
+      (type.overflow !== "visible" && edge !== undefined);
+
+    // Collapsed spaces would move the ellipsis of clamped text and the end of a decoration.
+    const keepsSpaces =
+      textNeedsPreWrap(node.text) ||
+      ((type.decoration !== "none" || type.overflow === "clamp") &&
+        node.widthSizing?.mode !== "hug");
+
+    const inheritsBreaks = !isRoot && node.keepWords === true;
 
     if (vAlign !== undefined) {
       if (styleMode === "tailwind") classes.push(twArbitrary("align-content", vAlign));
@@ -1265,16 +1317,14 @@ export function buildLayerPresentation(
 
       if (wrapCss.whiteSpace === "pre") classes.push("whitespace-pre");
       else if (type.overflow === "ellipsis") classes.push("whitespace-nowrap");
-      else if (
-        textNeedsPreWrap(node.text) ||
-        (type.decoration !== "none" && node.widthSizing?.mode !== "hug")
-      )
-        classes.push("whitespace-pre-wrap");
+      else if (keepsSpaces) classes.push("whitespace-pre-wrap");
 
       if (wrapCss.textWrap === "pretty") classes.push("text-pretty");
       else if (wrapCss.textWrap === "balance") classes.push("text-balance");
 
       if (wrapCss.wordBreak === "keep-all") classes.push("break-keep");
+
+      if (inheritsBreaks) classes.push("wrap-normal");
 
       if (isRoot && node.widthSizing?.mode !== "hug" && wrapCss.overflowWrap !== "normal") {
         classes.push("wrap-break-word");
@@ -1328,16 +1378,14 @@ export function buildLayerPresentation(
 
       if (wrapCss.whiteSpace === "pre") react.set("whiteSpace", "pre");
       else if (type.overflow === "ellipsis") react.set("whiteSpace", "nowrap");
-      else if (
-        textNeedsPreWrap(node.text) ||
-        (type.decoration !== "none" && node.widthSizing?.mode !== "hug")
-      )
-        react.set("whiteSpace", "pre-wrap");
+      else if (keepsSpaces) react.set("whiteSpace", "pre-wrap");
 
       if (wrapCss.textWrap === "pretty" || wrapCss.textWrap === "balance")
         react.set("textWrap", wrapCss.textWrap);
 
       if (wrapCss.wordBreak === "keep-all") react.set("wordBreak", "keep-all");
+
+      if (inheritsBreaks) react.set("overflowWrap", "normal");
 
       if (isRoot && node.widthSizing?.mode !== "hug" && wrapCss.overflowWrap !== "normal") {
         react.set("overflowWrap", "break-word");
@@ -1348,26 +1396,30 @@ export function buildLayerPresentation(
     const targetReact = needsInnerSpan ? new Map<string, string | number>() : react;
     const targetClasses = needsInnerSpan ? [] : classes;
 
-    if (type.overflow === "clip") {
-      if (styleMode === "tailwind") targetClasses.push("overflow-hidden", "max-h-full");
-      else {
-        targetReact.set("overflow", "hidden");
-        targetReact.set("maxHeight", "100%");
-      }
-    } else if (type.overflow === "ellipsis") {
-      if (styleMode === "tailwind")
-        targetClasses.push("overflow-hidden", "max-h-full", "text-ellipsis");
-      else {
-        targetReact.set("overflow", "hidden");
-        targetReact.set("maxHeight", "100%");
-        targetReact.set("textOverflow", "ellipsis");
-      }
+    if (needsInnerSpan && type.overflow !== "clamp") {
+      if (styleMode === "tailwind") targetClasses.push("block");
+      else targetReact.set("display", "block");
+    }
+
+    // A border around the text keeps the outer element open, so the inner one stops at its box.
+    if (needsInnerSpan && edge !== undefined && !hugsHeight) {
+      if (styleMode === "tailwind") targetClasses.push("max-h-full");
+      else targetReact.set("maxHeight", "100%");
+    }
+
+    if (type.overflow === "clip" || type.overflow === "ellipsis") {
+      if (styleMode === "tailwind") targetClasses.push("overflow-hidden");
+      else targetReact.set("overflow", "hidden");
+    }
+
+    if (type.overflow === "ellipsis") {
+      if (styleMode === "tailwind") targetClasses.push("text-ellipsis");
+      else targetReact.set("textOverflow", "ellipsis");
     } else if (type.overflow === "clamp") {
       if (styleMode === "tailwind") {
-        targetClasses.push("max-h-full", "line-clamp-" + String(type.lines));
+        targetClasses.push("line-clamp-" + String(type.lines));
       } else {
         targetReact.set("display", "-webkit-box");
-        targetReact.set("maxHeight", "100%");
         targetReact.set("overflow", "hidden");
         targetReact.set("WebkitBoxOrient", "vertical");
         targetReact.set("WebkitLineClamp", type.lines);

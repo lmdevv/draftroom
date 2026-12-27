@@ -19,11 +19,14 @@ export function ShaderFillCanvas({
   width,
   height,
   opacity = 1,
+  radius = "inherit",
 }: {
   fill: ShaderFill;
   width: number;
   height: number;
   opacity?: number;
+  /** Corners of the area inside a border. */
+  radius?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const elapsedSecondsRef = useRef(0);
@@ -139,7 +142,7 @@ export function ShaderFillCanvas({
         inset: 0,
         width: "100%",
         height: "100%",
-        borderRadius: "inherit",
+        borderRadius: radius,
         pointerEvents: "none",
         display: "block",
       }}

@@ -39,7 +39,7 @@ import { pathArtwork } from "./path-art.tsx";
 import { sizedContours } from "./path-geometry.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import { formatShaderReactElement, shaderReactLink } from "./shader-react.ts";
-import { shaderSurface } from "./shader-render.ts";
+import { shaderMinLivePixelRatio, shaderSurface } from "./shader-render.ts";
 import { webFontFor, type WebFamily } from "./web-fonts.ts";
 
 /** Deduplicated import statement metadata emitted for linked components and live shaders. */
@@ -114,6 +114,7 @@ function singleQuote(value: string): string {
       .replaceAll("'", "\\'")
       .replaceAll("\n", "\\n")
       .replaceAll("\r", "\\r")
+      .replaceAll("\t", "\\t")
       .replaceAll("\u2028", "\\u2028")
       .replaceAll("\u2029", "\\u2029")
       .replaceAll("<", "\\u003c")
@@ -137,35 +138,38 @@ function sanitizeCommentValue(value: string): string {
     .trim();
 }
 
-/** Strip accidental query/hash secret parameters if a caller passes a raw URL. */
-function sanitizeLink(link: string | undefined): string | undefined {
-  if (link === undefined) return undefined;
-  const trimmed = link.trim();
+const linkParams = new Set(["file", "room", "server", "page", "node"]);
 
-  if (trimmed === "") return undefined;
+/** Keep what opens the layer. A secret can sit in any other part, or inside the server address. */
+function openingParams(raw: string): string {
+  const kept = new URLSearchParams();
 
-  try {
-    const parsed = new URL(trimmed);
-
-    for (const secret of ["token", "secret", "key", "password", "auth"]) {
-      parsed.searchParams.delete(secret);
-    }
-
-    if (parsed.hash.startsWith("#") && parsed.hash.includes("=")) {
-      const hashParams = new URLSearchParams(parsed.hash.slice(1));
-
-      for (const secret of ["token", "secret", "key", "password", "auth"]) {
-        hashParams.delete(secret);
-      }
-
-      const rebuilt = hashParams.toString();
-      parsed.hash = rebuilt === "" ? "" : "#" + rebuilt;
-    }
-
-    return sanitizeCommentValue(parsed.toString());
-  } catch {
-    return sanitizeCommentValue(trimmed);
+  for (const [name, value] of new URLSearchParams(raw)) {
+    if (!linkParams.has(name)) continue;
+    const address = name === "server" && URL.canParse(value) ? new URL(value) : undefined;
+    kept.append(
+      name,
+      address === undefined
+        ? value
+        : address.protocol + "//" + address.host + address.pathname.replace(/\/$/, ""),
+    );
   }
+
+  return kept.toString();
+}
+
+/** Drop every part of a link that could carry a secret, whatever its name. */
+function sanitizeLink(link: string | undefined): string | undefined {
+  const trimmed = link?.trim();
+
+  if (trimmed === undefined || !URL.canParse(trimmed)) return undefined;
+  const url = new URL(trimmed);
+  url.username = "";
+  url.password = "";
+  url.search = openingParams(url.search);
+  url.hash = openingParams(url.hash.slice(1));
+
+  return sanitizeCommentValue(url.toString());
 }
 
 /** Format a date as `on Dec 27, 2026`. */
@@ -272,9 +276,8 @@ function formatStyleObject(entries: readonly StyleEntry[]): string {
 }
 
 function formatJsxAttr(name: string, value: string): string {
-  if (!value.includes('"') && !value.includes("\n") && !value.includes("\r")) {
-    return name + '="' + value + '"';
-  }
+  // JSX decodes entities in a quoted attribute, so an ampersand that would start one is escaped.
+  if (!/["\n\r]/.test(value)) return name + '="' + value.replaceAll(/&(?=#?\w+;)/g, "&amp;") + '"';
 
   return name + "={" + singleQuote(value) + "}";
 }
@@ -307,7 +310,14 @@ function escapeJsxLineSegment(segment: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll("{", "&#123;")
-    .replaceAll("}", "&#125;");
+    .replaceAll("}", "&#125;")
+    .replaceAll("\t", "{'\\t'}")
+    // Compilers drop these around text, and some of them end a line.
+    .replaceAll(/^\s+|\s+$|[\r\v\f\u2028\u2029]/g, (gap) =>
+      Array.from(gap, (char) =>
+        char === "\u00a0" ? "&nbsp;" : "&#" + String(char.codePointAt(0)) + ";",
+      ).join(""),
+    );
 
   return (
     (lead !== "" ? "{" + singleQuote(lead) + "}" : "") +
@@ -457,7 +467,8 @@ function pathNeedsOverflowVisible(layer: Layer): boolean {
   const line = visibleStroke(layer.border);
 
   if (line === undefined || line.width <= 0) return false;
-  const margin = line.width;
+  // A pointed corner reaches up to four times half the stroke, the default miter limit.
+  const margin = (layer.path.lineJoin === "miter" ? 2 : 1) * line.width;
 
   for (const contour of sizedContours(layer.path, layer)) {
     for (const node of contour.nodes) {
@@ -672,10 +683,14 @@ function serializeBranch(
       const textBinding = findBinding(node, "text");
       let textBody: string;
 
+      // Text on one line shows a line break as a space, on the canvas too.
+      const visible = (text: string) =>
+        type.overflow === "ellipsis" ? text.replaceAll("\n", " ") : text;
+
       if (node.runs && node.runs.length > 0) {
         const segments = segmentText(node.text, node.runs).map((run) => {
           const runPres = buildRunPresentation(run, type, styleMode);
-          const content = formatJsxRunText(run.text);
+          const content = formatJsxRunText(visible(run.text));
 
           if (run.href !== undefined) {
             const attrs = [
@@ -704,7 +719,7 @@ function serializeBranch(
         textBody =
           "{props[" + doubleQuote(textBinding.name) + "] ?? " + doubleQuote(node.text) + "}";
       } else {
-        textBody = formatJsxText(node.text);
+        textBody = formatJsxText(visible(node.text));
       }
 
       if (presentation.innerText !== undefined) {
@@ -799,7 +814,7 @@ export function formatCopiedCode(
   options: CopyCodeOptions = {},
 ): FormattedCode {
   const collector = new ImportCollector();
-  const shader = options.shader ?? shaderSurface();
+  const shader = options.shader ?? shaderSurface(shaderMinLivePixelRatio);
 
   const body = serializeBranch(
     scene,
@@ -971,7 +986,7 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
   const variants = variantEntries.map((entry) => entry.frame);
   const axes = definitions.filter((prop) => prop.kind === "variant");
   const collector = new ImportCollector(named ? [fnName, propsTypeName] : []);
-  const shader = options.shader ?? shaderSurface();
+  const shader = options.shader ?? shaderSurface(shaderMinLivePixelRatio);
   const fnLines: string[] = [];
 
   if (definitions.length > 0) {

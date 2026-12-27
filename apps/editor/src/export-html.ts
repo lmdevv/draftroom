@@ -4,7 +4,7 @@ import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
   cssDeclarations,
@@ -483,6 +483,7 @@ function render(
           position: "relative",
           borderRadius: "inherit",
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
+          minHeight: innerMinHeight(node),
         });
         element.append(content);
       }

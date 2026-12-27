@@ -1,5 +1,5 @@
 import { Scanner } from "@tailwindcss/oxide";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,8 @@ import {
   ComponentId,
   ComponentPropId,
   LayerId,
+  LocalFamily,
+  SafeUrl,
   newLayer,
   typographyOf,
   type Layer,
@@ -19,7 +21,7 @@ import {
   formatHeaderComment,
   formatJsxText,
 } from "./code-export.ts";
-import { tailwindClassesToCss, twPadding, twRadius, twSize, twSpacing } from "./code-tailwind.ts";
+import { readTailwindClasses, twPadding, twRadius, twSize, twSpacing } from "./code-tailwind.ts";
 import { indexScene } from "./geometry.ts";
 
 const fixedDate = new Date(2026, 11, 27);
@@ -125,7 +127,7 @@ describe("code-tailwind helpers", () => {
   });
 
   it("decodes emitted Tailwind utilities back into CSS declarations", () => {
-    const css = tailwindClassesToCss(
+    const { css, ignored } = readTailwindClasses(
       "flex overflow-clip items-center gap-16.25 px-5 w-134.5 bg-white rounded-xl opacity-50 border-t border-t-[#000000] text-[17px]/5.5 font-semibold italic",
     );
 
@@ -145,6 +147,19 @@ describe("code-tailwind helpers", () => {
     expect(css.get("line-height")).toBe("22px");
     expect(css.get("font-weight")).toBe("600");
     expect(css.get("font-style")).toBe("italic");
+    expect(ignored).toEqual([]);
+  });
+
+  it.each([
+    [
+      "bg-[url(https://example.com/a_b.png)]",
+      "background-image",
+      "url(https://example.com/a_b.png)",
+    ],
+    ["bg-[linear-gradient(90deg,red,blue)]", "background-image", "linear-gradient(90deg,red,blue)"],
+    ["bg-[#123456]", "background-color", "#123456"],
+  ])("reads %s as a %s", (name, property, value) => {
+    expect([...readTailwindClasses(name).css]).toEqual([[property, value]]);
   });
 });
 
@@ -712,5 +727,282 @@ describe("text escaping, tokens, linked components, and component props", () => 
     expect(exported.code).toContain("export type StatusCardProps = {");
     expect(exported.code).toContain('props["Title"] ?? "Ready"');
     expect(exported.code).toContain('props["Show icon"] ?? true');
+  });
+});
+
+type Box = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+const box = (width: number, height: number, x = 0, y = 0): Box => ({ x, y, width, height });
+
+const frame = (id: string, size: Box, parent: Layer | undefined, extra: Partial<Layer>): Layer => ({
+  ...newLayer(LayerId.make(id), "Frame", size, parent?.id ?? null),
+  fill: "#ffffff",
+  ...extra,
+});
+
+const rect = (id: string, size: Box, parent: Layer, extra: Partial<Layer> = {}): Layer => ({
+  ...newLayer(LayerId.make(id), "Rectangle", size, parent.id),
+  fill: "#3366cc",
+  ...extra,
+});
+
+const label = (id: string, size: Box, parent: Layer, extra: Partial<Layer>): Layer => ({
+  ...newLayer(LayerId.make(id), "Text", size, parent.id),
+  fill: "#112233",
+  fontSize: 16,
+  typography: inter17Semi,
+  ...extra,
+});
+
+const packing = { align: "start", justify: "start", gap: 0, padding: 0 } as const;
+
+const row = { direction: "row", ...packing } as const;
+
+const sizing = (mode: "fixed" | "hug" | "fill", min: number | null = null) =>
+  ({ mode, min, max: null }) as const;
+
+const both = (root: Layer, ...rest: readonly Layer[]) => {
+  const scene = sceneOf(root, ...rest);
+
+  return {
+    react: formatCopiedCode(scene, root, "inline", { now: fixedDate }).code,
+    tw: formatCopiedCode(scene, root, "tailwind", { now: fixedDate }).code,
+  };
+};
+
+describe("copied code matches the canvas", () => {
+  it("lets a filling child shrink only when its content is wider than its place", () => {
+    const root = frame("root", box(300, 80), undefined, { layout: row });
+
+    const fill = frame("fill", box(200, 80), root, {
+      widthSizing: sizing("fill"),
+      layout: row,
+    });
+
+    const wide = rect("wide", box(260, 40), fill);
+    const narrow = rect("narrow", box(100, 40), fill);
+    const side = rect("side", box(100, 40), root);
+
+    expect(both(root, fill, wide, side).tw).toContain("flex-1 h-20 min-w-0 flex");
+    expect(both(root, fill, wide, side).react).toContain("minWidth: 0,");
+    expect(both(root, fill, narrow, side).tw).not.toContain("min-w-");
+  });
+
+  it("keeps a later sibling above an earlier one with a stacking context", () => {
+    const root = frame("root", box(300, 100), undefined, { layout: row });
+    const plain = rect("plain", box(80, 80), root);
+    const faded = rect("faded", box(80, 80), root, { opacity: 0.9 });
+
+    const spread = { x: 0, y: 0, blur: 0, spread: 16, color: "#cc0000", opacity: 1 };
+
+    const shadow = { ...faded, shadows: [{ ...spread, inset: false, visible: true }] };
+
+    expect(both(root, shadow, plain).tw).toContain('className="relative shrink-0 size-20 bg-');
+    expect(both(root, shadow, plain).react).toContain("position: 'relative'");
+    // Nothing reaches the sibling here, so the order cannot show.
+    expect(both(root, faded, plain).tw).not.toContain("relative");
+    expect(both(root, plain, shadow).tw).not.toContain("relative");
+  });
+
+  it("states the width of a fitted frame only where CSS would change it", () => {
+    const hug = { widthSizing: sizing("hug"), heightSizing: sizing("hug") };
+
+    const grid = frame("grid", box(300, 200), undefined, {
+      layout: {
+        ...row,
+        direction: "grid",
+        grid: { columns: "repeat(2, 1fr)", rows: "auto", rowGap: 0, autoFlow: "row" },
+      },
+    });
+
+    const cell = frame("cell", box(60, 40), grid, { ...hug, layout: row });
+    expect(both(grid, cell, rect("a", box(60, 40), cell)).tw).toContain('className="w-max flex');
+
+    const free = frame("free", box(300, 200), undefined, {});
+    const wrap = { layout: { ...row, wrap: { enabled: true, gap: 4, align: "start" } } } as const;
+    const tags = frame("tags", box(360, 40, 10, 10), free, { ...hug, ...wrap });
+    const items = ["a", "b", "c"].map((id) => rect(id, box(120, 40), tags));
+    expect(both(free, tags, ...items).tw).toContain("w-max flex");
+
+    const short = { ...tags, width: 120 };
+    expect(both(free, short, rect("a", box(120, 40), short)).tw).not.toContain("w-max");
+  });
+
+  it("hides clamped lines in a taller box and keeps a border around cut text", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const clamp = { ...inter17Semi, overflow: "clamp", lines: 2 } as const;
+
+    const tall = label("tall", box(120, 120), root, {
+      text: "One two three four",
+      typography: clamp,
+    });
+
+    const fitted = { ...tall, heightSizing: sizing("hug") };
+
+    expect(both(root, tall).tw).toContain(
+      '<span className="line-clamp-2">One two three four</span>',
+    );
+    expect(both(root, fitted).tw).not.toContain("<span");
+    expect(both(root, fitted).tw).toContain("line-clamp-2");
+
+    const clipped = label("clip", box(120, 40), root, {
+      text: "One two three four",
+      typography: { ...inter17Semi, overflow: "clip" },
+      border: { width: 6, color: "#aa0000", placement: "outside" },
+    });
+
+    expect(both(root, clipped).tw).toContain(
+      '<span className="block max-h-full overflow-hidden">One two three four</span>',
+    );
+  });
+
+  it("writes text that every compiler and Chrome read back unchanged", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const text = (extra: Partial<Layer>) => both(root, label("t", box(100, 40), root, extra)).tw;
+    const ellipsis = { ...inter17Semi, overflow: "ellipsis" } as const;
+
+    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one two");
+    expect(text({ text: "\u00a0a\tb\u00a0" })).toContain("&nbsp;a{'\\t'}b&nbsp;");
+    expect(text({ text: "long", keepWords: true })).toContain("break-keep wrap-normal");
+
+    // Chrome would continue the word of the label before this one.
+    expect(
+      text({ text: "late", typography: { ...inter17Semi, transform: "capitalize" } }),
+    ).toContain('<span className="block">late</span>');
+  });
+
+  it("escapes an entity in a link once and keeps underscores in Tailwind values", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const href = Schema.decodeSync(SafeUrl)("https://example.com/?a&amp;b=1&c=2");
+
+    const linked = label("t", box(100, 40), root, {
+      text: "Docs",
+      runs: [{ start: 0, end: 4, href }],
+    });
+
+    expect(both(root, linked).tw).toContain('href="https://example.com/?a&amp;amp;b=1&c=2"');
+
+    const local = label("t", box(100, 40), root, {
+      text: "Docs",
+      typography: { ...inter17Semi, family: LocalFamily.make("local:My_Font v1.0") },
+      otherStyles: { cursor: "url(https://example.com/a_b.png), pointer" },
+    });
+
+    expect(both(root, local).tw).toContain("My\\_Font_v1.0");
+    expect(both(root, local).tw).toContain("[cursor:url(https://example.com/a_b.png),pointer]");
+  });
+
+  it("writes order, limits, wrap gaps, start alignment, flips and other styles", () => {
+    const root = frame("root", box(300, 200), undefined, {
+      layout: { ...row, gap: 12, wrap: { enabled: true, gap: 4, align: "start" } },
+    });
+
+    const pinned = rect("pin", box(20, 20, 5, 6), root, {
+      pins: { horizontal: "start", vertical: "start" },
+    });
+
+    const limited = rect("lim", box(80, 40), root, {
+      widthSizing: { mode: "fixed", min: 40, max: 120 },
+      heightSizing: { mode: "fixed", min: 20, max: 60 },
+      flipX: true,
+      rotation: 15,
+      otherStyles: { cursor: "pointer", "text-wrap": "nowrap" },
+    });
+
+    const fitted = frame("fit", box(20, 20), root, {
+      heightSizing: sizing("hug"),
+      layout: row,
+    });
+
+    const { tw, react } = both(root, pinned, limited, fitted, rect("in", box(20, 20), fitted));
+    expect(tw).toContain("absolute left-1.25 top-1.5 z-1");
+    expect(react).toContain("zIndex: 1");
+    expect(tw).toContain("min-w-10 max-w-30 min-h-5 max-h-15");
+    expect(react).toContain(
+      "maxHeight: '60px', maxWidth: '120px', minHeight: '20px', minWidth: '40px'",
+    );
+    expect(tw).toContain("gap-y-1 gap-x-3");
+    expect(react).toContain("columnGap: 12");
+    expect(react).toContain("rowGap: 4");
+    expect(tw).toContain("items-start");
+    expect(react).toContain("alignItems: 'start'");
+    expect(react).toContain("transform: 'rotate(15deg) scale(-1, 1)'");
+    expect(tw).toContain("[cursor:pointer]");
+    expect(tw).not.toContain("nowrap");
+  });
+
+  it("writes image origin, gradient hints, underline details and visible path tips", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const image = { kind: "image", src, width: 2, height: 2, fit: "cover" } as const;
+
+    const photo = rect("photo", box(80, 60), root, {
+      fill: image,
+      border: { width: 6, color: "#000000" },
+    });
+
+    const blend = rect("blend", box(80, 60), root, {
+      fill: {
+        kind: "linear",
+        angle: 90,
+        stops: [
+          { position: 0, color: "#ff0000", opacity: 1, hint: 25 },
+          { position: 100, color: "#0000ff", opacity: 1 },
+        ],
+      },
+    });
+
+    const line = label("line", box(100, 40), root, {
+      text: "Docs",
+      typography: {
+        ...inter17Semi,
+        decoration: "underline",
+        underline: { color: "#dc2626", thickness: 2, offset: 3, style: "wavy" },
+      },
+    });
+
+    const path = (lineJoin: "miter" | "round"): Layer => ({
+      ...newLayer(LayerId.make("tip"), "Path", box(100, 60), root.id),
+      border: { width: 10, color: "#0f172a" },
+      path: {
+        width: 100,
+        height: 60,
+        closed: true,
+        lineJoin,
+        nodes: [
+          { x: 50, y: 11 },
+          { x: 61, y: 40 },
+          { x: 39, y: 40 },
+        ],
+      },
+    });
+
+    const { tw, react } = both(root, photo, blend, line, path("miter"));
+    expect(tw).toContain("bg-origin-border");
+    expect(react).toContain("backgroundOrigin: 'border-box'");
+    expect(react).toContain("#FF0000 0%, 25%, #0000FF 100%");
+    expect(tw).toContain(
+      "underline decoration-[#DC2626] decoration-2 underline-offset-3 decoration-wavy",
+    );
+    expect(react).toContain("textUnderlineOffset: '3px'");
+    expect(tw).toContain('overflow="visible"');
+    expect(both(root, path("round")).tw).not.toContain('overflow="visible"');
+  });
+
+  it("keeps only what opens the layer in the header link", () => {
+    const link =
+      "https://ana:pass@example.com/app?invite=s1#4f0c&room=r1&token=s2&page=p1&node=n1" +
+      "&server=" +
+      encodeURIComponent("wss://bo:s3@example.test/sync?token=s4#s5");
+
+    const header = formatHeaderComment(link, fixedDate);
+    expect(header).toContain(
+      " * https://example.com/app#room=r1&page=p1&node=n1&server=wss%3A%2F%2Fexample.test%2Fsync\n",
+    );
   });
 });
