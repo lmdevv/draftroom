@@ -38,6 +38,11 @@ fileAssociations:
     role: Editor
     mimeType: application/vnd.draftroom+json
 
+protocols:
+  - name: Draftroom
+    schemes:
+      - draftroom
+
 linux:
   target:
     - AppImage

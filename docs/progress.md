@@ -742,6 +742,12 @@ A pasted drawing stays outside the page's document, so nothing in it can run or 
 
 Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
 
+## Desktop links and offline edits
+
+A link whose tab closes no longer ends the desktop app or blocks later links. A better link raises an open tab's access and never lowers it. Linked pages wait for their room, and repeated links are limited. Rooms chosen in a browser tab stay there. The desktop app says when someone must sign in there.
+
+Unsent edits and comments are saved by server and room. Older ones are sent only when their server is certain or the person confirms it. Someone who is already a member cannot sign the desktop app in with their own address yet, because servers do not invite a member twice. Next is a sign-in method on the server. See [the decision](decisions/0008-links-and-offline-edits.md). `desktop.spec.ts` and `offline-edits.spec.ts` cover it. macOS, Windows and really registered `draftroom://` links are untested.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

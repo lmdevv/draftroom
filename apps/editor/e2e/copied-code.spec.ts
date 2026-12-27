@@ -1389,30 +1389,29 @@ test("a pasted drawing cannot run scripts or load pictures by itself", async ({
   expect(await page.title()).toBe(title);
 });
 
-test("prose and ordinary source files paste as words, not as the layers they mention", async ({
-  page,
-  context,
-}) => {
+test("prose and ordinary source files paste as words, not as markup", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await openDesign(page, blankFile);
 
-  const sources = [
-    "If a < b and c > d, use <b>bold</b> text.",
-    "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')",
-    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}",
-  ];
+  const prose = "If a < b and c > d, use <b>bold</b> text.";
+  const python = "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')";
 
-  await sources.reduce(async (before, source, index) => {
-    await before;
-    await pasteText(page, source);
-    await expect.poll(async () => (await savedLayers(page)).length).toBe(index + 1);
-  }, Promise.resolve());
+  const component =
+    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}";
 
-  // This one is markup, so its layer holds only what the markup shows.
+  const words = page.locator('[data-kind="Text"]');
+
+  await pasteText(page, prose);
+  await expect(words).toHaveCount(1);
+  await pasteText(page, python);
+  await expect(words).toHaveCount(2);
+  await pasteText(page, component);
+  await expect(words).toHaveCount(3);
   await pasteText(page, "<p>Markup</p>");
+  await expect(words).toHaveCount(4);
 
   await expect
-    .poll(async () => (await savedLayers(page)).map((layer) => [layer.kind, layer.text]))
-    .toEqual([...sources, "Markup"].map((text) => ["Text", text]));
+    .poll(async () => (await savedLayers(page)).map((layer) => layer.text))
+    .toEqual([prose, python, component, "Markup"]);
 });

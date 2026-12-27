@@ -13,11 +13,9 @@ import {
 } from "react";
 import { Redacted } from "effect";
 import {
-  AlertTriangle,
   Bot,
   Check,
   Copy,
-  Download,
   Globe,
   KeyRound,
   Link2,
@@ -57,7 +55,7 @@ import {
   type InviteLinkConfig,
   type RoomConfig,
 } from "./collab-config.ts";
-import { collab, type CollabAccessError } from "./collab-client.ts";
+import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
 import { desktopKey, desktopPreload } from "./desktop-access.ts";
 import {
@@ -2335,6 +2333,10 @@ export function AcceptInviteDialog({
     setSubmitting(true);
     setError(null);
 
+    // The person signs in for the room that is already open here, so the tab stays in it.
+    const signsInHere =
+      collab.getSnapshot().needsSignIn && collab.getConfig()?.httpUrl === invite.httpUrl;
+
     const accepted = await acceptInvitation({
       httpUrl: invite.httpUrl,
       inviteToken: invite.inviteToken,
@@ -2344,6 +2346,13 @@ export function AcceptInviteDialog({
     if (!accepted.ok) {
       setSubmitting(false);
       setError(accepted.error.message);
+
+      return;
+    }
+
+    if (signsInHere) {
+      collab.switchToMemberSession();
+      close();
 
       return;
     }
@@ -2475,54 +2484,5 @@ export function AcceptInviteDialog({
         ) : null}
       </div>
     </dialog>
-  );
-}
-
-/** Prominent alert banner rendered when a room link is invalid, revoked, expired, or team-only. */
-export function CollabAccessBanner({
-  error,
-  hasUnsyncedBackup,
-  onDownloadBackup,
-  onLeaveRoom,
-}: {
-  readonly error: CollabAccessError;
-  readonly hasUnsyncedBackup: boolean;
-  readonly onDownloadBackup: () => void;
-  readonly onLeaveRoom: () => void;
-}): ReactElement {
-  return (
-    <div
-      className="collab-access-banner"
-      role="alert"
-      data-testid="collab-access-error"
-      data-error-code={error.code}
-    >
-      <div className="collab-access-banner-body">
-        <AlertTriangle aria-hidden="true" />
-        <div>
-          <strong>{error.title}</strong>
-          <p>{error.message}</p>
-        </div>
-      </div>
-      <div className="collab-access-banner-actions">
-        {hasUnsyncedBackup ? (
-          <button
-            type="button"
-            className="share-btn share-btn-secondary share-btn-icon"
-            onClick={onDownloadBackup}
-          >
-            <Download size={13} aria-hidden="true" />
-            Download copy
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="share-btn share-btn-secondary share-btn-icon"
-          onClick={onLeaveRoom}
-        >
-          Local editor
-        </button>
-      </div>
-    </div>
   );
 }

@@ -43,7 +43,7 @@ Because a page's CSP is fixed when its HTML response loads, activating a collabo
 
 ### 3. Room tab semantics: file saving, dirty mark, crash recovery, conflict checks, and quit/reopen
 
-Once a desktop tab enters a collaborative room, the room (collaboration server + IndexedDB `draftroom.collab.v2`) becomes its source of truth rather than a local `.draftroom` file:
+Once a desktop tab enters a collaborative room, the room (collaboration server + IndexedDB `draftroom.collab.v3`) becomes its source of truth rather than a local `.draftroom` file:
 
 - **Detaching local files**: Entering a room sends `DesktopRequest.Detach`, closing any local file watcher and clearing `path` and `conflict`. Room edits never modify or silently overwrite the local `.draftroom` file the tab originally opened.
 - **File saving (`Save` / `Save As`)**: In a room tab, the header button reads **Save copy** and both `Save` and `Save As` prompt for a path and send `DesktopRequest.SaveCopy`. `documents.ts` writes a standalone `.draftroom` snapshot to disk and adds it to Open Recent without binding `active` or installing a file watcher, so subsequent room changes never overwrite the exported copy.
@@ -52,7 +52,7 @@ Once a desktop tab enters a collaborative room, the room (collaboration server +
 - **Dirty mark**: A room tab's `dirty` flag is `false` while synced **and** while offline edits are durably saved in IndexedDB (where the header shows the collaboration `Offline` / `Syncing` / `Synced` status pill). It becomes `true` only if offline storage fails (`storageWarning !== null`) or an un-downloaded `unsyncedBackup` exists (for example, after a live viewer downgrade or access revocation while holding offline edits), so close/quit prompts guard genuinely at-risk edits without blocking normal quit-and-reopen.
 - **Quit, reopen, and crash recovery**:
   - Open room tabs persist non-sensitive metadata (`PersistedRoomTab`: `tabId`, `roomId`, `httpOrigin`, `wsUrl`, `title`, `name`, `color` — never tokens) in `window.json`'s `openRoomTabs`.
-  - Room tabs never write `<profile>/recovery/<tabId>.json` snapshots; their confirmed replica and unacknowledged offline edits persist in IndexedDB (`draftroom.collab.v2`) on Electron's stable loopback origin.
+  - Room tabs never write `<profile>/recovery/<tabId>.json` snapshots; their confirmed replica and unacknowledged offline edits persist in IndexedDB (`draftroom.collab.v3`, see [ADR 0008](0008-links-and-offline-edits.md)) on Electron's stable loopback origin.
   - During `runQuitSequence`, Electron flushes `collab.flushStorage()` in every open room tab before exiting and disposes tabs with `{ preserveRoom: true }`. Explicit tab close (`Cmd/Ctrl+W`) removes the tab from `openRoomTabs` (and pushes it onto the closed-tab stack for `Cmd/Ctrl+Shift+T`).
   - On relaunch (after either a clean quit or a crash), Electron automatically seeds each persisted room tab whose `httpOrigin` is still in `approvedCollabServers`, loads it with its exact per-tab CSP, sends `DesktopEvent.RoomRestored`, and reconnects via `collab.openRoom`, replaying any offline edits queued in IndexedDB. Renderer-process crash recovery ("Restore Tab") follows the same `RoomRestored` path.
 
