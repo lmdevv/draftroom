@@ -30,6 +30,15 @@ import {
   type IpcSaveOutcome,
   type IpcShellShortcut,
 } from "./desktop-protocol.ts";
+import {
+  changeDiskCopy,
+  changeDiskPath,
+  diskCopy,
+  otherFilesUnsaved,
+  type DiskCopies,
+  type DiskCopy,
+} from "./disk-copies.ts";
+import type { Directory, FileId } from "./file-directory.ts";
 import { session } from "./session.ts";
 import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
 
@@ -184,6 +193,10 @@ function matchRendererShellShortcut(
   return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
 }
 
+function openFileId(): FileId {
+  return session.get().directory.current.id;
+}
+
 const ROOM_IMAGE_WAIT_MS = 5_000;
 
 /** The desktop host waits 400 ms for a snapshot before it reloads the tab. */
@@ -209,22 +222,33 @@ async function roomThreads(waitMs: number) {
   );
 }
 
-/** The disk baseline remains independent of undo history and browser autosave. */
-export function useDesktop(design: DesignFile, actions: EditorActions) {
+/**
+ * The disk baseline remains independent of undo history and browser autosave. Every file of the
+ * dashboard has its own, so Save can never write one file over the copy of another.
+ */
+export function useDesktop(design: DesignFile, directory: Directory, actions: EditorActions) {
   const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
   const inRoom = collabState.status !== "local";
+  const fileId = directory.current.id;
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  /** The file that `pending` belongs to. Another one can be open when the disk answers. */
+  const pendingFile = useRef(fileId);
   const pendingSaveCopy = useRef(false);
   const pendingMissingImages = useRef(0);
   const leavingRoom = useRef(false);
   const saveInFlight = useRef(false);
   const dialogActive = useRef(false);
   const initialDesign = useRef(design);
-  const [saved, setSaved] = useState<DesignFile | null>(desktopKey ? design : null);
-  const [path, setPath] = useState("");
+  const snapshotSent = useRef(false);
+  const attachedFile = useRef(fileId);
+
+  const [copies, setCopies] = useState<DiskCopies>(() =>
+    changeDiskCopy(new Map(), fileId, { saved: desktopKey ? design : null }),
+  );
+
+  const { path, saved, conflict } = diskCopy(copies, fileId);
   const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
@@ -236,6 +260,16 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const dirty = inRoom
     ? collabState.storageWarning !== null || collabState.unsyncedBackup !== null
     : saved !== design || comments.unsaved;
+
+  // The other files of the dashboard live only in this tab, so closing it would lose their changes.
+  const tabDirty =
+    dirty || (!inRoom && otherFilesUnsaved(copies, directory, (id) => commentStore.isUnsaved(id)));
+
+  /** Record what is on disk for the open file. */
+  function setDiskCopy(change: Partial<DiskCopy>) {
+    const id = openFileId();
+    setCopies((current) => changeDiskCopy(current, id, change));
+  }
 
   function settleSave(outcome: typeof IpcSaveOutcome.Type) {
     if (!saveInFlight.current) return;
@@ -324,6 +358,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     }
 
     pending.current = current;
+    pendingFile.current = openFileId();
     pendingComments.current = commentStore.getThreadsForExport();
     pendingSaveCopy.current = false;
 
@@ -331,6 +366,12 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       pending.current = null;
       settleSave("failed");
     }
+  }
+
+  /** The chosen place on disk was meant for the file that was open when the dialog appeared. */
+  function otherFileOpened() {
+    setError("Another file was opened meanwhile. Nothing was saved.");
+    settleSave("failed");
   }
 
   async function saveCopy(target: string, overwrite: boolean) {
@@ -392,9 +433,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
       setError("");
       saveInFlight.current = true;
+      const target = openFileId();
+      const ownPath = diskCopy(copies, target).path;
 
-      if (!inRoom && next === "Save" && path) {
-        save(path, false);
+      if (!inRoom && next === "Save" && ownPath) {
+        save(ownPath, false);
 
         return;
       }
@@ -415,7 +458,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
       try {
         const defaultPath =
-          (!inRoom ? path : "") ||
+          (!inRoom ? ownPath : "") ||
           (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
             ".draftroom";
 
@@ -434,6 +477,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
           : chosen.path + ".draftroom";
 
         if (inRoom) await saveCopy(targetPath, chosen.overwrite);
+        else if (openFileId() !== target) otherFileOpened();
         else save(targetPath, chosen.overwrite);
       } else {
         settleSave("cancelled");
@@ -466,9 +510,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
         const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
         send(request.Detach.make({}));
-        setPath("");
-        setConflict(false);
-        setSaved(blank);
+        setDiskCopy({ path: "", saved: blank, conflict: false });
         session.loadDesktop(blank);
         commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
@@ -542,10 +584,12 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         }
 
         pending.current = null;
-        setPath(next.path);
-        setSaved(next.dirty ? null : parsed.value.design);
+        setDiskCopy({
+          path: next.path,
+          saved: next.dirty ? null : parsed.value.design,
+          conflict: next.conflict,
+        });
         setRecent(next.recent);
-        setConflict(next.conflict);
         setError("");
         session.loadDesktop(parsed.value.design);
         commentStore.loadOpenedFileComments(
@@ -556,10 +600,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       RoomRestored: (next) => {
         pending.current = null;
         pendingSaveCopy.current = false;
-        setPath("");
-        setSaved(null);
+        setDiskCopy({ path: "", saved: null, conflict: false });
         setRecent(next.recent);
-        setConflict(false);
         setError("");
         const tabId = desktopTabId();
 
@@ -602,8 +644,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         const applyOpen = async () => {
           if (Option.isNone(parsed)) {
             send(request.Detach.make({}));
-            setPath("");
-            setSaved(null);
+            setDiskCopy({ path: "", saved: null });
             setError("Open canceled. Save a copy of your changes.");
 
             return;
@@ -611,17 +652,14 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
           if (expected !== null && session.get().design !== expected && !(await confirmDiscard())) {
             send(request.Detach.make({}));
-            setPath("");
-            setSaved(null);
+            setDiskCopy({ path: "", saved: null });
             setError("Open canceled. Save a copy of your changes.");
 
             return;
           }
 
-          setPath(next.path);
-          setSaved(parsed.value.design);
+          setDiskCopy({ path: next.path, saved: parsed.value.design, conflict: false });
           setRecent(next.recent);
-          setConflict(false);
           setError("");
           session.loadDesktop(parsed.value.design);
           commentStore.loadOpenedFileComments(
@@ -648,6 +686,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
             if (accepted) {
               if (wasCopy) await saveCopy(next.path, true);
+              else if (openFileId() !== pendingFile.current) otherFileOpened();
               else save(next.path, true);
             } else settleSave("cancelled");
           } catch {
@@ -658,22 +697,37 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         void askOverwrite();
       },
       Saved: (next) => {
-        session.clearMessage();
-        commentStore.markSaved(pendingComments.current);
+        const id = pendingFile.current;
+        const from = diskCopy(copies, id).path;
 
-        const stillDirty =
-          pending.current !== session.get().design || commentStore.getSnapshot().unsaved;
+        const written = changeDiskCopy(copies, id, {
+          path: next.path,
+          saved: pending.current,
+          conflict: false,
+        });
 
-        send(request.Dirty.make({ dirty: stillDirty }));
-        setSaved(pending.current);
         pending.current = null;
         pendingSaveCopy.current = false;
+        session.clearMessage();
+        commentStore.markSaved(id, pendingComments.current);
+        const latest = session.get();
 
-        if (next.path !== path) actions.moved(path, next.path);
-        setPath(next.path);
+        const openDirty =
+          diskCopy(written, openFileId()).saved !== latest.design ||
+          commentStore.isUnsaved(openFileId());
+
+        const othersDirty = otherFilesUnsaved(written, latest.directory, (file) =>
+          commentStore.isUnsaved(file),
+        );
+
+        send(request.Dirty.make({ dirty: openDirty || othersDirty }));
+        setCopies(written);
+
+        if (next.path !== from) actions.moved(from, next.path);
         setRecent(next.recent);
-        setConflict(false);
-        settleSave(stillDirty ? "dirty" : "saved");
+
+        if (openDirty) settleSave("dirty");
+        else settleSave(othersDirty ? "other-files" : "saved");
       },
       SavedCopy: (next) => {
         const backup = collab.getSnapshot().unsyncedBackup;
@@ -697,18 +751,19 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         settleSave("saved");
       },
       Changed: (next) => {
-        if (!inRoom && next.path === path) setConflict(true);
+        setCopies((current) => changeDiskPath(current, next.path, { conflict: true }));
       },
-      SaveConflict: () => {
+      SaveConflict: (next) => {
         pending.current = null;
         pendingSaveCopy.current = false;
-        setConflict(true);
+        setCopies((current) => changeDiskPath(current, next.path, { conflict: true }));
         settleSave("failed");
       },
       Warning: (next) => setError(next.message),
-      Kept: () => {
-        setSaved(null);
-        setConflict(false);
+      Kept: (next) => {
+        setCopies((current) =>
+          changeDiskPath(current, next.path, { saved: null, conflict: false }),
+        );
         setError("");
       },
       Error: (next) => {
@@ -827,20 +882,29 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     };
   }, []);
 
+  const attach = useEffectEvent(() => {
+    if (!desktopKey || inRoom || attachedFile.current === fileId) return;
+    attachedFile.current = fileId;
+    send(request.Attach.make({ path }));
+  });
+
+  // The host watches the copy on disk of the open file only.
+  useEffect(() => attach(), [fileId]);
+
   useEffect(() => {
     if (!desktopKey) return undefined;
 
-    if (ready) send(request.Dirty.make({ dirty }));
-    document.title = (dirty ? "• " : "") + design.name + " — Draftroom";
+    if (ready) send(request.Dirty.make({ dirty: tabDirty }));
+    document.title = (tabDirty ? "• " : "") + design.name + " — Draftroom";
 
     desktopPreload?.reportTabState({
       title: design.name,
       path,
-      dirty,
+      dirty: tabDirty,
       hasSelection: actions.hasSelection,
     });
 
-    if (!dirty || desktopPreload !== undefined) return undefined;
+    if (!tabDirty || desktopPreload !== undefined) return undefined;
 
     function protect(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -849,14 +913,23 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     window.addEventListener("beforeunload", protect);
 
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, ready, design.name, path, actions.hasSelection]);
+    // The host forgets unsaved work when it opens or closes a copy on disk, so tell it again.
+  }, [tabDirty, saved, ready, design.name, path, actions.hasSelection]);
 
   useEffect(() => {
     if (!desktopKey || !ready || inRoom) return undefined;
 
-    if (design === initialDesign.current && path.length === 0 && !dirty && !conflict) {
+    if (
+      !snapshotSent.current &&
+      design === initialDesign.current &&
+      path.length === 0 &&
+      !dirty &&
+      !conflict
+    ) {
       return undefined;
     }
+
+    snapshotSent.current = true;
 
     const pushSnapshot = () => {
       const encoded = Effect.runSync(
@@ -926,10 +999,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (ready) send(request.Detach.make({}));
     pending.current = null;
     pendingSaveCopy.current = false;
-    setPath("");
-    setConflict(false);
+    setDiskCopy({ path: "", saved: null, conflict: false });
     setError("");
-    setSaved(null);
 
     const tabId = desktopTabId();
 
@@ -969,9 +1040,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
     collab.leaveRoom();
     session.leaveRoom();
-    setSaved(current);
-    setPath("");
-    setConflict(false);
+    setDiskCopy({ path: "", saved: current, conflict: false });
 
     desktopPreload?.reportRoomState({
       room: null,

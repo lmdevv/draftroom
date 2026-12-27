@@ -31,7 +31,8 @@ import {
   type RoomId,
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
-import { type TabLockProvider } from "./collab-storage.ts";
+import { desktopKey } from "./desktop-access.ts";
+import type { StorageResult, TabLockProvider } from "./collab-storage.ts";
 import {
   clearCommentAttachmentCache,
   loadCommentAttachmentDataUrl,
@@ -91,7 +92,18 @@ export interface CommentStoreOptions {
   readonly storageBackend?: CommentStorageBackend;
   readonly lockProvider?: TabLockProvider;
   readonly localLimits?: LocalCommentLimits;
+  /**
+   * Keep the comments of local files in memory only. The desktop app saves them in the file on
+   * disk, and its tabs share one browser storage in which their files have the same IDs.
+   */
+  readonly filesOnDisk?: boolean;
 }
+
+/** Comments of a local file, and the ones its saved copy has. */
+type FileComments = {
+  readonly threads: readonly CommentThread[];
+  readonly saved: readonly CommentThread[];
+};
 
 const LOCAL_AUTHOR_NAME = "You";
 
@@ -184,6 +196,8 @@ export class CommentStore {
   private threads: readonly CommentThread[] = [];
   /** Threads as they were when the local file was last loaded or saved. */
   private savedThreads = this.threads;
+  /** Comments of local files that are not open, when storage does not keep them. */
+  private readonly closedFiles = new Map<FileId, FileComments>();
   private readTimestamps: ReadonlyMap<CommentThreadId, number> = new Map();
   private notice: string | null = null;
 
@@ -266,10 +280,40 @@ export class CommentStore {
     };
   }
 
-  /** Record that `threads` are now in the saved file. Later changes stay unsaved. */
-  markSaved(threads: readonly CommentThread[]): void {
-    this.savedThreads = threads;
+  /** Record that `threads` are now in the saved copy of a file. Later changes stay unsaved. */
+  markSaved(fileId: FileId, threads: readonly CommentThread[]): void {
+    const closed = this.closedFiles.get(fileId);
+
+    if (fileId === this.activeFileId) this.savedThreads = threads;
+    else if (closed !== undefined) this.closedFiles.set(fileId, { ...closed, saved: threads });
     this.emit();
+  }
+
+  /** Whether a local file has comment changes that its saved copy lacks. */
+  isUnsaved(fileId: FileId): boolean {
+    if (fileId === this.activeFileId) return this.snapshotCache.unsaved;
+    const closed = this.closedFiles.get(fileId);
+
+    return closed !== undefined && closed.threads !== closed.saved;
+  }
+
+  private keepComments(fileId: FileId, threads: readonly CommentThread[]): StorageResult {
+    return this.options.filesOnDisk === true
+      ? { ok: true }
+      : saveLocalFileComments(fileId, threads);
+  }
+
+  /** Make `fileId` the open file and return the comments it had when it was last open. */
+  private switchFile(fileId: FileId): FileComments | undefined {
+    if (this.options.filesOnDisk === true && this.activeFileId !== null) {
+      this.closedFiles.set(this.activeFileId, { threads: this.threads, saved: this.savedThreads });
+    }
+
+    const kept = this.closedFiles.get(fileId);
+    this.closedFiles.delete(fileId);
+    this.activeFileId = fileId;
+
+    return kept;
   }
 
   /** Show a dismissible comment warning. */
@@ -414,19 +458,23 @@ export class CommentStore {
 
     if (this.activeFileId === fileId && !leftRoom) return;
     this.roomId = null;
-    this.activeFileId = fileId;
+    const kept = this.switchFile(fileId);
+
+    const stored =
+      this.options.filesOnDisk === true ? (kept?.threads ?? []) : loadLocalFileComments(fileId);
+
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
     this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
-    this.confirmed = leftRoom ? this.threads : loadLocalFileComments(fileId);
+    this.confirmed = leftRoom ? this.threads : stored;
     this.pending = [];
     this.threads = this.confirmed;
-    this.savedThreads = leftRoom ? [] : this.confirmed;
+    this.savedThreads = leftRoom ? [] : (kept?.saved ?? this.confirmed);
 
-    if (leftRoom) saveLocalFileComments(fileId, this.confirmed);
+    if (leftRoom) this.keepComments(fileId, this.confirmed);
     this.readTimestamps = loadCommentReadState("file:" + fileId);
     this.notice = null;
     this.emit();
@@ -435,7 +483,7 @@ export class CommentStore {
   /** Replace local comment threads after opening a `.draftroom.json` file or creating a blank file. */
   loadOpenedFileComments(fileId: FileId, threads: readonly CommentThread[]): void {
     if (this.collabClient !== null) return;
-    this.activeFileId = fileId;
+    this.switchFile(fileId);
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
@@ -448,7 +496,7 @@ export class CommentStore {
     this.savedThreads = threads;
     this.readTimestamps = loadCommentReadState("file:" + fileId);
     this.notice = null;
-    saveLocalFileComments(fileId, threads);
+    this.keepComments(fileId, threads);
     this.emit();
   }
 
@@ -719,7 +767,7 @@ export class CommentStore {
       this.notice = null;
 
       if (this.activeFileId !== null) {
-        const saved = saveLocalFileComments(this.activeFileId, this.threads);
+        const saved = this.keepComments(this.activeFileId, this.threads);
 
         if (!saved.ok) this.notice = saved.reason;
       }
@@ -948,4 +996,4 @@ export class CommentStore {
 }
 
 /** Singleton comment store for the active editor session. */
-export const commentStore = new CommentStore();
+export const commentStore = new CommentStore({ filesOnDisk: desktopKey !== undefined });

@@ -83,8 +83,17 @@ export const desktopIpcChannels = {
   roomState: "desktop:room-state",
 } as const;
 
-/** Settlement outcome reported by the editor after a Save or Save As attempt. */
-export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed", "dirty"]);
+/**
+ * Settlement outcome reported by the editor after a Save or Save As attempt. `other-files` means
+ * the open file was saved, but another file in this tab still holds unsaved work.
+ */
+export const IpcSaveOutcome = Schema.Literals([
+  "saved",
+  "cancelled",
+  "failed",
+  "dirty",
+  "other-files",
+]);
 
 /** Validated renderer-to-main save settlement payload. */
 export const IpcSaveResultPayload = Schema.Struct({
@@ -330,7 +339,10 @@ export const DesktopRequest = Schema.TaggedUnion({
     dirty: Schema.Boolean,
     conflict: Schema.Boolean,
   },
+  /** The open file has no copy on disk. */
   Detach: {},
+  /** Another file of the tab is open now. An empty path means it is not on disk yet. */
+  Attach: { path: Schema.String },
   Open: { path: Schema.NonEmptyString },
   Keep: { path: Schema.NonEmptyString },
   Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },

@@ -814,3 +814,46 @@ it("disconnects an environment key without deleting the key saved in the profile
     await profile.remove();
   }
 });
+
+it("follows the disk copy of the open file and remembers the others", async () => {
+  const temp = await fixture();
+  const mill = join(temp.root, "mill.draftroom");
+  const copy = join(temp.root, "copy.draftroom");
+  await atomicWrite(mill, source("Mill"));
+  const app = await start(temp.root, temp.dist);
+
+  try {
+    const ws = connect(app.url);
+    await message(ws);
+    expect(await exchange(ws, request.Open.make({ path: mill }))).toMatchObject({ _tag: "Opened" });
+
+    // A file without a copy on disk cannot save over the one that was open before.
+    ws.send(JSON.stringify(request.Dirty.make({ dirty: true })));
+    ws.send(JSON.stringify(request.Attach.make({ path: "" })));
+
+    const save = (path: string, name: string) =>
+      exchange(ws, request.Save.make({ path, source: source(name), overwrite: false }));
+
+    expect(await save(mill, "Copy")).toMatchObject({ _tag: "Exists" });
+    expect(await readText(mill)).toBe(source("Mill"));
+    expect(app.host.dirty()).toBe(true);
+    expect(await save(copy, "Copy")).toMatchObject({ _tag: "Saved", path: copy });
+
+    // Back in the first file, Save writes to its own path without asking.
+    ws.send(JSON.stringify(request.Attach.make({ path: mill })));
+    expect(await save(mill, "Mill two")).toMatchObject({ _tag: "Saved", path: mill });
+    expect(await readText(copy)).toBe(source("Copy"));
+
+    // A change made while the file was not open is reported when it opens again.
+    await atomicWrite(copy, source("Outside"));
+    expect(await exchange(ws, request.Attach.make({ path: copy }))).toMatchObject({
+      _tag: "Changed",
+      path: copy,
+    });
+    expect(await save(copy, "Mine")).toMatchObject({ _tag: "SaveConflict" });
+    expect(await readText(copy)).toBe(source("Outside"));
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});

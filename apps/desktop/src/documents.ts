@@ -36,6 +36,8 @@ function read(path: Path) {
 /** Serialize watcher callbacks with saves so a rename never conflicts with its own writer. */
 export function documents(settings: Settings, send: (message: typeof DesktopEvent.Type) => void) {
   const lock = Semaphore.makeUnsafe(1);
+  /** Disk contents as this tab last knew them, for files that are not open now. */
+  const baselines = new Map<string, string | null>();
   let active: Active | undefined;
   let dirty = false;
   let closed = false;
@@ -182,36 +184,6 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     send(event.Command.make({ command }));
   }
 
-  const handle = Effect.fn("desktop.receive")(function* (text: string) {
-    const request = yield* decode(text);
-    yield* DesktopRequest.match(request, {
-      Command: ({ command }) => Effect.sync(() => dispatch(command)),
-      Dirty: ({ dirty: next }) =>
-        Effect.sync(() => {
-          dirty = next;
-        }),
-      Bounds: ({ bounds }) =>
-        settings
-          .move(bounds)
-          .pipe(
-            Effect.catchTag("DiskError", ({ message }) =>
-              Effect.sync(() => send(event.Warning.make({ message }))),
-            ),
-          ),
-      Detach: () => Effect.sync(detach),
-      Snapshot: () => Effect.void,
-      Open: ({ path }) => open(path),
-      Save: save,
-      SaveCopy: saveCopy,
-      Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {
-        if (active?.path !== path) return;
-        active.source = yield* read(active.path);
-        dirty = true;
-        send(event.Kept.make({ path }));
-      }),
-    });
-  });
-
   const restoreActive = Effect.fn("desktop.restoreActive")(function* (
     rawPath: string,
     diskBaseline: string | null,
@@ -243,6 +215,49 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     active = { path, source: diskBaseline, close };
     dirty = isDirty;
     yield* check(path);
+  });
+
+  /** Follow the disk copy of the file that is now open. Its last known contents still count. */
+  const attach = Effect.fn("desktop.attach")(function* (path: string) {
+    if ((active?.path ?? "") === path) return;
+
+    if (active !== undefined) baselines.set(active.path, active.source);
+    const unsaved = dirty;
+    // The earlier file must not stay active when the folder of the next one cannot be watched.
+    detach();
+    dirty = unsaved;
+    yield* restoreActive(path, baselines.get(path) ?? null, unsaved);
+  });
+
+  const handle = Effect.fn("desktop.receive")(function* (text: string) {
+    const request = yield* decode(text);
+    yield* DesktopRequest.match(request, {
+      Command: ({ command }) => Effect.sync(() => dispatch(command)),
+      Dirty: ({ dirty: next }) =>
+        Effect.sync(() => {
+          dirty = next;
+        }),
+      Bounds: ({ bounds }) =>
+        settings
+          .move(bounds)
+          .pipe(
+            Effect.catchTag("DiskError", ({ message }) =>
+              Effect.sync(() => send(event.Warning.make({ message }))),
+            ),
+          ),
+      Detach: () => Effect.sync(detach),
+      Attach: ({ path }) => attach(path),
+      Snapshot: () => Effect.void,
+      Open: ({ path }) => open(path),
+      Save: save,
+      SaveCopy: saveCopy,
+      Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {
+        if (active?.path !== path) return;
+        active.source = yield* read(active.path);
+        dirty = true;
+        send(event.Kept.make({ path }));
+      }),
+    });
   });
 
   return {

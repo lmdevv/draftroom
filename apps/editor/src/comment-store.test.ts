@@ -387,7 +387,8 @@ describe("CommentStore", () => {
 
   it("knows when a local file has comments that are not in its saved copy", () => {
     const store = new CommentStore();
-    store.loadOpenedFileComments(FileId.make("unsaved-comments"), []);
+    const fileId = FileId.make("unsaved-comments");
+    store.loadOpenedFileComments(fileId, []);
     expect(store.getSnapshot().unsaved).toBe(false);
 
     store.createThread({ anchor: pageAnchor, body: "First", attachments: [] });
@@ -395,9 +396,33 @@ describe("CommentStore", () => {
 
     const written = store.getThreadsForExport();
     store.createThread({ anchor: pageAnchor, body: "Added while saving", attachments: [] });
-    store.markSaved(written);
+    store.markSaved(fileId, written);
     expect(store.getSnapshot().unsaved).toBe(true);
-    store.markSaved(store.getThreadsForExport());
+    store.markSaved(fileId, store.getThreadsForExport());
     expect(store.getSnapshot().unsaved).toBe(false);
+  });
+
+  it("keeps the comments of files on disk apart without browser storage", () => {
+    const store = new CommentStore({ filesOnDisk: true });
+    const mill = FileId.make("disk-mill");
+    const copy = FileId.make("disk-copy");
+    store.loadOpenedFileComments(mill, []);
+    store.createThread({ anchor: pageAnchor, body: "On the mill", attachments: [] });
+
+    store.setActiveLocalFile(copy);
+    expect(store.getSnapshot().threads).toEqual([]);
+    expect(store.getSnapshot().unsaved).toBe(false);
+    expect(store.isUnsaved(mill)).toBe(true);
+
+    // A save can finish after another file was opened.
+    store.setActiveLocalFile(mill);
+    const written = store.getThreadsForExport();
+    expect(written[0]?.messages[0]?.body).toBe("On the mill");
+    store.setActiveLocalFile(copy);
+    store.markSaved(mill, written);
+    expect(store.isUnsaved(mill)).toBe(false);
+    store.setActiveLocalFile(mill);
+    expect(store.getSnapshot().unsaved).toBe(false);
+    expect(store.getThreadsForExport()).toBe(written);
   });
 });

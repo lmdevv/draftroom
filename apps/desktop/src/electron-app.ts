@@ -573,10 +573,21 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       return true;
     }
 
-    if (outcome === "dirty") {
+    if (outcome === "dirty" || outcome === "other-files") {
       tab.dirty = true;
       tab.dirtyRevision += 1;
       pushShellState(tab.window);
+
+      if (outcome === "other-files" && dialogs.showInfo !== undefined) {
+        await Effect.runPromise(
+          dialogs.showInfo(tab.window.win, {
+            title: "Unsaved Files",
+            message: "Other files in this tab are not saved yet.",
+            detail:
+              "Open each of them from the dashboard and save it. To close without them, close again and discard the changes.",
+          }),
+        );
+      }
 
       return false;
     }

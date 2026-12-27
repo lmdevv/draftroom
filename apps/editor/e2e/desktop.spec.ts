@@ -2837,3 +2837,177 @@ test("Desktop comments go with the file when it is shared, copied and taken out 
     await db.remove();
   }
 });
+
+/** Open a file from the dashboard. Its card must be in the folder shown first. */
+async function openFromDashboard(page: Page, name: string) {
+  await page.keyboard.press("Control+Shift+d");
+  await button(page, "Open " + name).click();
+  await expect(page.getByRole("dialog", { name: "Personal files" })).toHaveCount(0);
+  await expect(page.getByLabel("Document name")).toHaveValue(name);
+}
+
+async function renameDocument(page: Page, name: string) {
+  await page.getByLabel("Document name").fill(name);
+  await page.getByLabel("Document name").press("Enter");
+}
+
+test("Saving another dashboard file never replaces the disk file of the first one", async () => {
+  const info = test.info();
+  const profile = info.outputPath("dashboard-save-profile");
+  const mill = info.outputPath("Mill.draftroom");
+  const copy = info.outputPath("Copy.draftroom");
+  await mkdir(profile, { recursive: true });
+  await writeFile(mill, makeDoc("Mill"));
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const page = await firstEditorPage(electronApp);
+    const status = page.locator("header .status");
+    const tab = shell.locator('[role="tab"]');
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, mill);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await expect(tab).toHaveAttribute("title", mill);
+
+    // A duplicate from the menu has no place on disk yet, so Save asks for one.
+    await page.keyboard.press("Control+Shift+d");
+    await page.locator(".file-card", { hasText: "Mill" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+    await button(page, "Open Mill copy").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill copy");
+    await renameDocument(page, "Renamed copy");
+    await queueSave(electronApp, null);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Unsaved changes");
+    expect(await readFile(mill, "utf8")).toBe(makeDoc("Mill"));
+
+    await queueSave(electronApp, copy);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+    await expect(tab).toHaveAttribute("title", copy);
+    expect(await readSavedDesign(copy)).toMatchObject({ design: { name: "Renamed copy" } });
+    expect(await readFile(mill, "utf8")).toBe(makeDoc("Mill"));
+
+    // Each file keeps its own place on disk, and Save no longer asks.
+    await openFromDashboard(page, "Mill");
+    await expect(status).toHaveText("Saved");
+    await expect(tab).toHaveAttribute("title", mill);
+    await renameDocument(page, "Mill two");
+    await expect(status).toHaveText("Unsaved changes");
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+    expect(await readSavedDesign(mill)).toMatchObject({ design: { name: "Mill two" } });
+    expect(await readSavedDesign(copy)).toMatchObject({ design: { name: "Renamed copy" } });
+
+    // The older toolbar command and a new file are no different.
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "Select Mill two").click();
+    await button(page, "Duplicate files").click();
+    await button(page, "Open Mill two copy").click();
+    await queueSave(electronApp, null);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Unsaved changes");
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "New file").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await queueSave(electronApp, null);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Unsaved changes");
+    expect(await readSavedDesign(mill)).toMatchObject({ design: { name: "Mill two" } });
+    expect(await readSavedDesign(copy)).toMatchObject({ design: { name: "Renamed copy" } });
+  } finally {
+    await queueUnsavedClose(electronApp, "discard");
+    await electronApp.close();
+  }
+});
+
+async function postComment(page: Page, text: string) {
+  await page.keyboard.press("Escape");
+  await page.getByTestId("canvas").click({ position: { x: 12, y: 200 } });
+  await page.keyboard.press("c");
+  await page.getByTestId("canvas").click({ position: { x: 60, y: 260 } });
+  const composer = page.getByTestId("comment-composer");
+  await composer.getByLabel("New comment").fill(text);
+  await composer.getByRole("button", { name: "Post", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("v");
+}
+
+test("Each dashboard file keeps its disk changes, comments and unsaved work in its tab", async () => {
+  const info = test.info();
+  const profile = info.outputPath("dashboard-files-profile");
+  const mill = info.outputPath("Mill.draftroom");
+  const dock = info.outputPath("Dock.draftroom");
+  await mkdir(profile, { recursive: true });
+  await Promise.all([writeFile(mill, makeDoc("Mill")), writeFile(dock, makeDoc("Dock"))]);
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tabs = shell.locator('[role="tab"]');
+    const page = await firstEditorPage(electronApp);
+    const status = page.locator("header .status");
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, mill);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await postComment(page, "Check the mill");
+    await expect(status).toHaveText("Unsaved changes");
+
+    // Another tab has comments of its own.
+    await shell.getByLabel("New tab").click();
+    await expect(tabs).toHaveCount(2);
+    const otherId = await tabs.nth(1).getAttribute("data-tab-id");
+
+    if (otherId === null) throw new Error("Missing second tab ID");
+    const other = await editorPageForTab(electronApp, otherId);
+    await expect(other.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, dock);
+    await button(other, "Open document").click();
+    await expect(other.getByLabel("Document name")).toHaveValue("Dock");
+    await postComment(other, "Check the dock");
+    await other.keyboard.press("Control+s");
+    await expect(other.locator("header .status")).toHaveText("Saved");
+    await tabs.nth(0).click();
+
+    // Coming back to a file brings its own unsaved comments, not those of the other tab.
+    await page.keyboard.press("Control+Shift+d");
+    await button(page, "New file").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await openFromDashboard(page, "Mill");
+    await expect(status).toHaveText("Unsaved changes");
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+    const saved = await readSavedDesign(mill);
+    expect(saved.comments.map((thread) => thread.messages[0].body)).toEqual(["Check the mill"]);
+
+    // A change on disk while another file was open is still a conflict.
+    await openFromDashboard(page, "Untitled");
+    await writeFile(mill, makeDoc("Outside"));
+    await openFromDashboard(page, "Mill");
+    await expect(button(page, "Keep mine")).toBeVisible();
+    await renameDocument(page, "Mine");
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Unsaved changes");
+    expect(await readFile(mill, "utf8")).toBe(makeDoc("Outside"));
+    await button(page, "Keep mine").click();
+    await expect(button(page, "Keep mine")).toHaveCount(0);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+
+    // The new file is on no disk, so the tab still has unsaved work and does not close by itself.
+    await expect(tabs.nth(0)).toHaveAttribute("data-dirty", "true");
+    await queueUnsavedClose(electronApp, "save");
+    await page.keyboard.press("Control+w");
+    await expect
+      .poll(() => electronApp.evaluate(() => globalThis.draftroomTestHarness?.infoDialogs()))
+      .toMatchObject([{ message: "Other files in this tab are not saved yet." }]);
+    await expect(tabs).toHaveCount(2);
+    expect(await readSavedDesign(mill)).toMatchObject({ design: { name: "Mine" } });
+  } finally {
+    await queueUnsavedClose(electronApp, "discard");
+    await electronApp.close();
+  }
+});

@@ -658,7 +658,8 @@ function createHost(
               conflict: snap.conflict,
             };
             persistRecovery(tabId, entry);
-            options?.onTabDirtyChange?.(tabId, snap.dirty);
+            // Another file of this tab can hold unsaved work while the open one has none.
+            options?.onTabDirtyChange?.(tabId, snap.dirty || entry.files.dirty());
 
             return;
           }
