@@ -5,7 +5,18 @@ import { hasStack } from "./stack-style.ts";
 import { imageTypes } from "./import-image.ts";
 import { useRef, useState } from "react";
 import { Predicate, Struct } from "effect";
-import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
+import {
+  Plus,
+  ArrowLeftRight,
+  Eye,
+  EyeOff,
+  Pipette,
+  PanelsTopLeft,
+  MoreHorizontal,
+  PenTool,
+  Palette,
+  Eraser,
+} from "lucide-react";
 import {
   blendModes,
   borderStyles,
@@ -112,6 +123,8 @@ export function PaintControls({
   rendered,
   hasChildren,
   inFlow,
+  onExtractColors,
+  onRemoveBackground,
 }: {
   colorTokens: DesignFile["colorTokens"];
   paintMode: PaintMode;
@@ -125,6 +138,8 @@ export function PaintControls({
   rendered: Layer | undefined;
   hasChildren: boolean;
   inFlow: boolean;
+  onExtractColors?: ((layer: Layer, fill: ImageFill) => void) | undefined;
+  onRemoveBackground?: (() => void) | undefined;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [vectorizing, setVectorizing] = useState(false);
@@ -281,6 +296,12 @@ export function PaintControls({
                 edit={edit}
                 vectorizable={canVectorize(layer, hasChildren)}
                 onVectorize={() => setVectorizing(true)}
+                onExtractColors={
+                  onExtractColors !== undefined
+                    ? (imageFill) => onExtractColors(rendered ?? layer, imageFill)
+                    : undefined
+                }
+                onRemoveBackground={onRemoveBackground}
               />
               {vectorizing ? (
                 <VectorizeDialog
@@ -605,12 +626,18 @@ function ImageSettings({
   edit,
   vectorizable,
   onVectorize,
+  onExtractColors,
+  onRemoveBackground,
 }: {
   fill: ImageFill;
   edit: (patch: Partial<FillPaint>) => void;
   vectorizable: boolean;
   onVectorize: () => void;
+  onExtractColors?: ((fill: ImageFill) => void) | undefined;
+  onRemoveBackground?: (() => void) | undefined;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
   function fitImage(fit: ImageFill["fit"]) {
     edit({ fill: { ...Struct.omit(fill, ["crop"]), fit } });
   }
@@ -631,6 +658,62 @@ function ImageSettings({
           <button type="button" onClick={onVectorize}>
             Vectorize
           </button>
+        ) : null}
+        {onExtractColors !== undefined || onRemoveBackground !== undefined ? (
+          <div className="image-actions-wrap">
+            <button
+              type="button"
+              aria-label="More image actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title="More image actions"
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal aria-hidden="true" />
+            </button>
+            {menuOpen ? (
+              <div className="image-actions-popover" role="menu" aria-label="Image actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!vectorizable}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onVectorize();
+                  }}
+                >
+                  <PenTool aria-hidden="true" />
+                  Vectorize
+                </button>
+                {onExtractColors !== undefined ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onExtractColors(fill);
+                    }}
+                  >
+                    <Palette aria-hidden="true" />
+                    Extract colors
+                  </button>
+                ) : null}
+                {onRemoveBackground !== undefined ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRemoveBackground();
+                    }}
+                  >
+                    <Eraser aria-hidden="true" />
+                    Remove background
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : null}
         <small>Hold Ctrl or ⌘ and drag a resize handle to crop.</small>
       </div>

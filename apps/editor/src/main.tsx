@@ -1,7 +1,13 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
 import { GeneratePanel } from "./generate-panel.tsx";
-import { placeArtwork } from "./generate-image.ts";
+import { placeArtwork, type ImageTarget } from "./generate-image.ts";
+import { AiBar, type AiBarMode, type AiPlaceholder } from "./ai-bar.tsx";
+import { AiSettingsDialog } from "./ai-settings-dialog.tsx";
+import { fetchAiCatalog, getHostAiStatus, type AiHostState } from "./ai-client.ts";
+import { resolveCuratedCatalog, type AiCatalogStatus } from "./ai-models.ts";
+import { ExtractColorsDialog } from "./extract-colors-dialog.tsx";
+import { VectorizeDialog } from "./vectorize-dialog.tsx";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
@@ -67,6 +73,7 @@ import {
   type CommentAnchor,
   type CommentAttachment,
   type CommentThreadId,
+  type ImageFill,
   type Layer,
   type LayerId,
   type LayerOrder,
@@ -228,6 +235,33 @@ function Editor() {
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<AiBarMode | null>(null);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+
+  const [aiHostState, setAiHostState] = useState<AiHostState>({
+    hostAvailable: false,
+    configured: false,
+    source: "none",
+    encryptionAvailable: false,
+  });
+
+  const [aiCatalog, setAiCatalog] = useState<AiCatalogStatus>(() => resolveCuratedCatalog(null));
+  const [aiConsentAcknowledged, setAiConsentAcknowledged] = useState(false);
+  const [aiPlaceholders, setAiPlaceholders] = useState<readonly AiPlaceholder[]>([]);
+  const [offlineGeneratorSignal, setOfflineGeneratorSignal] = useState(0);
+  const [removeBgSignal, setRemoveBgSignal] = useState(0);
+
+  const [extractColorsTarget, setExtractColorsTarget] = useState<{
+    readonly layer: Layer;
+    readonly fill: ImageFill;
+  } | null>(null);
+
+  const [aiVectorizeTarget, setAiVectorizeTarget] = useState<{
+    readonly layer: Layer;
+    readonly fill: ImageFill;
+    readonly inFlow: boolean;
+  } | null>(null);
+
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
   const [shareDialog, setShareDialog] = useState(false);
 
@@ -1436,6 +1470,48 @@ function Editor() {
     desktopFamilies: desktop?.families ?? noDesktopFamilies,
   });
 
+  useEffect(() => {
+    if (aiMode === null && !aiSettingsOpen) return undefined;
+    let cancelled = false;
+
+    void Effect.runPromise(getHostAiStatus()).then((status) => {
+      if (!cancelled) setAiHostState(status);
+
+      return undefined;
+    });
+
+    if (aiMode !== null) {
+      void Effect.runPromise(fetchAiCatalog()).then((catalog) => {
+        if (!cancelled) setAiCatalog(catalog);
+
+        return undefined;
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [aiMode, aiSettingsOpen]);
+
+  useEffect(() => {
+    if (viewer) {
+      setAiMode(null);
+      setAiSettingsOpen(false);
+      setAiPlaceholders([]);
+    }
+  }, [viewer]);
+
+  const toggleAiMode = useCallback((next: AiBarMode) => {
+    setShaderMenuOpen(false);
+    setAiMode((current) => (current === next ? null : next));
+  }, []);
+
+  const triggerRemoveBackground = useCallback(() => {
+    setShaderMenuOpen(false);
+    setAiMode((current) => current ?? "image");
+    setRemoveBgSignal((count) => count + 1);
+  }, []);
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
@@ -1445,6 +1521,9 @@ function Editor() {
       dashboard ||
       snapshotDialog ||
       figmaImagesDialog ||
+      aiSettingsOpen ||
+      extractColorsTarget !== null ||
+      aiVectorizeTarget !== null ||
       sample !== null ||
       e.defaultPrevented ||
       e.isComposing ||
@@ -1454,6 +1533,16 @@ function Editor() {
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
+
+    if (!viewer && command && e.shiftKey && !e.altKey && (e.code === "KeyI" || e.code === "KeyJ")) {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) {
+        toggleAiMode(e.code === "KeyJ" ? "svg" : "image");
+      }
+
+      return;
+    }
 
     if (isEditing(e.target)) {
       if (desktop && command && !e.altKey && ["n", "o", "s"].includes(key)) {
@@ -2343,6 +2432,7 @@ function Editor() {
             <GeneratePanel
               key={directory.current.id}
               fresh={fresh}
+              openSignal={offlineGeneratorSignal}
               target={
                 selection.size === 1 &&
                 first &&
@@ -2534,6 +2624,31 @@ function Editor() {
           stage={main.current}
           cursorsHidden={cursorsHidden}
         />
+        {aiPlaceholders.map((item) => {
+          const labelByState: Record<AiPlaceholder["state"], string> = {
+            generating: "Generating…",
+            done: "Ready",
+            failed: "Failed",
+          };
+
+          return (
+            <div
+              key={item.id}
+              className="ai-placeholder"
+              data-ai-placeholder={item.id}
+              data-ai-placeholder-state={item.state}
+              style={{
+                left: String(item.x * camera.zoom + camera.x) + "px",
+                top: String(item.y * camera.zoom + camera.y) + "px",
+                width: String(Math.max(48, item.width * camera.zoom)) + "px",
+                height: String(Math.max(48, item.height * camera.zoom)) + "px",
+              }}
+            >
+              <span className="ai-placeholder-label">{item.label}</span>
+              <span className="ai-placeholder-state">{labelByState[item.state]}</span>
+            </div>
+          );
+        })}
         <CommentOverlay
           design={design}
           sheet={sheet}
@@ -2762,14 +2877,100 @@ function Editor() {
             {shaderMenuOpen ? (
               <ShaderMenu onSelect={placeShader} onClose={() => setShaderMenuOpen(false)} />
             ) : null}
+            {aiMode !== null ? (
+              <AiBar
+                mode={aiMode}
+                onModeChange={setAiMode}
+                onClose={() => setAiMode(null)}
+                hostState={aiHostState}
+                catalog={aiCatalog}
+                consentAcknowledged={aiConsentAcknowledged}
+                onAcknowledgeConsent={() => setAiConsentAcknowledged(true)}
+                onOpenSettings={() => setAiSettingsOpen(true)}
+                onOpenOfflineGenerator={() => setOfflineGeneratorSignal((count) => count + 1)}
+                scene={tree}
+                selectedLayers={members}
+                selectedImageTarget={
+                  selection.size === 1 &&
+                  first &&
+                  activePaint &&
+                  !Predicate.isString(activePaint.fill) &&
+                  activePaint.fill.kind === "image"
+                    ? ({
+                        layer: first,
+                        index: fillIndex,
+                        image: activePaint.fill,
+                      } satisfies ImageTarget)
+                    : undefined
+                }
+                selectedImageHasChildren={first !== undefined && tree.children.has(first.id)}
+                viewportCenter={() => {
+                  const stage = main.current;
+
+                  return stage === null
+                    ? { x: 256, y: 256 }
+                    : toWorld(camera, {
+                        x: stage.clientWidth / 2,
+                        y: stage.clientHeight / 2,
+                      });
+                }}
+                fresh={fresh}
+                readOnly={viewer}
+                fileToken={activeFile}
+                pageId={design.activePageId}
+                onPlaceholdersChange={setAiPlaceholders}
+                onSelectPlaced={selectPasted}
+                onVectorizeSelected={() => {
+                  if (
+                    first !== undefined &&
+                    activePaint !== undefined &&
+                    !Predicate.isString(activePaint.fill) &&
+                    activePaint.fill.kind === "image"
+                  ) {
+                    const renderedLayer = tree.byId.get(first.id) ?? first;
+
+                    const parentLayer =
+                      first.parent === null ? undefined : tree.byId.get(first.parent);
+
+                    const inFlow = parentLayer?.layout !== undefined && first.pins == null;
+
+                    setAiVectorizeTarget({
+                      layer: renderedLayer,
+                      fill: activePaint.fill,
+                      inFlow,
+                    });
+                  }
+                }}
+                onExtractColorsSelected={() => {
+                  if (
+                    first !== undefined &&
+                    activePaint !== undefined &&
+                    !Predicate.isString(activePaint.fill) &&
+                    activePaint.fill.kind === "image"
+                  ) {
+                    setExtractColorsTarget({
+                      layer: tree.byId.get(first.id) ?? first,
+                      fill: activePaint.fill,
+                    });
+                  }
+                }}
+                removeBgSignal={removeBgSignal}
+              />
+            ) : null}
             <Toolbar
               tool={temporaryNavigation === "pan" ? "Hand" : tool}
               choose={(next) => {
                 setShaderMenuOpen(false);
+                setAiMode(null);
                 selectTool(next);
               }}
               shadersOpen={shaderMenuOpen}
-              onToggleShaders={() => setShaderMenuOpen((open) => !open)}
+              onToggleShaders={() => {
+                setAiMode(null);
+                setShaderMenuOpen((open) => !open);
+              }}
+              aiMode={aiMode}
+              onToggleAi={toggleAiMode}
             />
           </>
         )}
@@ -2854,9 +3055,42 @@ function Editor() {
             selection={selection}
             duplicate={duplicate}
             remove={remove}
+            onExtractColors={(layer, fill) => setExtractColorsTarget({ layer, fill })}
+            onRemoveBackground={triggerRemoveBackground}
           />
         </DesktopFonts>
       )}
+      {aiSettingsOpen ? (
+        <AiSettingsDialog
+          hostState={aiHostState}
+          onHostStateChange={setAiHostState}
+          onOpenOfflineGenerator={() => setOfflineGeneratorSignal((count) => count + 1)}
+          onClose={() => setAiSettingsOpen(false)}
+        />
+      ) : null}
+      {extractColorsTarget !== null ? (
+        <ExtractColorsDialog
+          layer={extractColorsTarget.layer}
+          fill={extractColorsTarget.fill}
+          fresh={fresh}
+          onPlaced={(rootId) => selectPasted([rootId])}
+          onClose={() => setExtractColorsTarget(null)}
+        />
+      ) : null}
+      {aiVectorizeTarget !== null ? (
+        <VectorizeDialog
+          layer={aiVectorizeTarget.layer}
+          fill={aiVectorizeTarget.fill}
+          inFlow={aiVectorizeTarget.inFlow}
+          fresh={fresh}
+          onCommit={async (built) => {
+            const createdId = await session.vectorizeLayer(aiVectorizeTarget.layer.id, built);
+
+            if (createdId !== undefined) selectPasted([createdId]);
+          }}
+          onClose={() => setAiVectorizeTarget(null)}
+        />
+      ) : null}
     </>
   );
 }

@@ -1,0 +1,153 @@
+.extract-colors-dialog {
+  width: min(440px, 94vw);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px 20px;
+  background: white;
+  color: #242429;
+  box-shadow: 0 18px 56px #14122c30;
+}
+
+.extract-colors-dialog::backdrop {
+  background: #14122c4d;
+}
+
+.extract-colors-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.extract-colors-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  gap: 8px;
+}
+
+.extract-colors-head h2 svg {
+  color: var(--accent);
+}
+
+.extract-colors-subtitle {
+  margin: 0 0 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.extract-colors-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+
+.extract-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+
+.extract-color-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid #00000018;
+  flex-shrink: 0;
+}
+
+.extract-color-hex {
+  font-family: "JetBrains Mono Variable", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  margin-right: auto;
+}
+
+.extract-color-share {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.extract-color-copy {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: white;
+  border: 1px solid var(--line);
+}
+
+.extract-colors-status {
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.extract-colors-error {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: #b42318;
+}
+
+.extract-colors-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.extract-colors-secondary {
+  background: var(--soft);
+  color: inherit;
+  padding: 7px 12px;
+}
+
+.extract-colors-primary {
+  background: var(--accent);
+  color: white;
+  padding: 7px 12px;
+}
+
+.extract-colors-primary:hover:not(:disabled) {
+  background: #5038c7;
+}
+
+@media (prefers-color-scheme: dark) {
+  .extract-colors-dialog {
+    background: #1c1d24;
+    color: #f0f1f7;
+    border-color: #323442;
+  }
+
+  .extract-colors-subtitle,
+  .extract-color-share,
+  .extract-colors-status {
+    color: #a1a4b6;
+  }
+
+  .extract-color-row,
+  .extract-colors-secondary {
+    background: #272934;
+    color: #f0f1f7;
+  }
+
+  .extract-color-copy {
+    background: #1c1d24;
+    border-color: #3a3d4d;
+    color: #f0f1f7;
+  }
+
+  .extract-color-swatch {
+    border-color: #ffffff26;
+  }
+
+  .extract-colors-error {
+    color: #f9867b;
+  }
+}

@@ -1,5 +1,5 @@
 import "./generate-panel.css";
-import { useRef, useState, type ReactElement, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type ReactElement, type SubmitEvent } from "react";
 import { Effect, Schema, Predicate } from "effect";
 import { Sparkles, X, Image as ImageIcon, PenTool, Film } from "lucide-react";
 import type { LayerId } from "@draftroom/core";
@@ -22,6 +22,7 @@ type Props = {
   readonly fresh: () => LayerId;
   readonly target: ImageTarget | undefined;
   readonly commit: (preview: Preview, target?: ImageTarget) => void;
+  readonly openSignal?: number;
 };
 
 type Result =
@@ -34,13 +35,26 @@ const isStyle = Schema.is(Artwork.fields.style);
 const isMotion = Schema.is(Artwork.fields.motion);
 
 /** The form retains settings within this file. Only an explicit insertion changes history. */
-export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
+export function GeneratePanel({ fresh, target, commit, openSignal = 0 }: Props): ReactElement {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<symbol | null>(null);
+  const lastOpenSignal = useRef(openSignal);
   const [format, setFormat] = useState<Artwork["format"]>("png");
   const [width, setWidth] = useState(String(defaults.width));
   const [height, setHeight] = useState(String(defaults.height));
   const [result, setResult] = useState<Result>({ status: "idle" });
+
+  useEffect(() => {
+    if (openSignal === lastOpenSignal.current) return;
+    lastOpenSignal.current = openSignal;
+
+    if (target) {
+      setWidth(String(Math.min(2048, Math.max(16, target.image.width))));
+      setHeight(String(Math.min(2048, Math.max(16, target.image.height))));
+    }
+
+    if (dialog.current !== null && !dialog.current.open) dialog.current.showModal();
+  }, [openSignal, target]);
   const animated = format === "gif";
   const editable = target && format !== "svg" ? target : undefined;
   const preview = result.status === "ready" ? result.preview : null;

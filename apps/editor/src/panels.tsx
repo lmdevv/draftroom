@@ -35,10 +35,12 @@ import {
   PenTool,
   Pin as PinIcon,
   Sparkles,
+  Spline,
   Square,
   Trash2,
   Type,
   Ungroup,
+  Wand2,
 } from "lucide-react";
 import {
   activePage,
@@ -46,11 +48,13 @@ import {
   isBreakpointArtboard,
   typographyOf,
   type DesignFile,
+  type ImageFill,
   movableLayer,
   type Layer,
   type LayerId,
   type LayerOrder,
 } from "@draftroom/core";
+import type { AiBarMode } from "./ai-bar.tsx";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
@@ -107,11 +111,15 @@ export function Toolbar({
   choose,
   shadersOpen = false,
   onToggleShaders,
+  aiMode = null,
+  onToggleAi,
 }: {
   tool: Tool;
   choose: (tool: Tool) => void;
   shadersOpen?: boolean;
   onToggleShaders?: () => void;
+  aiMode?: AiBarMode | null;
+  onToggleAi?: (mode: AiBarMode) => void;
 }) {
   return (
     <div className="toolbar">
@@ -123,7 +131,7 @@ export function Toolbar({
           <button
             key={name}
             aria-label={label}
-            aria-pressed={name === tool && !shadersOpen}
+            aria-pressed={name === tool && !shadersOpen && aiMode === null}
             title={label + " (" + key.toUpperCase() + ")"}
             onClick={() => choose(name)}
           >
@@ -144,6 +152,34 @@ export function Toolbar({
         >
           <Sparkles size={19} />
         </button>
+      ) : null}
+      {onToggleAi !== undefined ? (
+        <>
+          <button
+            type="button"
+            data-ai-trigger="image"
+            aria-label="Create image"
+            aria-keyshortcuts="Control+Shift+I Meta+Shift+I"
+            aria-pressed={aiMode === "image"}
+            aria-expanded={aiMode === "image"}
+            title="Create image (Shift+Cmd/Ctrl+I)"
+            onClick={() => onToggleAi("image")}
+          >
+            <Wand2 size={19} />
+          </button>
+          <button
+            type="button"
+            data-ai-trigger="svg"
+            aria-label="Create SVG"
+            aria-keyshortcuts="Control+Shift+J Meta+Shift+J"
+            aria-pressed={aiMode === "svg"}
+            aria-expanded={aiMode === "svg"}
+            title="Create SVG (Shift+Cmd/Ctrl+J)"
+            onClick={() => onToggleAi("svg")}
+          >
+            <Spline size={19} />
+          </button>
+        </>
       ) : null}
     </div>
   );
@@ -893,6 +929,8 @@ type Details = {
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
   removeLayout: (() => void) | undefined;
+  onExtractColors?: ((layer: Layer, fill: ImageFill) => void) | undefined;
+  onRemoveBackground?: (() => void) | undefined;
 };
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
@@ -928,6 +966,8 @@ export function Inspector({
   ungroup,
   wrap,
   removeLayout,
+  onExtractColors,
+  onRemoveBackground,
 }: Details) {
   const { colorTokens, typographyTokens, numberVariables } = design;
   const first = layers[0];
@@ -1481,6 +1521,8 @@ export function Inspector({
           rendered={scene.byId.get(first.id)}
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
+          onExtractColors={onExtractColors}
+          onRemoveBackground={onRemoveBackground}
         />
         <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (
