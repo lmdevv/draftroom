@@ -46,6 +46,13 @@ test("client setup configures a supported MCP client, verifies connection and re
   await expect(snippet).toContainText("Bearer <token>");
   await expect(button(page, "Copy setup")).toHaveCount(0);
 
+  await button(page, "Create a simple Hello World frame in Draftroom").click();
+  await expect(page.getByText("Prompt copied. Paste it into your agent.")).toBeVisible();
+
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "Create a simple Hello World frame in Draftroom",
+  );
+
   await clientSelect.selectOption("cursor");
   await expect(snippet).toContainText('"mcpServers"');
   await expect(snippet).toContainText("Bearer <token>");

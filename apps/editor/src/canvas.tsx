@@ -165,7 +165,7 @@ type View = {
   setSelection: (selection: Set<LayerId>) => void;
   resizeSelection: (action: ResizeAction, side?: Side) => void;
   rightClickPan: boolean;
-  openMenu: (kind: "layers" | "canvas", at: Point) => void;
+  openMenu: (kind: "layers" | "canvas", at: Point, under: readonly Layer[]) => void;
   commitCopies: (copy: CopyDrop) => void;
   onCommentClick?: (input: {
     readonly world: Point;
@@ -486,6 +486,9 @@ export function Canvas({
                       });
                       setSelection(new Set([layer.id]));
                     }
+                  } else if (patch?.text === "" && layer.sourceNodeId === undefined) {
+                    // An empty text would stay behind as an invisible layer.
+                    session.dispatch({ kind: "remove", ids: new Set([layer.id]) });
                   } else if (patch)
                     session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
                   setEditing(null);
@@ -818,7 +821,7 @@ export function Canvas({
       : menuSelection(element, active, at, selection, deepSelection ? "deep" : "shallow");
 
     if (next !== selection) setSelection(new Set(next));
-    openMenu(next.size === 0 ? "canvas" : "layers", at);
+    openMenu(next.size === 0 ? "canvas" : "layers", at, layersAt(element, active, at).layers);
   }
 
   function begin(e: PointerEvent<HTMLDivElement>) {

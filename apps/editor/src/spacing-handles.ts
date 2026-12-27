@@ -337,18 +337,27 @@ export type SpacingDragResult = {
   readonly reading: string;
 };
 
-/** Compute the next flex layout and readout for a local-space handle drag. */
+/** With Shift, a drag stops at multiples of this many pixels. */
+const spacingStep = 8;
+
+/**
+ * Compute the next flex layout and readout for a local-space handle drag. A handle sits in the
+ * middle of its space, so the space grows by twice the travel to keep the handle under the pointer.
+ */
 export function dragSpacingLayout(
   layout: FlexLayout,
   kind: SpacingHandleKind,
   localDelta: Point,
-  options: { readonly symmetric?: boolean; readonly allSides?: boolean } = {},
+  options: { readonly symmetric?: boolean; readonly stepped?: boolean } = {},
 ): SpacingDragResult {
   const row = layout.direction === "row";
+  const step = options.stepped === true ? spacingStep : 1;
+
+  const spaced = (from: number, travel: number) =>
+    Math.max(0, Math.round((from + travel * 2) / step) * step);
 
   if (kind === "gap") {
-    const delta = row ? localDelta.x : localDelta.y;
-    const gap = Math.max(0, Math.round(layout.gap + delta));
+    const gap = spaced(layout.gap, row ? localDelta.x : localDelta.y);
 
     return {
       layout: { ...layout, gap },
@@ -357,9 +366,9 @@ export function dragSpacingLayout(
     };
   }
 
-  if (kind === "line-gap" && layout.wrap !== undefined) {
-    const delta = row ? localDelta.y : localDelta.x;
-    const gap = Math.max(0, Math.round(layout.wrap.gap + delta));
+  if (kind === "line-gap") {
+    if (layout.wrap === undefined) return { layout, value: 0, reading: "Line gap · 0px" };
+    const gap = spaced(layout.wrap.gap, row ? localDelta.y : localDelta.x);
 
     return {
       layout: { ...layout, wrap: { ...layout.wrap, gap } },
@@ -368,57 +377,45 @@ export function dragSpacingLayout(
     };
   }
 
-  const allSides = options.allSides === true;
   const symmetric = options.symmetric === true;
   const current = paddingOf(layout);
-  let next = { ...current };
-  let value = current.top;
-  let label = "Padding";
+
+  const change = (value: number, label: string, axis: string, sides: Partial<PaddingSides>) => ({
+    layout: withPadding(layout, { ...current, ...sides }),
+    value,
+    reading: (symmetric ? "Padding " + axis : label) + " · " + String(value) + "px",
+  });
 
   switch (kind) {
-    case "padding-top":
-      value = Math.max(0, Math.round(current.top + localDelta.y));
-      label = allSides ? "Padding" : symmetric ? "Padding Y" : "Top padding";
-      next = allSides
-        ? { top: value, right: value, bottom: value, left: value }
-        : symmetric
-          ? { ...current, top: value, bottom: value }
-          : { ...current, top: value };
-      break;
-    case "padding-bottom":
-      value = Math.max(0, Math.round(current.bottom - localDelta.y));
-      label = allSides ? "Padding" : symmetric ? "Padding Y" : "Bottom padding";
-      next = allSides
-        ? { top: value, right: value, bottom: value, left: value }
-        : symmetric
-          ? { ...current, top: value, bottom: value }
-          : { ...current, bottom: value };
-      break;
-    case "padding-left":
-      value = Math.max(0, Math.round(current.left + localDelta.x));
-      label = allSides ? "Padding" : symmetric ? "Padding X" : "Left padding";
-      next = allSides
-        ? { top: value, right: value, bottom: value, left: value }
-        : symmetric
-          ? { ...current, left: value, right: value }
-          : { ...current, left: value };
-      break;
-    case "padding-right":
-      value = Math.max(0, Math.round(current.right - localDelta.x));
-      label = allSides ? "Padding" : symmetric ? "Padding X" : "Right padding";
-      next = allSides
-        ? { top: value, right: value, bottom: value, left: value }
-        : symmetric
-          ? { ...current, left: value, right: value }
-          : { ...current, right: value };
-      break;
-    case "line-gap":
-      break;
+    case "padding-top": {
+      const top = spaced(current.top, localDelta.y);
+
+      return change(top, "Top padding", "Y", symmetric ? { top, bottom: top } : { top });
+    }
+
+    case "padding-bottom": {
+      const bottom = spaced(current.bottom, -localDelta.y);
+
+      return change(
+        bottom,
+        "Bottom padding",
+        "Y",
+        symmetric ? { top: bottom, bottom } : { bottom },
+      );
+    }
+
+    case "padding-left": {
+      const left = spaced(current.left, localDelta.x);
+
+      return change(left, "Left padding", "X", symmetric ? { left, right: left } : { left });
+    }
+
+    case "padding-right": {
+      const right = spaced(current.right, -localDelta.x);
+
+      return change(right, "Right padding", "X", symmetric ? { left: right, right } : { right });
+    }
   }
 
-  return {
-    layout: withPadding(layout, next),
-    value,
-    reading: label + " · " + String(value) + "px",
-  };
+  return kind satisfies never;
 }

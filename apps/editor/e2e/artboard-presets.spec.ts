@@ -11,6 +11,19 @@ async function empty(page: Page) {
   await expect(page.locator(".camera > [data-id]")).toHaveCount(0);
 }
 
+/** Choose a size in its group. Groups are closed when the panel opens. */
+async function pick(page: Page, group: string, name: string) {
+  const panel = page.getByRole("complementary", { name: "Artboards" });
+  await panel.locator("summary", { hasText: group }).click();
+  await panel.getByRole("button", { name, exact: true }).click();
+}
+
+async function left(page: Page, index: number) {
+  const root = page.locator(".camera > [data-id]").nth(index);
+
+  return parseFloat(await root.evaluate((node) => getComputedStyle(node).left));
+}
+
 async function expectBoard(page: Page, name: string, width: number, height: number) {
   const root = page.locator(".camera > [data-id]").last();
   await expect(root).toHaveCSS("width", String(width) + "px");
@@ -21,26 +34,33 @@ async function expectBoard(page: Page, name: string, width: number, height: numb
   await expect(button(page, "Select")).toHaveAttribute("aria-pressed", "true");
 }
 
-test("Frame offers desktop, tablet, phone and social sizes and places each outside earlier artwork", async ({
+test("Frame offers desktop, tablet, phone and social sizes and places each beside the last", async ({
   page,
 }, info) => {
   await empty(page);
 
-  async function insert(name: string, width: number, height: number, left: number) {
-    await page.keyboard.press("f");
-    const choice = button(page, name);
-    await expect(choice).toBeVisible();
+  const boards = [
+    ["Desktop", "MacBook Air", 1280, 832],
+    ["Tablet", "iPad mini 8.3″", 744, 1133],
+    ["Phone", "iPhone 16e", 390, 844],
+    ["Social media", "YouTube thumbnail", 1280, 720],
+  ] as const;
 
-    if (left === 0) await page.screenshot({ path: info.outputPath("ap-sizes.png") });
-    await choice.click();
+  async function insert([group, name, width, height]: (typeof boards)[number]) {
+    await page.keyboard.press("f");
+    await pick(page, group, name);
     await expectBoard(page, name, width, height);
-    await expect(page.locator(".camera > [data-id]").last()).toHaveCSS("left", String(left) + "px");
   }
 
-  await insert("Desktop", 1440, 900, 0);
-  await insert("Portrait tablet", 768, 1024, 1480);
-  await insert("Phone", 390, 844, 2288);
-  await insert("YouTube thumbnail", 1280, 720, 2718);
+  await insert(boards[0]);
+  await insert(boards[1]);
+  await insert(boards[2]);
+  await insert(boards[3]);
+
+  // Each one stands 20 px to the right of the last.
+  expect(await left(page, 1)).toBe((await left(page, 0)) + 1300);
+  expect(await left(page, 2)).toBe((await left(page, 1)) + 764);
+  expect(await left(page, 3)).toBe((await left(page, 2)) + 410);
 
   const roots = page.locator(".camera > [data-id]");
   await button(page, "Undo").click();
@@ -118,17 +138,22 @@ test("a selected child cannot capture a preset, even in a rotated responsive fra
   });
   await button(page, "Leaf").click();
   await page.keyboard.press("f");
-  await button(page, "Square post").press("Enter");
-  await expectBoard(page, "Square post", 1080, 1080);
-  // The 200 by 400 frame rotates around (100, 200), putting its right edge at 300.
-  await expect(page.locator(".camera > [data-id]").last()).toHaveCSS("left", "340px");
+  await page.locator("summary", { hasText: "Social media" }).press("Enter");
+  await button(page, "Instagram square").press("Enter");
+  await expectBoard(page, "Instagram square", 1080, 1080);
   await expect(page.locator('[data-id="reed"] [data-id="leaf"]')).toHaveCount(1);
+  const reed = await page.locator('[data-id="reed"]').boundingBox();
+  const board = await page.locator(".camera > [data-id]").last().boundingBox();
+
+  if (!reed || !board) throw new Error("Missing artboards");
+  // The rotated frame is 400 wide and 200 high on screen. The new one must not cover any of it.
+  expect(board.x >= reed.x + reed.width || board.y >= reed.y + reed.height).toBe(true);
 });
 
 test("the Frame tool still draws custom nested frames on the canvas", async ({ page }) => {
   await empty(page);
   await page.keyboard.press("f");
-  await button(page, "Laptop").click();
+  await pick(page, "Desktop", "MacBook Air");
   await button(page, "Frame").click();
   const parent = page.locator(".camera > [data-id]");
   const box = await parent.boundingBox();
@@ -158,28 +183,86 @@ test("compact presets stay usable with an invalid height and a repeated size", a
   await expect(height).toBeFocused();
   await expect(panel.getByRole("alert")).toContainText("height");
   await page.screenshot({ path: info.outputPath("ap-compact.png") });
-  const choice = panel.getByRole("button", { name: "YouTube thumbnail" });
-  await choice.click();
+  await pick(page, "Social media", "YouTube thumbnail");
   await page.keyboard.press("f");
-  await choice.click();
+  await pick(page, "Social media", "YouTube thumbnail");
   const frames = page.locator('.camera > [data-name="YouTube thumbnail"]');
   await expect(frames).toHaveCount(2);
-  await expect(frames.last()).toHaveCSS("left", "1320px");
+  expect(await left(page, 1)).toBe((await left(page, 0)) + 1300);
   await button(page, "Undo").click();
   await expect(frames).toHaveCount(1);
 });
 
-for (const [name, width, height] of [
-  ["Slide 16:9", 1920, 1080],
-  ["Large watch", 208, 248],
-  ["A4", 794, 1123],
-  ["US Letter", 816, 1056],
+for (const [group, name, width, height] of [
+  ["Presentation", "Slide 16:9", 1920, 1080],
+  ["Smartwatch", "Apple Watch 46mm", 208, 248],
+  ["Paper", "A4", 595, 842],
+  ["Paper", "Letter", 612, 792],
 ] as const)
   test("Frame offers a " + name + " size", async ({ page }, info) => {
     await empty(page);
     await page.keyboard.press("f");
-    await button(page, name).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath("ap-more-sizes.png") });
-    await button(page, name).click();
+    await pick(page, group, name);
     await expectBoard(page, name, width, height);
+    await page.keyboard.press("f");
+    await page.locator("summary", { hasText: group }).click();
+    await page.screenshot({ path: info.outputPath("ap-more-sizes.png") });
   });
+
+test("a preset starts in the middle of the view and moves right past artwork in its way", async ({
+  page,
+}) => {
+  await empty(page);
+  await page.keyboard.press("f");
+  await pick(page, "Smartwatch", "Apple Watch 40mm");
+  const canvas = await page.getByTestId("canvas").boundingBox();
+  const first = page.locator(".camera > [data-id]").first();
+  const before = await first.boundingBox();
+
+  if (!canvas || !before) throw new Error("Missing canvas or artboard");
+  expect(Math.abs(before.x - (canvas.x + canvas.width / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(before.y - (canvas.y + canvas.height / 2))).toBeLessThanOrEqual(1);
+
+  // A second one fits beside the first, so the view stays.
+  await page.keyboard.press("f");
+  await pick(page, "Smartwatch", "Apple Watch 40mm");
+  expect(await left(page, 1)).toBe((await left(page, 0)) + 182);
+  expect(await first.boundingBox()).toEqual(before);
+
+  // A taller one moves the view only until its edge shows.
+  await page.keyboard.press("f");
+  await pick(page, "Phone", "iPhone SE");
+  await expect(page.locator(".camera > [data-id]")).toHaveCount(3);
+  const phone = await page.locator(".camera > [data-id]").last().boundingBox();
+
+  if (!phone) throw new Error("Missing phone");
+  expect(phone.width).toBeCloseTo(375, 0);
+  expect(phone.x + phone.width).toBeCloseTo(canvas.x + canvas.width - 30, 0);
+});
+
+test("the Layout menu gives a frame a device size in one undo step", async ({ page }, info) => {
+  await empty(page);
+  await page.keyboard.press("f");
+  await pick(page, "Phone", "iPhone SE");
+  const frame = page.locator(".camera > [data-id]");
+  const at = await left(page, 0);
+  const title = page.getByRole("heading", { name: "Layout", exact: true });
+  const heading = title.getByRole("button");
+  await heading.click();
+  await page.getByRole("menuitem", { name: "Tablet" }).click();
+  await page.screenshot({ path: info.outputPath("ap-resize-menu.png") });
+  await page.getByRole("menuitem", { name: /iPad mini/ }).click();
+  await expect(frame).toHaveCSS("width", "744px");
+  await expect(frame).toHaveCSS("height", "1133px");
+  expect(await left(page, 0)).toBe(at);
+  await expect(heading).toBeFocused();
+  await button(page, "Undo").click();
+  await expect(frame).toHaveCSS("width", "375px");
+  await expect(frame).toHaveCSS("height", "667px");
+
+  // Only frames have device sizes.
+  await page.keyboard.press("r");
+  await page.getByTestId("canvas").click({ position: { x: 60, y: 200 } });
+  await expect(title).toBeVisible();
+  await expect(heading).toHaveCount(0);
+});

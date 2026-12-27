@@ -716,7 +716,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; fresh: () => LayerId }
+  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -739,7 +739,16 @@ const placeImages = Effect.fn("document.images")(function* (
 
       const fill = yield* readImage(file);
 
-      return { kind: "raster", width: fill.width, height: fill.height, fill, name } as const;
+      // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
+      const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+
+      return {
+        kind: "raster",
+        width: fill.width / density,
+        height: fill.height / density,
+        fill,
+        name,
+      } as const;
     }),
   );
 
@@ -1672,6 +1681,24 @@ export const session = {
     ),
   component: designAction((design, command: ComponentCommand) =>
     changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
+  ),
+  /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
+  promoteAs: designAction(
+    (
+      design,
+      {
+        framing,
+        id,
+      }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
+    ) => {
+      return commit(project(design), framing).pipe(
+        Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
+        Effect.flatMap((sheet) =>
+          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+        ),
+        Effect.map((next) => reconcileTokens(next, design)),
+      );
+    },
   ),
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),

@@ -794,7 +794,7 @@ test("MCP respects active edits, locked descendants and surviving selections", a
 
     expect(blocked.isError).toBe(true);
     await expect(label).toBeVisible();
-    await button(page, "FORMA").click();
+    await button(page, "Draft").click();
     await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
     await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
     await expect(page.getByLabel("Export format")).toBeVisible();
@@ -1465,7 +1465,7 @@ test("mixed-page batches reject partial changes and undo text, styles and deleti
     });
 
     expect(renamed).toMatchObject({ nodes: [{ name: "Departure" }, { name: "Pier" }] });
-    await button(page, "FORMA").click();
+    await button(page, "PIER").click();
     const beforeDelete = await saved();
     await invoke(client, "delete_nodes", { nodeIds: ["FORMA", mark] });
     await expect(copy).toHaveCount(0);
@@ -1910,7 +1910,7 @@ test("hover measurements stay outside MCP captures of the surrounding artboard",
     await page.locator('[data-id="DESIGN & SOUND"]').hover();
     await page.keyboard.down("Alt");
     const guides = page.getByRole("img", { name: "Layer measurements" });
-    await expect(guides.locator("text")).toHaveText(["9"]);
+    await expect(guides.locator("text")).toHaveText(["7", "213", "9"]);
     expect((await capture(client, "poster")).equals(original)).toBe(true);
     await expect(guides).toBeVisible();
     await page.keyboard.up("Alt");

@@ -6,7 +6,7 @@ type NameField =
   | { readonly kind: "inspector"; readonly input: Ref<HTMLInputElement> }
   | { readonly kind: "caption"; readonly finish: () => void };
 
-/** Both rename surfaces commit on blur. Escape restores the unedited value first. */
+/** Both rename surfaces commit on blur. In the inspector, Escape restores the unedited value first. */
 export function LayerName({ layer, field }: { layer: Layer; field: NameField }) {
   const inline = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -27,7 +27,8 @@ export function LayerName({ layer, field }: { layer: Layer; field: NameField }) 
         event.preventDefault();
         event.stopPropagation();
 
-        if (event.key === "Escape") event.currentTarget.value = layer.name;
+        if (event.key === "Escape" && field.kind === "inspector")
+          event.currentTarget.value = layer.name;
         event.currentTarget.blur();
       }}
       onBlur={(event) => {
