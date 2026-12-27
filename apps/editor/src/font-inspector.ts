@@ -6,6 +6,7 @@ import sourceSerifNormalUrl from "@fontsource-variable/source-serif-4/files/sour
 import sourceSerifItalicUrl from "@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-italic.woff2?url";
 import jetbrainsNormalUrl from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url";
 import jetbrainsItalicUrl from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-italic.woff2?url";
+import paperMonoNormalUrl from "@fontsource/paper-mono/files/paper-mono-latin-400-normal.woff2?url";
 import {
   FontAxisTag,
   googleFamilyName,
@@ -49,6 +50,7 @@ const bundledUrls: Record<WebFamily, Record<"normal" | "italic", string>> = {
   "Inter Variable": { normal: interNormalUrl, italic: interItalicUrl },
   "Source Serif 4 Variable": { normal: sourceSerifNormalUrl, italic: sourceSerifItalicUrl },
   "JetBrains Mono Variable": { normal: jetbrainsNormalUrl, italic: jetbrainsItalicUrl },
+  "Paper Mono": { normal: paperMonoNormalUrl, italic: paperMonoNormalUrl },
 };
 
 const defaultAxisLabels: ReadonlyMap<string, string> = new Map([
