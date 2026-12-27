@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import {
   activePage,
+  editableRoots,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
@@ -53,7 +54,6 @@ import {
   type DesignFile,
   type FrameLayout,
   type LayoutDirection,
-  movableLayer,
   type Layer,
   type LayerId,
   type LayerOrder,
@@ -88,7 +88,8 @@ import { ExportControls, type ExportControlsProps } from "./export-controls.tsx"
 import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
-import { session } from "./session.ts";
+import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
+import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
 const icons = {
@@ -166,15 +167,21 @@ type LayerProps = {
   readOnly?: boolean;
   folded: ReadonlySet<LayerId>;
   toggleFold: (id: LayerId) => void;
+  openFolds: (ids: readonly LayerId[]) => void;
   scene: Scene;
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, click: RowClick) => void;
-  reparent: (id: LayerId, parent: LayerId | null) => void;
+  reparent: (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => void;
+  renamingId: LayerId | null;
+  startRename: (id: LayerId) => void;
+  stopRename: () => void;
   /** Open the layer menu at a point after making the row part of the selection. */
   openMenu: (at: { readonly x: number; readonly y: number }) => void;
 };
 
-type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
+type ActiveDrop =
+  | { readonly kind: "row"; readonly row: LayerId; readonly drop: RowDrop }
+  | { readonly kind: "root" };
 
 const stackIcons = new Map<string | undefined, typeof Rows2>([
   ["row", Columns2],
@@ -203,53 +210,67 @@ export const Layers = memo(function Layers({
   reparent,
   folded,
   toggleFold,
+  openFolds,
+  renamingId,
+  startRename,
+  stopRename,
   openMenu,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
-  const [dragging, setDragging] = useState<LayerId | null>(null);
-  const [target, setTarget] = useState<Drop | undefined>(undefined);
+  const [dragging, setDragging] = useState<ReadonlySet<LayerId> | null>(null);
+  const [target, setTarget] = useState<ActiveDrop | undefined>(undefined);
 
   function endDrag() {
     setDragging(null);
     setTarget(undefined);
   }
 
-  function dropEvents(id: LayerId | null) {
-    if (dragging === null || dragging === id) return {};
-    const source = scene.byId.get(dragging);
+  function resolveAt(
+    event: DragEvent<HTMLElement>,
+    id: LayerId,
+    depth: number,
+  ): RowDrop | undefined {
+    if (dragging === null) return undefined;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const fraction = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+    const item = event.currentTarget.querySelector<HTMLElement>(".item");
+    const iconLeft = item?.getBoundingClientRect().left ?? rect.left + depth * LAYER_INDENT + 27;
 
-    if (source === undefined) return {};
-    const row = id === null ? undefined : scene.byId.get(id);
-    const canNest = movableLayer(scene.byId, dragging, id) !== undefined;
+    return resolveRowDrop({
+      scene,
+      folded,
+      dragged: dragging,
+      target: id,
+      fraction,
+      x: event.clientX - iconLeft,
+    });
+  }
 
-    const siblings =
-      row !== undefined && row.parent === source.parent
-        ? scene.children.get(source.parent)
-        : undefined;
-
-    if (!canNest && siblings === undefined) return {};
-
-    function edgeAt(event: DragEvent<HTMLElement>): Drop["edge"] | undefined {
-      if (siblings !== undefined) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const ratio = (event.clientY - box.top) / box.height;
-
-        if (ratio < (canNest ? 0.25 : 0.5)) return "above";
-
-        if (ratio > (canNest ? 0.75 : 0.5) || !canNest) return "below";
-      }
-
-      return canNest ? "inside" : undefined;
-    }
+  function rowDropEvents(id: LayerId, depth: number) {
+    if (dragging === null) return {};
 
     function over(event: DragEvent<HTMLElement>) {
-      const edge = edgeAt(event);
+      const drop = resolveAt(event, id, depth);
 
-      if (edge === undefined) return;
+      if (drop === undefined) {
+        setTarget((current) =>
+          current?.kind === "row" && current.row === id ? undefined : current,
+        );
+
+        return;
+      }
+
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       setTarget((current) =>
-        current?.id === id && current.edge === edge ? current : { id, edge },
+        current?.kind === "row" &&
+        current.row === id &&
+        current.drop.parent === drop.parent &&
+        current.drop.before === drop.before &&
+        current.drop.depth === drop.depth &&
+        current.drop.indicator === drop.indicator
+          ? current
+          : { kind: "row", row: id, drop },
       );
     }
 
@@ -262,23 +283,49 @@ export const Layers = memo(function Layers({
           event.currentTarget.contains(event.relatedTarget)
         )
           return;
-        setTarget((current) => (current?.id === id ? undefined : current));
+        setTarget((current) =>
+          current?.kind === "row" && current.row === id ? undefined : current,
+        );
       },
       onDrop(event: DragEvent<HTMLElement>) {
         event.preventDefault();
+        const dragged = dragging;
+        const drop = resolveAt(event, id, depth);
         endDrag();
-        const edge = edgeAt(event);
 
-        if (edge === "inside") reparent(source.id, id);
-        else if (edge !== undefined && siblings !== undefined) {
-          // The tree lists siblings in paint order, so the front layer comes last.
-          const at = siblings.findIndex((layer) => layer.id === id) + (edge === "below" ? 1 : 0);
-          const before = siblings[at]?.id ?? null;
+        if (drop === undefined) return;
 
-          if (before === source.id || siblings[at - 1]?.id === source.id) return;
-          session.dispatch({ kind: "insert", id: source.id, before });
-          select(source, "only");
-        }
+        if (drop.parent !== null && folded.has(drop.parent)) openFolds([drop.parent]);
+        reparent(dragged, drop.parent, drop.before);
+      },
+    };
+  }
+
+  function overRoot(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setTarget((current) => (current?.kind === "root" ? current : { kind: "root" }));
+  }
+
+  function rootDropEvents() {
+    if (dragging === null || !canMoveToCanvas(scene, dragging)) return {};
+
+    return {
+      onDragEnter: overRoot,
+      onDragOver: overRoot,
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setTarget((current) => (current?.kind === "root" ? undefined : current));
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        event.preventDefault();
+        const dragged = dragging;
+        endDrag();
+        reparent(dragged, null, null);
       },
     };
   }
@@ -291,16 +338,31 @@ export const Layers = memo(function Layers({
 
       const closed = folded.has(id);
       const blockedBranch = ancestorBlocked || locked || hidden;
-      const isDragging = dragging === id;
-      const edge = target?.id === id ? target.edge : undefined;
+      const isRenaming = !readOnly && !blockedBranch && renamingId === id;
+      const isDragging = dragging?.has(id) === true;
+      const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
+      const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
+
+      const iconClass =
+        layer.componentId || layer.variantOf || layer.instanceOf ? "component-icon" : undefined;
 
       return (
         <div key={id}>
           <div
             className={"row" + (selected.has(id) ? " chosen" : "")}
-            style={{ paddingLeft: depth * 14 + 5 }}
+            style={{ paddingLeft: depth * LAYER_INDENT + 5 }}
+            {...(readOnly || renamingId !== null ? {} : rowDropEvents(id, depth))}
           >
+            {activeDrop !== undefined && activeDrop.indicator !== "inside" ? (
+              <div
+                className="drop-line"
+                aria-hidden="true"
+                data-edge={activeDrop.indicator}
+                data-depth={activeDrop.depth}
+                style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
+              />
+            ) : null}
             {scene.children.has(id) ? (
               <button
                 aria-expanded={!closed}
@@ -312,58 +374,89 @@ export const Layers = memo(function Layers({
             ) : (
               <span className="spacer" />
             )}
-            <button
-              className={
-                "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
-              }
-              aria-pressed={selected.has(id)}
-              data-row={id}
-              title={containsSelection.has(id) ? "Contains selection" : undefined}
-              draggable={!readOnly && !blockedBranch}
-              data-edge={edge}
-              data-dragging={isDragging ? "true" : undefined}
-              data-drop-target={isDropTarget ? "true" : undefined}
-              onClick={(e) =>
-                select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
-              }
-              onContextMenu={(event) => {
-                event.preventDefault();
+            {isRenaming ? (
+              <div className="item renaming" data-row={id}>
+                <Icon className={iconClass} />
+                <RowName
+                  key={id}
+                  layer={layer}
+                  onFinish={stopRename}
+                  onStep={(step) => {
+                    const next = nextRenameTarget(scene, folded, id, step);
 
-                if (!selected.has(id)) select(layer, "only");
-                openMenu({ x: event.clientX, y: event.clientY });
-              }}
-              onDragStart={(e) => {
-                if (readOnly || blockedBranch) {
-                  e.preventDefault();
-
-                  return;
-                }
-
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", id);
-                setDragging(id);
-              }}
-              onDragEnd={endDrag}
-              {...(readOnly ? {} : dropEvents(id))}
-              style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
-            >
-              <Icon
+                    if (next === null) stopRename();
+                    else startRename(next);
+                  }}
+                />
+              </div>
+            ) : (
+              <button
                 className={
-                  layer.componentId || layer.variantOf || layer.instanceOf
-                    ? "component-icon"
-                    : undefined
+                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
                 }
-              />
-              <span>{layer.name}</span>
-              {containsSelection.has(id) ? (
-                <span className="selection-dot" aria-hidden="true" />
-              ) : null}
-              {layer.pins != null ? (
-                <span className="pin" title="Absolute position">
-                  <PinIcon aria-hidden="true" />
-                </span>
-              ) : null}
-            </button>
+                aria-pressed={selected.has(id)}
+                data-row={id}
+                title={containsSelection.has(id) ? "Contains selection" : undefined}
+                draggable={!readOnly && !blockedBranch && renamingId === null}
+                data-edge={edge}
+                data-dragging={isDragging ? "true" : undefined}
+                data-drop-target={isDropTarget ? "true" : undefined}
+                onClick={(e) =>
+                  select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+                }
+                onDoubleClick={(e) => {
+                  if (
+                    !readOnly &&
+                    !blockedBranch &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey
+                  )
+                    startRename(id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  if (!selected.has(id)) select(layer, "only");
+                  openMenu({ x: event.clientX, y: event.clientY });
+                }}
+                onDragStart={(e) => {
+                  if (readOnly || blockedBranch || renamingId !== null) {
+                    e.preventDefault();
+
+                    return;
+                  }
+
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", id);
+
+                  if (selected.has(id)) {
+                    const chosen = new Set(
+                      editableRoots([...scene.byId.values()], selected).map((item) => item.id),
+                    );
+
+                    setDragging(chosen.has(id) ? chosen : new Set([id]));
+                  } else {
+                    select(layer, "only");
+                    setDragging(new Set([id]));
+                  }
+                }}
+                onDragEnd={endDrag}
+                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+              >
+                <Icon className={iconClass} />
+                <span>{layer.name}</span>
+                {containsSelection.has(id) ? (
+                  <span className="selection-dot" aria-hidden="true" />
+                ) : null}
+                {layer.pins != null ? (
+                  <span className="pin" title="Absolute position">
+                    <PinIcon aria-hidden="true" />
+                  </span>
+                ) : null}
+              </button>
+            )}
             {readOnly ? null : (
               <>
                 <button
@@ -392,12 +485,12 @@ export const Layers = memo(function Layers({
   return (
     <>
       {branch(null, 0, false)}
-      {dragging !== null && movableLayer(scene.byId, dragging, null) !== undefined ? (
+      {dragging !== null && canMoveToCanvas(scene, dragging) ? (
         <div
-          className={"drop-root" + (target?.id === null ? " drop-target" : "")}
+          className={"drop-root" + (target?.kind === "root" ? " drop-target" : "")}
           data-testid="drop-root"
-          data-drop-target={target?.id === null ? "true" : undefined}
-          {...dropEvents(null)}
+          data-drop-target={target?.kind === "root" ? "true" : undefined}
+          {...rootDropEvents()}
         >
           Move to canvas
         </div>
@@ -895,7 +988,6 @@ type Details = {
   resizeSelection: (action: ResizeAction) => void;
   sample: (channel: SampleTarget, layers?: readonly Layer[]) => void;
   swap: () => void;
-  nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
@@ -937,7 +1029,6 @@ export function Inspector({
   resizeSelection,
   swap,
   sample,
-  nameRef,
   order,
   arrangement,
   exportControls,
@@ -1357,7 +1448,7 @@ export function Inspector({
             : String(layers.length) + " layers"}
         </h2>
         {layers.length === 1 ? (
-          <LayerName key={first.name} layer={first} field={{ kind: "inspector", input: nameRef }} />
+          <LayerName key={first.name} layer={first} field={{ kind: "inspector" }} />
         ) : null}
         <div className="actions">
           <button title="Duplicate" aria-label="Duplicate" onClick={duplicate}>

@@ -1,4 +1,4 @@
-import type { Command, Layer, LayerId, Point } from "@draftroom/core";
+import { axis, type Command, type Layer, type LayerId, type Point } from "@draftroom/core";
 
 type Line = { from: number; to: number; first: number; end: number };
 
@@ -71,6 +71,39 @@ export function drawnBefore(
   const { flow, slotAt } = flowSlots(items, direction);
 
   return flow[slotAt(pointer) ?? flow.length]?.id ?? null;
+}
+
+/** In a grid, insert before the topmost visible flow child under the pointer, or at the end. */
+function gridBefore(items: readonly Layer[], pointer: Point): LayerId | null {
+  for (const item of items.toReversed()) {
+    if (item.hidden || item.pins != null) continue;
+
+    if (
+      pointer.x >= item.x &&
+      pointer.x <= item.x + item.width &&
+      pointer.y >= item.y &&
+      pointer.y <= item.y + item.height
+    )
+      return item.id;
+  }
+
+  return null;
+}
+
+/** The sibling a layer dropped into a stack or grid goes before, or null for the end. */
+export function stackDropBefore(
+  frame: Layer,
+  items: readonly Layer[],
+  pointer: Point,
+  excluded?: ReadonlySet<LayerId>,
+): LayerId | null {
+  const candidates =
+    excluded === undefined ? items : items.filter((item) => !excluded.has(item.id));
+
+  if (frame.layout?.direction === "grid") return gridBefore(candidates, pointer);
+  const direction = axis(frame);
+
+  return direction === undefined ? null : drawnBefore(candidates, direction, pointer);
 }
 
 /** Measure lines once at pointer down. A preview can reflow the entire stack. */

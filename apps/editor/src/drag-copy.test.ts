@@ -68,3 +68,32 @@ it("a drawn frame freezes a child that filled its parent and leaves changed sibl
   assert.equal(child?.widthSizing?.mode, "fixed");
   assert.equal(next.find((layer) => layer.id === other.id)?.parent, page.id);
 });
+
+it("places a drag copy dropped into a stack into flow at the requested slot", () => {
+  const stack: Layer = {
+    ...newLayer(id("stack"), "Frame", { ...box, width: 300, height: 120 }),
+    layout: { direction: "row", gap: 10, padding: 10, align: "start", justify: "start" },
+  };
+
+  const first = newLayer(id("first"), "Rectangle", box, stack.id);
+  const second = newLayer(id("second"), "Rectangle", { ...box, x: 60 }, stack.id);
+  const loose = newLayer(id("loose"), "Ellipse", { ...box, y: 200 });
+  const doc = { version: 1, name: "Stack copy", layers: [stack, first, second, loose] } as const;
+
+  const copy = prepareCopies(doc, new Map([[loose.id, loose]]), counter()).place({
+    kind: "reparent",
+    parent: stack.id,
+    before: second.id,
+    placements: new Map([[loose.id, at]]),
+  });
+
+  if (copy === null) throw new Error("Expected stack copy");
+  assert.equal(copy.command.kind, "add");
+  const next = apply(doc, copy.command);
+  const children = next.layers.filter((layer) => layer.parent === stack.id);
+  assert.deepEqual(
+    children.map((layer) => layer.id),
+    [first.id, id("copy-0"), second.id],
+  );
+  assert.isNull(children[1]?.pins);
+});

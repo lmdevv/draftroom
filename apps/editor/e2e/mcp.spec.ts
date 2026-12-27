@@ -585,6 +585,17 @@ test("MCP edits an artboard, reports rendered bounds and undoes each batch in on
     });
 
     expect(relocated).toMatchObject({ nodes: [{ parent: artboard }] });
+
+    const rejoined = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, parentId: stack.id, index: 0 }],
+    });
+
+    expect(rejoined).toMatchObject({
+      measured: true,
+      nodes: [{ id: badge.id, parent: stack.id, geometry: { x: 20, width: 64 } }],
+    });
+    await expect(flag).toHaveCSS("position", "relative");
+    await page.keyboard.press("Control+z");
     await page.keyboard.press("Control+z");
 
     const replacement = await invoke(client, "write_html", {

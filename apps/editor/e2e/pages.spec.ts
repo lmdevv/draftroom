@@ -103,8 +103,10 @@ test("switching pages preserves redo and undo follows the edited page", async ({
   await addPage(page);
   await tab(page, "Page 2").dblclick();
   const input = page.getByLabel("Page name", { exact: true });
-  await input.fill("Uncommitted");
+  await input.fill("Kept on Escape");
   await input.press("Escape");
+  await expect(tab(page, "Kept on Escape")).toBeVisible();
+  await button(page, "Undo").click();
   await expect(tab(page, "Page 2")).toBeVisible();
   await tab(page, "Canvas").click();
   await button(page, "FORMA").click();
