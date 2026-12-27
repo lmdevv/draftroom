@@ -432,6 +432,33 @@ describe("createAddressSync", () => {
     assert.equal(tab.hash, first);
   });
 
+  it("holds a link over the document it was pasted on, and no longer over another one", () => {
+    const link = roomLink(room1, "token-1");
+    const tab = browserTab();
+    tab.controller.sync(inFile(file1));
+    tab.advance(5_000);
+    tab.hash = link;
+    tab.controller.followed();
+    tab.controller.sync(inFile(file2));
+    assert.equal(tab.hash, "#file=file-2&page=page-1");
+  });
+
+  it("holds its own earlier address when someone pastes it after leaving the room", () => {
+    const room = { kind: "room", roomId: room1, wsUrl } as const;
+    const tab = browserTab(roomLink(room1, "token-1"));
+    tab.controller.sync({ context: room, pageId: page1 });
+    const joined = tab.hash;
+    tab.advance(5_000);
+    tab.controller.pause({ kind: "local", fileId: file1 });
+    tab.hash = "";
+    tab.hash = joined;
+    tab.controller.followed();
+    tab.controller.sync(inFile(file1));
+    assert.equal(tab.hash, joined);
+    tab.controller.sync(inFile(file2));
+    assert.equal(tab.hash, "#file=file-2&page=page-1");
+  });
+
   it("replaces the address it wrote before a reload, but not a link", () => {
     const own = browserTab("#file=file-1&page=page-1", true);
     own.controller.sync(inFile(file2));

@@ -111,6 +111,57 @@ test("a file that finishes opening during a reload is open afterwards", async ({
   await expect.poll(async () => (await address(page)).node).toBe("b1");
 });
 
+test("a selection during a reload is selected afterwards", async ({ page }) => {
+  await page.goto("/");
+  await openFile(page, "Late", [box("d1"), box("d2", 1)]);
+  await row(page, "d1").click();
+  await settle(page);
+  await page.route(
+    (url) => url.pathname === "/",
+    async (route) => {
+      await page.waitForTimeout(1500);
+      await route.continue();
+    },
+  );
+  await page.evaluate(() => {
+    window.addEventListener("beforeunload", () =>
+      setTimeout(() => document.querySelector<HTMLElement>('[data-row="d2"]')?.click(), 100),
+    );
+  });
+  await page.reload();
+  await expect(row(page, "d2")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a reload without a goodbye does not use what an earlier one kept", async ({ page }) => {
+  // A browser that stops a tab sends it no events.
+  await page.addInitScript(() => {
+    for (const type of ["beforeunload", "pagehide"])
+      window.addEventListener(type, (event) => {
+        if (document.documentElement.dataset.stopped === "true") event.stopImmediatePropagation();
+      });
+  });
+  await page.goto("/");
+  await openFile(page, "Stopped", [box("k1"), box("k2", 1)]);
+  await row(page, "k1").click();
+  await expect.poll(async () => (await address(page)).node).toBe("k1");
+  await settle(page);
+  await page.evaluate(() => {
+    window.history.replaceState = () => undefined;
+  });
+  await row(page, "k2").click();
+  await page.reload();
+  await expect(row(page, "k2")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await address(page)).node).toBe("k2");
+  await settle(page);
+  await row(page, "k1").click();
+  await expect.poll(async () => (await address(page)).node).toBe("k1");
+  await page.evaluate(() => {
+    document.documentElement.dataset.stopped = "true";
+  });
+  await page.reload();
+  await expect(row(page, "k1")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a quick selection before a reload is selected again", async ({ page }) => {
   await page.goto("/");
   const names = ["r0", "r1", "r2", "r3", "r4", "r5"];
@@ -303,6 +354,97 @@ test.describe("shared files", () => {
         await expect.poll(async () => (await address(page)).node).toBe("b1");
       },
     );
+
+  test("a share link pasted over a file goes when another file opens", async ({ page }) => {
+    const room = await createRoom("Room", [box("shared")]);
+    await page.goto("/");
+    await openFile(page, "First", [box("f1")]);
+    await settle(page);
+    await paste(page, link(room));
+    await expect(status(page)).toContainText("Reload the page to open it");
+    await openFile(page, "Second", [box("s1")]);
+    await expect(row(page, "s1")).toBeVisible();
+    await expect.poll(async () => (await address(page)).file).not.toBe(undefined);
+    expect(await address(page)).not.toHaveProperty("token");
+  });
+
+  test("a room joined in an open tab leaves the address, and its link pasted later stays", async ({
+    page,
+  }) => {
+    const room = await createRoom("Room", [box("shared"), box("other", 1)]);
+    await page.goto("/");
+    await openFile(page, "Mine", [box("mine")]);
+    await settle(page);
+    await page.getByTestId("share-button").click();
+    await page.getByText("Open shared link", { exact: true }).first().click();
+    await page
+      .locator(".share-dialog input:visible")
+      .first()
+      .fill(page.url().split("#")[0] + link(room));
+    await page.keyboard.press("Enter");
+    await synced(page);
+    await page.keyboard.press("Escape");
+    await row(page, "shared").click();
+    await expect.poll(async () => (await address(page)).node).toBe("shared");
+    const joined = await page.evaluate(() => window.location.hash);
+    await page.getByTestId("share-button").click();
+    await page.getByTestId("leave-room-button").click();
+    await row(page, "other").click();
+    await settle(page);
+    expect(await address(page)).toEqual({});
+
+    await paste(page, joined);
+    await settle(page);
+    await row(page, "other").click();
+    await page.keyboard.press("Delete");
+    await expect(row(page, "other")).toHaveCount(0);
+    await settle(page);
+    expect(await address(page)).toMatchObject({ room: room.roomId });
+  });
+
+  test("coming back to a deleted layer says nothing and does not move the view", async ({
+    page,
+    context,
+  }) => {
+    let online = true;
+    await page.routeWebSocket(/\/ws\?/, (socket) => {
+      if (online) socket.connectToServer();
+      else void socket.close();
+    });
+    const room = await createRoom("Room", [box("a1"), box("a2", 1)]);
+    await page.goto("/" + link(room));
+    await synced(page);
+    await row(page, "a2").click();
+    await settle(page);
+    await page.goto("about:blank");
+
+    // Another tab deletes the layer, also from the copy of the room in this browser.
+    const other = await context.newPage();
+    await other.goto("/" + link(room));
+    await synced(other);
+    await row(other, "a2").click();
+    await other.keyboard.press("Delete");
+    await expect(row(other, "a2")).toHaveCount(0);
+    await settle(other);
+    await other.close();
+
+    // Only the server can tell that the layer is gone, so the address waits for the connection.
+    online = false;
+    await page.goBack();
+    await expect(row(page, "a1")).toBeVisible();
+    await expect(row(page, "a2")).toHaveCount(0);
+    await page.mouse.move(800, 500);
+    await page.mouse.wheel(0, 180);
+    await settle(page);
+    const camera = () => page.locator(".camera").evaluate((element) => element.style.cssText);
+    const moved = await camera();
+    online = true;
+    await expect(page.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 30_000 });
+    await settle(page);
+    await expect(status(page)).not.toContainText("could not be found");
+    expect(await camera()).toBe(moved);
+    expect((await address(page)).node).toBe(undefined);
+  });
 
   test("a room link pasted over a local file waits for the reload", async ({ page }) => {
     const room = await createRoom("Room", [box("shared")]);

@@ -214,7 +214,7 @@ import {
 } from "./desktop-handoff.ts";
 import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
-import { parseUrlFragment, type LinkTarget } from "./deep-link.ts";
+import { parseUrlFragment, type DeepLinkContext, type LinkTarget } from "./deep-link.ts";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
@@ -2320,10 +2320,12 @@ function Editor() {
       if (left !== null) keepLeftAddress(left);
     }
 
+    window.addEventListener("hashchange", controller.followed);
     window.addEventListener("beforeunload", handleBeforeUnload);
     window.addEventListener("pagehide", handlePageHide);
 
     return () => {
+      window.removeEventListener("hashchange", controller.followed);
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("pagehide", handlePageHide);
       controller.dispose();
@@ -2336,12 +2338,17 @@ function Editor() {
 
     if (desktopKey !== undefined || controller === null) return;
 
+    const context: DeepLinkContext =
+      collabState.roomId !== null && collabState.wsUrl !== null
+        ? { kind: "room", roomId: collabState.roomId, wsUrl: collabState.wsUrl }
+        : { kind: "local", fileId: directory.current.id };
+
     if (
       deepLinkPending ||
       pendingInvite !== null ||
       (collabState.roomId === null ? !localFileOpen : !collabState.documentLoaded)
     ) {
-      controller.pause();
+      controller.pause(context);
 
       return;
     }
@@ -2350,10 +2357,7 @@ function Editor() {
     const validLayerId = singleId !== undefined && tree.byId.has(singleId) ? singleId : undefined;
 
     controller.sync({
-      context:
-        collabState.roomId !== null && collabState.wsUrl !== null
-          ? { kind: "room", roomId: collabState.roomId, wsUrl: collabState.wsUrl }
-          : { kind: "local", fileId: directory.current.id },
+      context,
       pageId: design.activePageId,
       ...(validLayerId !== undefined && { layerId: validLayerId }),
     });

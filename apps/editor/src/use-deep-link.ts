@@ -100,7 +100,8 @@ export function useDeepLink({
   const source = useRef<LinkSource>("startup");
   const [start] = useState(readPageStart);
   const ownAddress = startedFromOwnAddress(start);
-  const keepReloadCamera = useRef(ownAddress);
+  /** Coming back to an address that the editor wrote. The camera stays, and nobody followed a link. */
+  const returning = useRef(ownAddress);
   const reportedOffline = useRef<LinkTarget | null>(null);
 
   const [pending, setPending] = useState<LinkTarget | null>(() => {
@@ -131,7 +132,7 @@ export function useDeepLink({
 
   useEffect(() => {
     if (externalTarget === undefined || externalTarget === null) return;
-    keepReloadCamera.current = false;
+    returning.current = false;
     setPending(externalTarget);
     consumeExternal();
   }, [externalTarget]);
@@ -149,7 +150,7 @@ export function useDeepLink({
       }
 
       source.current = "followed";
-      keepReloadCamera.current = false;
+      returning.current = false;
       setPending(parsed.target);
     }
 
@@ -247,7 +248,7 @@ export function useDeepLink({
 
     // This browser's copy of a room can be older than the link, so only the server knows.
     if (missing && !complete) {
-      if (roomOffline && reportedOffline.current !== pending) {
+      if (roomOffline && !returning.current && reportedOffline.current !== pending) {
         reportedOffline.current = pending;
         session.reportNotice(
           "This room is offline. The link opens when the room is connected again.",
@@ -258,7 +259,8 @@ export function useDeepLink({
     }
 
     if (resolved.kind === "missing-page") {
-      session.reportNotice("The linked page could not be found. It may have been deleted.");
+      if (!returning.current)
+        session.reportNotice("The linked page could not be found. It may have been deleted.");
       setPending(null);
 
       return;
@@ -272,8 +274,11 @@ export function useDeepLink({
     }
 
     if (resolved.kind === "missing-layer") {
-      center("page");
-      session.reportNotice("The linked layer could not be found. It may have been deleted.");
+      if (!returning.current) {
+        center("page");
+        session.reportNotice("The linked layer could not be found. It may have been deleted.");
+      }
+
       setPending(null);
 
       return;
@@ -295,7 +300,7 @@ export function useDeepLink({
     }
 
     if (resolved.kind === "page") {
-      if (!keepReloadCamera.current) center("page");
+      if (!returning.current) center("page");
       setPending(null);
 
       return;
@@ -305,7 +310,7 @@ export function useDeepLink({
     const nextSelection = new Set<LayerId>([resolved.layerId]);
     select(nextSelection);
 
-    if (!keepReloadCamera.current) center(nextSelection);
+    if (!returning.current) center(nextSelection);
     setPending(null);
   }, [
     pending,

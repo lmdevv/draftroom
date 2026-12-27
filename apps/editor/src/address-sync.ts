@@ -47,7 +47,10 @@ export type AddressSyncController = {
    * between the moment it is `asked` to go away and the moment it is `gone`.
    */
   readonly leave: (moment: "asked" | "gone") => LeftAddress | null;
-  readonly pause: () => void;
+  /** Stop following the editor while `open` is not ready to be named, or while a link opens. */
+  readonly pause: (open: DeepLinkContext) => void;
+  /** Someone changed the address, with a link or by going back. It is no longer the editor's. */
+  readonly followed: () => void;
   readonly dispose: () => void;
 };
 
@@ -268,6 +271,8 @@ export function createAddressSync(options: {
   let pending: AddressState | null = null;
   /** What the tab shows, or null while a link or a room is still opening. */
   let shown: AddressState | null = null;
+  /** The open document, also while it cannot be named yet. */
+  let open: DeepLinkContext | null = null;
   let leftFrom: readonly string[] = [];
   let cancelTimer: (() => void) | null = null;
   /** The last address that belonged to the open document. */
@@ -346,7 +351,7 @@ export function createAddressSync(options: {
     cancelTimer = clock.schedule(write, Math.max(1, Math.ceil((1 - tokens) * intervalMs)));
   }
 
-  function pause() {
+  function dispose() {
     clearPending();
     shown = null;
   }
@@ -354,6 +359,7 @@ export function createAddressSync(options: {
   return {
     sync(state) {
       shown = state;
+      open = state.context;
       pending = state;
       write();
     },
@@ -377,7 +383,20 @@ export function createAddressSync(options: {
         ...(shown.layerId !== undefined && { layerId: shown.layerId }),
       };
     },
-    pause,
-    dispose: pause,
+    pause(context) {
+      dispose();
+      open = context;
+    },
+    followed() {
+      const hash = history.currentHash();
+      own = null;
+
+      // The document open now is the one the link stands over, even if nothing is written until later.
+      foreign =
+        open !== null && namesOtherDocument(hash, open)
+          ? { hash, document: openDocument(open) }
+          : null;
+    },
+    dispose,
   };
 }
