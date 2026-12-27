@@ -326,6 +326,32 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
   return true;
 }
 
+type FieldEquivalence = (a: Layer, b: Layer) => boolean;
+
+/** Fields where an absent value and an explicit default paint the same. */
+const sameStyles: ReadonlyMap<string, FieldEquivalence> = new Map<string, FieldEquivalence>([
+  ["border", (a, b) => sameBorder(a.border, b.border)],
+  ["outline", (a, b) => sameOutline(a.outline, b.outline)],
+  ["shadows", sameShadows],
+  ["shadowType", sameShadows],
+  ["filters", (a, b) => Equal.equals(a.filters ?? [], b.filters ?? [])],
+  ["exports", (a, b) => Equal.equals(a.exports ?? [], b.exports ?? [])],
+  ["runs", (a, b) => Equal.equals(a.runs ?? [], b.runs ?? [])],
+  ["layout", sameLayout],
+  ...paints.map((key) => [key, sameFill] as const),
+  ...typeFields.map((key) => [key, sameTypography] as const),
+]);
+
+/**
+ * Check whether an instance shows the field an edit asked for.
+ *
+ * An instance stores no override for a value that paints like its main's, so removing a border that
+ * the main does not have leaves nothing to compare.
+ */
+export function showsField(shown: Layer, asked: Layer, field: string): boolean {
+  return sameStyles.get(field)?.(asked, shown) ?? false;
+}
+
 function normalizedStack(stack: Layer["fillStack"]) {
   if (stack === undefined || (stack.above.length === 0 && stack.below.length === 0))
     return undefined;
@@ -468,6 +494,21 @@ function sameGrid(
   b: typeof GridDefinition.Type | undefined,
 ): boolean {
   return Equal.equals(normalizedGrid(a), normalizedGrid(b));
+}
+
+function sameLayout(a: Layer, b: Layer): boolean {
+  const first = a.layout ?? defaultFreeLayout;
+  const second = b.layout ?? defaultFreeLayout;
+
+  return (
+    first.direction === second.direction &&
+    first.gap === second.gap &&
+    first.justify === second.justify &&
+    logicalAlign(first) === logicalAlign(second) &&
+    Equal.equals(paddingOfLayout(first), paddingOfLayout(second)) &&
+    sameWrap(first.wrap, second.wrap) &&
+    sameGrid(first.grid, second.grid)
+  );
 }
 
 function defaultGridOf(layout: FrameLayout): typeof GridDefinition.Type {

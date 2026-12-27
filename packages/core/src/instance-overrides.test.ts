@@ -14,6 +14,7 @@ import {
   ColorTokenId,
   designToReplica,
   diffReplica,
+  findLostEdit,
   indexBranches,
   isDesign,
   LayerId,
@@ -616,6 +617,36 @@ it.effect("a value that paints like the main's leaves no override", () =>
       { width: 3, color: "#ff0000", enabled: false },
     ])
       assert.isUndefined(get(patch(base, one, { border: hidden }), one).overrides);
+  }),
+);
+
+it.effect("reports an edit an instance drops, but not one that already shows", () =>
+  Effect.gen(function* () {
+    const base = yield* start;
+
+    const lost = (change: Partial<Layer>) => {
+      const [page, ...others] = base.pages;
+
+      const layers = page.layers.map((layer) =>
+        layer.id === one ? { ...layer, ...change } : layer,
+      );
+
+      const planned: DesignFile = { ...base, pages: [{ ...page, layers }, ...others] };
+      const touched = { changed: [one], removed: [] };
+
+      return findLostEdit(base, planned, settleEdit(base, planned, false), touched);
+    };
+
+    const nothing: readonly Partial<Layer>[] = [
+      { border: { width: 0, color: "#000000", enabled: false } },
+      { outline: { width: 0, color: "#000000", enabled: false } },
+      { shadows: [] },
+      { filters: [] },
+      { layout: { ...flex, align: "start" } },
+    ];
+
+    for (const change of nothing) assert.isUndefined(lost({ ...change, radius: 20 }));
+    assert.equal(lost({ width: 900, numberBindings: { width: size } }), one);
   }),
 );
 

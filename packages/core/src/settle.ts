@@ -1,5 +1,5 @@
 import { Equal } from "effect";
-import { dropLostOverrideTokens, propagateComponents } from "./components.ts";
+import { dropLostOverrideTokens, propagateComponents, showsField } from "./components.ts";
 import type { Layer, LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
 import { reconcileTokens } from "./token-links.ts";
@@ -93,7 +93,10 @@ export function findLostEdit(
       (key) => !Equal.equals(was.get(key), want.get(key)),
     );
 
-    const lost = edited.filter((key) => Equal.equals(has.get(key), was.get(key)));
+    const lost = edited.filter(
+      (key) =>
+        Equal.equals(has.get(key), was.get(key)) && !showsField(kept.layer, wanted.layer, key),
+    );
 
     if (lost.some((key) => !derived.has(key))) return id;
 

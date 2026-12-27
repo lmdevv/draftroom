@@ -557,3 +557,165 @@ describe("remote calls that need a browser", () => {
     assert.isUndefined(allReset.overrides);
   });
 });
+
+const slotProps = (slot: string, value: Schema.JsonObject) => ({
+  updates: [{ nodeId: "copy", overrides: { [slot]: value } }],
+});
+
+describe("remote edits of a component instance", () => {
+  const inert = [
+    { border: "none" },
+    { borderStyle: "none" },
+    { borderWidth: "0px" },
+    { outline: "none" },
+    { boxShadow: "none" },
+    { filter: "none" },
+    { flexWrap: "nowrap" },
+  ] as const;
+
+  /** The main is a plain flex row, so there is no border, outline, shadow or filter to remove. */
+  const flowing = Effect.gen(function* () {
+    return yield* edit(yield* fixture, "update_styles", style("pill", { display: "flex" }));
+  });
+
+  it.each(inert)("accepts %j when there is nothing to remove", async (styles) => {
+    const { alone, batch } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const design = yield* flowing;
+
+        return {
+          alone: yield* edit(design, "update_styles", style("copy", styles)),
+          batch: yield* edit(
+            design,
+            "update_styles",
+            style("copy", { ...styles, borderRadius: "20px" }),
+          ),
+        };
+      }),
+    );
+
+    assert.isUndefined(layerIn(alone, "copy").overrides);
+    assert.strictEqual(layerIn(batch, "copy").radius, 20);
+    assert.deepEqual(layerIn(batch, "copy").overrides, { [id("pill")]: { radius: 20 } });
+  });
+
+  it("shows the same after update_props as after update_styles", async () => {
+    const { styled, slotted, cleared } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const design = yield* flowing;
+
+        const none = {
+          border: null,
+          outline: null,
+          shadows: { shadows: [] },
+          filters: [],
+          layout: { wrap: null },
+        };
+
+        const byStyles = yield* edit(
+          design,
+          "update_styles",
+          style("copy", {
+            border: "none",
+            outline: "none",
+            boxShadow: "none",
+            filter: "none",
+            flexWrap: "nowrap",
+            borderRadius: "20px",
+          }),
+        );
+
+        const byProps = yield* edit(
+          design,
+          "update_props",
+          slotProps("copy", { ...none, radius: 20 }),
+        );
+
+        const bordered = yield* edit(
+          design,
+          "update_styles",
+          style("pill", { border: "2px solid #ff0000" }),
+        );
+
+        return {
+          styled: byStyles,
+          slotted: byProps,
+          cleared: [
+            yield* edit(bordered, "update_styles", style("copy", { border: "none" })),
+            yield* edit(bordered, "update_props", slotProps("copy", { border: null })),
+          ],
+        };
+      }),
+    );
+
+    for (const design of [styled, slotted]) {
+      const copy = layerIn(design, "copy");
+      assert.isUndefined(copy.border);
+      assert.isUndefined(copy.outline);
+      assert.lengthOf(copy.shadows ?? [], 0);
+      assert.lengthOf(copy.filters ?? [], 0);
+      assert.isUndefined(copy.layout?.wrap);
+      assert.strictEqual(copy.radius, 20);
+    }
+
+    for (const design of cleared) {
+      const { border } = layerIn(design, "copy");
+      assert.isTrue(border === undefined || border.enabled === false);
+      assert.isDefined(layerIn(design, "copy").overrides?.[id("pill")]);
+    }
+  });
+
+  it("adds to the layout overrides of an earlier call", async () => {
+    const design = await Effect.runPromise(
+      Effect.gen(function* () {
+        const spaced = yield* edit(
+          yield* flowing,
+          "update_props",
+          slotProps("pill", { layout: { gap: 9 } }),
+        );
+
+        return yield* edit(
+          spaced,
+          "update_props",
+          slotProps("pill", { layout: { padding: { padding: 7 } } }),
+        );
+      }),
+    );
+
+    assert.deepEqual(layerIn(design, "copy").overrides, {
+      [id("pill")]: { layout: { gap: 9, padding: { padding: 7 } } },
+    });
+  });
+
+  it("follows a variable set through an override, and a changed variable is no override", async () => {
+    const { wider, plain } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const design = yield* flowing;
+
+        const tokens = {
+          updates: [{ kind: "number", id: "space", value: 30 }],
+        };
+
+        const linked = yield* edit(design, "update_props", {
+          updates: [
+            {
+              nodeId: "copy",
+              overrides: { pill: { layout: { gap: 1 }, numberBindings: { gap: "space" } } },
+            },
+          ],
+        });
+
+        return {
+          wider: yield* edit(linked, "set_tokens", tokens),
+          plain: yield* edit(design, "set_tokens", tokens),
+        };
+      }),
+    );
+
+    assert.strictEqual(layerIn(wider, "copy").layout?.gap, 30);
+    assert.strictEqual(layerIn(wider, "copy").numberBindings?.gap, "space");
+    assert.strictEqual(layerIn(plain, "copy").radius, 30);
+    assert.strictEqual(layerIn(plain, "copy").numberBindings?.radius, "space");
+    assert.isUndefined(layerIn(plain, "copy").overrides);
+  });
+});
