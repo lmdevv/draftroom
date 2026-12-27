@@ -35,6 +35,9 @@ type BrowserSession = {
 
 type Entry = (typeof tools)[number] | (typeof editTools)[number];
 
+/** JSX needs the local server's native parser, which a page cannot reach. */
+const browserEditTools = editTools.filter((entry) => entry.name !== "write_jsx");
+
 function browserEntry(entry: Entry) {
   if (entry.name === "get_font_family_info")
     return {
@@ -138,7 +141,7 @@ export function registerWebMcp(context: ModelContext, session: BrowserSession): 
       const manifest = tools.map((entry) => describe(entry, true));
 
       if (session.mode === "editing")
-        for (const entry of editTools) manifest.push(describe(entry, false));
+        for (const entry of browserEditTools) manifest.push(describe(entry, false));
 
       await Promise.all(
         manifest.map(async (tool) => {

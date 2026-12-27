@@ -216,7 +216,7 @@ All files share the browser’s local storage limit. Keep JSON backups, especial
 
 In a browser with WebMCP, open **MCP** in the top bar. Choose **WebMCP** if both connection types appear. **Enable WebMCP** lets browser agents read all layers (including hidden ones) and design tokens in this file. To grant edits, check **Allow edits to this file** before clicking **Enable WebMCP edits**. Each edit uses the same undo history as the editor.
 
-**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server.
+**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server, so `write_jsx` is not offered here.
 
 ## Connect a local tab with MCP
 
