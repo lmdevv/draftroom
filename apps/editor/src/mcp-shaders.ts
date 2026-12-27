@@ -104,6 +104,9 @@ function describePreset(preset: ShaderPresetDef): Schema.JsonObject {
     speed: preset.speed ?? null,
     scale: preset.scale ?? null,
     rotation: preset.rotation ?? null,
+    offsetX: preset.offsetX ?? null,
+    offsetY: preset.offsetY ?? null,
+    fit: preset.fit ?? null,
   };
 }
 

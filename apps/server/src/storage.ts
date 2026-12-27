@@ -20,6 +20,11 @@ import {
   type LayerId,
   type NormalizationCache,
   type ThemeModeId,
+  patchFromOlderApp,
+  ROOM_VERSION,
+  shaderLinkVersion,
+  type RoomChange,
+  type RoomVersion,
 } from "@draftroom/core";
 
 /** Recoverable SQLite persistence failure in the collaboration server. */
@@ -121,6 +126,16 @@ export type CommitResult = {
   readonly deduplicated: boolean;
   readonly confirmed: ConfirmedPatch;
   readonly compacted: boolean;
+  /** What the patch changed. Absent when it was committed before. */
+  readonly change?: RoomChange;
+};
+
+/** What a commit needs besides the patch. */
+type CommitOptions = {
+  /** Runs inside the patch's transaction, so its writes commit or roll back with the patch. */
+  readonly alongside?: (confirmed: ConfirmedPatch) => void;
+  /** Version of the app that sent the patch. Without one, this server made it. */
+  readonly sender?: RoomVersion;
 };
 
 export type RoomStoreOptions = {
@@ -192,8 +207,7 @@ export interface RoomStore {
   readonly commitPatch: (
     roomId: RoomId,
     patch: SyncPatch,
-    /** Runs inside the patch's transaction, so its writes commit or roll back with the patch. */
-    alongside?: (confirmed: ConfirmedPatch) => void,
+    options?: CommitOptions,
   ) => Effect.Effect<CommitResult, RoomNotFound | InvalidPatchError | StorageError>;
   readonly evictRoom: (roomId: RoomId) => void;
   readonly isRoomCached: (roomId: RoomId) => boolean;
@@ -450,19 +464,20 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
   const commitPatch = Effect.fn("roomStore.commitPatch")(function* (
     roomId: RoomId,
-    patch: SyncPatch,
-    alongside?: (confirmed: ConfirmedPatch) => void,
+    sent: SyncPatch,
+    { alongside, sender = ROOM_VERSION }: CommitOptions = {},
   ) {
     yield* sqlEffect("beginTransaction", () => {
       db.exec("BEGIN IMMEDIATE");
     });
 
     const body = Effect.gen(function* () {
-      const encodedPatch = yield* decodeStorageSchema("encodePatch", encodePatch(patch));
-      const digest = yield* decodeStorageSchema("digestPatch", patchDigest(encodedPatch));
+      // A repeated patch is compared with what the app sent, not with what the room made of it.
+      const encodedSent = yield* decodeStorageSchema("encodePatch", encodePatch(sent));
+      const digest = yield* decodeStorageSchema("digestPatch", patchDigest(encodedSent));
 
       const existingRaw = yield* sqlEffect("selectDedup", () =>
-        stmtSelectDedup.get(roomId, patch.opId.clientId, patch.opId.seq),
+        stmtSelectDedup.get(roomId, sent.opId.clientId, sent.opId.seq),
       );
 
       if (existingRaw !== undefined) {
@@ -476,7 +491,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
         const confirmed: ConfirmedPatch = {
           serverSeq: ServerSeq.make(dedup.server_seq),
-          patch,
+          patch: sent,
         };
 
         const outcome: CommitTxOutcome = {
@@ -488,6 +503,13 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
       const cached = activeCache.get(roomId);
       const base = cached ?? (yield* loadFullState(roomId));
+      const patch = sender < shaderLinkVersion ? patchFromOlderApp(sent, base.replica) : sent;
+
+      const encodedPatch =
+        patch === sent
+          ? encodedSent
+          : yield* decodeStorageSchema("encodePatch", encodePatch(patch));
+
       const targetError = validatePatchTargets(base.replica, patch);
 
       if (targetError !== undefined) {
@@ -552,7 +574,12 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       const validationCache = buildValidationCache(nextReplica, normalized);
 
       return {
-        result: { deduplicated: false, confirmed, compacted } satisfies CommitResult,
+        result: {
+          deduplicated: false,
+          confirmed,
+          compacted,
+          change: { before: base.replica, after: nextReplica },
+        } satisfies CommitResult,
         nextCache: {
           snapshotSeq: nextSnapshotSeq,
           replica: nextReplica,
@@ -636,7 +663,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
     createRoom: (roomId, initialDesign) => exclusive(createRoom(roomId, initialDesign)),
     loadRoom: (roomId, sinceSeq) => exclusive(loadRoom(roomId, sinceSeq)),
     currentReplica: (roomId) => exclusive(currentReplica(roomId)),
-    commitPatch: (roomId, patch, alongside) => exclusive(commitPatch(roomId, patch, alongside)),
+    commitPatch: (roomId, patch, commit) => exclusive(commitPatch(roomId, patch, commit)),
     evictRoom: (roomId: RoomId) => {
       activeCache.delete(roomId);
     },

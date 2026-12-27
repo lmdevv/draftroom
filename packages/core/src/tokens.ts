@@ -46,6 +46,7 @@ import {
 import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
+import { followShaderTokens } from "./shader-links.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
   InvalidNumberVariable,
@@ -169,6 +170,12 @@ type TokenFamily<Id extends string, Value> = {
   readonly equal: (a: Value, b: Value) => boolean;
   readonly valid: (value: Value) => boolean;
   readonly save: (items: readonly Token<Id, Value>[]) => DesignFile;
+  /** Bring along links that a layer keeps outside its targets. */
+  readonly follow?: (
+    layer: Layer,
+    tokens: ReadonlyMap<Id, Token<Id, Value>>,
+    mode: ThemeModeId | null,
+  ) => Layer;
   readonly targetError: string;
 };
 
@@ -212,7 +219,7 @@ function saveFamily<Id extends string, Value>(
         updated = target.apply(updated, { ...token, value: tokenValue(token, mode) });
     }
 
-    return updated;
+    return family.follow?.(updated, after, mode) ?? updated;
   });
 
   return Effect.succeed({ ...family.save(resolved), pages });
@@ -406,6 +413,7 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     valid: Schema.is(ColorToken.fields.value),
     save: (colorTokens) =>
       colorTokens.length > 0 ? { ...file, colorTokens } : Struct.omit(file, ["colorTokens"]),
+    follow: followShaderTokens,
     targetError: "Select a layer with a solid fill.",
   };
 }

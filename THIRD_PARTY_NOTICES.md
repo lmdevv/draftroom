@@ -44,6 +44,18 @@ The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variabl
   - Powered by Paper Shaders: https://shaders.paper.design
 - **Usage:** Pinned dependency providing the 30 WebGL2 fragment shaders, color parsing, noise texture, sizing options, and logo preprocessing helpers; the shared WebGL2 renderer in `apps/editor/src/shader-gl.ts` implements the matching `#version 300 es` sizing vertex shader contract.
 
+## @paper-design/shaders-react (vendored preset data)
+
+- **Package:** `@paper-design/shaders-react@0.0.84`
+- **Source:** https://github.com/paper-design/shaders
+- **License:** Apache-2.0 (`packages/core/src/vendor/paper-shaders-presets/LICENSE`, `packages/core/src/vendor/paper-shaders-presets/NOTICE`)
+- **Copyright / NOTICE:**
+  - Paper Shaders
+  - Copyright 2026 Paper
+  - Powered by Paper Shaders: https://shaders.paper.design
+- **Provenance & deviations:** `packages/core/src/vendor/paper-shaders-presets/UPSTREAM.md`
+- **Usage:** Static preset data for all 30 shaders vendored in `packages/core/src/vendor/paper-shaders-presets/presets.ts` without adding `@paper-design/shaders-react` as a runtime dependency.
+
 ## Google Brotli (RFC 7932 static dictionary)
 
 - **Source:** https://github.com/google/brotli (IETF RFC 7932 Appendix A)

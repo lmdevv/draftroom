@@ -11,7 +11,12 @@ import {
 } from "./model.ts";
 import { visibleOutline } from "./outline.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
-import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "./shaders.ts";
+import {
+  shaderDefinition,
+  withShaderColorToken,
+  type ShaderFill,
+  type ShaderParamValue,
+} from "./shaders.ts";
 import { isUnderlineVisible, typographyOf, visibleUnderlinePaint } from "./typography.ts";
 
 /** One distinct color used across a selection, with its layer count, owners, shared opacity and bound tokens. */
@@ -141,6 +146,7 @@ function recordPaintColors(
   layerId: LayerId,
   add: (color: Color, layerId: LayerId, opacity: number, tokenName?: string) => void,
   tokenName?: string,
+  tokenById?: ReadonlyMap<string, string>,
 ) {
   if (Predicate.isString(fill)) {
     add(fill, layerId, fillOpacity, tokenName);
@@ -155,15 +161,23 @@ function recordPaintColors(
   }
 
   if (isShaderFill(fill)) {
-    const values = [
-      ...(fill.colors ?? []),
-      ...shaderColorKeys(fill).map((key) => fill.params[key]),
-    ];
+    if (fill.colors !== undefined) {
+      for (const [index, value] of fill.colors.entries()) {
+        const color = shaderColor(value);
+        const boundId = fill.colorTokens?.["colors." + String(index)];
+        const boundName = boundId === undefined ? undefined : tokenById?.get(boundId);
 
-    for (const value of values) {
+        if (color !== undefined) add(color, layerId, shaderOpacity(value), boundName);
+      }
+    }
+
+    for (const key of shaderColorKeys(fill)) {
+      const value = fill.params[key];
       const color = shaderColor(value);
+      const boundId = fill.colorTokens?.[key];
+      const boundName = boundId === undefined ? undefined : tokenById?.get(boundId);
 
-      if (color !== undefined) add(color, layerId, shaderOpacity(value));
+      if (color !== undefined) add(color, layerId, shaderOpacity(value), boundName);
     }
   }
 }
@@ -206,12 +220,13 @@ export function collectSelectionColors(
     if (layer.fillEnabled !== false) {
       const tokenName = layer.fillToken === undefined ? undefined : tokenById.get(layer.fillToken);
 
-      recordPaintColors(layer.fill, layer.fillOpacity ?? 1, layer.id, add, tokenName);
+      recordPaintColors(layer.fill, layer.fillOpacity ?? 1, layer.id, add, tokenName, tokenById);
     }
 
     if (layer.fillStack !== undefined) {
       for (const paint of [...layer.fillStack.above, ...layer.fillStack.below]) {
-        if (paint.fillEnabled) recordPaintColors(paint.fill, paint.fillOpacity, layer.id, add);
+        if (paint.fillEnabled)
+          recordPaintColors(paint.fill, paint.fillOpacity, layer.id, add, undefined, tokenById);
       }
     }
 
@@ -299,7 +314,23 @@ function replaceInFill(fill: Fill, targetKey: string, nextColor: Color): Fill | 
 
     if (!changed) return undefined;
 
-    return colors === undefined ? { ...fill, params } : { ...fill, params, colors };
+    let updated: ShaderFill =
+      colors === undefined ? { ...fill, params } : { ...fill, params, colors };
+
+    if (updated.colorTokens !== undefined) {
+      for (const key of shaderColorKeys(fill)) {
+        if (params[key] !== fill.params[key]) updated = withShaderColorToken(updated, key, null);
+      }
+
+      if (colors !== undefined && fill.colors !== undefined) {
+        for (const [index, value] of colors.entries()) {
+          if (value !== fill.colors[index])
+            updated = withShaderColorToken(updated, "colors." + String(index), null);
+        }
+      }
+    }
+
+    return updated;
   }
 
   return undefined;

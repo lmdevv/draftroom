@@ -173,6 +173,8 @@ Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.de
 
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
 
+Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas.
+
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 
 Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The first shadow sits on top within its type. Use the arrows to reorder shadows and the eye to hide one without losing its settings. X, Y and Spread accept negative values. Blur starts at zero. Inline HTML supports `box-shadow` with pixel lengths and sRGB colors. JSON keeps hidden entries. To include an outer shadow in a raster download, export a parent frame with room around the layer.

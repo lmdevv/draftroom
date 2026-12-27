@@ -1251,7 +1251,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending. The shader panels were compared with Paper on 2026-12-27."
+      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. The canvas follows a slider drag, which saves one undo step. Colors can follow color tokens, also in instances, theme modes and shared rooms. Files from before the presets draw the same: 510 drawings of 302 fixtures from the older version were identical. Live React code can only hold plain colors and names the ones that followed a token. Tests: packages/core/src/shaders.test.ts, shader-links.test.ts, older-app.test.ts, apps/editor/src/shader-render.test.ts, shader-panel.test.ts and apps/editor/e2e/shader-panels.spec.ts. The panels were compared with Paper on 2026-12-27. Not tested on a real graphics card."
     },
     {
       "id": "rendering.high-dpi-performance",
@@ -2249,7 +2249,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending. The list of shaders was compared with Paper on 2026-12-27."
+      "notes": "Press S to open the gallery, a window with search and 30 previews in the groups Image filters, Logo animations and Effects. The shaders and presets come from @paper-design/shaders-react 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Arrows move between previews, Enter places one as an 800 x 600 layer in the visible canvas, with a sample picture where it needs one, and Escape returns to the button. A browser test checks that every shader animates, reloads and matches its PNG export. The list and the gallery were compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.filters",

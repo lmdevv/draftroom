@@ -29,6 +29,7 @@ import {
   type TypographyToken,
   type TypographyTokenId,
 } from "./model.ts";
+import { followShaderTokens, keepShaderLinks, showsTokenColor } from "./shader-links.ts";
 import type { DesignFile } from "./pages.ts";
 import { sizingLimits, updateLayers, type WrittenLayers } from "./resize.ts";
 import { typographyOf } from "./typography.ts";
@@ -408,6 +409,16 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
           result = { ...result, fill: tokenValue(token, mode) };
       }
 
+      result = keepShaderLinks(result, (color, id) => {
+        const token = colors.get(id);
+
+        return (
+          token !== undefined &&
+          matches((candidate) => showsTokenColor(color, tokenValue(token, candidate)))
+        );
+      });
+      result = followShaderTokens(result, colors, mode);
+
       if (layer.typographyToken !== undefined) {
         const token = types.get(layer.typographyToken);
 
@@ -467,6 +478,8 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
       !validFillToken(layer, colors, mode)
     )
       result = { ...result, fill: tokenValue(color, mode) };
+
+    result = followShaderTokens(result, colors, mode);
 
     const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
 

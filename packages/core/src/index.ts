@@ -288,10 +288,14 @@ export {
   applyShaderPreset,
   defaultShaderFill,
   isShaderKind,
+  legacyShaderDefaultFit,
   legacyShaderKinds,
   LegacyShaderFillStruct,
   migrateLegacyShaderFill,
+  migrateOmittedShaderDefaults,
   patchShaderFill,
+  setShaderColorSlot,
+  shaderColorSlotValue,
   shaderDefinition,
   ShaderFill,
   ShaderFillStruct,
@@ -312,6 +316,7 @@ export {
   shaderSeedBounds,
   shaderSpeedBounds,
   validShaderFill,
+  withShaderColorToken,
   type DefaultShaderOptions,
   type LegacyShaderFill,
   type LegacyShaderKind,
@@ -324,9 +329,11 @@ export {
   type ShaderFillPatch,
   type ShaderImageProcessor,
   type ShaderNumberParam,
+  type ShaderNumberUnit,
   type ShaderParamDef,
   type ShaderParamValue,
   type ShaderPresetDef,
+  type ShaderRange,
 } from "./shaders.ts";
 
 export {
@@ -618,8 +625,24 @@ export {
   sharedRoomVersion,
   storesFillNames,
   RoomVersion,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  changeShaderColor,
+  shaderColors,
+  withShaderColor,
+  type ShaderColorRef,
+} from "./shader-colors.ts";
+
+export {
+  canReadPatch,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  type RoomChange,
+} from "./older-app.ts";
 
 export {
   applyCommentAction,

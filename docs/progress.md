@@ -782,6 +782,16 @@ Known gaps: color tokens hold opaque colors only. CSS without Draftroom's commen
 
 Tests: [list](../apps/editor/e2e/theme-tab.spec.ts), [keyboard](../apps/editor/e2e/theme-tab-focus.spec.ts), [window](../apps/editor/e2e/theme-tab-window.spec.ts), [two people](../apps/editor/e2e/theme-tab-room.spec.ts) and [paste](../packages/core/src/token-paste.test.ts).
 
+## Shader presets, panels and gallery
+
+All 30 shaders start from the Default preset of the library, version 0.0.84. Files, clipboards, instance overrides, room edits and HTML saved before that keep their old look. [A document from the older version](../packages/core/src/fixtures/shaders-before-presets.json) guards this, and 510 drawings of 302 old fixtures were identical in both versions.
+
+The panel shows Blending, Presets, Image or Shape, Parameters, sections that open with +, Transform, colors and Fill. The canvas follows a slider drag, which saves one undo step on release. The dropper fills the colors from a picture or shader, and takes one color from anything else. S opens the gallery with search and previews, which keeps every key.
+
+A shader color can follow a color token. Token changes, one or many at once, recolor linked shaders without sending a fill, so edits by several people stay. This needs room version 4. The server shows older apps plain colors and restores the links in their edits. An older app's edit made before a token change reaches it can still drop the link.
+
+Tests: [links](../packages/core/src/shader-links.test.ts), [older apps](../packages/core/src/older-app.test.ts), [old files](../packages/core/src/shaders.test.ts), [panels and rooms](../apps/editor/e2e/shader-panels.spec.ts) and [the gallery](../apps/editor/e2e/shaders.spec.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
