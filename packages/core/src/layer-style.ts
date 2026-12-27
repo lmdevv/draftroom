@@ -195,9 +195,9 @@ export function frameStyle(node: Layer) {
     padding: direction === undefined ? undefined : padding,
     flexWrap: wrap ? "wrap" : undefined,
     alignContent: wrap?.align,
-    gap: spacing,
-    alignItems: node.layout?.align,
-    justifyContent: node.layout?.justify,
+    gap: direction === undefined ? undefined : spacing,
+    alignItems: direction === undefined ? undefined : node.layout?.align,
+    justifyContent: direction === undefined ? undefined : node.layout?.justify,
   } as const;
 }
 

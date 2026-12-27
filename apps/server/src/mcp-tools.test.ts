@@ -232,4 +232,62 @@ describe("remote calls that need a browser", () => {
 
     assert.strictEqual(data.total, 4);
   });
+
+  it("updates, inspects and searches baseline alignment on flex rows identically to the editor", async () => {
+    const readFrom = Effect.fnUntraced(function* (
+      design: DesignFile,
+      name: string,
+      args: Schema.Json,
+    ) {
+      const call = yield* decodeRead({ name, arguments: args });
+      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+      return yield* executeServerReadTool(call, design);
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+        const first = yield* edit(base, "update_styles", style("flow", { alignItems: "baseline" }));
+
+        const foundFirst = yield* readFrom(first, "find_nodes", {
+          filters: [{ styleName: "alignItems", styleValue: "baseline" }],
+        });
+
+        const last = yield* edit(
+          first,
+          "update_styles",
+          style("flow", { "align-items": "last baseline" }),
+        );
+
+        const info = yield* readFrom(last, "get_node_info", { nodeIds: ["flow"] });
+
+        const foundLast = yield* readFrom(last, "find_nodes", {
+          filters: [{ styleName: "align-items", styleValue: "last baseline" }],
+        });
+
+        const normalized = yield* edit(
+          last,
+          "update_styles",
+          style("flow", { alignItems: "first baseline" }),
+        );
+
+        const rejected = yield* Effect.flip(
+          edit(last, "update_styles", style("board", { alignItems: "baseline" })),
+        );
+
+        return { first, foundFirst, last, info, foundLast, normalized, rejected };
+      }),
+    );
+
+    assert.strictEqual(layerIn(result.first, "flow").layout?.align, "baseline");
+    assert.strictEqual(result.foundFirst.data.total, 1);
+    assert.strictEqual(layerIn(result.last, "flow").layout?.align, "last baseline");
+    assert.strictEqual(result.foundLast.data.total, 1);
+    assert.strictEqual(layerIn(result.normalized, "flow").layout?.align, "baseline");
+    assert.instanceOf(result.rejected, RemoteInvalidStyle);
+    const nodes = result.info.data.nodes;
+    assert.isArray(nodes);
+    assert.strictEqual(JSON.stringify(nodes).includes('"align":"last baseline"'), true);
+  });
 });
