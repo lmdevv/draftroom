@@ -11,10 +11,17 @@ import {
   type Rectangle,
   type WebContents,
 } from "electron";
-import { Effect, Exit, Option, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, Option, Redacted, Result, Schema, Scope } from "effect";
+import type { RoomId } from "@draftroom/core";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  DESKTOP_LINK_SCHEME,
+  parseDesktopLink,
+  toInviteFragment,
+  toRoomFragment,
+} from "@draftroom/editor/desktop-link";
 import {
   desktopIpcChannels,
   IpcCollabContinuationAction,
@@ -29,6 +36,7 @@ import {
 import {
   parseCollabServerOrigin,
   parseCollabWsUrl,
+  type CollabHttpOrigin,
   type PersistedRoomTab,
 } from "./collab-servers.ts";
 import { electronDialogs, type DialogProvider } from "./dialogs.ts";
@@ -50,7 +58,7 @@ import {
   decodeSnapshotPayload,
   decodeTabStatePayload,
   ensureDraftroomExtension,
-  extractDocumentPaths,
+  extractLaunchTargets,
   navigationDecision,
 } from "./ipc.ts";
 import { installApplicationMenu } from "./menu.ts";
@@ -113,6 +121,11 @@ type StoredContinuation = {
   readonly action: StoredContinuationAction;
 };
 
+type PendingRoomTarget = {
+  readonly roomId: RoomId;
+  readonly httpOrigin: CollabHttpOrigin;
+};
+
 type TabEntry = {
   readonly id: string;
   webContentsId: number;
@@ -121,6 +134,7 @@ type TabEntry = {
   title: string;
   path: string;
   room: PersistedRoomTab | null;
+  pendingRoom: PendingRoomTarget | null;
   dirty: boolean;
   dirtyRevision: number;
   hasSelection: boolean;
@@ -221,10 +235,13 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return;
   }
 
-  const pendingOpenPaths: string[] = [...extractDocumentPaths(process.argv, process.cwd())];
+  const initialTargets = extractLaunchTargets(process.argv, process.cwd());
+  const pendingOpenPaths: string[] = [...initialTargets.paths];
+  const pendingOpenUrls: string[] = [...initialTargets.urls];
   let handleExternalOpen: ((paths: readonly string[]) => void) | undefined;
+  let handleExternalUrls: ((urls: readonly string[]) => void) | undefined;
 
-  // Register macOS open-file before app.whenReady so launch-time file opens are captured.
+  // Register macOS open-file and open-url before app.whenReady so launch-time opens are captured.
   app.on("open-file", (event, filePath) => {
     event.preventDefault();
 
@@ -234,19 +251,41 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     else if (!pendingOpenPaths.includes(filePath)) pendingOpenPaths.push(filePath);
   });
 
-  app.on("second-instance", (_event, argv, workingDirectory) => {
-    const incoming = extractDocumentPaths(argv, workingDirectory);
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
 
-    if (handleExternalOpen !== undefined) {
-      handleExternalOpen(incoming);
+    if (handleExternalUrls !== undefined) handleExternalUrls([url]);
+    else if (!pendingOpenUrls.includes(url)) pendingOpenUrls.push(url);
+  });
+
+  app.on("second-instance", (_event, argv, workingDirectory) => {
+    const incoming = extractLaunchTargets(argv, workingDirectory);
+
+    if (handleExternalOpen !== undefined && handleExternalUrls !== undefined) {
+      if (incoming.paths.length > 0 || incoming.urls.length === 0) {
+        handleExternalOpen(incoming.paths);
+      }
+
+      if (incoming.urls.length > 0) {
+        handleExternalUrls(incoming.urls);
+      }
     } else {
-      for (const filePath of incoming) {
+      for (const filePath of incoming.paths) {
         if (!pendingOpenPaths.includes(filePath)) pendingOpenPaths.push(filePath);
+      }
+
+      for (const url of incoming.urls) {
+        if (!pendingOpenUrls.includes(url)) pendingOpenUrls.push(url);
       }
     }
   });
 
   await app.whenReady();
+
+  // Register the draftroom:// scheme with the OS only in packaged builds, never in dev or tests.
+  if (app.isPackaged) {
+    app.setAsDefaultProtocolClient(DESKTOP_LINK_SCHEME);
+  }
 
   const scope = Scope.makeUnsafe();
   const windows = new Set<DesktopWindow>();
@@ -915,6 +954,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       readonly openPath?: string;
       readonly recovery?: RecoveryRecord;
       readonly room?: PersistedRoomTab;
+      readonly collabContinuation?: {
+        readonly httpOrigin: CollabHttpOrigin;
+        readonly action: StoredContinuationAction;
+        readonly pendingRoom?: PendingRoomTarget;
+      };
       readonly activate?: boolean;
     },
   ): Promise<TabEntry> {
@@ -926,6 +970,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
     const tabId = seededRoom?.tabId ?? optionsForTab?.recovery?.tabId ?? crypto.randomUUID();
     const view = makeTabView();
+    const continuation = optionsForTab?.collabContinuation;
 
     const entry: TabEntry = {
       id: tabId,
@@ -933,10 +978,22 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       view,
       window: dw,
       title: seededRoom?.title ?? optionsForTab?.recovery?.title ?? "Untitled",
-      path: seededRoom !== undefined ? "" : (optionsForTab?.recovery?.path ?? ""),
+      path:
+        seededRoom !== undefined || continuation !== undefined
+          ? ""
+          : (optionsForTab?.recovery?.path ?? ""),
       room: seededRoom ?? null,
-      dirty: seededRoom !== undefined ? false : (optionsForTab?.recovery?.dirty ?? false),
-      dirtyRevision: seededRoom !== undefined ? 0 : optionsForTab?.recovery?.dirty === true ? 1 : 0,
+      pendingRoom: continuation?.pendingRoom ?? null,
+      dirty:
+        seededRoom !== undefined || continuation !== undefined
+          ? false
+          : (optionsForTab?.recovery?.dirty ?? false),
+      dirtyRevision:
+        seededRoom !== undefined || continuation !== undefined
+          ? 0
+          : optionsForTab?.recovery?.dirty === true
+            ? 1
+            : 0,
       hasSelection: false,
       saveWaiters: new Set(),
     };
@@ -946,7 +1003,15 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     dw.win.contentView.addChildView(view);
     wireTabView(entry, view);
 
-    if (seededRoom !== undefined) {
+    if (continuation !== undefined && host.isCollabServerApproved(continuation.httpOrigin)) {
+      pendingContinuations.set(tabId, {
+        past: [],
+        future: [],
+        action: continuation.action,
+      });
+      host.setTabCollabOrigin(tabId, continuation.httpOrigin);
+      host.setTabHasContinuation(tabId, true);
+    } else if (seededRoom !== undefined) {
       host.seedRoomTab(tabId, seededRoom);
     } else if (optionsForTab?.recovery !== undefined) {
       host.seedRecoveredTab(tabId, optionsForTab.recovery);
@@ -967,6 +1032,214 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     }
 
     return entry;
+  }
+
+  function findTabForRoom(roomId: RoomId, httpOrigin: CollabHttpOrigin): TabEntry | undefined {
+    for (const dw of windows) {
+      const match = dw.tabs.find(
+        (tab) =>
+          (tab.room !== null && tab.room.roomId === roomId && tab.room.httpOrigin === httpOrigin) ||
+          (tab.pendingRoom !== null &&
+            tab.pendingRoom.roomId === roomId &&
+            tab.pendingRoom.httpOrigin === httpOrigin),
+      );
+
+      if (match !== undefined) return match;
+    }
+
+    return undefined;
+  }
+
+  let pendingLinkQueue: Promise<void> = Promise.resolve();
+
+  async function reportInvalidDesktopLink(message: string): Promise<void> {
+    const parent = focusedDesktopWindow();
+
+    if (parent !== undefined) focusWindow(parent);
+
+    if (dialogs.showInfo !== undefined) {
+      await Effect.runPromise(
+        dialogs.showInfo(parent?.win, {
+          title: "Invalid Draftroom Link",
+          message: "Could not open Draftroom link.",
+          detail: message,
+        }),
+      );
+    }
+  }
+
+  async function openSingleDesktopLink(rawUrl: string, replaceBlankTab: boolean): Promise<void> {
+    const parsed = parseDesktopLink(rawUrl);
+
+    if (Result.isFailure(parsed)) {
+      await reportInvalidDesktopLink(parsed.failure.message);
+
+      return;
+    }
+
+    const link = parsed.success;
+    const originCheck = parseCollabServerOrigin(link.httpOrigin);
+
+    if (!originCheck.ok) {
+      await reportInvalidDesktopLink(originCheck.message);
+
+      return;
+    }
+
+    const validatedWs = parseCollabWsUrl(link.wsUrl, originCheck.httpOrigin);
+
+    if (validatedWs === null) {
+      await reportInvalidDesktopLink(
+        "The collaboration server address in this Draftroom link is not valid.",
+      );
+
+      return;
+    }
+
+    if (!host.isCollabServerApproved(originCheck.httpOrigin)) {
+      const targetWindow = focusedDesktopWindow() ?? (await createWindow());
+      focusWindow(targetWindow);
+
+      const actionDescription =
+        link.kind === "invite"
+          ? "A link asked Draftroom to open a team invitation on "
+          : "A link asked Draftroom to open a shared room on ";
+
+      const confirmed = await Effect.runPromise(
+        dialogs.confirm(targetWindow.win, {
+          message: "Allow Draftroom to connect to this collaboration server?",
+          detail:
+            originCheck.httpOrigin +
+            "\n\n" +
+            actionDescription +
+            originCheck.httpOrigin +
+            " (" +
+            originCheck.wsOrigin +
+            "). Only allow servers you trust. You can remove approved servers at any time from the Share dialog.",
+          confirmLabel: "Allow Server",
+          cancelLabel: "Cancel",
+        }),
+      );
+
+      if (!confirmed) return;
+
+      const saved = await Effect.runPromise(
+        host.approveCollabServer(originCheck.httpOrigin).pipe(
+          Effect.catchTag("DiskError", () =>
+            Effect.succeed({
+              ok: false as const,
+              reason: "invalid" as const,
+              message: "Could not save approved collaboration server.",
+            }),
+          ),
+        ),
+      );
+
+      if (!saved.ok) {
+        await reportInvalidDesktopLink(saved.message);
+
+        return;
+      }
+    }
+
+    if (link.kind === "room") {
+      const existing = findTabForRoom(link.roomId, originCheck.httpOrigin);
+
+      if (existing !== undefined) {
+        activateTab(existing.window, existing.id);
+        focusWindow(existing.window);
+
+        if (
+          (link.pageId !== undefined || link.layerId !== undefined) &&
+          !existing.view.webContents.isDestroyed()
+        ) {
+          existing.view.webContents.send(desktopIpcChannels.deepLinkTarget, {
+            roomId: link.roomId,
+            ...(link.pageId !== undefined && { pageId: link.pageId }),
+            ...(link.layerId !== undefined && { layerId: link.layerId }),
+          });
+        }
+
+        return;
+      }
+    }
+
+    const targetWindow = focusedDesktopWindow() ?? (await createWindow());
+    focusWindow(targetWindow);
+
+    const candidatePlaceholder =
+      replaceBlankTab && targetWindow.tabs.length === 1 ? targetWindow.tabs[0] : undefined;
+
+    const placeholder =
+      candidatePlaceholder !== undefined &&
+      candidatePlaceholder.path.length === 0 &&
+      candidatePlaceholder.room === null &&
+      candidatePlaceholder.pendingRoom === null &&
+      !candidatePlaceholder.dirty
+        ? candidatePlaceholder
+        : undefined;
+
+    const action: StoredContinuationAction =
+      link.kind === "room"
+        ? {
+            kind: "join",
+            rawLink: toRoomFragment({ ...link, wsUrl: validatedWs }),
+          }
+        : {
+            kind: "invite",
+            rawLink: toInviteFragment({ ...link, wsUrl: validatedWs }),
+          };
+
+    await createTab(targetWindow, {
+      collabContinuation: {
+        httpOrigin: originCheck.httpOrigin,
+        action,
+        ...(link.kind === "room" && {
+          pendingRoom: { roomId: link.roomId, httpOrigin: originCheck.httpOrigin },
+        }),
+      },
+    });
+
+    if (
+      placeholder !== undefined &&
+      targetWindow.tabs.includes(placeholder) &&
+      placeholder.path.length === 0 &&
+      placeholder.room === null &&
+      placeholder.pendingRoom === null &&
+      !placeholder.dirty
+    ) {
+      destroyTab(placeholder);
+      targetWindow.tabs = targetWindow.tabs.filter((item) => item.id !== placeholder.id);
+      layoutWindow(targetWindow);
+      pushShellState(targetWindow);
+    }
+
+    focusWindow(targetWindow);
+  }
+
+  function enqueueDesktopLinks(
+    urls: readonly string[],
+    optionsForLinks: { readonly replaceBlankTab: boolean },
+  ): Promise<void> {
+    const previous = pendingLinkQueue;
+
+    const run = async () => {
+      await previous;
+
+      const openSequentially = async (index: number): Promise<void> => {
+        const rawUrl = urls[index];
+
+        if (rawUrl === undefined) return;
+        await openSingleDesktopLink(rawUrl, optionsForLinks.replaceBlankTab && index === 0);
+        await openSequentially(index + 1);
+      };
+
+      await openSequentially(0);
+    };
+
+    pendingLinkQueue = run();
+
+    return pendingLinkQueue;
   }
 
   async function openPathsInApp(paths: readonly string[]): Promise<void> {
@@ -992,6 +1265,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
           targetWindow.tabs.length === 1 &&
           active.path.length === 0 &&
           active.room === null &&
+          active.pendingRoom === null &&
           !active.dirty
         ) {
           host.openFileInTab(active.id, filePath);
@@ -1737,6 +2011,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       if (affectedTab === undefined) continue;
       pendingContinuations.delete(affectedTabId);
       affectedTab.room = null;
+      affectedTab.pendingRoom = null;
       affectedTab.dirty = false;
       pushShellState(affectedTab.window);
       affectedTabs.push(affectedTab);
@@ -1766,6 +2041,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         Effect.flatMap((decoded) => {
           if (decoded.room === null) {
             tab.room = null;
+            tab.pendingRoom = null;
             host.setTabCollabOrigin(tab.id, null);
 
             return host.setTabRoom(tab.id, null).pipe(
@@ -1815,6 +2091,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
           };
 
           tab.room = persisted;
+          tab.pendingRoom = null;
           tab.path = "";
           pushShellState(tab.window);
 
@@ -2083,4 +2360,26 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   handleExternalOpen = (paths) => {
     void openPathsInApp(paths);
   };
+
+  handleExternalUrls = (urls) => {
+    void enqueueDesktopLinks(urls, { replaceBlankTab: false });
+  };
+
+  const latePaths = pendingOpenPaths.splice(0);
+
+  if (latePaths.length > 0) {
+    await openPathsInApp(latePaths);
+  }
+
+  const launchUrls = pendingOpenUrls.splice(0);
+
+  if (launchUrls.length > 0) {
+    await enqueueDesktopLinks(launchUrls, {
+      replaceBlankTab:
+        restoredRoomTabs.length === 0 &&
+        restoredRecords.length === 0 &&
+        launchPaths.length === 0 &&
+        latePaths.length === 0,
+    });
+  }
 }

@@ -107,6 +107,8 @@ export function extractDocumentPaths(argv: readonly string[], cwd: string): read
       raw.length === 0 ||
       raw.startsWith("-") ||
       raw.includes("\0") ||
+      raw.includes("://") ||
+      /^draftroom:/i.test(raw) ||
       !/\.draftroom$/i.test(raw)
     )
       continue;
@@ -119,6 +121,46 @@ export function extractDocumentPaths(argv: readonly string[], cwd: string): read
   }
 
   return results;
+}
+
+/** Extract unique `draftroom:` protocol URL arguments from launch or `second-instance` argv. */
+export function extractProtocolUrls(argv: readonly string[]): readonly string[] {
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  for (let index = 1; index < argv.length; index++) {
+    const raw = argv[index];
+
+    if (
+      raw === undefined ||
+      raw.length === 0 ||
+      raw.startsWith("-") ||
+      raw.includes("\0") ||
+      !/^draftroom:/i.test(raw)
+    ) {
+      continue;
+    }
+
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    results.push(raw);
+  }
+
+  return results;
+}
+
+/** Targets extracted from launch or `second-instance` CLI arguments. */
+export type LaunchArgTargets = {
+  readonly paths: readonly string[];
+  readonly urls: readonly string[];
+};
+
+/** Separate `.draftroom` document paths from `draftroom://` protocol links in CLI arguments. */
+export function extractLaunchTargets(argv: readonly string[], cwd: string): LaunchArgTargets {
+  return {
+    paths: extractDocumentPaths(argv, cwd),
+    urls: extractProtocolUrls(argv),
+  };
 }
 
 /** Policy result for a navigation or `window.open` target URL. */

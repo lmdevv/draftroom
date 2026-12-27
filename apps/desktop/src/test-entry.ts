@@ -31,6 +31,10 @@ type TestHarness = {
     readonly message: string;
     readonly detail: string;
   }[];
+  readonly confirmDialogs: () => readonly {
+    readonly message: string;
+    readonly detail?: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -57,6 +61,11 @@ const infoDialogs: {
   readonly detail: string;
 }[] = [];
 
+const confirmDialogs: {
+  readonly message: string;
+  readonly detail?: string;
+}[] = [];
+
 let currentContextMenu: readonly TabContextMenuItem[] = [];
 
 globalThis.draftroomTestHarness = {
@@ -80,6 +89,9 @@ globalThis.draftroomTestHarness = {
   },
   infoDialogs() {
     return [...infoDialogs];
+  },
+  confirmDialogs() {
+    return [...confirmDialogs];
   },
   lastContextMenu() {
     return currentContextMenu.flatMap((item) =>
@@ -120,7 +132,15 @@ const dialogs: DialogProvider = {
       return Option.some({ path: next.path, overwrite: next.overwrite });
     }),
   chooseFolder: () => Effect.sync(() => Option.fromNullishOr(folderQueue.shift())),
-  confirm: () => Effect.sync(() => confirmQueue.shift() === true),
+  confirm: (_parent, options) =>
+    Effect.sync(() => {
+      confirmDialogs.push({
+        message: options.message,
+        ...(options.detail !== undefined && { detail: options.detail }),
+      });
+
+      return confirmQueue.shift() === true;
+    }),
   confirmUnsavedClose: () =>
     Effect.promise(async () => {
       const next = unsavedCloseQueue.shift();
