@@ -20,6 +20,8 @@ import "@fontsource-variable/source-serif-4/index.css";
 import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
+import "@fontsource/paper-mono/latin.css";
+import "@fontsource/paper-mono/extra.css";
 import "./style.css";
 
 import {

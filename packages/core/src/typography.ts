@@ -38,6 +38,7 @@ export const webFontFamilies = [
   "Inter Variable",
   "Source Serif 4 Variable",
   "JetBrains Mono Variable",
+  "Paper Mono",
 ] as const;
 
 /** CSS families resolved by the host without a bundled face. */
@@ -254,24 +255,75 @@ export function typographyOf(layer: {
 /** Bundled CSS family names, also used to index the lazy export modules. */
 export type WebFamily = (typeof webFontFamilies)[number];
 
-type WeightRange = { readonly min: number; readonly max: number };
+type BundledFont = {
+  readonly label: string;
+  readonly min: number;
+  readonly max: number;
+  readonly stack: string;
+  readonly variable: boolean;
+  readonly weights?: readonly number[];
+};
 
-/** Weight axes match the normal and italic faces shipped by Fontsource. */
+/** Weight ranges and faces match the stylesheets shipped by Fontsource. */
 export const webFonts = {
-  "Inter Variable": { label: "Inter", min: 100, max: 900, stack: "Inter Variable" },
+  "Inter Variable": {
+    label: "Inter",
+    min: 100,
+    max: 900,
+    stack: "Inter Variable",
+    variable: true,
+  },
   "Source Serif 4 Variable": {
     label: "Source Serif 4",
     min: 200,
     max: 900,
     stack: '"Source Serif 4 Variable", serif',
+    variable: true,
   },
   "JetBrains Mono Variable": {
     label: "JetBrains Mono",
     min: 100,
     max: 800,
     stack: '"JetBrains Mono Variable", monospace',
+    variable: true,
   },
-} satisfies Record<WebFamily, WeightRange & { readonly label: string; readonly stack: string }>;
+  "Paper Mono": {
+    label: "Paper Mono",
+    min: 100,
+    max: 800,
+    stack: '"Paper Mono", monospace',
+    variable: false,
+    weights: [100, 200, 300, 400, 500, 600, 700, 800] as const,
+  },
+} satisfies Record<WebFamily, BundledFont>;
+
+/** Match a desired CSS weight to an available static weight per CSS Fonts Level 4 §5.2. */
+export function matchFontWeight(
+  desired: number,
+  available: readonly [number, ...number[]],
+): number {
+  const sorted = available.toSorted((a, b) => a - b);
+  const fallback = sorted[0] ?? available[0];
+
+  if (sorted.includes(desired)) return desired;
+
+  if (desired >= 400 && desired <= 500) {
+    const between = sorted.find((w) => w >= desired && w <= 500);
+
+    if (between !== undefined) return between;
+    const below = sorted.findLast((w) => w < desired);
+
+    if (below !== undefined) return below;
+
+    return sorted.find((w) => w > 500) ?? fallback;
+  }
+
+  if (desired < 400) {
+    return sorted.findLast((w) => w <= desired) ?? sorted.find((w) => w > desired) ?? fallback;
+  }
+
+  return sorted.find((w) => w >= desired) ?? sorted.findLast((w) => w < desired) ?? fallback;
+}
 
 /** Resolve an unquoted CSS name or picker label to the saved family. */
 export function webFontFor(name: string) {

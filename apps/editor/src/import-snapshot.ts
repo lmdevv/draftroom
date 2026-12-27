@@ -290,6 +290,7 @@ const fontFamilies: ReadonlyMap<string, Typography["family"]> = new Map([
   ["inter", "Inter Variable"],
   ["source serif 4", "Source Serif 4 Variable"],
   ["jetbrains mono", "JetBrains Mono Variable"],
+  ["paper mono", "Paper Mono"],
   ["system-ui", "system-ui"],
   ["-apple-system", "system-ui"],
   ["blinkmacsystemfont", "system-ui"],

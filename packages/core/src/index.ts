@@ -823,6 +823,7 @@ export {
   webFontFamilies,
   webFontFor,
   webFonts,
+  matchFontWeight,
   type WebFamily,
   genericFontFamilies,
   typographyOf,

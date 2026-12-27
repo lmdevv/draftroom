@@ -9,6 +9,11 @@ const sourceSerif = { family: '"Source Serif 4 Variable"', weight: "200 900", st
 
 const jetbrainsMono = { family: '"JetBrains Mono Variable"', weight: "100 800", style: "normal" };
 
+const paperMono = [100, 200, 300, 400, 500, 600, 700, 800].flatMap((weight) => [
+  { family: "'Paper Mono'", weight: String(weight), style: "normal" },
+  { family: "'Paper Mono'", weight: String(weight), style: "normal" },
+]);
+
 const web = [
   inter,
   { ...inter },
@@ -19,6 +24,7 @@ const web = [
   jetbrainsMono,
   { ...jetbrainsMono },
   { ...jetbrainsMono, style: "italic" },
+  ...paperMono,
 ];
 
 it("matches bundled web families by canonical or short name, dedupes subsets, and prefers web over local", () => {
@@ -57,6 +63,16 @@ it("matches bundled web families by canonical or short name, dedupes subsets, an
           { style: "italic", weight },
         ],
       });
+
+  expect(fontFamilyInfo("  'paper mono'  ", web, local)).toEqual({
+    family: "Paper Mono",
+    source: "web",
+    localFontsChecked: true,
+    faces: [100, 200, 300, 400, 500, 600, 700, 800].map((weight) => ({
+      style: "normal",
+      weight: String(weight),
+    })),
+  });
 });
 
 it("prefers exact declared web faces before bundled short-name aliases", () => {
