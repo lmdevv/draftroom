@@ -13,6 +13,7 @@ import {
   type ComponentCommand,
   type ComponentProp,
   type DesignFile,
+  type Shown,
   type SlotOverrides,
 } from "@draftroom/core";
 import { nextArtboardX } from "./artboard.ts";
@@ -162,6 +163,7 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   file: DesignFile,
   stage: HTMLElement | undefined,
   args: WriteComponentArgs,
+  shown?: Shown,
 ) {
   if (args.html === undefined || args.jsx !== undefined || args.format === "jsx")
     return yield* reject("JSX markup requires the local MCP server");
@@ -212,9 +214,9 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
       resolvedProps.length > 0 ? { ...baseRoot, componentProps: resolvedProps } : baseRoot;
 
     const layers: readonly Layer[] = [rootLayer, ...importedChildren];
-    const nextSheet = yield* commit(sheet, { kind: "add", layers });
+    const nextSheet = yield* commit(sheet, { kind: "add", layers }, shown);
     const edited = replaceLayers(file, page.id, nextSheet.layers);
-    const design = propagateComponents(edited, file);
+    const design = propagateComponents(edited, file, shown);
 
     if (!isDesign(design) || (design === file && !Equal.equals(edited, file)))
       return yield* reject("Invalid component definition");
@@ -328,7 +330,7 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   }
 
   const edited = replaceLayers(file, mainPage.id, nextPageLayers);
-  const design = propagateComponents(edited, file);
+  const design = propagateComponents(edited, file, shown);
 
   if (!isDesign(design) || (design === file && !Equal.equals(edited, file)))
     return yield* reject("Invalid component update");
@@ -366,6 +368,7 @@ function findLayerOwner(file: DesignFile, nodeId: LayerId): { page: Page; layer:
 const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
   file: DesignFile,
   args: UpdatePropsArgs,
+  shown?: Shown,
 ) {
   let current = file;
   const changed: LayerId[] = [];
@@ -439,11 +442,15 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
       if (match === undefined || matching.length !== 1)
         return yield* reject("No matching variant for requested properties");
 
-      current = yield* changeComponent(current, {
-        kind: "switch",
-        id: update.nodeId,
-        frame: match.id,
-      });
+      current = yield* changeComponent(
+        current,
+        {
+          kind: "switch",
+          id: update.nodeId,
+          frame: match.id,
+        },
+        shown,
+      );
     }
 
     if (update.overrides !== undefined) {
@@ -473,12 +480,16 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
     }
 
     for (const entry of slotOverrides) {
-      current = yield* changeComponent(current, {
-        kind: "override",
-        id: update.nodeId,
-        slot: entry.slot,
-        value: entry.value,
-      });
+      current = yield* changeComponent(
+        current,
+        {
+          kind: "override",
+          id: update.nodeId,
+          slot: entry.slot,
+          value: entry.value,
+        },
+        shown,
+      );
     }
 
     if (!changed.includes(update.nodeId)) changed.push(update.nodeId);
@@ -496,6 +507,7 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
 const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
   file: DesignFile,
   args: ResetOverridesArgs,
+  shown?: Shown,
 ) {
   let current = file;
   const changed: LayerId[] = [];
@@ -511,7 +523,7 @@ const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
     if (componentId === undefined) return yield* reject("Expected a component instance");
 
     if (args.slots === undefined && args.keys === undefined) {
-      current = yield* changeComponent(current, { kind: "reset", id: nodeId });
+      current = yield* changeComponent(current, { kind: "reset", id: nodeId }, shown);
     } else {
       const found = findMainComponent(current, componentId);
       const branch = indexBranches(current)(nodeId);
@@ -559,7 +571,7 @@ const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
 
       if (args.keys !== undefined) command = { ...command, keys: args.keys };
 
-      current = yield* changeComponent(current, command);
+      current = yield* changeComponent(current, command, shown);
     }
 
     if (!changed.includes(nodeId)) changed.push(nodeId);
@@ -612,14 +624,15 @@ export const planComponentEdit = Effect.fn("mcp.planComponentEdit")(function* (
   call: ComponentEditCall,
   file: DesignFile,
   stage?: HTMLElement,
+  shown?: Shown,
 ) {
   switch (call.name) {
     case "write_jsx_component":
-      return yield* planWriteJsxComponent(file, stage, call.arguments);
+      return yield* planWriteJsxComponent(file, stage, call.arguments, shown);
     case "update_props":
-      return yield* planUpdateProps(file, call.arguments);
+      return yield* planUpdateProps(file, call.arguments, shown);
     case "reset_overrides":
-      return yield* planResetOverrides(file, call.arguments);
+      return yield* planResetOverrides(file, call.arguments, shown);
     case "set_component_link":
       return yield* planSetComponentLink(file, call.arguments);
   }

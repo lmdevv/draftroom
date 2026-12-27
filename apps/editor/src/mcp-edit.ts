@@ -1,7 +1,7 @@
 import { Effect, Option, Predicate, Schema, Struct, Array as Arr } from "effect";
 import {
+  activePage,
   type Layer,
-  commit,
   copyLayers,
   PageId,
   DividerId,
@@ -17,8 +17,10 @@ import {
   type ImageFill,
   LayerId,
   lostEditReason,
+  parentsFirst,
   settleEdit,
   newLayer,
+  updatedIds,
   type Command,
   type Patch,
   type Sheet,
@@ -39,7 +41,7 @@ import {
 import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { enclosingBox } from "./hierarchy.ts";
-import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
+import { commitShown, measureSheet, withShown } from "./measure-sheet.tsx";
 import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
@@ -177,10 +179,17 @@ const insertArtwork = Effect.fn("mcp.insertArtwork")(function* (
   file: DesignFile,
   preview: Preview,
   { page, target, replace }: Destination,
+  stage: HTMLElement,
 ) {
   const origin = { x: target ? 0 : nextArtboardX(page.layers), y: 0 };
   const { command, changed } = placeArtwork(preview, origin, target?.id ?? null, replace);
-  const sheet = yield* commit(pageSheet(file, page), command);
+
+  const sheet = yield* commitShown(
+    pageSheet(file, page),
+    [command],
+    page.id === file.activePageId ? stage : undefined,
+  );
+
   const design = replaceLayers(file, page.id, sheet.layers);
   const edit = { kind: "layers", design, changed, removed: Arr.empty<LayerId>() } as const;
 
@@ -230,11 +239,12 @@ function currentDestination(file: DesignFile, { page, target, replace }: Destina
 const placePaidArtwork = Effect.fn("mcp.placePaidArtwork")(function* (
   file: DesignFile,
   { preview, asked }: PaidArtwork,
+  stage: HTMLElement,
 ) {
   const destination = currentDestination(file, asked);
 
   const placed = destination
-    ? yield* Effect.option(insertArtwork(file, preview, destination))
+    ? yield* Effect.option(insertArtwork(file, preview, destination, stage))
     : Option.none();
 
   if (Option.isSome(placed)) return placed.value;
@@ -242,7 +252,13 @@ const placePaidArtwork = Effect.fn("mcp.placePaidArtwork")(function* (
   const page = sources.get(asked.page.id) ?? sources.get(file.activePageId);
 
   if (page === undefined) return yield* reject("Missing page");
-  const edit = yield* insertArtwork(file, preview, { page, target: undefined, replace: undefined });
+
+  const edit = yield* insertArtwork(
+    file,
+    preview,
+    { page, target: undefined, replace: undefined },
+    stage,
+  );
 
   return { ...edit, note: displacedReason };
 });
@@ -265,7 +281,7 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
 
   const asked = yield* artworkDestination(call, file);
   const { page, target } = asked;
-  yield* insertArtwork(file, standIn(), asked);
+  yield* insertArtwork(file, standIn(), asked, stage);
 
   return yield* Effect.gen(function* () {
     const state = yield* connection("status");
@@ -471,24 +487,18 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
 
       return changes(edits);
     case "update_styles": {
+      const { updates } = call.arguments;
       const byId = new Map(sheet.layers.map((item) => [item.id, item]));
 
-      for (const { nodeIds, styles } of call.arguments.updates) {
-        for (const id of nodeIds) {
-          const layer = yield* lookup(id);
-          const previous = edits.get(id);
-          const parentLayer = layer.parent === null ? undefined : byId.get(layer.parent);
-          const parentEdit = layer.parent === null ? undefined : edits.get(layer.parent);
-
-          const effectiveParent =
-            parentLayer === undefined ? undefined : { ...parentLayer, ...parentEdit };
-
-          const patch = yield* stylePatch({ ...layer, ...previous }, styles, effectiveParent);
-          edits.set(id, { ...previous, ...patch });
-        }
+      for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
+        const layer = yield* lookup(id);
+        const parent = layer.parent === null ? undefined : byId.get(layer.parent);
+        const outer = parent && { ...parent, ...edits.get(parent.id) };
+        const patch = yield* stylePatch({ ...layer, ...edits.get(id) }, styles, outer);
+        edits.set(id, { ...edits.get(id), ...patch });
       }
 
-      return changes(edits);
+      return { ...changes(edits), changed: updatedIds(updates) };
     }
 
     case "set_exports":
@@ -516,6 +526,10 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
 
   return call satisfies never;
 });
+
+function fromParent(sizing: Layer["widthSizing"]) {
+  return sizing?.mode === "fill" || sizing?.mode === "relative";
+}
 
 const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
   file: DesignFile,
@@ -566,10 +580,12 @@ const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
 
     // The saved size of these layers can differ from the size on the canvas.
     const responsive = sheet.layers.some(
-      ({ parent, widthSizing, heightSizing }) =>
+      ({ parent, widthSizing, heightSizing, pins }) =>
         (parent === null && (widthSizing !== undefined || heightSizing !== undefined)) ||
-        widthSizing?.mode === "fill" ||
-        heightSizing?.mode === "fill",
+        fromParent(widthSizing) ||
+        fromParent(heightSizing) ||
+        pins?.horizontal === "scale" ||
+        pins?.vertical === "scale",
     );
 
     if (!responsive) {
@@ -714,15 +730,9 @@ const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
       }
     }
 
-    const updated = yield* commit(destSheet, {
-      kind: "duplicate",
-      layers: copiedLayers,
-      sources: copySources,
-    });
-
-    const settled = yield* keepMeasuredStacks(
+    const settled = yield* commitShown(
       destSheet,
-      updated,
+      [{ kind: "duplicate", layers: copiedLayers, sources: copySources }],
       destPage.id === file.activePageId ? stage : undefined,
     );
 
@@ -759,7 +769,9 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
     call.name === "reset_overrides" ||
     call.name === "set_component_link"
   )
-    return yield* planComponentEdit(call, file, stage);
+    return yield* withShown(pageSheet(file, activePage(file)), stage, (shown) =>
+      planComponentEdit(call, file, stage, shown),
+    );
 
   if (call.name === "create_page") {
     const pageId = PageId.make(crypto.randomUUID());
@@ -794,14 +806,14 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   }
 
   if (call.name === "generate_image") {
-    if (paid !== undefined) return yield* placePaidArtwork(file, paid);
+    if (paid !== undefined) return yield* placePaidArtwork(file, paid, stage);
     const destination = yield* artworkDestination(call, file);
 
     const preview = yield* prepareArtwork(artworkInput(call), fresh).pipe(
       Effect.mapError(({ reason }) => reject(reason)),
     );
 
-    return yield* insertArtwork(file, preview, destination);
+    return yield* insertArtwork(file, preview, destination, stage);
   }
 
   if (call.name === "move_nodes") return yield* reorder(file, stage, call.arguments.moves);
@@ -848,7 +860,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   if (first === undefined) return yield* reject("No targets");
 
   // Only property changes and deletions span multiple pages. Both preserve layer ownership.
-  let sheet: Sheet =
+  const source: Sheet =
     involved.size === 1
       ? pageSheet(file, first)
       : {
@@ -857,18 +869,16 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
           layers: Array.from(involved).flatMap((page) => page.layers),
         };
 
-  const source = sheet;
   const visible = involved.size === 1 && first.id === file.activePageId ? stage : undefined;
 
   const batch: Batch = yield* planLayers(
     call,
-    sheet,
+    source,
     file,
     first.id === file.activePageId ? stage : undefined,
   );
 
-  for (const command of batch.commands) sheet = yield* commit(sheet, command);
-  sheet = yield* keepMeasuredStacks(source, sheet, visible);
+  const sheet = yield* commitShown(source, batch.commands, visible);
   const { changed, removed, note } = batch;
 
   if (involved.size === 1)

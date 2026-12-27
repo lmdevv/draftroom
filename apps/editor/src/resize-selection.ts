@@ -44,31 +44,17 @@ export function resizeEdits(
     const across = side !== "height";
     const down = side !== "width";
 
-    const clearHorizontalScale = across && mode === "fill" && layer.pins?.horizontal === "scale";
-    const clearVerticalScale = down && mode === "fill" && layer.pins?.vertical === "scale";
-
     const settled =
-      (!across ||
-        (layer.widthSizing?.mode === mode && !(align && layer.x !== 0) && !clearHorizontalScale)) &&
-      (!down ||
-        (layer.heightSizing?.mode === mode && !(align && layer.y !== 0) && !clearVerticalScale));
+      (!across || (layer.widthSizing?.mode === mode && !(align && layer.x !== 0))) &&
+      (!down || (layer.heightSizing?.mode === mode && !(align && layer.y !== 0)));
 
     if (settled) continue;
-
-    const nextPins =
-      layer.pins != null && (clearHorizontalScale || clearVerticalScale)
-        ? {
-            horizontal: clearHorizontalScale ? ("start" as const) : layer.pins.horizontal,
-            vertical: clearVerticalScale ? ("start" as const) : layer.pins.vertical,
-          }
-        : undefined;
 
     edits.set(layer.id, {
       ...(across && { widthSizing: sizing(mode, layer.widthSizing) }),
       ...(down && { heightSizing: sizing(mode, layer.heightSizing) }),
       ...(align && across && { x: 0 }),
       ...(align && down && { y: 0 }),
-      ...(nextPins !== undefined && { pins: nextPins }),
     });
   }
 

@@ -9,7 +9,7 @@ import {
 import { assert, it } from "vitest";
 import { indexScene } from "./geometry.ts";
 import { resizeEdits } from "./resize-selection.ts";
-import { holdFilledStacks, keepEmptiedStacks, settleSizingEdits } from "./stack-size.ts";
+import { holdFilledStacks, keepEmptiedStacks } from "./stack-size.ts";
 
 const hug = { mode: "hug", min: null, max: null } as const;
 
@@ -49,7 +49,7 @@ it("a fitted stack holds the side that a filling child would close, as Paper doe
 it("a fitted stack records its measured size only when its last flowing child leaves", () => {
   // The scene measures a stack that has grown since its size was saved.
   const grown = { ...stack, width: 240 };
-  const measure = () => indexScene({ ...doc, layers: [grown, first, second] });
+  const measure = () => indexScene({ ...doc, layers: [grown, first, second] }).byId;
 
   const after = (command: Command) => {
     const next = keepEmptiedStacks(doc, apply(doc, command), measure);
@@ -84,7 +84,7 @@ it("absolute children stay where they are when a stack records the size on scree
     const sheet = { ...doc, layers: [stack, first, badge] };
     const measured = indexScene({ ...sheet, layers: [grown, first, badge] });
     const gone = apply(sheet, { kind: "remove", ids: new Set([first.id]) });
-    assert.deepEqual(keepEmptiedStacks(sheet, gone, () => measured).layers, [grown, badge]);
+    assert.deepEqual(keepEmptiedStacks(sheet, gone, () => measured.byId).layers, [grown, badge]);
 
     const edits = holdFilledStacks(measured, resizeEdits(measured, [first], "fill"));
     const filling = apply(sheet, { kind: "change", edits }).layers;
@@ -108,7 +108,7 @@ it("a size set by the edit that empties a stack is kept", () => {
     ]),
   });
 
-  assert.equal(keepEmptiedStacks(sheet, next, () => scene).layers[0]?.width, 500);
+  assert.equal(keepEmptiedStacks(sheet, next, () => scene.byId).layers[0]?.width, 500);
 });
 
 it("fits or fills only the side whose edge was double-clicked", () => {
@@ -143,10 +143,7 @@ it("fits or fills only the side whose edge was double-clicked", () => {
 
 it("choosing relative in a fitted stack fixes that axis, and fitting a parent freezes relative children", () => {
   // Choosing relative height on a child fixes the stack's hugged height (cross axis in a row stack).
-  const relHeightEdits = settleSizingEdits(
-    scene,
-    new Map([[first.id, { heightSizing: relativeSizing(50) }]]),
-  );
+  const relHeightEdits = new Map([[first.id, { heightSizing: relativeSizing(50) }]]);
 
   const afterRelHeight = apply(doc, { kind: "change", edits: relHeightEdits });
   const stackAfterH = afterRelHeight.layers.find((layer) => layer.id === stack.id);
@@ -154,10 +151,7 @@ it("choosing relative in a fitted stack fixes that axis, and fitting a parent fr
   assert.equal(stackAfterH?.widthSizing?.mode, "hug");
 
   // Choosing relative width on a child fixes the stack's hugged width (main axis).
-  const relWidthEdits = settleSizingEdits(
-    scene,
-    new Map([[first.id, { widthSizing: relativeSizing(40) }]]),
-  );
+  const relWidthEdits = new Map([[first.id, { widthSizing: relativeSizing(40) }]]);
 
   const afterRelWidth = apply(doc, { kind: "change", edits: relWidthEdits });
   const stackAfterW = afterRelWidth.layers.find((layer) => layer.id === stack.id);
@@ -180,12 +174,8 @@ it("choosing relative in a fitted stack fixes that axis, and fitting a parent fr
   };
 
   const relDoc = { version: 1, name: "RelStack", layers: [fixedStack, relFirst, second] } as const;
-  const relScene = indexScene(relDoc);
 
-  const fitParentEdits = settleSizingEdits(
-    relScene,
-    new Map([[fixedStack.id, { widthSizing: hug }]]),
-  );
+  const fitParentEdits = new Map([[fixedStack.id, { widthSizing: hug }]]);
 
   const afterFit = apply(relDoc, { kind: "change", edits: fitParentEdits });
   const frozenChild = afterFit.layers.find((layer) => layer.id === relFirst.id);

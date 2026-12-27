@@ -69,6 +69,7 @@ import {
   type RegisterDelta,
   type Replica,
   type Sheet,
+  type Shown,
   type Command,
   type Patch,
   type Layer,
@@ -140,6 +141,17 @@ let selected: readonly LayerId[] = [];
 
 /** The view measures the sizes that only a browser layout knows. */
 let measure: (sheet: Sheet) => Scene = indexScene;
+
+/**
+ * The layers as they are on screen, measured once and only when an edit asks for them.
+ *
+ * @param scene - What a gesture measured at its start, because the canvas now shows its preview.
+ */
+function shownLayers(sheet: Sheet, scene?: Scene): Shown {
+  let measured = scene;
+
+  return () => (measured ??= measure(sheet)).byId;
+}
 
 function mark(merge: string | undefined): HistoryMark {
   return merge === undefined
@@ -407,13 +419,31 @@ function record(
   );
 }
 
-function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?: string) {
-  const next = withSheet(current.design, sheet);
+type Replacement = {
+  readonly syncFrom?: Replica | null | undefined;
+  readonly merge?: string | undefined;
+  readonly shown?: Shown;
+};
+
+function replace(
+  current: State,
+  sheet: Sheet,
+  { syncFrom, merge, shown = shownLayers(current.sheet) }: Replacement = {},
+) {
+  const next = withSheet(current.design, sheet, shown);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
     : record(current, reconcileTokens(next, current.design), false, syncFrom, merge);
 }
+
+/** Apply one command to the open page. */
+const runCommand = Effect.fnUntraced(function* (current: State, command: Command) {
+  const shown = shownLayers(current.sheet);
+  const sheet = yield* commit(current.sheet, command, shown);
+
+  return yield* replace(current, sheet, { shown });
+});
 
 /** A second digit can replace the first only while its exact revision is current. */
 export type OpacityEntry = {
@@ -465,7 +495,9 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 
       if (edits.size > 0) {
         const sheet = yield* commit(before.sheet, { kind: "change", edits });
-        after = yield* replace(before, sheet, pair !== undefined ? current.replica : undefined);
+        after = yield* replace(before, sheet, {
+          syncFrom: pair !== undefined ? current.replica : undefined,
+        });
       } else if (before !== current) {
         if (collab.isCollaborative()) {
           const base = current.replica ?? designToReplica(current.design);
@@ -512,7 +544,9 @@ function designAction<
               const target = command.layerId ?? command.frameId;
 
               const linked =
-                target === undefined ? design : propagateComponents(design, current.design);
+                target === undefined
+                  ? design
+                  : propagateComponents(design, current.design, shownLayers(current.sheet));
 
               if (
                 target !== undefined &&
@@ -773,9 +807,7 @@ const placeImages = Effect.fn("document.images")(function* (
         command = { kind: "add", layers };
       }
 
-      const next = yield* commit(current.sheet, command);
-
-      return [ids, yield* replace(current, next)] as const;
+      return [ids, yield* runCommand(current, command)] as const;
     }),
   );
 });
@@ -805,8 +837,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
         current.design.activePageId !== target.design.activePageId
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
       return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
     }),
@@ -843,8 +874,7 @@ const paste = Effect.fn("document.paste")(function* (
           current.design.activePageId !== target.design.activePageId
         )
           return yield* new StaleDocument();
-        const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
-        const next = yield* replace(current, sheet);
+        const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
         return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
       }),
@@ -869,8 +899,7 @@ const paste = Effect.fn("document.paste")(function* (
         { images },
       );
 
-      const sheet = yield* commit(current.sheet, { kind: "add", layers });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
 
       if (failedImages.length > 0) notes.push(failedImagesText(failedImages));
@@ -902,7 +931,10 @@ const edit = Effect.fn("document.edit")(function* (
       const next =
         design === before
           ? current
-          : yield* record(current, settleEdit(before, design, options?.propagated === true));
+          : yield* record(
+              current,
+              settleEdit(before, design, options?.propagated === true, shownLayers(current.sheet)),
+            );
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
     }),
@@ -1024,8 +1056,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
         current.sheet !== target.sheet
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers, before });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers, before });
       const outcome: PasteOutcome = { roots, pendingImages };
 
       return [outcome, withOmissions(next, imported.omissions)] as const;
@@ -1631,7 +1662,9 @@ export const session = {
       ),
     ),
   component: designAction((design, command: ComponentCommand) =>
-    changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
+    changeComponent(design, command, shownLayers(project(design))).pipe(
+      Effect.map((next) => reconcileTokens(next, design)),
+    ),
   ),
   /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
   promoteAs: designAction(
@@ -1642,10 +1675,12 @@ export const session = {
         id,
       }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
     ) => {
-      return commit(project(design), framing).pipe(
+      const shown = shownLayers(project(design));
+
+      return commit(project(design), framing, shown).pipe(
         Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
         Effect.flatMap((sheet) =>
-          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+          changeComponent(withSheet(design, sheet, shown), { kind: "promote", id }, shown),
         ),
         Effect.map((next) => reconcileTokens(next, design)),
       );
@@ -1739,25 +1774,32 @@ export const session = {
       measure = indexScene;
     };
   },
-  /** Edits that share a merge key within a second become one undo step. */
-  dispatch: (command: Command, merge?: string) =>
+  /**
+   * Edits that share a merge key within a second become one undo step.
+   *
+   * @param scene - What a gesture measured at its start. Its preview is still on the canvas.
+   */
+  dispatch: (
+    command: Command,
+    { merge, scene }: { readonly merge?: string; readonly scene?: Scene | undefined } = {},
+  ) =>
     Effect.runSync(
-      SubscriptionRef.updateEffect(state, (current) =>
-        commit(current.sheet, command).pipe(
+      SubscriptionRef.updateEffect(state, (current) => {
+        const shown = shownLayers(current.sheet, scene);
+
+        return commit(current.sheet, command, shown).pipe(
           Effect.map((sheet) =>
-            sheet === current.sheet
-              ? sheet
-              : keepEmptiedStacks(current.sheet, sheet, () => measure(current.sheet)),
+            sheet === current.sheet ? sheet : keepEmptiedStacks(current.sheet, sheet, shown),
           ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
             onSuccess: (sheet) =>
               sheet === current.sheet
                 ? Effect.succeed(current)
-                : replace(current, sheet, undefined, merge),
+                : replace(current, sheet, { merge, shown }),
           }),
-        ),
-      ),
+        );
+      }),
     ),
   manageFiles: (directory: Directory, target?: FileEntry) =>
     Effect.runSync(

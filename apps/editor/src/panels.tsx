@@ -43,7 +43,6 @@ import {
 } from "lucide-react";
 import {
   activePage,
-  fixedDimensions,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
@@ -934,11 +933,11 @@ type Details = {
     field: "widthSizing" | "heightSizing",
     mode: SizingMode,
   ) => void;
-  setSize: (
+  setSize: (layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) => void;
+  previewSize: (
     layers: readonly Layer[],
     field: "width" | "height",
-    next: SizeFieldValue,
-    merge?: string,
+    next: SizeFieldValue | null,
   ) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
@@ -979,6 +978,7 @@ export function Inspector({
   setAbsolute,
   setSizing,
   setSize,
+  previewSize,
   group,
   ungroup,
   wrap,
@@ -1501,6 +1501,7 @@ export function Inspector({
               scene={scene}
               nudge={nudge.steps}
               layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
+              onPreview={previewSize}
               onCommit={setSize}
             />
             <SizeInput
@@ -1509,6 +1510,7 @@ export function Inspector({
               scene={scene}
               nudge={nudge.steps}
               layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
+              onPreview={previewSize}
               onCommit={setSize}
             />
             <SelectField
@@ -1533,21 +1535,9 @@ export function Inspector({
                   value={shared(pinned, (layer) => (layer.pins ?? defaultPins).horizontal)}
                   options={horizontalPinOptions}
                   onChange={(horizontal) =>
-                    editLayers(pinned, (layer) => {
-                      const measured = scene.byId.get(layer.id) ?? layer;
-
-                      const freeze =
-                        horizontal === "scale" &&
-                        (layer.widthSizing?.mode === "fill" ||
-                          layer.widthSizing?.mode === "relative")
-                          ? fixedDimensions(layer, measured.width, undefined)
-                          : undefined;
-
-                      return {
-                        ...freeze,
-                        pins: { ...defaultPins, ...layer.pins, horizontal },
-                      };
-                    })
+                    editLayers(pinned, (layer) => ({
+                      pins: { ...defaultPins, ...layer.pins, horizontal },
+                    }))
                   }
                 />
                 <SelectField
@@ -1555,21 +1545,9 @@ export function Inspector({
                   value={shared(pinned, (layer) => (layer.pins ?? defaultPins).vertical)}
                   options={verticalPinOptions}
                   onChange={(vertical) =>
-                    editLayers(pinned, (layer) => {
-                      const measured = scene.byId.get(layer.id) ?? layer;
-
-                      const freeze =
-                        vertical === "scale" &&
-                        (layer.heightSizing?.mode === "fill" ||
-                          layer.heightSizing?.mode === "relative")
-                          ? fixedDimensions(layer, undefined, measured.height)
-                          : undefined;
-
-                      return {
-                        ...freeze,
-                        pins: { ...defaultPins, ...layer.pins, vertical },
-                      };
-                    })
+                    editLayers(pinned, (layer) => ({
+                      pins: { ...defaultPins, ...layer.pins, vertical },
+                    }))
                   }
                 />
               </>

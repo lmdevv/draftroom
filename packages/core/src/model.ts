@@ -437,7 +437,23 @@ const textLayout = {
 
 const pin = Schema.Literals(["start", "center", "end", "stretch", "scale"]);
 
-const pins = Schema.Struct({ horizontal: pin, vertical: pin });
+/** Free space before and after a layer, in percent of its parent's inner size. */
+const shares = Schema.Struct({ start: Schema.Finite, end: Schema.Finite });
+
+const pins = Schema.Struct({
+  horizontal: pin,
+  vertical: pin,
+  /**
+   * What each "scale" pin keeps. The pixel box is only the size it had when last saved. Older files
+   * have no shares, so the box in its parent gives them.
+   */
+  shares: Schema.optionalKey(
+    Schema.Struct({
+      horizontal: Schema.optionalKey(shares),
+      vertical: Schema.optionalKey(shares),
+    }),
+  ),
+});
 
 const packing = Schema.Literals([
   "start",

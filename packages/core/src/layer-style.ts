@@ -11,7 +11,8 @@ import { otherStyleCssProperties } from "./other-style-css.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { visibleStroke } from "./paints.ts";
-import { formatPercent, formatSignedPercent, parentContentBox, scalePinInsets } from "./resize.ts";
+import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
+import { stretchShares } from "./stretch.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
@@ -125,12 +126,12 @@ export function layerStyle(
 
   const scaleX =
     inner !== undefined && node.pins?.horizontal === "scale"
-      ? scalePinInsets(node.x, node.width, inner.width)
+      ? stretchShares(node, "horizontal", inner.width)
       : undefined;
 
   const scaleY =
     inner !== undefined && node.pins?.vertical === "scale"
-      ? scalePinInsets(node.y, node.height, inner.height)
+      ? stretchShares(node, "vertical", inner.height)
       : undefined;
 
   const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);

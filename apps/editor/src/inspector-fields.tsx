@@ -1,11 +1,11 @@
 import {
   formatPercent,
-  relativePercent,
+  stretchPercent,
   type Layer,
   type LayerId,
   type Patch,
 } from "@draftroom/core";
-import { useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactElement } from "react";
 import type { Scene } from "./geometry.ts";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { limitNumber, readSizeInput, wrapDegrees, type SizeFieldValue } from "./number-entry.ts";
@@ -131,10 +131,9 @@ function readLayerSizeValue(layer: Layer, field: "width" | "height", scene: Scen
 
   if (layer.parent !== null && layer.pins?.[pinAxis] === "scale") {
     const parent = scene.byId.get(layer.parent);
+    const percent = parent && stretchPercent(layer, pinAxis, parent);
 
-    if (parent !== undefined) {
-      return { kind: "relative", percent: relativePercent(layer[field], parent, field, false) };
-    }
+    if (percent !== undefined) return { kind: "relative", percent };
   }
 
   const sizing = layer[field === "width" ? "widthSizing" : "heightSizing"];
@@ -149,13 +148,26 @@ function readLayerSizeValue(layer: Layer, field: "width" | "height", scene: Scen
 type ScrubState = {
   readonly startX: number;
   readonly base: SizeFieldValue;
-  readonly merge: string;
+  readonly layers: readonly Layer[];
   moved: boolean;
 };
 
+function sameSize(a: SizeFieldValue, b: SizeFieldValue) {
+  return a.kind === "relative"
+    ? b.kind === "relative" && a.percent === b.percent
+    : b.kind === "fixed" && a.value === b.value;
+}
+
+function movedSize(base: SizeFieldValue, by: number): SizeFieldValue {
+  return base.kind === "relative"
+    ? { kind: "relative", percent: limitNumber(base.percent + by, { min: 0, decimals: 2 }) }
+    : { kind: "fixed", value: limitNumber(base.value + by, { min: 1, decimals: 2 }) };
+}
+
 /**
  * Width or height field supporting fixed pixels, relative percentages (e.g. `50%`),
- * proportional pin shares, math expressions, arrow stepping, mixed selections, and label drag scrubbing.
+ * proportional pin shares, math expressions, arrow stepping and mixed selections. Dragging the
+ * label previews a size and saves it on release, so a drag is one undo step however long it lasts.
  */
 export function SizeInput({
   label,
@@ -163,6 +175,7 @@ export function SizeInput({
   scene,
   layers,
   nudge,
+  onPreview,
   onCommit,
 }: {
   readonly label: string;
@@ -170,21 +183,57 @@ export function SizeInput({
   readonly scene: Scene;
   readonly layers: readonly Layer[];
   readonly nudge?: NudgeSettings["steps"];
+  /** Shows a size without saving it, or the saved one again for null. */
+  readonly onPreview: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue | null,
+  ) => void;
   readonly onCommit: (
     layers: readonly Layer[],
     field: "width" | "height",
     next: SizeFieldValue,
-    merge?: string,
   ) => void;
 }): ReactElement | null {
   const [draft, setDraft] = useState<string | null>(null);
   const fresh = useRef(false);
   const scrub = useRef<ScrubState | null>(null);
+  const [dragged, setDragged] = useState<SizeFieldValue | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  function cancelScrub() {
+    if (scrub.current === null) return;
+    scrub.current = null;
+    setDragged(null);
+    onPreview(layers, field, null);
+  }
+
+  const interruptScrub = useEffectEvent(cancelScrub);
+  const scrubbing = dragged !== null;
+
+  useEffect(() => {
+    if (!scrubbing) return undefined;
+
+    function handleKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      interruptScrub();
+    }
+
+    window.addEventListener("keydown", handleKey, true);
+    window.addEventListener("blur", interruptScrub);
+
+    return () => {
+      window.removeEventListener("keydown", handleKey, true);
+      window.removeEventListener("blur", interruptScrub);
+      interruptScrub();
+    };
+  }, [scrubbing]);
 
   if (layers.length === 0) return null;
 
-  const current = shared(layers, (layer) => readLayerSizeValue(layer, field, scene));
+  const current = dragged ?? shared(layers, (layer) => readLayerSizeValue(layer, field, scene));
   const shown = current === undefined ? "" : formatSizeDisplay(current);
 
   const numericCurrent =
@@ -194,19 +243,9 @@ export function SizeInput({
         ? current.percent
         : current.value;
 
-  function commitValue(next: SizeFieldValue | undefined, merge?: string) {
-    if (next === undefined) return;
-
-    if (
-      current !== undefined &&
-      next.kind === current.kind &&
-      (next.kind === "relative"
-        ? current.kind === "relative" && next.percent === current.percent
-        : current.kind === "fixed" && next.value === current.value)
-    )
-      return;
-
-    onCommit(layers, field, next, merge);
+  function commitValue(next: SizeFieldValue | undefined) {
+    if (next === undefined || (current !== undefined && sameSize(next, current))) return;
+    onCommit(layers, field, next);
   }
 
   function finish() {
@@ -247,7 +286,7 @@ export function SizeInput({
           scrub.current = {
             startX: event.clientX,
             base: current,
-            merge: "scrub-" + field + "-" + String(Date.now()),
+            layers,
             moved: false,
           };
         }}
@@ -260,15 +299,9 @@ export function SizeInput({
           if (!active.moved && Math.abs(dx) < 2) return;
           active.moved = true;
           const factor = event.shiftKey ? 10 : event.altKey ? 0.1 : 1;
-          const delta = Math.round(dx) * factor;
-
-          if (active.base.kind === "relative") {
-            const percent = limitNumber(active.base.percent + delta, { min: 0, decimals: 2 });
-            onCommit(layers, field, { kind: "relative", percent }, active.merge);
-          } else {
-            const value = limitNumber(active.base.value + delta, { min: 1, decimals: 2 });
-            onCommit(layers, field, { kind: "fixed", value }, active.merge);
-          }
+          const next = movedSize(active.base, Math.round(dx) * factor);
+          setDragged(next);
+          onPreview(active.layers, field, next);
         }}
         onPointerUp={(event) => {
           const active = scrub.current;
@@ -277,14 +310,22 @@ export function SizeInput({
           if (event.currentTarget.hasPointerCapture(event.pointerId))
             event.currentTarget.releasePointerCapture(event.pointerId);
 
-          if (active !== null && !active.moved) {
+          if (active === null) return;
+
+          if (!active.moved) {
             inputRef.current?.focus();
             inputRef.current?.select();
+
+            return;
           }
+
+          setDragged(null);
+
+          if (dragged === null || sameSize(dragged, active.base))
+            onPreview(active.layers, field, null);
+          else onCommit(active.layers, field, dragged);
         }}
-        onPointerCancel={() => {
-          scrub.current = null;
-        }}
+        onPointerCancel={cancelScrub}
       >
         {label}
       </span>

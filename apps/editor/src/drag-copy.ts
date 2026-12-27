@@ -6,6 +6,7 @@ import {
   type Layer,
   type LayerId,
   type Sheet,
+  type Shown,
 } from "@draftroom/core";
 
 type Addition = Extract<Command, { kind: "add" }>;
@@ -23,6 +24,7 @@ export function prepareCopies(
   doc: Sheet,
   moving: ReadonlyMap<LayerId, Layer>,
   fresh: () => LayerId,
+  shown: Shown,
 ) {
   const included = descendants(doc, new Set(moving.keys()));
   const source = doc.layers.filter((item) => included.has(item.id));
@@ -58,7 +60,7 @@ export function prepareCopies(
     // The move owns stack pinning and Fill sizing. It may also reorder its roots, so match them by ID.
     const moved =
       motion.kind === "reparent"
-        ? new Map(apply(doc, motion).layers.map((item) => [item.id, item]))
+        ? new Map(apply(doc, motion, shown).layers.map((item) => [item.id, item]))
         : undefined;
 
     for (const [index, original] of sources.entries()) {

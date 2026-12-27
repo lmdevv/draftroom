@@ -137,12 +137,17 @@ type Gesture =
         }
     ));
 
+/** An edit that the canvas shows before it is saved, and the scene it started from. */
+export type ResizePreview = { readonly command: Command; readonly scene: Scene };
+
 type View = {
   readOnly?: boolean;
   /** The text layer that was selected last. New text copies its style. */
   lastText: RefObject<Layer | null>;
   /** Shows what a marquee would select while it is dragged. */
   previewSelection: (ids: ReadonlySet<LayerId> | null) => void;
+  /** A size that is being dragged in the inspector. */
+  resizing: ResizePreview | null;
   pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
@@ -166,7 +171,7 @@ type View = {
   resizeSelection: (action: ResizeAction, side?: Side) => void;
   rightClickPan: boolean;
   openMenu: (kind: "layers" | "canvas", at: Point, under: readonly Layer[]) => void;
-  commitCopies: (copy: CopyDrop) => void;
+  commitCopies: (copy: CopyDrop, scene: Scene | undefined) => void;
   onCommentClick?: (input: {
     readonly world: Point;
     readonly screen: Point;
@@ -368,6 +373,7 @@ export function Canvas({
   readOnly = false,
   lastText,
   previewSelection,
+  resizing,
   pageFill,
   working,
   dropImages,
@@ -462,7 +468,7 @@ export function Canvas({
     [editing],
   );
 
-  const pending = drop?.motion ?? pen.preview ?? typing;
+  const pending = drop?.motion ?? pen.preview ?? typing ?? resizing?.command ?? null;
 
   const editor: InlineTextEditor | null = useMemo(
     () =>
@@ -499,16 +505,22 @@ export function Canvas({
     [editing, setSelection],
   );
 
-  const held = gesture !== null && "scene" in gesture ? gesture.scene : undefined;
+  const held = gesture !== null && "scene" in gesture ? gesture.scene : resizing?.scene;
 
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
-    const next = apply(doc, pending.kind === "copy" ? pending.command : pending);
+    const command = pending.kind === "copy" ? pending.command : pending;
 
-    return held === undefined ? next : keepEmptiedStacks(doc, next, () => held);
+    if (held === undefined) return apply(doc, command);
+    const shown = () => held.byId;
+
+    return keepEmptiedStacks(doc, apply(doc, command, shown), shown);
   }, [doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
+
+  const gestureName =
+    gesture?.kind ?? (pen.dragging ? "pen" : resizing === null ? undefined : "size");
 
   const zoomDirection = temporaryNavigation === null ? null : zoomDirections[temporaryNavigation];
 
@@ -1117,7 +1129,7 @@ export function Canvas({
     if (!e.altKey || current.kind === "draw" || current.kind === "transform")
       return { motion, guides };
 
-    copies.current ??= prepareCopies(doc, current.moving, fresh);
+    copies.current ??= prepareCopies(doc, current.moving, fresh, () => current.scene.byId);
     const copy = copies.current.place(motion);
 
     return copy === null ? null : { motion: copy, guides };
@@ -1270,12 +1282,13 @@ export function Canvas({
         return;
       }
 
-      if (command?.kind === "copy") commitCopies(command);
+      if (command?.kind === "copy") commitCopies(command, held);
       else if (command !== null)
         session.dispatch(
           gesture.kind === "draw" && command.kind === "add"
             ? adoptEnclosed(gesture.scene, session.get().sheet, command)
             : command,
+          { scene: held },
         );
 
       if (gesture.kind === "draw") {
@@ -1433,7 +1446,7 @@ export function Canvas({
         ref={stage}
         className="stage"
         data-readonly={readOnly ? "true" : undefined}
-        data-gesture={gesture?.kind ?? (pen.dragging ? "pen" : undefined)}
+        data-gesture={gestureName}
         data-gradient-snap={drop?.gradient?.snapped === true ? true : undefined}
         data-navigation={temporaryNavigation ?? undefined}
         data-testid="canvas"

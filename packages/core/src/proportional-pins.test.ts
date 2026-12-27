@@ -23,18 +23,19 @@ import {
   propagateComponents,
   readDesign,
   readSheet,
-  roundHalf,
   savedStyles,
-  scalePinInsets,
   ServerSeq,
+  stretchPercent,
   stylePatch,
   writeDesign,
   writeSheet,
   type DesignFile,
   type Layer,
+  type Patch,
   type Sheet,
   type StyleHost,
 } from "./index.ts";
+import { roundHalf, scalePinInsets } from "./stretch.ts";
 
 const id = (name: string) => LayerId.make(name);
 
@@ -117,7 +118,8 @@ describe("proportional scale pins", () => {
     assert.equal(formatSignedPercent(-5), "-5%");
 
     const insets = scalePinInsets(20, 60, 200);
-    assert.deepEqual(insets, { start: 10, end: 60, size: 30 });
+    assert.deepEqual(insets, { start: 10, end: 60 });
+    assert.equal(stretchPercent(child, "horizontal", board), 30);
 
     // Canvas CSS uses round(..., 0.5px), omits width, and preserves minWidth: 1.
     const canvasCss = layerStyle(child, board, noShader, { canvas: true });
@@ -267,7 +269,11 @@ describe("proportional scale pins", () => {
 
       assert.equal(updatedInstChild?.x, 30);
       assert.equal(updatedInstChild?.width, 90);
-      assert.deepEqual(updatedInstChild?.pins, { horizontal: "scale", vertical: "scale" });
+      assert.deepEqual(updatedInstChild?.pins, {
+        horizontal: "scale",
+        vertical: "scale",
+        shares: { horizontal: { start: 10, end: 60 }, vertical: { start: 20, end: 50 } },
+      });
 
       // Shared room replica round-trip & convergence.
       const baseDoc = fromSheet({
@@ -307,14 +313,26 @@ describe("proportional scale pins", () => {
         board,
       );
 
-      assert.equal(patch.x, 20);
-      assert.equal(patch.width, 60);
-      assert.equal(patch.y, 32);
-      assert.equal(patch.height, 48);
-      assert.deepEqual(patch.pins, { horizontal: "scale", vertical: "scale" });
+      // The patch holds the exact percentages. Saving it adds the box they draw in the parent.
+      const styled = (layer: Layer, edit: Patch): Layer | undefined =>
+        apply(
+          { version: 1, name: "Styled", layers: [board, layer] },
+          { kind: "change", edits: new Map([[layer.id, edit]]) },
+        ).layers[1];
+
+      const scaledLayer = styled(startChild, patch);
+      assert.isDefined(scaledLayer);
+      assert.equal(scaledLayer.x, 20);
+      assert.equal(scaledLayer.width, 60);
+      assert.equal(scaledLayer.y, 32);
+      assert.equal(scaledLayer.height, 48);
+      assert.deepEqual(scaledLayer.pins, {
+        horizontal: "scale",
+        vertical: "scale",
+        shares: { horizontal: { start: 10, end: 60 }, vertical: { start: 20, end: 50 } },
+      });
 
       // Typing pixel width on a scale-pinned child keeps the scale pin.
-      const scaledLayer: Layer = { ...startChild, ...patch };
 
       const widthPatch = yield* stylePatch(scaledLayer, { width: 80 }, parseCssColor, board);
 
@@ -324,8 +342,9 @@ describe("proportional scale pins", () => {
       // Updating just left% on a scale-pinned child updates x while keeping right inset.
       const leftOnly = yield* stylePatch(scaledLayer, { left: "15%" }, parseCssColor, board);
 
-      assert.equal(leftOnly.x, 30);
-      assert.equal(leftOnly.width, 50);
+      const shifted = styled(scaledLayer, leftOnly);
+      assert.equal(shifted?.x, 30);
+      assert.equal(shifted?.width, 50);
 
       // Invalid cases: top-level layer, lone right on non-scale layer, and left+right >= 100%.
       assert.isTrue(

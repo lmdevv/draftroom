@@ -28,7 +28,7 @@ it("keeps each copy with its own contents when the move reorders the originals",
     [line.id, line],
   ]);
 
-  const copy = prepareCopies(doc, moving, counter()).place({
+  const copy = prepareCopies(doc, moving, counter(), () => new Map(moving)).place({
     kind: "reparent",
     parent: null,
     placements: new Map([...moving.keys()].map((item) => [item, at])),

@@ -22,14 +22,9 @@ import {
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { strokeOf } from "./paints.ts";
-import {
-  fixedDimensions,
-  fixedSizing,
-  parentContentBox,
-  relativeSizing,
-  roundHalf,
-} from "./resize.ts";
+import { fixedDimensions, fixedSizing, parentContentBox, relativeSizing } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
+import { axisFields, stretchShares, withShares, type PinAxis } from "./stretch.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
 import {
@@ -1460,7 +1455,7 @@ const defaultPins = { horizontal: "start", vertical: "start" } as const;
 function applyScaleInsetAxis(
   layer: Layer,
   parent: Layer | undefined,
-  axis: "horizontal" | "vertical",
+  axis: PinAxis,
   startEntry: ScaleInsetEntry | undefined,
   endEntry: ScaleInsetEntry | undefined,
   seen: ReadonlySet<StyleProperty>,
@@ -1470,7 +1465,7 @@ function applyScaleInsetAxis(
   const firstProp = (startEntry ?? endEntry)?.property ?? "left";
 
   if (layer.parent === null || parent === undefined) return firstProp;
-  const lengthKey = axis === "horizontal" ? "width" : "height";
+  const lengthKey = axisFields[axis].length;
 
   if (seen.has(lengthKey)) return firstProp;
   const inner = parentContentBox(parent, false)[lengthKey];
@@ -1480,30 +1475,30 @@ function applyScaleInsetAxis(
   const both = startEntry !== undefined && endEntry !== undefined;
 
   if (!both && currentPin !== "scale") return firstProp;
-  const coordKey = axis === "horizontal" ? "x" : "y";
-  const sizingKey = axis === "horizontal" ? "widthSizing" : "heightSizing";
-  const startPct = startEntry !== undefined ? startEntry.value : (layer[coordKey] / inner) * 100;
+  const { origin, sizing } = axisFields[axis];
+  const kept = stretchShares(layer, axis, inner);
 
-  const endPct =
-    endEntry !== undefined
-      ? endEntry.value
-      : ((inner - layer[coordKey] - layer[lengthKey]) / inner) * 100;
+  // A pixel start in the same update replaces the old one. Its share depends on the parent, which
+  // the same call can still resize, so the edit itself turns it into one.
+  const start = startEntry?.value ?? kept?.start;
+  const end = endEntry?.value ?? kept?.end;
+  const at = patch[origin];
 
-  if (startPct + endPct >= 100) return firstProp;
-  const origin = roundHalf((startPct / 100) * inner);
-  const far = roundHalf((endPct / 100) * inner);
-  const length = Math.max(1, inner - origin - far);
-  const existingPins = patch.pins ?? layer.pins ?? defaultPins;
-  const currentSizing = patch[sizingKey] ?? layer[sizingKey];
+  if (start === undefined || end === undefined) return firstProp;
+
+  if ((startEntry === undefined && at !== undefined ? (at / inner) * 100 : start) + end >= 100)
+    return firstProp;
+  const currentSizing = patch[sizing] ?? layer[sizing];
 
   Object.assign(patch, {
-    [coordKey]: origin,
-    [lengthKey]: length,
-    pins: { ...existingPins, [axis]: "scale" },
+    pins: withShares({ ...(patch.pins ?? layer.pins ?? defaultPins), [axis]: "scale" }, axis, {
+      start,
+      end,
+    }),
   });
 
   if (currentSizing !== undefined && currentSizing.mode !== "fixed") {
-    Object.assign(patch, { [sizingKey]: fixedSizing(currentSizing) });
+    Object.assign(patch, { [sizing]: fixedSizing(currentSizing) });
   }
 
   return undefined;
@@ -1515,7 +1510,7 @@ function applyScaleInsetAxis(
  * The whole update fails if any property is invalid or two names address the same field.
  *
  * @param parseColor - Reads outline colors. Other paints accept only document color syntax.
- * @param parent - Immediate parent layer when resolving parent-relative percentage insets.
+ * @param parent - Immediate parent layer, needed to check percentage insets.
  */
 export function stylePatch(
   layer: Layer,

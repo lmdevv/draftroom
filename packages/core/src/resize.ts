@@ -1,6 +1,21 @@
 import { borderInsets } from "./borders.ts";
 import type { DimensionPatch } from "./index.ts";
 import type { Layer, LayerId, LayerSizing } from "./model.ts";
+import {
+  axisFields,
+  constrained,
+  pinAxes,
+  placeStretch,
+  settleStretch,
+  stretchShares,
+  stretchSpan,
+  type PinAxis,
+} from "./stretch.ts";
+
+/** Layers at their size on screen. Only a browser knows it, so this is asked for when it matters. */
+export type Shown = () => ReadonlyMap<LayerId, Layer>;
+
+export const unmeasured: Shown = () => new Map();
 
 /** Strip any relative percentage and keep min/max limits when setting a fixed size. */
 export function fixedSizing(limits?: LayerSizing): LayerSizing {
@@ -57,32 +72,6 @@ export function formatSignedPercent(percent: number): string {
   return String(clean) + "%";
 }
 
-/** Round a coordinate or length to the nearest half pixel, matching CSS `round(X%, 0.5px)`. */
-export function roundHalf(value: number): number {
-  return Math.round(value * 2) / 2 + 0;
-}
-
-type ScalePinInsets = {
-  readonly start: number;
-  readonly end: number;
-  readonly size: number;
-};
-
-/** Compute start, end, and size percentage shares of a parent's inner axis for proportional pins. */
-export function scalePinInsets(
-  origin: number,
-  length: number,
-  parentInner: number,
-): ScalePinInsets | undefined {
-  if (parentInner <= 0) return undefined;
-
-  return {
-    start: (origin / parentInner) * 100,
-    end: ((parentInner - origin - length) / parentInner) * 100,
-    size: (length / parentInner) * 100,
-  };
-}
-
 /**
  * Containing-block size that CSS percentage widths and heights resolve against.
  *
@@ -121,27 +110,12 @@ export function relativePercent(
 }
 
 function pinnedAxis(
-  mode: NonNullable<Layer["pins"]>["horizontal"],
+  mode: Exclude<NonNullable<Layer["pins"]>["horizontal"], "scale">,
   origin: number,
   length: number,
   delta: number,
   sizing: Layer["widthSizing"],
-  beforeInner: number,
-  afterInner: number,
 ) {
-  if (mode === "scale") {
-    if (beforeInner <= 0 || afterInner <= 0) return { origin, length };
-    const startShare = origin / beforeInner;
-    const endShare = (beforeInner - origin - length) / beforeInner;
-    const nextStart = roundHalf(startShare * afterInner);
-    const nextEnd = roundHalf(endShare * afterInner);
-
-    return {
-      origin: nextStart,
-      length: constrained(afterInner - nextStart - nextEnd, sizing),
-    };
-  }
-
   // Fill already resolves against the new parent size on this axis.
   if (sizing?.mode === "fill") return { origin, length };
 
@@ -173,131 +147,283 @@ function pinnedAxis(
   return mode satisfies never;
 }
 
-/** Fixed dimensions remain editable even when the resulting size is clamped. */
-export function constrained(value: number, limits: Layer["widthSizing"]) {
-  return Math.min(limits?.max ?? Infinity, Math.max(limits?.min ?? 1, value));
+/** A frame at its size before and after a command. */
+type ParentResize = { readonly before: Layer; readonly after: Layer };
+
+/** The parent's inner size along an axis, against which insets and pinned percentages resolve. */
+function innerSize(parent: Layer, axis: PinAxis) {
+  return parentContentBox(parent, false)[axisFields[axis].length];
 }
 
-type ParentResize = {
-  readonly width: number;
-  readonly height: number;
-  readonly beforeInnerWidth: number;
-  readonly afterInnerWidth: number;
-  readonly beforeInnerHeight: number;
-  readonly afterInnerHeight: number;
-  readonly scaleX: number;
-  readonly scaleY: number;
-  readonly group: boolean;
-};
+/** The size of a side, given the parent's. Fit, Fill and grid cells need a browser. */
+function sideLength(layer: Layer, axis: PinAxis, parent: Layer | undefined): number {
+  const { length, sizing } = axisFields[axis];
+  const rule = layer[sizing];
+
+  if (parent !== undefined && layer.pins?.[axis] === "scale") {
+    const inner = innerSize(parent, axis);
+    const shares = stretchShares(layer, axis, inner);
+
+    if (shares !== undefined && inner > 0) return stretchSpan(shares, inner, rule).length;
+  }
+
+  const inFlow = layer.pins == null;
+
+  if (
+    parent !== undefined &&
+    rule?.mode === "relative" &&
+    !(inFlow && parent.layout?.direction === "grid")
+  ) {
+    const basis = parentContentBox(parent, inFlow)[length];
+
+    return constrained(
+      rule.percent === 100 ? basis : Math.round((basis * rule.percent) / 100),
+      rule,
+    );
+  }
+
+  return constrained(layer[length], rule);
+}
+
+/** The part of its parent that a Stretch layer spans, as the size fields show it. */
+export function stretchPercent(layer: Layer, axis: PinAxis, parent: Layer): number | undefined {
+  const shares = stretchShares(layer, axis, innerSize(parent, axis));
+
+  return shares && Math.max(0, Math.round((100 - shares.start - shares.end) * 100) / 100) + 0;
+}
+
+function atSize(layer: Layer, parent: Layer | undefined): Layer {
+  return {
+    ...layer,
+    width: sideLength(layer, "horizontal", parent),
+    height: sideLength(layer, "vertical", parent),
+  };
+}
+
+/** A frame whose saved size is the one on screen. */
+function isRigid(layer: Layer) {
+  return pinAxes.every(
+    (axis) =>
+      (layer[axisFields[axis].sizing]?.mode ?? "fixed") === "fixed" &&
+      layer.pins?.[axis] !== "scale",
+  );
+}
+
+/** A frame at its size on screen, or at the saved one when nothing measured it. */
+function frameSize(layer: Layer, shown: Shown): Layer {
+  const { width, height } = isRigid(layer) ? layer : (shown().get(layer.id) ?? layer);
+
+  return atSize({ ...layer, width, height }, undefined);
+}
 
 /** Scale an unpinned child proportionally when its enclosing group container resizes. */
-function scaleInGroup(layer: Layer, parent: ParentResize): Layer {
+function scaleInGroup(layer: Layer, { before, after }: ParentResize): Layer {
+  const scaleX = after.width / before.width;
+  const scaleY = after.height / before.height;
+
+  if (scaleX === 1 && scaleY === 1) return layer;
+
   const fixedX = layer.widthSizing?.mode !== "fill" && layer.widthSizing?.mode !== "relative";
 
   const fixedY = layer.heightSizing?.mode !== "fill" && layer.heightSizing?.mode !== "relative";
 
   const width =
-    fixedX && layer.numberBindings?.width === undefined && parent.scaleX !== 1
-      ? constrained(layer.width * parent.scaleX, layer.widthSizing)
+    fixedX && layer.numberBindings?.width === undefined && scaleX !== 1
+      ? constrained(layer.width * scaleX, layer.widthSizing)
       : layer.width;
 
   const height =
-    fixedY && layer.numberBindings?.height === undefined && parent.scaleY !== 1
-      ? constrained(layer.height * parent.scaleY, layer.heightSizing)
+    fixedY && layer.numberBindings?.height === undefined && scaleY !== 1
+      ? constrained(layer.height * scaleY, layer.heightSizing)
       : layer.height;
 
   const x =
-    layer.rotation === 0
-      ? layer.x * parent.scaleX
-      : (layer.x + layer.width / 2) * parent.scaleX - width / 2;
+    layer.rotation === 0 ? layer.x * scaleX : (layer.x + layer.width / 2) * scaleX - width / 2;
 
   const y =
-    layer.rotation === 0
-      ? layer.y * parent.scaleY
-      : (layer.y + layer.height / 2) * parent.scaleY - height / 2;
+    layer.rotation === 0 ? layer.y * scaleY : (layer.y + layer.height / 2) * scaleY - height / 2;
 
   return { ...layer, x, y, width, height };
 }
 
+/** Move and resize a child with its parent, as its pins say. */
+function followParent(layer: Layer, parent: ParentResize): Layer {
+  const { pins } = layer;
+
+  if (pins == null) return parent.after.group === true ? scaleInGroup(layer, parent) : layer;
+  let next = layer;
+
+  for (const axis of pinAxes) {
+    const { origin, length, sizing } = axisFields[axis];
+    const mode = pins[axis];
+
+    if (mode === "scale") {
+      const shares = stretchShares(layer, axis, innerSize(parent.before, axis));
+
+      if (shares !== undefined)
+        next = placeStretch(next, axis, shares, innerSize(parent.after, axis));
+      continue;
+    }
+
+    const delta = parent.after[length] - parent.before[length];
+
+    if (delta === 0) continue;
+    const span = pinnedAxis(mode, layer[origin], layer[length], delta, layer[sizing]);
+
+    next = {
+      ...next,
+      [origin]: span.origin,
+      [length]: layer.numberBindings?.[length] === undefined ? span.length : layer[length],
+    };
+  }
+
+  return next;
+}
+
+function isPartOfParent(layer: Layer) {
+  return pinAxes.some(
+    (axis) => layer.pins?.[axis] === "scale" || layer[axisFields[axis].sizing]?.mode === "relative",
+  );
+}
+
+function resizesItself(layer: Layer, next: Layer) {
+  return (
+    next.widthSizing !== layer.widthSizing ||
+    next.heightSizing !== layer.heightSizing ||
+    next.pins !== layer.pins
+  );
+}
+
+type WrittenLayers = {
+  /** What a command wrote, for the layers it wrote to. */
+  readonly written: ReadonlyMap<LayerId, Partial<Layer>>;
+  readonly shown: Shown;
+};
+
 /** Apply edits in tree order so nested pins and groups use the final constrained parent dimensions. */
-export function updateLayers(source: readonly Layer[], update: (layer: Layer) => Layer) {
+export function updateLayers(
+  source: readonly Layer[],
+  update: (layer: Layer) => Layer,
+  { written, shown }: WrittenLayers = { written: new Map(), shown: unmeasured },
+) {
   const resized = new Map<LayerId, ParentResize>();
+  const updated = new Map<LayerId, Layer>();
+
+  /** A parent that keeps its size still gives its children something to be a part of. */
+  const parentOf = (layer: Layer): ParentResize | undefined => {
+    if (layer.parent === null) return undefined;
+    const moving = resized.get(layer.parent);
+
+    if (moving !== undefined) return moving;
+    const parent = updated.get(layer.parent);
+
+    if (parent === undefined) return undefined;
+    const still = frameSize(parent, shown);
+
+    return { before: still, after: still };
+  };
 
   return source.map((layer) => {
-    const parent = layer.parent === null ? undefined : resized.get(layer.parent);
-    let next = layer;
+    const moving = layer.parent === null ? undefined : resized.get(layer.parent);
+    let next = update(moving === undefined ? layer : followParent(layer, moving));
+    const own = written.get(layer.id);
+    const part = isPartOfParent(layer) || isPartOfParent(next);
+    const settles = part && own !== undefined;
+    const parent = settles || (part && resizesItself(layer, next)) ? parentOf(layer) : moving;
 
+    if (settles && parent !== undefined) {
+      for (const axis of pinAxes)
+        next = settleStretch(next, axis, {
+          previous: layer,
+          written: own,
+          shown: () => shown().get(layer.id),
+          before: innerSize(parent.before, axis),
+          after: innerSize(parent.after, axis),
+        });
+    }
+
+    const before = atSize(layer, parent?.before);
+    const after = atSize(next, parent?.after);
+
+    // Without a browser the saved size of a Relative side is the best one there is.
     if (parent !== undefined) {
-      if (layer.pins != null) {
-        const across = pinnedAxis(
-          layer.pins.horizontal,
-          layer.x,
-          layer.width,
-          parent.width,
-          layer.widthSizing,
-          parent.beforeInnerWidth,
-          parent.afterInnerWidth,
-        );
+      for (const axis of pinAxes) {
+        const { length, sizing } = axisFields[axis];
 
-        const down = pinnedAxis(
-          layer.pins.vertical,
-          layer.y,
-          layer.height,
-          parent.height,
-          layer.heightSizing,
-          parent.beforeInnerHeight,
-          parent.afterInnerHeight,
-        );
-
-        next = {
-          ...layer,
-          x: across.origin,
-          y: down.origin,
-          width: layer.numberBindings?.width === undefined ? across.length : layer.width,
-          height: layer.numberBindings?.height === undefined ? down.length : layer.height,
-        };
-      } else if (parent.group && (parent.scaleX !== 1 || parent.scaleY !== 1)) {
-        next = scaleInGroup(layer, parent);
+        if (next[sizing]?.mode === "relative" && next[length] !== after[length])
+          next = { ...next, [length]: after[length] };
       }
     }
 
-    next = update(next);
+    updated.set(layer.id, next);
 
     if (
       layer.kind === "Frame" &&
-      (next.width !== layer.width ||
-        next.height !== layer.height ||
-        next.widthSizing !== layer.widthSizing ||
-        next.heightSizing !== layer.heightSizing ||
+      (after.width !== before.width ||
+        after.height !== before.height ||
         next.border !== layer.border)
-    ) {
-      const beforeWidth = constrained(layer.width, layer.widthSizing);
-      const beforeHeight = constrained(layer.height, layer.heightSizing);
-      const afterWidth = constrained(next.width, next.widthSizing);
-      const afterHeight = constrained(next.height, next.heightSizing);
+    )
+      resized.set(layer.id, { before, after });
 
-      const beforeInner = parentContentBox(
-        { ...layer, width: beforeWidth, height: beforeHeight },
-        false,
-      );
+    return next;
+  });
+}
 
-      const afterInner = parentContentBox(
-        { ...next, width: afterWidth, height: afterHeight },
-        false,
-      );
+type Placed = {
+  /** What the command wrote to a layer that was there before, or to a copy. */
+  readonly written: (layer: Layer) => Partial<Layer> | undefined;
+  /** The original of a copy. */
+  readonly source: (layer: Layer) => LayerId;
+  readonly shown: Shown;
+};
 
-      resized.set(layer.id, {
-        width: afterWidth - beforeWidth,
-        height: afterHeight - beforeHeight,
-        beforeInnerWidth: beforeInner.width,
-        afterInnerWidth: afterInner.width,
-        beforeInnerHeight: beforeInner.height,
-        afterInnerHeight: afterInner.height,
-        scaleX: afterWidth / beforeWidth,
-        scaleY: afterHeight / beforeHeight,
-        group: next.group === true,
-      });
+function stretches(layer: Layer) {
+  return pinAxes.some((axis) => layer.pins?.[axis] === "scale");
+}
+
+/** Give each Stretch layer that a command added, wrapped or moved its shares of the new parent. */
+export function settlePlaced(
+  before: readonly Layer[],
+  after: readonly Layer[],
+  { written, source, shown }: Placed,
+): readonly Layer[] {
+  if (!before.some(stretches) && !after.some(stretches)) return after;
+  const old = new Map(before.map((layer) => [layer.id, layer]));
+  const parents = new Map<LayerId, Layer>();
+
+  return after.map((layer) => {
+    const previous = old.get(source(layer));
+    const parent = layer.parent === null ? undefined : parents.get(layer.parent);
+    let next = layer;
+
+    // A layer that arrives inside its own parent brings valid shares along.
+    const settled =
+      previous === layer ||
+      (previous === undefined &&
+        layer.parent !== null &&
+        !old.has(layer.parent) &&
+        pinAxes.every(
+          (axis) => layer.pins?.[axis] !== "scale" || layer.pins.shares?.[axis] !== undefined,
+        ));
+
+    if (!settled) {
+      const from = previous?.parent == null ? undefined : old.get(previous.parent);
+      const inner = parent === undefined ? undefined : frameSize(parent, shown);
+      // A new layer can keep its shares when they draw the box that it brings along.
+      const known = from === undefined ? undefined : frameSize(from, shown);
+      const outer = previous === undefined ? inner : known;
+
+      for (const axis of pinAxes)
+        next = settleStretch(next, axis, {
+          previous,
+          written: previous === undefined ? layer : written(layer),
+          shown: () => (previous === undefined ? undefined : shown().get(previous.id)),
+          before: outer === undefined ? 0 : innerSize(outer, axis),
+          after: inner === undefined ? 0 : innerSize(inner, axis),
+        });
     }
+
+    parents.set(layer.id, next);
 
     return next;
   });
@@ -328,15 +454,65 @@ export function fixedDimensions(
   return patch;
 }
 
+function fromParent(sizing: Layer["widthSizing"]) {
+  return sizing?.mode === "fill" || sizing?.mode === "relative";
+}
+
 /** A new containing block would resolve fill and relative percentages against a different size. */
-export function freezeFill(layer: Layer): DimensionPatch {
+export function freezeFill(layer: Layer, size: Pick<Layer, "width" | "height"> = layer) {
   return fixedDimensions(
     layer,
-    layer.widthSizing?.mode === "fill" || layer.widthSizing?.mode === "relative"
-      ? layer.width
-      : undefined,
-    layer.heightSizing?.mode === "fill" || layer.heightSizing?.mode === "relative"
-      ? layer.height
-      : undefined,
+    fromParent(layer.widthSizing) ? size.width : undefined,
+    fromParent(layer.heightSizing) ? size.height : undefined,
   );
+}
+
+/**
+ * A stack that fits its content has no size for a Relative child to be a part of. The stack becomes
+ * Fixed at its current size. When it was the stack that turned to Fit, its children do instead.
+ *
+ * @param before - The layers as they were, or undefined when two people's edits were merged.
+ */
+export function settleFitted(
+  layers: readonly Layer[],
+  before: readonly Layer[] | undefined,
+  shown: Shown,
+): readonly Layer[] {
+  const parts = layers.filter(
+    (layer) =>
+      layer.parent !== null &&
+      (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative"),
+  );
+
+  if (parts.length === 0) return layers;
+  const byId = new Map(layers.map((layer) => [layer.id, layer]));
+  const freeze = new Map<LayerId, Partial<Record<"width" | "height", true>>>();
+
+  for (const part of parts) {
+    const stack = part.parent === null ? undefined : byId.get(part.parent);
+    const direction = stack?.layout?.direction;
+
+    if (stack === undefined || (direction !== "row" && direction !== "column")) continue;
+
+    for (const axis of pinAxes) {
+      const { length, sizing } = axisFields[axis];
+
+      if (part[sizing]?.mode !== "relative" || stack[sizing]?.mode !== "hug") continue;
+      const old = before?.find((layer) => layer.id === stack.id);
+      const { id } = old === undefined || old[sizing]?.mode === "hug" ? stack : part;
+      freeze.set(id, { ...freeze.get(id), [length]: true });
+    }
+  }
+
+  if (freeze.size === 0) return layers;
+  const sizes = shown();
+
+  return layers.map((layer) => {
+    const sides = freeze.get(layer.id);
+
+    if (sides === undefined) return layer;
+    const { width, height } = sizes.get(layer.id) ?? layer;
+
+    return { ...layer, ...fixedDimensions(layer, sides.width && width, sides.height && height) };
+  });
 }

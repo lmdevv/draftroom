@@ -39,7 +39,7 @@ import {
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
-import { freezeFill } from "./resize.ts";
+import { freezeFill, settleFitted, unmeasured } from "./resize.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
@@ -2188,6 +2188,18 @@ function sanitizeLayerFields(
   return layer;
 }
 
+/**
+ * One person can pick a Relative size while another fits the stack around it. Nothing measures a
+ * room, so the stack takes its saved size, which is the same for everybody.
+ */
+function fitPages(pages: DesignFile["pages"]): DesignFile["pages"] {
+  return Arr.map(pages, (page) => {
+    const layers = settleFitted(page.layers, undefined, unmeasured);
+
+    return layers === page.layers ? page : { ...page, layers };
+  });
+}
+
 function sanitizeComponents(file: DesignFile): DesignFile {
   const hasAnyComponent = file.pages.some((page) =>
     page.layers.some(
@@ -2833,7 +2845,7 @@ export function normalizeReplica(
     ...(typographyTokens.length > 0 && { typographyTokens }),
   };
 
-  return reconcileAllTokens(sanitizeComponents(baseFile));
+  return reconcileAllTokens(sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }));
 }
 
 /** Alias for `normalizeReplica` when projecting a replica to a `DesignFile`. */

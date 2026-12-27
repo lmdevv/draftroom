@@ -22,6 +22,7 @@ import {
   type Sheet,
 } from "./model.ts";
 import { CommentThread } from "./comments.ts";
+import type { Shown } from "./resize.ts";
 
 export { PageId };
 
@@ -338,12 +339,12 @@ export function activePage(file: DesignFile) {
 }
 
 /** Publish one page edit and its dependent instances together in the same revision. */
-export function withSheet(file: DesignFile, sheet: Sheet): DesignFile {
+export function withSheet(file: DesignFile, sheet: Sheet, shown?: Shown): DesignFile {
   const pages = Arr.map(file.pages, (item) =>
     item.id === file.activePageId ? { ...item, layers: sheet.layers } : item,
   );
 
-  return propagateComponents({ ...file, name: sheet.name, pages }, file);
+  return propagateComponents({ ...file, name: sheet.name, pages }, file, shown);
 }
 
 type Page = typeof page.Type;

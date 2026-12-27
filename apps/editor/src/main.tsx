@@ -65,13 +65,10 @@ import {
   type Command,
   defaultShaderFill,
   editableRoots,
-  fixedSizing,
   isCommentThreadUnread,
   newLayer,
-  parentContentBox,
   relativePercent,
   relativeSizing,
-  roundHalf,
   shaderDefinition,
   sizingWithMode,
   swapPaints,
@@ -104,7 +101,7 @@ import { isVisibleArtboard } from "./artboard-title.tsx";
 import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
-import { Canvas, fresh } from "./canvas.tsx";
+import { Canvas, fresh, type ResizePreview } from "./canvas.tsx";
 import { detachBranches, type TransferAction } from "./layer-transfer.ts";
 import {
   useDeepSelection,
@@ -118,10 +115,10 @@ import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
-import { settleSizingEdits } from "./stack-size.ts";
+import { sizeEdits } from "./size-edits.ts";
+import { holdFilledStacks } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
 import type { SizeFieldValue } from "./number-entry.ts";
-import { resizeFromCorner as resizeTurnedCorner } from "./turned-corner.ts";
 import {
   addAutoLayout,
   wrapLayers,
@@ -1184,7 +1181,7 @@ function Editor() {
 
     if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
     const scene = indexScene(sheet, stage);
-    const edits = settleSizingEdits(scene, resizeEdits(scene, members, action, side));
+    const edits = holdFilledStacks(scene, resizeEdits(scene, members, action, side));
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -1196,17 +1193,11 @@ function Editor() {
   ) {
     if (layers.length === 0) return;
     const side = field === "widthSizing" ? "width" : "height";
-    const pinAxis = field === "widthSizing" ? "horizontal" : "vertical";
     const scene = indexScene(sheet, main.current ?? undefined);
     const edits = new Map<LayerId, Patch>();
 
     for (const layer of layers) {
       const measured = scene.byId.get(layer.id) ?? layer;
-
-      const clearScalePin =
-        (mode === "relative" || mode === "fill") && layer.pins?.[pinAxis] === "scale"
-          ? { pins: { ...layer.pins, [pinAxis]: "start" as const } }
-          : undefined;
 
       if (mode === "relative") {
         const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
@@ -1220,78 +1211,49 @@ function Editor() {
           flowAxis(container, layer) !== undefined,
         );
 
-        edits.set(layer.id, { ...clearScalePin, [field]: relativeSizing(percent, layer[field]) });
+        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
       } else if (mode === "fixed" && layer[field]?.mode === "relative") {
         edits.set(layer.id, {
           [side]: Math.max(1, measured[side]),
           [field]: sizingWithMode(layer[field], "fixed"),
         });
       } else {
-        edits.set(layer.id, { ...clearScalePin, [field]: sizingWithMode(layer[field], mode) });
+        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
       }
     }
 
     if (edits.size === 0) return;
-    session.dispatch({ kind: "change", edits: settleSizingEdits(scene, edits) });
+    session.dispatch({ kind: "change", edits: holdFilledStacks(scene, edits) });
   }
 
-  function setSize(
+  /** The scene at the start of a label drag. After that the canvas shows the preview. */
+  const resizingFrom = useRef<Scene | null>(null);
+  const [resizing, setResizing] = useState<ResizePreview | null>(null);
+
+  function setSize(layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) {
+    const scene = resizingFrom.current ?? indexScene(sheet, main.current ?? undefined);
+    const edits = sizeEdits(scene, layers, field, next);
+    previewSize(layers, field, null);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits }, { scene });
+  }
+
+  /** Show a size while its label is dragged. Only the release saves it, as for canvas gestures. */
+  function previewSize(
     layers: readonly Layer[],
     field: "width" | "height",
-    next: SizeFieldValue,
-    merge?: string,
+    next: SizeFieldValue | null,
   ) {
-    if (layers.length === 0) return;
-    const sizingField = field === "width" ? "widthSizing" : "heightSizing";
-    const pinAxis = field === "width" ? "horizontal" : "vertical";
-    const scene = indexScene(sheet, main.current ?? undefined);
-    const edits = new Map<LayerId, Patch>();
+    if (next === null) {
+      resizingFrom.current = null;
+      setResizing(null);
 
-    for (const layer of layers) {
-      const measured = scene.byId.get(layer.id) ?? layer;
-      const scalePin = layer.parent !== null && layer.pins?.[pinAxis] === "scale";
-
-      if (scalePin) {
-        if (next.kind === "relative") {
-          const container = scene.byId.get(layer.parent);
-
-          if (container === undefined) continue;
-          const basis = parentContentBox(container, false)[field];
-
-          if (basis <= 0) continue;
-          const target = Math.max(1, roundHalf((next.percent / 100) * basis));
-
-          if (target === measured[field]) continue;
-          edits.set(layer.id, resizeTurnedCorner(measured, field, target));
-        } else {
-          if (next.value === measured[field]) continue;
-          edits.set(layer.id, resizeTurnedCorner(measured, field, next.value));
-        }
-
-        continue;
-      }
-
-      if (next.kind === "relative") {
-        if (layer.parent === null) continue;
-        const current = layer[sizingField];
-
-        if (current?.mode === "relative" && current.percent === next.percent) continue;
-        edits.set(layer.id, { [sizingField]: relativeSizing(next.percent, current) });
-      } else {
-        const wasRelative = layer[sizingField]?.mode === "relative";
-
-        if (!wasRelative && next.value === measured[field]) continue;
-        const patch = resizeTurnedCorner(measured, field, next.value);
-
-        edits.set(
-          layer.id,
-          wasRelative ? { ...patch, [sizingField]: fixedSizing(layer[sizingField]) } : patch,
-        );
-      }
+      return;
     }
 
-    if (edits.size === 0) return;
-    session.dispatch({ kind: "change", edits: settleSizingEdits(scene, edits) }, merge);
+    const scene = (resizingFrom.current ??= indexScene(sheet, main.current ?? undefined));
+    const edits = sizeEdits(scene, layers, field, next);
+    setResizing({ command: { kind: "change", edits }, scene });
   }
 
   function arrange(action: Arrangement) {
@@ -1626,9 +1588,9 @@ function Editor() {
 
   const repeat = useRef<{ selected: ReadonlySet<LayerId>; origins: DuplicateOrigins } | null>(null);
 
-  function commitCopies({ command, roots, sources }: CopyCommit) {
+  function commitCopies({ command, roots, sources }: CopyCommit, scene?: Scene) {
     if (roots.length === 0) return;
-    session.dispatch(command);
+    session.dispatch(command, { scene });
 
     if (session.get().sheet === sheet) return;
     const next = new Set(roots);
@@ -2569,12 +2531,17 @@ function Editor() {
           return;
         }
 
-        const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
+        // The saved pixels of a Stretch layer can be older than its place on screen.
+        const measures =
+          command ||
+          members.some(({ pins }) => pins?.horizontal === "scale" || pins?.vertical === "scale");
+
+        const scene = measures ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
         if (edits.size > 0) {
           const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
-          session.dispatch({ kind: "change", edits }, burst);
+          session.dispatch({ kind: "change", edits }, { merge: burst });
         }
       }
 
@@ -3152,6 +3119,7 @@ function Editor() {
           readOnly={viewer}
           lastText={lastText}
           previewSelection={previewSelection}
+          resizing={resizing}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
@@ -3520,6 +3488,7 @@ function Editor() {
             setAbsolute={setAbsolute}
             setSizing={setSizing}
             setSize={setSize}
+            previewSize={previewSize}
             scene={tree}
             layers={members}
             selection={selection}

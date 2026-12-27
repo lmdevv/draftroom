@@ -873,10 +873,60 @@ describe("remote edits of a component instance", () => {
     assert.deepStrictEqual(layerIn(result.updated, "chip").pins, {
       horizontal: "scale",
       vertical: "start",
+      shares: { horizontal: { start: 10, end: 60 } },
     });
     assert.strictEqual(layerIn(result.updated, "chip").x, 10);
     assert.strictEqual(layerIn(result.updated, "chip").width, 30);
     assert.strictEqual(result.found.data.total, 1);
     assert.instanceOf(result.rejectedRoot, RemoteInvalidStyle);
+  });
+
+  it("gives the same result whatever the order of a parent and its child in one call", async () => {
+    const [childFirst, parentFirst] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+        const child = { nodeIds: ["chip"], styles: { left: "10%", right: "60%" } };
+        const parent = { nodeIds: ["flow"], styles: { width: "200px" } };
+
+        return yield* Effect.forEach(
+          [
+            [child, parent],
+            [parent, child],
+          ],
+          (updates) => edit(base, "update_styles", { updates }),
+        );
+      }),
+    );
+
+    for (const design of [childFirst, parentFirst]) {
+      assert.isDefined(design);
+      const { x, width } = layerIn(design, "chip");
+      assert.deepStrictEqual([x, width], [20, 60]);
+    }
+  });
+
+  it("fixes a stack that fits its content at the saved size when a child becomes Relative", async () => {
+    const stack = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const [first, ...rest] = base.pages;
+
+        const layers = first.layers.map((layer) =>
+          layer.id === "flow"
+            ? { ...layer, widthSizing: { mode: "hug" as const, min: null, max: null } }
+            : layer,
+        );
+
+        const fitted: DesignFile = { ...base, pages: [{ ...first, layers }, ...rest] };
+        const updated = yield* edit(fitted, "update_styles", style("chip", { width: "50%" }));
+
+        return [layerIn(fitted, "flow"), layerIn(updated, "flow")] as const;
+      }),
+    );
+
+    assert.strictEqual(stack[0].widthSizing?.mode, "hug");
+    assert.strictEqual(stack[1].widthSizing?.mode, "fixed");
+    assert.strictEqual(stack[1].width, stack[0].width);
   });
 });
