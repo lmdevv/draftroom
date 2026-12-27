@@ -6,6 +6,7 @@
     "./server/mcp": "./server/mcp.ts",
     "./server/remote-image": "./server/remote-image.ts",
     "./server/openrouter": "./server/openrouter.ts",
+    "./desktop-link": "./src/desktop-link.ts",
     "./desktop-protocol": "./src/desktop-protocol.ts",
     "./mcp-manifest": "./src/mcp-manifest.ts",
     "./mcp-protocol": "./src/mcp-protocol.ts",

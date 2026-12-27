@@ -51,6 +51,10 @@ type TestHarness = {
     readonly message: string;
     readonly detail: string;
   }[];
+  readonly confirmDialogs: () => readonly {
+    readonly message: string;
+    readonly detail?: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -636,6 +640,8 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
       await mcpAlpha.close();
     }
   } finally {
+    // Without an answer, the question about unsaved changes would hide why the test failed.
+    await queueUnsavedClose(electronApp, "discard");
     await electronApp.close();
   }
 
@@ -2437,6 +2443,30 @@ test("Desktop collaboration restores room tabs across quit and reopen including 
     await app2.close();
     await collabServer.close();
     await db.remove();
+  }
+});
+
+test("A tab that loads again keeps the keyboard focus on its tab", async () => {
+  const info = test.info();
+  const profile = info.outputPath("tab-focus-profile");
+  await mkdir(profile, { recursive: true });
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    const tab = shell.locator('[role="tab"]');
+    await tab.focus();
+    await expect(tab).toBeFocused();
+
+    await page.reload();
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    // Let the state of the loaded page reach the tab strip.
+    await page.waitForTimeout(300);
+    await expect(tab).toBeFocused();
+  } finally {
+    await electronApp.close();
   }
 });
 

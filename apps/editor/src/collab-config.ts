@@ -65,8 +65,11 @@ type ServerUrlValidation =
 export interface RoomConfig {
   readonly roomId: RoomId;
   readonly token?: Redacted.Redacted;
-  readonly tokenKind?: "member" | "share";
+  /** `link` uses `token` alone, even when this browser is signed in to the server. */
+  readonly tokenKind?: "member" | "share" | "link";
   readonly shareToken?: Redacted.Redacted;
+  /** The link came from a browser that is signed in to the server. It never carries that session. */
+  readonly fromMember?: true;
   readonly wsUrl: string;
   readonly httpUrl: string;
   readonly name: string;
@@ -100,7 +103,7 @@ function defaultWsUrl(): string {
 }
 
 /** Convert a collaboration WebSocket URL (`ws://.../ws` or `wss://.../ws`) to its HTTP origin URL. */
-function wsUrlToHttpUrl(wsUrl: string): string {
+export function wsUrlToHttpUrl(wsUrl: string): string {
   try {
     const parsed = new URL(wsUrl);
     const protocol = parsed.protocol === "wss:" ? "https:" : "http:";
@@ -216,6 +219,7 @@ export function parseRoomFragment(hash: string, fallbackWsUrl?: string): RoomCon
   return {
     roomId: roomId.value,
     ...(rawToken !== undefined && rawToken.length > 0 && { token: Redacted.make(rawToken) }),
+    ...(params.get("member") === "1" && { fromMember: true as const }),
     wsUrl,
     httpUrl,
     name,
