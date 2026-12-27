@@ -210,6 +210,16 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
+### Comments
+
+Press **C** or pick the **Comment** tool, then click the canvas or a layer to leave a pinned comment thread. Open **Comments** in the top bar to browse, search, filter, sort, or resolve threads across pages.
+
+Each thread card and each row in the **Comments** panel has a **Comment thread actions** menu (`⋯`) with **Mark as unread**, **Copy link**, and **Delete comment**, and each panel row also has its own resolve button. **Mark as unread** marks the thread unread for you only (updating its pin ring, panel row dot, and toolbar unread count) and persists across reloads until you open the thread again; marking from an open card leaves the card open without marking it read again. **Copy link** copies a secret-free link (`#...&page=...&comment=...`) that opens the file, switches to the thread’s page, centers its pin, and opens the card (or opens the page with a notice if the thread was deleted). **Delete comment** asks for confirmation and permanently removes the whole thread for everyone outside design undo history; only the author of the thread’s first message or a room admin can delete a thread. People who share one room token count as the same author, so they can delete a thread only until someone replies to it.
+
+If someone deletes a thread while you are writing a reply, a notice gives your text back to copy.
+
+Rooms keep working when the app and the server are different versions. If the server is older and cannot read a change, the app says which kind of change it cannot share. A comment change is refused, and design edits stay in this browser until the server is updated.
+
 ### Personal files
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.

@@ -531,8 +531,19 @@ export {
 } from "./collab-schema.ts";
 
 export {
+  addRoomVersion,
+  canReadCommentAction,
+  parseRoomVersion,
+  ROOM_VERSION,
+  roomVersionParameter,
+  RoomVersion,
+  UNSTATED_ROOM_VERSION,
+} from "./room-version.ts";
+
+export {
   applyCommentAction,
   authorizeCommentAction,
+  canDeleteCommentThread,
   CommentAction,
   CommentAnchor,
   CommentAttachment,
@@ -542,6 +553,7 @@ export {
   LOCAL_COMMENT_AUTHOR_ID,
   mapThreadMessages,
   CommentAuthorSnapshot,
+  CommentIdentity,
   CommentInvalidError,
   CommentLimitExceededError,
   CommentMessage,
@@ -583,6 +595,7 @@ export {
   type CommentPageSceneOverride,
   type CommentPoint,
   type CommentThreadFilter,
+  type CommentThreadReadState,
   type ResolvedCommentAnchor,
   type ResolvedCommentThread,
 } from "./comments.ts";

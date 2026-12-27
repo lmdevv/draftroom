@@ -27,10 +27,12 @@ import {
   CommentAction,
   CommentAuthorId,
   CommentAuthorSnapshot,
+  CommentIdentity,
   CommentRejectReason,
   CommentSeq,
   CommentThread,
 } from "./comments.ts";
+import { RoomVersion } from "./room-version.ts";
 
 /** Stable identifier for a collaborating browser tab or MCP client. */
 export const ClientId = Schema.NonEmptyString.check(Schema.isMaxLength(128)).pipe(
@@ -1094,6 +1096,9 @@ export const ServerMessage = Schema.TaggedUnion({
     snapshot: Schema.NullOr(Replica),
     patches: Schema.Array(ConfirmedPatch),
     peers: Schema.Array(PeerPresence),
+    /** The server's own version. Only sent to an app that stated one. */
+    roomVersion: Schema.optionalKey(RoomVersion),
+    commentIdentity: Schema.optionalKey(CommentIdentity),
   },
   RoleChanged: {
     role: AccessRole,
