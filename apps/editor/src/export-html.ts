@@ -337,6 +337,12 @@ function cssVarRef(prefix: string, id: string | undefined, fallback: string) {
   return id === undefined ? fallback : "var(--" + prefix + "-" + id + ", " + fallback + ")";
 }
 
+/**
+ * Write token variables into the styles of one element.
+ *
+ * A layer can export as several elements, and each token belongs on the one whose styles already
+ * have its property. A path has no box paint, since its shape carries the fill.
+ */
 function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
   const tokens = node.tokenBindings;
   const numbers = node.numberBindings;
@@ -344,7 +350,10 @@ function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
   if (node.fillToken === undefined && tokens === undefined && numbers === undefined) return styles;
   const next: CSSProperties = { ...styles };
 
+  const painted = node.kind === "Text" ? styles.color : styles.backgroundColor;
+
   if (
+    painted !== undefined &&
     node.fillEnabled !== false &&
     Predicate.isString(node.fill) &&
     !hasStack(node) &&
@@ -378,7 +387,7 @@ function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
     else next.backgroundColor = paint;
   }
 
-  if (tokens?.opacity !== undefined) {
+  if (tokens?.opacity !== undefined && next.opacity !== undefined) {
     const pct = String(Number((node.opacity * 100).toFixed(4))) + "%";
     next.opacity = cssVarRef("opacity", tokens.opacity, pct);
   }
@@ -389,11 +398,19 @@ function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
     next.width = cssVarRef("number", numbers.width, String(node.width) + "px");
   }
 
-  if (tokens?.minWidth !== undefined && node.widthSizing?.min != null) {
+  if (
+    tokens?.minWidth !== undefined &&
+    next.minWidth !== undefined &&
+    node.widthSizing?.min != null
+  ) {
     next.minWidth = cssVarRef("container", tokens.minWidth, String(node.widthSizing.min) + "px");
   }
 
-  if (tokens?.maxWidth !== undefined && node.widthSizing?.max != null) {
+  if (
+    tokens?.maxWidth !== undefined &&
+    next.maxWidth !== undefined &&
+    node.widthSizing?.max != null
+  ) {
     next.maxWidth = cssVarRef("container", tokens.maxWidth, String(node.widthSizing.max) + "px");
   }
 
