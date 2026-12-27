@@ -29,7 +29,7 @@ function fadeColors(css: string): string {
  * Replace each `var(--name, value)` by its value, because a pasted layer needs one. Colors stay,
  * since their reader handles the variable itself.
  */
-export function withoutVariables(css: string): string {
+function withoutVariables(css: string): string {
   if (!css.includes("var(")) return css;
   const parts: string[] = [];
   // For every open parenthesis, whether it belongs to a variable that goes away.
@@ -66,4 +66,57 @@ export function withoutVariables(css: string): string {
   keepUntil(css.length);
 
   return fadeColors(parts.join("").trim());
+}
+
+/** Split the text of a style attribute at the semicolons between its declarations. */
+function splitDeclarations(style: string): readonly string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let index = 0;
+
+  while (index < style.length) {
+    const char = style[index];
+
+    if (char === '"' || char === "'") {
+      index = afterQuote(style, index);
+      continue;
+    }
+
+    if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (char === ";" && depth <= 0) {
+      parts.push(style.slice(start, index));
+      start = index + 1;
+    }
+
+    index += 1;
+  }
+
+  return [...parts, style.slice(start)];
+}
+
+type ResolvedStyle = {
+  readonly style: string;
+  /** The declarations that name a variable, as they were written. */
+  readonly variables: readonly (readonly [property: string, value: string])[];
+};
+
+/** Give a style attribute plain values in place of its variables. */
+export function resolveVariables(style: string): ResolvedStyle {
+  const variables: (readonly [string, string])[] = [];
+
+  const resolved = splitDeclarations(style).map((declaration) => {
+    const colon = declaration.indexOf(":");
+    const value = declaration.slice(colon + 1).trim();
+    const css = withoutVariables(value);
+
+    if (colon < 0 || css === value) return declaration;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    variables.push([property, value]);
+
+    return property + ":" + css;
+  });
+
+  return { style: resolved.join(";"), variables };
 }

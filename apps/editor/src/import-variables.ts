@@ -21,7 +21,7 @@ const declarations = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
 );
 
-/** Declarations that still name their variables, as the JSX reader left them on an element. */
+/** Declarations that still name their variables, as the import saved them on an element. */
 export function declaredVariables(element: Element): Declared {
   const saved = Schema.decodeOption(declarations)(element.getAttribute(variablesAttribute) ?? "");
 
@@ -77,6 +77,7 @@ function declaredValue(
       return [
         css.get(layer.kind === "Text" ? "color" : "background-color"),
         css.get("background-image"),
+        css.get("background"),
       ]
         .map((value) => /var\(--opacity-[\w-]+,\s*[\d.]+%\)/.exec(value ?? "")?.[0])
         .find((value) => value !== undefined);

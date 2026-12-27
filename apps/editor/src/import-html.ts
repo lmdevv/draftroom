@@ -9,6 +9,7 @@ import {
   variablesAttribute,
 } from "./html-tags.ts";
 import { pixels } from "./css-pixels.ts";
+import { resolveVariables } from "./css-variables.ts";
 import { arrangeDrawings } from "./import-inline-drawings.ts";
 import { importWrappedImage } from "./import-code-fills.ts";
 import { importSvg, isDrawingStyle, svgMarkup } from "./import-svg.ts";
@@ -550,6 +551,15 @@ function parse(
 ) {
   const template = document.createElement("template");
   template.innerHTML = source;
+
+  for (const element of template.content.querySelectorAll<HTMLElement>('[style*="var("]')) {
+    const { style, variables } = resolveVariables(element.getAttribute("style") ?? "");
+
+    if (variables.length === 0) continue;
+    element.style.cssText = style;
+    element.setAttribute(variablesAttribute, JSON.stringify(variables));
+  }
+
   let skipped = false;
   const failedImages: string[] = [];
   const notes: string[] = [];

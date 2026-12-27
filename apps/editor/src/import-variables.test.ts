@@ -10,9 +10,9 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { formatCopiedCode } from "./code-export.ts";
+import { resolveVariables } from "./css-variables.ts";
 import { indexScene } from "./geometry.ts";
 import { linkVariables } from "./import-variables.ts";
 import { jsxToHtml } from "./import-jsx.ts";
@@ -112,16 +112,13 @@ const code = (layer: Layer, mode: "inline" | "tailwind") =>
     now: new Date("2026-12-27T12:00:00Z"),
   }).code;
 
-const decodeEntries = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
-);
-
-/** The declarations that the reader saves on the first element of pasted code. */
+/** The declarations that name a variable on the first element of pasted code. */
 function declared(source: string): ReadonlyMap<string, string> {
-  const html = jsxToHtml(source) ?? "";
-  const saved = / data-draftroom-variables="([^"]*)"/.exec(html)?.[1] ?? "[]";
+  const style = / style="([^"]*)"/.exec(jsxToHtml(source) ?? "")?.[1] ?? "";
 
-  return new Map(decodeEntries(saved.replaceAll("&quot;", '"').replaceAll("&amp;", "&")));
+  return new Map(
+    resolveVariables(style.replaceAll("&quot;", '"').replaceAll("&amp;", "&")).variables,
+  );
 }
 
 const unlinked = ({ tokenBindings: _tokens, numberBindings: _numbers, ...layer }: Layer): Layer =>

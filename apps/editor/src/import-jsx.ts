@@ -1,8 +1,7 @@
 import { Predicate } from "effect";
 import { cssDeclaration } from "@draftroom/core";
 import { readTailwindClasses } from "./code-tailwind.ts";
-import { withoutVariables } from "./css-variables.ts";
-import { codeMarker, ignoredAttribute, omittedTag, variablesAttribute } from "./html-tags.ts";
+import { codeMarker, ignoredAttribute, omittedTag } from "./html-tags.ts";
 import { decodeJsxEntities, jsxText } from "./jsx-text.ts";
 
 const voidHtmlTags = new Set(["br", "hr", "img", "input"]);
@@ -533,18 +532,6 @@ class JsxReader {
     }
 
     for (const [property, value] of inlineStyles) styles.set(property, value);
-
-    const variables: (readonly [string, string])[] = [];
-
-    for (const [property, value] of styles) {
-      const css = withoutVariables(value);
-
-      if (css === value) continue;
-      variables.push([property, value]);
-      styles.set(property, css);
-    }
-
-    if (variables.length > 0) attrs.set(variablesAttribute, JSON.stringify(variables));
 
     if (styles.size > 0)
       attrs.set("style", Array.from(styles, ([name, value]) => name + ":" + value).join(";"));

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { withoutVariables } from "./css-variables.ts";
+import { resolveVariables } from "./css-variables.ts";
+
+const withoutVariables = (value: string) => resolveVariables("a:" + value).style.replace(/^a:/, "");
 
 it("keeps the value of a variable and leaves color variables to their reader", () => {
   expect(withoutVariables("var(--radius-md, 8px)")).toBe("8px");
@@ -32,4 +34,13 @@ it("reads long broken values without stalling", () => {
     withoutVariables(part.repeat(50_000));
 
   expect(performance.now() - start).toBeLessThan(2000);
+});
+
+it("changes only the declarations of a style that name a variable", () => {
+  const style = 'Gap: var(--spacing-near, 6px); background: url("a;b("); color: red;';
+
+  expect(resolveVariables(style)).toEqual({
+    style: 'gap:6px; background: url("a;b("); color: red;',
+    variables: [["gap", "var(--spacing-near, 6px)"]],
+  });
 });
