@@ -1956,11 +1956,11 @@ function Editor() {
         },
       });
     },
-    onDeepLinkTarget: (target) => {
+    onRoomLink: ({ roomId, pageId, layerId }) => {
       setDesktopLinkTarget({
-        roomId: target.roomId,
-        ...(target.pageId !== undefined && { pageId: target.pageId }),
-        ...(target.layerId !== undefined && { layerId: target.layerId }),
+        roomId,
+        ...(pageId !== undefined && { pageId }),
+        ...(layerId !== undefined && { layerId }),
       });
     },
   });
@@ -1988,6 +1988,7 @@ function Editor() {
         ? null
         : { id: collabState.roomId, wsUrl: collabState.wsUrl },
     roomLoaded: collabState.documentLoaded,
+    roomCurrent: collabState.joined || collabState.accessError !== null,
     desktopReady: desktop === null ? null : desktop.ready,
     externalTarget: desktopLinkTarget,
     onConsumeExternalTarget: () => setDesktopLinkTarget(null),

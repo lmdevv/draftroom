@@ -19,6 +19,8 @@ type UseDeepLinkOptions = {
   readonly directory: Directory;
   readonly room: { readonly id: RoomId; readonly wsUrl: string } | null;
   readonly roomLoaded: boolean;
+  /** False while the room only has this computer's saved copy, which can lack the linked page. */
+  readonly roomCurrent: boolean;
   readonly desktopReady: boolean | null;
   readonly externalTarget?: LinkTarget | null;
   readonly onConsumeExternalTarget?: () => void;
@@ -42,6 +44,7 @@ export function useDeepLink({
   directory,
   room,
   roomLoaded,
+  roomCurrent,
   desktopReady,
   externalTarget,
   onConsumeExternalTarget,
@@ -140,6 +143,9 @@ export function useDeepLink({
     }
 
     const resolved = resolveLinkInDesign(design, pending);
+    const missing = resolved.kind === "missing-page" || resolved.kind === "missing-layer";
+
+    if (missing && pending.roomId !== undefined && !roomCurrent) return;
 
     if (resolved.kind === "missing-page") {
       session.reportNotice("The linked page could not be found. It may have been deleted.");
@@ -175,7 +181,7 @@ export function useDeepLink({
     select(nextSelection);
     center(nextSelection);
     setPending(null);
-  }, [pending, design, directory, roomId, roomLoaded, desktopReady]);
+  }, [pending, design, directory, roomId, roomLoaded, roomCurrent, desktopReady]);
 
   const copyLink = useCallback(
     (pageId: PageId, layerId?: LayerId) => {

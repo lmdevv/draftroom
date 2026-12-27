@@ -2,9 +2,9 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   desktopIpcChannels,
   IpcCollabContinuationPayload,
-  IpcDeepLinkTargetPayload,
   IpcPrepareCollabServerResult,
   IpcRenameDocumentPayload,
+  IpcRoomLinks,
   IpcSaveDialogResult,
   type DesktopCommand,
   type DesktopPreload,
@@ -32,7 +32,7 @@ const decodePrepareCollabResult = Schema.decodeUnknownOption(IpcPrepareCollabSer
 
 const decodeCollabContinuation = Schema.decodeUnknownOption(IpcCollabContinuationPayload);
 
-const decodeDeepLinkTarget = Schema.decodeUnknownOption(IpcDeepLinkTargetPayload, {
+const decodeRoomLinks = Schema.decodeUnknownOption(IpcRoomLinks, {
   onExcessProperty: "error",
 });
 
@@ -175,18 +175,18 @@ const api: DesktopPreload = {
   reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => {
     ipcRenderer.send(desktopIpcChannels.roomState, payload);
   },
-  onDeepLinkTarget: (listener: (target: typeof IpcDeepLinkTargetPayload.Type) => void) => {
-    const handler = (_event: IpcRendererEvent, payload: Schema.Json) => {
-      const parsed = decodeDeepLinkTarget(payload);
-
-      if (Option.isSome(parsed)) listener(parsed.value);
-    };
-
-    ipcRenderer.on(desktopIpcChannels.deepLinkTarget, handler);
+  onRoomLinkWaiting: (listener: () => void) => {
+    const handler = () => listener();
+    ipcRenderer.on(desktopIpcChannels.roomLinkWaiting, handler);
 
     return () => {
-      ipcRenderer.off(desktopIpcChannels.deepLinkTarget, handler);
+      ipcRenderer.off(desktopIpcChannels.roomLinkWaiting, handler);
     };
+  },
+  takeRoomLinks: async () => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.takeRoomLinks);
+
+    return Option.getOrElse(decodeRoomLinks(result), () => []);
   },
 };
 

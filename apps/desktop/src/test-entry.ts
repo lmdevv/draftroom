@@ -51,6 +51,11 @@ const saveQueue: QueuedSaveSelection[] = [];
 
 const confirmQueue: boolean[] = process.env.DRAFTROOM_TEST_CONFIRM_STARTUP === "1" ? [true] : [];
 
+/** A held question stays open until the test answers it, as a real dialog does. */
+const holdConfirm = process.env.DRAFTROOM_TEST_HOLD_CONFIRM === "1";
+
+const heldConfirms: ((answer: boolean) => void)[] = [];
+
 const unsavedCloseQueue: QueuedUnsavedClose[] = [];
 
 const externalUrls: string[] = [];
@@ -79,7 +84,10 @@ globalThis.draftroomTestHarness = {
     saveQueue.push(selection);
   },
   queueConfirm(answer) {
-    confirmQueue.push(answer);
+    const held = heldConfirms.shift();
+
+    if (held === undefined) confirmQueue.push(answer);
+    else held(answer);
   },
   queueUnsavedClose(choice) {
     unsavedCloseQueue.push(choice);
@@ -133,13 +141,19 @@ const dialogs: DialogProvider = {
     }),
   chooseFolder: () => Effect.sync(() => Option.fromNullishOr(folderQueue.shift())),
   confirm: (_parent, options) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       confirmDialogs.push({
         message: options.message,
         ...(options.detail !== undefined && { detail: options.detail }),
       });
 
-      return confirmQueue.shift() === true;
+      const answer = confirmQueue.shift();
+
+      if (answer !== undefined || !holdConfirm) return answer === true;
+
+      return await new Promise<boolean>((done) => {
+        heldConfirms.push(done);
+      });
     }),
   confirmUnsavedClose: () =>
     Effect.promise(async () => {
