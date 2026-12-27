@@ -12,6 +12,7 @@ import {
 
 import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
@@ -109,6 +110,7 @@ export {
   selectionColorScope,
   collectSelectionColors,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   type SelectionColorEntry,
 } from "./selection-colors.ts";
 
@@ -225,6 +227,8 @@ export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   OtherStyles,
+  OtherStylesDisabled,
+  activeOtherStyles,
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
@@ -245,6 +249,7 @@ export {
   strokeOf,
   strokePatch,
   swapPaints,
+  textStrokeOrderOf,
 } from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";
@@ -361,6 +366,7 @@ export {
   borderStyles,
   type BorderEdge,
   type Border,
+  type TextStrokeOrder,
   blendModes,
   type BlendMode,
   gradientMixes,
@@ -705,6 +711,9 @@ export {
   underlineStyles,
   underlineBounds,
   TextUnderline,
+  isUnderlineVisible,
+  visibleDecoration,
+  visibleUnderlinePaint,
   webFontFamilies,
   webFontFor,
   webFonts,
@@ -1326,32 +1335,29 @@ export function apply(doc: Sheet, command: Command): Sheet {
           if (own === undefined) return layer;
           const edit = followText(layer, own);
 
-          let base = layer;
-          let restEdit = edit;
+          let nextLayer: Layer = { ...layer, ...edit };
 
-          if (
-            restEdit.otherStyles !== undefined &&
-            Object.keys(restEdit.otherStyles).length === 0
-          ) {
-            const { otherStyles: _cleared, ...withoutOther } = restEdit;
-            base = Struct.omit(base, ["otherStyles"]);
-            restEdit = withoutOther;
+          if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
+            nextLayer = { ...nextLayer, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+          if (edit.fillBlendMode === "normal")
+            nextLayer = Struct.omit(nextLayer, ["fillBlendMode"]);
+
+          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+            nextLayer = Struct.omit(nextLayer, ["otherStyles", "otherStylesDisabled"]);
+          } else if (edit.otherStyles !== undefined || edit.otherStylesDisabled !== undefined) {
+            const disabled = normalizeOtherStylesDisabled(
+              nextLayer.otherStyles,
+              nextLayer.otherStylesDisabled,
+            );
+
+            nextLayer =
+              disabled === undefined
+                ? Struct.omit(nextLayer, ["otherStylesDisabled"])
+                : { ...nextLayer, otherStylesDisabled: disabled };
           }
 
-          if (restEdit.fillBlendMode === "normal") {
-            const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
-            base = Struct.omit(base, ["fillBlendMode"]);
-            restEdit = withoutBlend;
-          }
-
-          if (restEdit.text !== undefined && restEdit.runs === undefined && base.runs !== undefined)
-            return {
-              ...base,
-              ...restEdit,
-              runs: applyTextEdit(base.text, restEdit.text, base.runs),
-            };
-
-          return { ...base, ...restEdit };
+          return nextLayer;
         }),
       };
 

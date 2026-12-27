@@ -5,8 +5,9 @@ import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
 import { LayerExports } from "./exports.ts";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
-import { OtherStyles } from "./other-styles.ts";
+import { OtherStyles, OtherStylesDisabled } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
+import { isRasterDataUrl } from "./raster-data.ts";
 import { isShaderKind, ShaderFill } from "./shaders.ts";
 import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
@@ -210,19 +211,7 @@ const gradient = Schema.Union([
 const pixelCount = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** Only embedded raster data may reach CSS, downloaded markup or a shared style. */
-const rasterSource = Schema.String.check(
-  Schema.makeFilter((src) => {
-    const prefix =
-      /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|webp;base64,UklGR|gif;base64,R0lGOD[dl]h)/.test(
-        src,
-      );
-
-    if (!prefix) return false;
-    const payload = src.slice(src.indexOf(",") + 1);
-
-    return payload.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
-  }),
-);
+const rasterSource = Schema.String.check(Schema.makeFilter(isRasterDataUrl));
 
 /** The crop records the painted image rectangle relative to the visible layer. */
 export const ImageFill = Schema.Struct({
@@ -768,12 +757,22 @@ const layoutGuide = Schema.Union([
 /** Visual grid, column, or row layout guide attached to a frame layer. */
 export type LayoutGuide = typeof layoutGuide.Type;
 
+/** Painting order for a text layer's stroke relative to its glyph fill. Omitted means below. */
+const textStrokeOrders = ["below", "above"] as const;
+
+/** Painting order for a text stroke (`below` writes `paint-order: stroke`, `above` omits it). */
+export type TextStrokeOrder = (typeof textStrokeOrders)[number];
+
 const stroke = Schema.Struct({
   width: spacing,
   color: Color,
   opacity: Schema.optionalKey(opacity),
   enabled: Schema.optionalKey(Schema.Boolean),
+  order: Schema.optionalKey(Schema.Literals(textStrokeOrders)),
 });
+
+/** Validated text stroke paint settings. */
+export type TextStroke = typeof stroke.Type;
 
 export const borderStyles = ["solid", "dashed", "dotted", "double"] as const;
 
@@ -1015,6 +1014,7 @@ export const SlotOverridesSchema = Schema.Struct({
   ),
   exports: Schema.optionalKey(LayerExports),
   border: Schema.optionalKey(Schema.NullOr(border)),
+  textStroke: Schema.optionalKey(Schema.NullOr(stroke)),
   radius: Schema.optionalKey(radius),
   outline: Schema.optionalKey(Schema.NullOr(Outline)),
   shadows: Schema.optionalKey(
@@ -1024,6 +1024,18 @@ export const SlotOverridesSchema = Schema.Struct({
     }),
   ),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  otherStyles: Schema.optionalKey(
+    Schema.Struct({
+      otherStyles: OtherStyles,
+      otherStylesDisabled: Schema.optionalKey(OtherStylesDisabled),
+    }).check(
+      Schema.makeFilter(
+        ({ otherStyles, otherStylesDisabled }) =>
+          otherStylesDisabled === undefined ||
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)),
+      ),
+    ),
+  ),
   layout: Schema.optionalKey(LayoutOverrides),
   numberBindings: Schema.optionalKey(SlotNumberBindings),
   tokenBindings: Schema.optionalKey(SlotTokenBindings),
@@ -1065,6 +1077,7 @@ const layerFields = {
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   exports: Schema.optionalKey(LayerExports),
   otherStyles: Schema.optionalKey(OtherStyles),
+  otherStylesDisabled: Schema.optionalKey(OtherStylesDisabled),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
@@ -1105,7 +1118,11 @@ const layerFields = {
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct(layerFields).check(
   Schema.makeFilter(
-    ({ kind, text, runs }) => runs === undefined || (kind === "Text" && validTextRuns(text, runs)),
+    ({ kind, text, runs, otherStyles, otherStylesDisabled }) =>
+      (runs === undefined || (kind === "Text" && validTextRuns(text, runs))) &&
+      (otherStylesDisabled === undefined ||
+        (otherStyles !== undefined &&
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)))),
   ),
 );
 
@@ -1117,9 +1134,12 @@ const legacyLayer = Schema.Struct({
   backdropBlur: Schema.optionalKey(spacing),
 }).check(
   Schema.makeFilter(
-    ({ kind, text, runs, filters, blur, backdropBlur }) =>
+    ({ kind, text, runs, filters, blur, backdropBlur, otherStyles, otherStylesDisabled }) =>
       (runs === undefined || (kind === "Text" && validTextRuns(text, runs))) &&
-      (filters === undefined || (blur === undefined && backdropBlur === undefined)),
+      (filters === undefined || (blur === undefined && backdropBlur === undefined)) &&
+      (otherStylesDisabled === undefined ||
+        (otherStyles !== undefined &&
+          otherStylesDisabled.every((key) => Object.hasOwn(otherStyles, key)))),
   ),
 );
 

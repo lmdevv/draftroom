@@ -18,6 +18,7 @@ import {
   segmentText,
   textWrapCss,
   typographyOf,
+  visibleDecoration,
   variantValue,
   type ComponentId,
   type ComponentLink,
@@ -755,7 +756,7 @@ function render(
       });
 
       if (node.runs && node.runs.length > 0) {
-        if (target === "html") copy.dataset.draftroomDecoration = type.decoration;
+        if (target === "html") copy.dataset.draftroomDecoration = visibleDecoration(type);
 
         for (const run of segmentText(node.text, node.runs)) {
           const part = doc.createElement(run.href === undefined ? "span" : "a");

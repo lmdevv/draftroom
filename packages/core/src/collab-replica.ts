@@ -62,6 +62,7 @@ import {
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
@@ -795,6 +796,10 @@ const layerFieldReaders: LayerFieldReaders = {
   exports: (f) => (f.exports === undefined ? undefined : { field: "exports", value: f.exports }),
   otherStyles: (f) =>
     f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
+  otherStylesDisabled: (f) =>
+    f.otherStylesDisabled === undefined
+      ? undefined
+      : { field: "otherStylesDisabled", value: f.otherStylesDisabled },
   outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
   flipX: (f) => (f.flipX === undefined ? undefined : { field: "flipX", value: f.flipX }),
   flipY: (f) => (f.flipY === undefined ? undefined : { field: "flipY", value: f.flipY }),
@@ -926,6 +931,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, exports: set.value };
     case "otherStyles":
       return { ...fields, otherStyles: set.value };
+    case "otherStylesDisabled":
+      return { ...fields, otherStylesDisabled: set.value };
     case "outline":
       return { ...fields, outline: set.value };
     case "flipX":
@@ -1061,6 +1068,10 @@ function readSlotOverrideField(
       return override.border === undefined
         ? undefined
         : { field: "border", value: override.border };
+    case "textStroke":
+      return override.textStroke === undefined
+        ? undefined
+        : { field: "textStroke", value: override.textStroke };
     case "radius":
       return override.radius === undefined
         ? undefined
@@ -1077,6 +1088,10 @@ function readSlotOverrideField(
       return override.filters === undefined
         ? undefined
         : { field: "filters", value: override.filters };
+    case "otherStyles":
+      return override.otherStyles === undefined
+        ? undefined
+        : { field: "otherStyles", value: override.otherStyles };
     case "layout.direction":
       return override.layout?.direction === undefined
         ? undefined
@@ -1165,6 +1180,8 @@ function writeSlotOverrideField(
       return { ...base, exports: set.value };
     case "border":
       return { ...base, border: set.value };
+    case "textStroke":
+      return { ...base, textStroke: set.value };
     case "radius":
       return { ...base, radius: set.value };
     case "outline":
@@ -1173,6 +1190,8 @@ function writeSlotOverrideField(
       return { ...base, shadows: set.value };
     case "filters":
       return { ...base, filters: set.value };
+    case "otherStyles":
+      return { ...base, otherStyles: set.value };
     case "layout.direction":
       return { ...base, layout: { ...base.layout, direction: set.value } };
     case "layout.padding":
@@ -1250,10 +1269,12 @@ function unsetSlotOverrideField(
     case "typography":
     case "exports":
     case "border":
+    case "textStroke":
     case "radius":
     case "outline":
     case "shadows":
     case "filters":
+    case "otherStyles":
       next = Struct.omit(override, [field]);
       break;
     case "layout.direction":
@@ -2496,6 +2517,15 @@ function sanitizeLayerFields(
 
   if (layer.parent === null && layer.pins != null) {
     layer = Struct.omit(layer, ["pins"]);
+  }
+
+  if (layer.otherStylesDisabled !== undefined) {
+    const cleaned = normalizeOtherStylesDisabled(layer.otherStyles, layer.otherStylesDisabled);
+
+    layer =
+      cleaned === undefined
+        ? Struct.omit(layer, ["otherStylesDisabled"])
+        : { ...layer, otherStylesDisabled: cleaned };
   }
 
   layer = sanitizeBreakpoints(layer);

@@ -7,9 +7,14 @@ import {
   ComponentPropId,
   LayerId,
   PageId,
+  activeOtherStyles,
   newLayer,
   readDesign,
+  textStrokeOrderOf,
   typographyOf,
+  visibleDecoration,
+  visibleStroke,
+  visibleUnderlinePaint,
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
@@ -1039,7 +1044,12 @@ for (const board of parityBoards) {
   );
 }
 
-const boardNames: readonly CodeBoard[] = ["FlowPanels", "BorderPanels", "WordPanels"];
+const boardNames: readonly CodeBoard[] = [
+  "FlowPanels",
+  "BorderPanels",
+  "WordPanels",
+  "DetailPanels",
+];
 
 for (const name of boardNames) {
   test(
@@ -1069,6 +1079,9 @@ const paintOf = (fill: Layer["fill"]) =>
 function describeLayer(layer: Layer, parent: Layer | undefined) {
   const { layout, border, path } = layer;
   const type = typographyOf(layer);
+  const stroke = visibleStroke(layer.textStroke);
+  const line = type.underline?.enabled === false ? undefined : type.underline;
+  const underline = visibleUnderlinePaint(line);
   const flows = parent?.layout !== undefined && parent.layout.direction !== "free";
   const placed = parent !== undefined && (!flows || layer.pins !== undefined);
 
@@ -1115,7 +1128,7 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
             layout.grid?.columns ?? null,
           ],
     cell: layer.gridCell ?? null,
-    styles: layer.otherStyles ?? null,
+    styles: activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? null,
     path:
       path === undefined ? null : [path.closed, path.nodes.map(({ x, y }) => [round(x), round(y)])],
     text:
@@ -1130,6 +1143,22 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
             layer.textWrap ?? "normal",
             layer.keepWords === true,
             layer.verticalAlign ?? "top",
+            stroke === undefined
+              ? null
+              : [
+                  stroke.width,
+                  stroke.color.toLowerCase(),
+                  round(stroke.opacity ?? 1),
+                  textStrokeOrderOf(stroke),
+                ],
+            visibleDecoration(type),
+            [
+              line?.thickness ?? null,
+              line?.offset ?? null,
+              line?.style ?? null,
+              underline?.color.toLowerCase() ?? null,
+              round(underline?.opacity ?? 1),
+            ],
             (layer.runs ?? []).map((run) => [
               run.start,
               run.end,

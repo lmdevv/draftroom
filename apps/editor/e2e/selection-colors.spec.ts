@@ -160,3 +160,120 @@ test("lists distinct colors with layer counts and updates every use in one undo 
     "2",
   );
 });
+
+test("orders contents before frame, hides for single leaf, selects layers on count click, and edits opacity in one undo", async ({
+  page,
+}, info) => {
+  const frame: Layer = {
+    ...newLayer(LayerId.make("outer"), "Frame", { x: 40, y: 40, width: 320, height: 220 }),
+    name: "Outer",
+    fill: "#eeeeee",
+  };
+
+  const redA: Layer = {
+    ...newLayer(
+      LayerId.make("red-a"),
+      "Rectangle",
+      { x: 16, y: 16, width: 80, height: 60 },
+      frame.id,
+    ),
+    name: "Red A",
+    fill: "#ff0000",
+    border: { width: 2, color: "#0000ff" },
+  };
+
+  const redB: Layer = {
+    ...newLayer(
+      LayerId.make("red-b"),
+      "Rectangle",
+      { x: 112, y: 16, width: 80, height: 60 },
+      frame.id,
+    ),
+    name: "Red B",
+    fill: "#ff0000",
+  };
+
+  const greenLabel: Layer = {
+    ...newLayer(
+      LayerId.make("green-t"),
+      "Text",
+      { x: 16, y: 100, width: 160, height: 32 },
+      frame.id,
+    ),
+    name: "Green Text",
+    text: "Meadow",
+    fill: "#008800",
+  };
+
+  const measuredFixture: DesignFile = {
+    version: 2,
+    name: "Measured Selection Colors",
+    activePageId: PageId.make("page-1"),
+    pages: [{ id: PageId.make("page-1"), name: "Canvas", layers: [frame, redA, redB, greenLabel] }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "measured.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(measuredFixture)),
+  });
+
+  // Single leaf layer with two colors does NOT show Selection colors.
+  await page.getByRole("button", { name: "Red A", exact: true }).click();
+  await expect(page.locator(".selection-colors")).toHaveCount(0);
+
+  // Frame with children shows exact measured order: FF0000 2, 0000FF 1, 008800 1, EEEEEE 1.
+  await page.getByRole("button", { name: "Outer", exact: true }).click();
+  const rows = page.locator(".selection-color-row");
+  await expect(rows).toHaveCount(4);
+  expect(
+    await rows.evaluateAll((els) =>
+      els.map((el) => [
+        el.getAttribute("data-selection-color"),
+        el.querySelector(".selection-color-count")?.textContent.trim(),
+      ]),
+    ),
+  ).toEqual([
+    ["#ff0000", "2"],
+    ["#0000ff", "1"],
+    ["#008800", "1"],
+    ["#eeeeee", "1"],
+  ]);
+
+  await page.locator(".selection-colors").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("selection-colors-measured.png") });
+
+  // Edit opacity on #FF0000 -> updates both red children in one undo step.
+  const opacityInput = page.getByLabel("Selection color opacity #FF0000", { exact: true });
+  await expect(opacityInput).toHaveValue("100");
+  await opacityInput.fill("50");
+  await opacityInput.press("Enter");
+  await expect(page.locator('[data-id="red-a"]')).toHaveCSS(
+    "background-color",
+    "rgba(255, 0, 0, 0.5)",
+  );
+  await expect(page.locator('[data-id="red-b"]')).toHaveCSS(
+    "background-color",
+    "rgba(255, 0, 0, 0.5)",
+  );
+
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-id="red-a"]')).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await expect(page.locator('[data-id="red-b"]')).toHaveCSS("background-color", "rgb(255, 0, 0)");
+
+  // Clicking the count button on #FF0000 selects the two red layers.
+  await page.getByRole("button", { name: "Select 2 layers using #FF0000", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Red A", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Red B", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Outer", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});

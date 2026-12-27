@@ -22,9 +22,12 @@ import {
   type FillPaint,
   type GridDefinition,
   type Layer,
+  type TextStroke,
+  type TextStrokeOrder,
 } from "./model.ts";
 import {
   normalizeOtherStyleProperty,
+  normalizeOtherStylesDisabled,
   OtherStyles,
   parseOtherStyleDeclaration,
   splitTopLevel,
@@ -75,7 +78,11 @@ type StyleProperty =
   | "textUnderlineOffset"
   | "textDecorationStyle"
   | "lineHeight"
-  | "alignContent";
+  | "alignContent"
+  | "textStroke"
+  | "textStrokeWidth"
+  | "textStrokeColor"
+  | "paintOrder";
 
 type StyleValue = string | number;
 
@@ -115,6 +122,17 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["text-underline-offset", "textUnderlineOffset"],
   ["textDecorationStyle", "textDecorationStyle"],
   ["text-decoration-style", "textDecorationStyle"],
+  ["WebkitTextStroke", "textStroke"],
+  ["webkitTextStroke", "textStroke"],
+  ["-webkit-text-stroke", "textStroke"],
+  ["WebkitTextStrokeWidth", "textStrokeWidth"],
+  ["webkitTextStrokeWidth", "textStrokeWidth"],
+  ["-webkit-text-stroke-width", "textStrokeWidth"],
+  ["WebkitTextStrokeColor", "textStrokeColor"],
+  ["webkitTextStrokeColor", "textStrokeColor"],
+  ["-webkit-text-stroke-color", "textStrokeColor"],
+  ["paintOrder", "paintOrder"],
+  ["paint-order", "paintOrder"],
   ["lineHeight", "lineHeight"],
   ["line-height", "lineHeight"],
   ["alignContent", "alignContent"],
@@ -599,7 +617,91 @@ function updateUnderline(
   };
 }
 
-function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Patch | undefined {
+function parsePaintOrderValue(value: StyleValue): TextStrokeOrder | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim().toLowerCase();
+
+  if (trimmed === "normal") return "above";
+  const tokens = trimmed.split(/\s+/);
+
+  if (tokens.length === 0 || tokens.length > 3) return undefined;
+  const seen = new Set<string>();
+
+  for (const token of tokens) {
+    if ((token !== "fill" && token !== "stroke" && token !== "markers") || seen.has(token))
+      return undefined;
+    seen.add(token);
+  }
+
+  const strokeIndex = tokens.indexOf("stroke");
+  const fillIndex = tokens.indexOf("fill");
+
+  return strokeIndex !== -1 && (fillIndex === -1 || strokeIndex < fillIndex) ? "below" : "above";
+}
+
+function currentTextStroke(layer: Layer): TextStroke {
+  return layer.textStroke ?? { width: 0, color: "#000000" };
+}
+
+function withTextStrokeOrder(stroke: TextStroke, order: TextStrokeOrder): TextStroke {
+  const base = Struct.omit(stroke, ["order"]);
+
+  return order === "above" ? { ...base, order: "above" } : base;
+}
+
+function parseTextStrokeShorthand(
+  raw: StyleValue,
+  fallbackColor: string,
+  parseColor: (value: string) => ParsedCssColor | undefined,
+): { readonly width: number; readonly color: string; readonly opacity: number } | null | undefined {
+  if (Predicate.isNumber(raw)) {
+    if (!Number.isFinite(raw) || raw < 0) return undefined;
+
+    return raw === 0 ? null : { width: raw, color: fallbackColor, opacity: 1 };
+  }
+
+  const trimmed = raw.trim();
+
+  if (trimmed.toLowerCase() === "none" || trimmed === "0" || trimmed === "0px") return null;
+  const tokens = splitTopLevel(trimmed, " ");
+
+  if (tokens === undefined || tokens.length === 0 || tokens.length > 2) return undefined;
+
+  let width: number | undefined;
+  let color: ParsedCssColor | undefined;
+
+  for (const token of tokens) {
+    const px = parsePixel(token);
+
+    if (px !== undefined && width === undefined) {
+      if (px < 0) return undefined;
+      width = px;
+    } else if (color === undefined) {
+      color = parseColor(token);
+
+      if (color === undefined) return undefined;
+    } else {
+      return undefined;
+    }
+  }
+
+  if (width === undefined) return undefined;
+
+  if (width === 0) return null;
+
+  return {
+    width,
+    color: color?.color ?? fallbackColor,
+    opacity: color?.opacity ?? 1,
+  };
+}
+
+function propertyPatch(
+  layer: Layer,
+  key: StyleProperty,
+  value: StyleValue,
+  parseColor: (value: string) => ParsedCssColor | undefined,
+): Patch | undefined {
   if (key === "color" || key === "backgroundColor") {
     if ((key === "color") !== (layer.kind === "Text") || layer.group === true) return undefined;
     const fill = parsePaint(value);
@@ -684,8 +786,21 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     const decoration = parseDecorationLine(value);
 
     if (layer.kind !== "Text" || decoration === undefined) return undefined;
+    const current = typographyOf(layer);
 
-    return { typography: { ...typographyOf(layer), decoration } };
+    if (decoration === "underline" && current.underline?.enabled === false) {
+      const nextUnderline = Struct.omit(current.underline, ["enabled"]);
+      const base = Struct.omit(current, ["underline"]);
+
+      return {
+        typography:
+          Object.keys(nextUnderline).length > 0
+            ? { ...base, decoration, underline: nextUnderline }
+            : { ...base, decoration },
+      };
+    }
+
+    return { typography: { ...current, decoration } };
   }
 
   if (key === "textDecorationColor") {
@@ -693,14 +808,22 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     const trimmed = value.trim().toLowerCase();
 
     if (trimmed === "auto" || trimmed === "currentcolor") {
-      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["color"]));
+      return updateUnderline(typographyOf(layer), (u) =>
+        Struct.omit(u, ["color", "opacity", "colorEnabled"]),
+      );
     }
 
-    const color = parsePaint(value);
+    const parsed = parseColor(value);
 
-    if (color === undefined) return undefined;
+    if (parsed === undefined) return undefined;
 
-    return updateUnderline(typographyOf(layer), (u) => ({ ...u, color }));
+    return updateUnderline(typographyOf(layer), (u) => {
+      const base = Struct.omit(u, ["opacity", "colorEnabled"]);
+
+      return parsed.opacity < 1
+        ? { ...base, color: parsed.color, opacity: parsed.opacity }
+        : { ...base, color: parsed.color };
+    });
   }
 
   if (key === "textDecorationThickness") {
@@ -753,6 +876,68 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     const verticalAlign = alignContentValues.get(String(value).trim().toLowerCase());
 
     return layer.kind !== "Text" || verticalAlign === undefined ? undefined : { verticalAlign };
+  }
+
+  if (key === "textStroke") {
+    if (layer.kind !== "Text") return undefined;
+    const current = currentTextStroke(layer);
+    const parsed = parseTextStrokeShorthand(value, current.color, parseColor);
+
+    if (parsed === undefined) return undefined;
+
+    if (parsed === null) {
+      return { textStroke: { ...current, width: 0, enabled: false } };
+    }
+
+    const base = Struct.omit(current, ["opacity", "enabled"]);
+
+    return {
+      textStroke:
+        parsed.opacity < 1
+          ? {
+              ...base,
+              width: parsed.width,
+              color: parsed.color,
+              opacity: parsed.opacity,
+              enabled: true,
+            }
+          : { ...base, width: parsed.width, color: parsed.color, enabled: true },
+    };
+  }
+
+  if (key === "textStrokeWidth") {
+    if (layer.kind !== "Text") return undefined;
+    const px = parsePixel(value);
+
+    if (px === undefined || px < 0) return undefined;
+    const current = currentTextStroke(layer);
+
+    return { textStroke: { ...current, width: px, enabled: px > 0 } };
+  }
+
+  if (key === "textStrokeColor") {
+    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
+    const parsed = parseColor(value);
+
+    if (parsed === undefined) return undefined;
+    const current = currentTextStroke(layer);
+    const base = Struct.omit(current, ["opacity"]);
+
+    return {
+      textStroke:
+        parsed.opacity < 1
+          ? { ...base, color: parsed.color, opacity: parsed.opacity }
+          : { ...base, color: parsed.color },
+    };
+  }
+
+  if (key === "paintOrder") {
+    if (layer.kind !== "Text") return undefined;
+    const order = parsePaintOrderValue(value);
+
+    if (order === undefined) return undefined;
+
+    return { textStroke: withTextStrokeOrder(currentTextStroke(layer), order) };
   }
 
   const px = parsePixel(value);
@@ -1638,7 +1823,15 @@ export function stylePatch(
           if (k !== normalized) next[k] = v;
         }
 
-        Object.assign(patch, { otherStyles: next });
+        const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
+        const remainingDisabled = normalizeOtherStylesDisabled(next, currentDisabled);
+
+        Object.assign(patch, {
+          otherStyles: next,
+          ...(currentDisabled !== undefined && {
+            otherStylesDisabled: remainingDisabled ?? [],
+          }),
+        });
         otherPropsSeen.add(normalized);
         continue;
       }
@@ -1653,13 +1846,28 @@ export function stylePatch(
       };
 
       if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
-      Object.assign(patch, { otherStyles: next, ...defaultLineBreaks(layer, normalized) });
+      const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
+
+      const nextDisabled =
+        currentDisabled === undefined
+          ? undefined
+          : currentDisabled.filter((entry) => entry !== parsed.property);
+
+      Object.assign(patch, {
+        otherStyles: next,
+        ...(currentDisabled !== undefined &&
+          nextDisabled !== undefined &&
+          nextDisabled.length !== currentDisabled.length && {
+            otherStylesDisabled: nextDisabled,
+          }),
+        ...defaultLineBreaks(layer, normalized),
+      });
       otherPropsSeen.add(parsed.property);
       continue;
     }
 
     if (seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
-    const change = propertyPatch({ ...layer, ...patch }, key, raw);
+    const change = propertyPatch({ ...layer, ...patch }, key, raw, parseColor);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);

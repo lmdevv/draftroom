@@ -11,6 +11,7 @@ import {
   newLayer,
   reconcileTokens,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   selectionColorScope,
   typographyOf,
   withSheet,
@@ -215,4 +216,83 @@ it("leaves hidden border sides out of the selection colors and of a replacement"
         shown + " " + color,
       );
   }
+});
+
+it("orders selection colors by count then contents before frame, exposes layerIds and edits opacity atomically", () => {
+  const frame: Layer = {
+    ...newLayer(LayerId.make("frame"), "Frame", { x: 0, y: 0, width: 300, height: 200 }),
+    fill: "#eeeeee",
+  };
+
+  const redWithBlue: Layer = {
+    ...newLayer(
+      LayerId.make("red-1"),
+      "Rectangle",
+      { x: 10, y: 10, width: 60, height: 60 },
+      frame.id,
+    ),
+    fill: "#ff0000",
+    fillOpacity: 0.5,
+    border: { width: 2, color: "#0000ff", opacity: 0.75 },
+  };
+
+  const redTwo: Layer = {
+    ...newLayer(
+      LayerId.make("red-2"),
+      "Rectangle",
+      { x: 80, y: 10, width: 60, height: 60 },
+      frame.id,
+    ),
+    fill: "#ff0000",
+    fillOpacity: 0.5,
+  };
+
+  const greenBase = newLayer(
+    LayerId.make("green"),
+    "Text",
+    { x: 10, y: 90, width: 120, height: 30 },
+    frame.id,
+  );
+
+  const greenText: Layer = {
+    ...greenBase,
+    fill: "#008800",
+    typography: {
+      ...typographyOf(greenBase),
+      decoration: "underline",
+      underline: { color: "#123456", opacity: 0.6, colorEnabled: false },
+    },
+  };
+
+  const all = [frame, redWithBlue, redTwo, greenText];
+  const scope = selectionColorScope(all, [frame]);
+  const entries = collectSelectionColors(scope);
+
+  // Exact measured order: FF0000 (2), 0000FF (1), 008800 (1), EEEEEE (1); hidden underline color excluded.
+  assert.deepEqual(
+    entries.map((entry) => [entry.color, entry.layerCount]),
+    [
+      ["#ff0000", 2],
+      ["#0000ff", 1],
+      ["#008800", 1],
+      ["#eeeeee", 1],
+    ],
+  );
+  assert.deepEqual(entries[0]?.layerIds, [redWithBlue.id, redTwo.id]);
+  assert.strictEqual(entries[0]?.opacity, 0.5);
+  assert.strictEqual(entries[1]?.opacity, 0.75);
+  assert.strictEqual(entries[2]?.opacity, 1);
+
+  // Mixed opacity across uses reports undefined; replacing opacity updates every use.
+  const mixedScope = selectionColorScope(
+    [frame, redWithBlue, { ...redTwo, fillOpacity: 1 }, greenText],
+    [frame],
+  );
+
+  assert.isUndefined(collectSelectionColors(mixedScope)[0]?.opacity);
+
+  const opacityEdits = replaceSelectionColorOpacity(mixedScope, "#ff0000", 0.25);
+  assert.strictEqual(opacityEdits.size, 2);
+  assert.strictEqual(opacityEdits.get(redWithBlue.id)?.fillOpacity, 0.25);
+  assert.strictEqual(opacityEdits.get(redTwo.id)?.fillOpacity, 0.25);
 });

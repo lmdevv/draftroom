@@ -191,12 +191,26 @@ function serializeTree(
     const properties = element instanceof HTMLElement ? (props.get(element) ?? {}) : {};
 
     if (styles === "tailwind") {
-      const { backgroundImage, ...rest } = properties;
-      const embedded = backgroundImage?.includes('url("data:image/') === true;
+      const { backgroundImage, maskImage, ...rest } = properties;
+      const embeddedBg = backgroundImage?.includes('url("data:image/') === true;
+      const embeddedMask = maskImage?.includes('url("data:image/') === true;
 
-      if (embedded) pairs.push("style={" + literal({ backgroundImage }) + "}");
+      if (embeddedBg || embeddedMask) {
+        const inlineStyle: CSSProperties = {
+          ...(embeddedBg && { backgroundImage }),
+          ...(embeddedMask && { maskImage }),
+        };
 
-      const classes = Array.from(declarations(embedded ? rest : properties), ([name, value]) =>
+        pairs.push("style={" + literal(inlineStyle) + "}");
+      }
+
+      const classProps: CSSProperties = {
+        ...rest,
+        ...(!embeddedBg && backgroundImage !== undefined && { backgroundImage }),
+        ...(!embeddedMask && maskImage !== undefined && { maskImage }),
+      };
+
+      const classes = Array.from(declarations(classProps), ([name, value]) =>
         tailwindClass(name, value),
       );
 
