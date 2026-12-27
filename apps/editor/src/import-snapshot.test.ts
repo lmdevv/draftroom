@@ -639,4 +639,47 @@ describe("convertSnapshotDocument", () => {
     expect(byName.get("RowLast")?.layout?.align).toBe("last baseline");
     expect(byName.get("ColBaseline")?.layout?.align).toBe("start");
   });
+
+  it("imports multi-layer backgroundImage with backgroundBlendMode into stacked fills", () => {
+    const card: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "Blended",
+      rect: { x: 10, y: 10, width: 160, height: 90 },
+      style: makeStyle({
+        backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+        backgroundBlendMode: "multiply, normal",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Blends",
+      viewportWidth: 320,
+      contentHeight: 200,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 320, height: 200 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [card],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const blended = result.layers.find((layer) => layer.name === "Blended");
+    expect(blended?.fill).toBe("#ff8080");
+    expect(blended?.fillBlendMode).toBe("multiply");
+    expect(blended?.fillStack).toEqual({
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    });
+  });
 });

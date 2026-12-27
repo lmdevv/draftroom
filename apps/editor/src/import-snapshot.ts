@@ -4,15 +4,20 @@ import {
   GridPlacement,
   ImageFill,
   blendModes,
+  borderInsets,
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
   newLayer,
+  parseBackgroundBlendMode,
   parseFilterCss,
+  solidFromGradient,
+  splitTopLevel,
   type BasicAlign,
   type Border,
   type BorderEdge,
   type Fill,
+  type FillPaint,
   type Layer,
   type LayerId,
   type Point,
@@ -111,6 +116,7 @@ export type SnapshotStyle = {
   readonly maxHeight: string;
   readonly backgroundColor: string;
   readonly backgroundImage: string;
+  readonly backgroundBlendMode?: string;
   readonly backgroundSize: string;
   readonly backgroundClip: string;
   readonly borderTopWidth: string;
@@ -885,14 +891,58 @@ function snapshotBorder(
 }
 
 function borderInsetsOf(border: Border | undefined) {
-  if (border === undefined) return { top: 0, right: 0, bottom: 0, left: 0 };
+  return borderInsets(border);
+}
 
-  return {
-    top: border.width,
-    right: border.sides?.right.width ?? border.width,
-    bottom: border.sides?.bottom.width ?? border.width,
-    left: border.sides?.left.width ?? border.width,
-  };
+type SnapshotBackgroundResult = {
+  readonly paints: readonly FillPaint[] | undefined;
+  readonly invalidBlend: boolean;
+};
+
+function parseSnapshotBackgrounds(
+  rawImage: string,
+  rawBlendMode: string | undefined,
+  box: { readonly width: number; readonly height: number },
+): SnapshotBackgroundResult {
+  const blendTrimmed = (rawBlendMode ?? "").trim();
+
+  const modes =
+    blendTrimmed === "" || blendTrimmed.toLowerCase() === "normal"
+      ? undefined
+      : parseBackgroundBlendMode(blendTrimmed);
+
+  const invalidBlend =
+    blendTrimmed !== "" && blendTrimmed.toLowerCase() !== "normal" && modes === undefined;
+
+  const trimmed = rawImage.trim();
+
+  if (trimmed === "" || trimmed === "none") return { paints: undefined, invalidBlend };
+  const parts = splitTopLevel(trimmed, ",");
+
+  if (parts === undefined || parts.length === 0) return { paints: undefined, invalidBlend };
+
+  if (parts.length === 1 && modes === undefined) return { paints: undefined, invalidBlend };
+  const paints: FillPaint[] = [];
+
+  for (const [index, part] of parts.entries()) {
+    const gradient = importGradient(part, box);
+
+    if (gradient === undefined) return { paints: undefined, invalidBlend };
+    const flat = solidFromGradient(gradient);
+
+    const basePaint: FillPaint =
+      flat === undefined
+        ? { fill: gradient, fillEnabled: true, fillOpacity: 1 }
+        : { fill: flat.color, fillEnabled: true, fillOpacity: flat.opacity };
+
+    const mode = modes === undefined ? undefined : modes[index % modes.length];
+
+    paints.push(
+      mode !== undefined && mode !== "normal" ? { ...basePaint, fillBlendMode: mode } : basePaint,
+    );
+  }
+
+  return { paints, invalidBlend };
 }
 
 function resolveCornerRadius(raw: string, reference: number): number | undefined {
@@ -1622,11 +1672,22 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const borderResult = snapshotBorder(style, type.current);
       const insets = borderInsetsOf(borderResult.border);
 
-      // CSS paints a gradient inside the border, so its pixel sizes count from there.
-      const gradient = importGradient(style.backgroundImage, {
+      const bgBox = {
         width: rawWidth - insets.left - insets.right,
         height: rawHeight - insets.top - insets.bottom,
-      });
+      };
+
+      const multiBg = parseSnapshotBackgrounds(
+        style.backgroundImage,
+        style.backgroundBlendMode,
+        bgBox,
+      );
+
+      if (multiBg.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+      // CSS paints a gradient inside the border, so its pixel sizes count from there.
+      const gradient =
+        multiBg.paints !== undefined ? undefined : importGradient(style.backgroundImage, bgBox);
 
       const rasterFill =
         node.image !== undefined
@@ -1638,7 +1699,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               )
             : undefined;
 
-      const backgroundPaint: Fill | undefined = rasterFill ?? gradient;
+      const backgroundPaint: Fill | undefined = rasterFill ?? multiBg.paints?.[0]?.fill ?? gradient;
       const clippedText = backgroundPaint !== undefined && style.backgroundClip === "text";
 
       if (
@@ -1814,8 +1875,21 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         if (text === "") return;
         let textLayer: Layer = { ...layer, ...type.fields, text };
 
-        if (clippedText)
-          textLayer = { ...textLayer, fill: backgroundPaint, fillEnabled: true, fillOpacity: 1 };
+        if (clippedText) {
+          const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+          const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+          textLayer = {
+            ...textLayer,
+            fill: backgroundPaint,
+            fillEnabled: true,
+            fillOpacity: firstMulti?.fillOpacity ?? 1,
+            ...(firstMulti?.fillBlendMode !== undefined && {
+              fillBlendMode: firstMulti.fillBlendMode,
+            }),
+            ...(restMulti.length > 0 && { fillStack: { above: [], below: restMulti } }),
+          };
+        }
 
         layers.push(textLayer);
 
@@ -1826,6 +1900,16 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         ? solid?.color
         : (backgroundPaint ?? solid?.color);
 
+      const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+      const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+      const belowMulti: FillPaint[] = [
+        ...restMulti,
+        ...(backgroundPaint !== undefined && solid !== undefined
+          ? [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }]
+          : []),
+      ];
+
       if (kind !== "Frame") {
         let surfaceLayer: Layer = {
           ...layer,
@@ -1833,16 +1917,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
           fillEnabled: paint !== undefined,
         };
 
-        if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+        if (firstMulti !== undefined) {
+          if (firstMulti.fillOpacity < 1)
+            surfaceLayer = { ...surfaceLayer, fillOpacity: firstMulti.fillOpacity };
+
+          if (firstMulti.fillBlendMode !== undefined)
+            surfaceLayer = { ...surfaceLayer, fillBlendMode: firstMulti.fillBlendMode };
+        } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
           surfaceLayer = { ...surfaceLayer, fillOpacity: solid.opacity };
 
-        if (backgroundPaint !== undefined && solid !== undefined) {
+        if (belowMulti.length > 0) {
           surfaceLayer = {
             ...surfaceLayer,
-            fillStack: {
-              above: [],
-              below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-            },
+            fillStack: { above: [], below: belowMulti },
           };
         }
 
@@ -1880,16 +1967,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               : "visible",
       };
 
-      if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+      if (firstMulti !== undefined) {
+        if (firstMulti.fillOpacity < 1)
+          frameLayer = { ...frameLayer, fillOpacity: firstMulti.fillOpacity };
+
+        if (firstMulti.fillBlendMode !== undefined)
+          frameLayer = { ...frameLayer, fillBlendMode: firstMulti.fillBlendMode };
+      } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
         frameLayer = { ...frameLayer, fillOpacity: solid.opacity };
 
-      if (backgroundPaint !== undefined && solid !== undefined) {
+      if (belowMulti.length > 0) {
         frameLayer = {
           ...frameLayer,
-          fillStack: {
-            above: [],
-            below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-          },
+          fillStack: { above: [], below: belowMulti },
         };
       }
 
@@ -1992,6 +2082,7 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     maxHeight: style.maxHeight,
     backgroundColor: style.backgroundColor,
     backgroundImage: style.backgroundImage,
+    backgroundBlendMode: style.backgroundBlendMode,
     backgroundSize: style.backgroundSize,
     backgroundClip: style.backgroundClip,
     borderTopWidth: style.borderTopWidth,

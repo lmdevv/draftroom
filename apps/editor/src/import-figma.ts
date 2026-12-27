@@ -10,6 +10,7 @@ import {
   typographyOf,
   validTextRuns,
   type BasicAlign,
+  type BlendMode,
   type Border,
   type BorderEdge,
   type Box,
@@ -97,6 +98,7 @@ const paint = Schema.Struct({
   gradientHandlePositions: optional(Schema.Array(point)),
   imageRef: string,
   scaleMode: string,
+  blendMode: string,
 });
 
 const typography = {
@@ -239,6 +241,7 @@ export type MissingFigmaImage = {
   readonly fit: ImageFill["fit"];
   readonly opacity: number;
   readonly visible: boolean;
+  readonly blendMode?: BlendMode;
 };
 
 /** Result of converting Figma scene data into Draftroom layers. */
@@ -455,6 +458,8 @@ function surface(
   const paints: FillPaint[] = [];
 
   for (const item of input.fills ?? []) {
+    const fillBlendMode = blendModeOf(item.blendMode, omitted);
+
     if (item.type === "IMAGE") {
       if (item.imageRef !== undefined && item.imageRef !== "") {
         missingImages.push({
@@ -464,6 +469,7 @@ function surface(
           fit: imageFit(item.scaleMode, omitted),
           opacity: item.opacity ?? 1,
           visible: item.visible !== false,
+          ...(fillBlendMode !== undefined && { blendMode: fillBlendMode }),
         });
       } else {
         omitted.add("unsupported fills");
@@ -494,6 +500,7 @@ function surface(
       fill,
       fillEnabled: item.visible !== false,
       fillOpacity: (item.opacity ?? 1) * (item.color?.a ?? 1),
+      ...(fillBlendMode !== undefined && { fillBlendMode }),
     });
   }
 

@@ -33,6 +33,8 @@ function outerCorners(node: Layer, outside: ReturnType<typeof borderOutsets>) {
   return horizontal.join(" ") + " / " + vertical.join(" ");
 }
 
+const negate = (value: number) => (value === 0 ? 0 : -value);
+
 /** An absolute edge can straddle the layer without changing its size or clipping the frame contents. */
 export function borderOverlay(node: Layer): CSSProperties | undefined {
   if (node.path) return undefined;
@@ -47,10 +49,10 @@ export function borderOverlay(node: Layer): CSSProperties | undefined {
     boxSizing: "border-box",
     pointerEvents: "none",
     borderRadius: outerCorners(node, outside),
-    top: -inside.top - outside.top,
-    right: -inside.right - outside.right,
-    bottom: -inside.bottom - outside.bottom,
-    left: -inside.left - outside.left,
+    top: negate(inside.top + outside.top),
+    right: negate(inside.right + outside.right),
+    bottom: negate(inside.bottom + outside.bottom),
+    left: negate(inside.left + outside.left),
     ...paintedBorder(line),
   };
 }

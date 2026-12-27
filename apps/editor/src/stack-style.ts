@@ -1,4 +1,11 @@
-import { FillPaint, ImageFill, isShaderFill, stackSurface, type Layer } from "@draftroom/core";
+import {
+  FillPaint,
+  ImageFill,
+  isShaderFill,
+  parseBackgroundBlendMode,
+  stackSurface,
+  type Layer,
+} from "@draftroom/core";
 import { Option, Predicate, Schema } from "effect";
 import { orderedFills, primaryIndex } from "./fill-stack.ts";
 import { shaderSurface } from "./shader-render.ts";
@@ -38,6 +45,26 @@ export function stackMetadata(node: Layer) {
   }
 
   return JSON.stringify({ paints, primary });
+}
+
+function rawInlineBlendMode(element: HTMLElement): string {
+  const fromCssom = element.style.getPropertyValue("background-blend-mode").trim();
+
+  if (fromCssom !== "") return fromCssom;
+  const raw = element.getAttribute("style");
+
+  if (raw === null) return "";
+
+  for (const part of raw.split(";")) {
+    const colon = part.indexOf(":");
+
+    if (colon < 0) continue;
+
+    if (part.slice(0, colon).trim().toLowerCase() === "background-blend-mode")
+      return part.slice(colon + 1).trim();
+  }
+
+  return "";
 }
 
 /** Accept metadata only when it reconstructs the exported inline background. */
@@ -85,11 +112,26 @@ export function importStack(element: HTMLElement) {
       ? { width, height }
       : undefined;
 
+  const expected = stackSurface(rows, shaderSurface(), size);
   const style = document.createElement("div").style;
-  style.backgroundImage = stackSurface(rows, shaderSurface(), size).backgroundImage;
+  style.backgroundImage = expected.backgroundImage;
 
   if (!style.backgroundImage || style.backgroundImage !== element.style.backgroundImage)
     return undefined;
+
+  const actualBlend = rawInlineBlendMode(element);
+
+  if ("backgroundBlendMode" in expected) {
+    const actualModes = parseBackgroundBlendMode(actualBlend);
+
+    if (actualModes === undefined || actualModes.join(", ") !== expected.backgroundBlendMode)
+      return undefined;
+  } else if (actualBlend !== "") {
+    const actualModes = parseBackgroundBlendMode(actualBlend);
+
+    if (actualModes === undefined || actualModes.some((mode) => mode !== "normal"))
+      return undefined;
+  }
 
   return { ...primary, fillStack: { above: rows.slice(0, index), below: rows.slice(index + 1) } };
 }
