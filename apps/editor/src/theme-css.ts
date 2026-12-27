@@ -1,13 +1,17 @@
 import { Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
+  automaticLineHeightCss,
+  themeTokenCssPrefix,
+  themeTokenValue,
   tokenValue,
   type DesignFile,
   type ThemeModeId,
+  type ThemeToken,
   type TypographyToken,
 } from "@draftroom/core";
 import { declarations } from "./export-html.ts";
-import { textBox, typeStyle } from "./typography.ts";
+import { cssFontFamily, textBox, typeStyle } from "./typography.ts";
 
 /** Every scope supplies every overflow field to reset inherited clamps and ellipses. */
 export function tokenTypeStyle(value: TypographyToken["value"]): CSSProperties {
@@ -22,6 +26,48 @@ export function tokenTypeStyle(value: TypographyToken["value"]): CSSProperties {
     WebkitBoxOrient: "horizontal",
     ...Struct.omit(textBox(value.typography), ["maxHeight"]),
   };
+}
+
+/** Format a resolved `ThemeToken` value into its CSS custom property value. */
+function formatThemeTokenCssValue(
+  token: ThemeToken,
+  modeId: ThemeModeId | null | undefined,
+): string {
+  const resolved = themeTokenValue(token, modeId);
+
+  switch (token.kind) {
+    case "opacity":
+      return String(resolved) + "%";
+    case "radius":
+    case "spacing":
+    case "container":
+    case "breakpoint":
+    case "fontSize":
+      return String(resolved) + "px";
+    case "fontWeight":
+      return String(resolved);
+    case "fontFamily":
+      return cssFontFamily(
+        token.overrides?.find((entry) => entry.modeId === modeId)?.value ?? token.value,
+      );
+    case "lineHeight": {
+      const value = token.overrides?.find((entry) => entry.modeId === modeId)?.value ?? token.value;
+
+      return value === "auto" ? automaticLineHeightCss : value;
+    }
+
+    case "letterSpacing": {
+      const value = token.overrides?.find((entry) => entry.modeId === modeId)?.value ?? token.value;
+
+      if (value.endsWith("%")) {
+        return String(Number((Number.parseFloat(value) / 100).toFixed(6))) + "em";
+      }
+
+      return value.endsWith("px") ? value : value + "px";
+    }
+  }
+
+  return token satisfies never;
 }
 
 function property(
@@ -41,6 +87,12 @@ function scopeDeclarations(file: DesignFile, modeId: ThemeModeId | undefined): s
 
   for (const token of file.colorTokens ?? []) {
     lines.push(property("color", token, tokenValue(token, modeId)));
+  }
+
+  for (const token of file.themeTokens ?? []) {
+    lines.push(
+      property(themeTokenCssPrefix[token.kind], token, formatThemeTokenCssValue(token, modeId)),
+    );
   }
 
   for (const variable of file.numberVariables ?? []) {
@@ -78,4 +130,27 @@ export function themeCss(file: DesignFile): string {
   }
 
   return blocks.join("\n\n");
+}
+
+/** Serialize the active document tokens as a Tailwind v4 `@theme` CSS block. */
+export function tailwindThemeCss(file: DesignFile): string {
+  const lines: string[] = [];
+
+  for (const token of file.colorTokens ?? []) {
+    lines.push(property("color", token, tokenValue(token, file.themeMode)));
+  }
+
+  for (const token of file.themeTokens ?? []) {
+    lines.push(
+      property(
+        themeTokenCssPrefix[token.kind],
+        token,
+        formatThemeTokenCssValue(token, file.themeMode),
+      ),
+    );
+  }
+
+  if (lines.length === 0) return "";
+
+  return formatRule("@theme", lines);
 }

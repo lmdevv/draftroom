@@ -8,6 +8,7 @@ import {
   changeComponent,
   changeNumberVariable,
   changePage,
+  changeThemeToken,
   changeTypographyToken,
   ColorTokenId,
   commit,
@@ -50,6 +51,9 @@ import {
   shaderPrimaryColors,
   shaderRegistry,
   stylePatch,
+  ThemeTokenId,
+  themeTokenValue,
+  tokenBindingProperties,
   tokenValue,
   typographyOf,
   TypographyTokenId,
@@ -78,6 +82,8 @@ import {
   type SlotOverrides,
   type StyleHost,
   type ThemeModeId,
+  type ThemeToken,
+  type ThemeTokenCommand,
   type TokenCommand,
   type TypographyToken,
 } from "@draftroom/core";
@@ -416,6 +422,7 @@ function editable(sheet: Sheet) {
 function tokenLists(design: DesignFile) {
   return {
     colorTokens: design.colorTokens ?? [],
+    themeTokens: design.themeTokens ?? [],
     numberVariables: design.numberVariables ?? [],
     typographyTokens: design.typographyTokens ?? [],
   };
@@ -439,6 +446,7 @@ function bindingReader(file: DesignFile) {
   const colors = new Map(file.colorTokens?.map((token) => [token.id, token]));
   const typography = new Map(file.typographyTokens?.map((token) => [token.id, token]));
   const numbers = new Map(file.numberVariables?.map((token) => [token.id, token]));
+  const typed = new Map(file.themeTokens?.map((token) => [token.id, token]));
 
   const modes = layerModes(
     file.pages.flatMap((page) => page.layers),
@@ -449,11 +457,15 @@ function bindingReader(file: DesignFile) {
     const effectiveModeId = modes.get(layer.id) ?? null;
 
     type BindingEntry = {
-      readonly kind: "color" | "typography" | "number";
+      readonly kind: "color" | "typography" | "number" | ThemeToken["kind"];
       readonly id: string;
       readonly name: string;
       readonly alias: string | null;
-      readonly value: ColorToken["value"] | TypographyToken["value"] | NumberVariable["value"];
+      readonly value:
+        | ColorToken["value"]
+        | TypographyToken["value"]
+        | NumberVariable["value"]
+        | ThemeToken["value"];
     };
 
     const bindings: Record<string, BindingEntry> = {};
@@ -476,6 +488,25 @@ function bindingReader(file: DesignFile) {
 
         if (token !== undefined) {
           bindings[property] = describeTokenBinding("number", token, effectiveModeId);
+        }
+      }
+    }
+
+    if (layer.tokenBindings !== undefined) {
+      for (const property of tokenBindingProperties) {
+        const id = layer.tokenBindings[property];
+
+        if (id === undefined) continue;
+        const token = typed.get(id);
+
+        if (token !== undefined) {
+          bindings[property] = {
+            kind: token.kind,
+            id: token.id,
+            name: token.name,
+            alias: token.alias ?? null,
+            value: themeTokenValue(token, effectiveModeId),
+          };
         }
       }
     }
@@ -1305,6 +1336,84 @@ function buildTokenCommand<Id extends string, Value>(
   return Effect.succeed(change.modeId === undefined ? edit : { ...edit, modeId: change.modeId });
 }
 
+type ServerCreateTokenInput = Extract<
+  TokenCall,
+  { name: "create_tokens" }
+>["arguments"]["tokens"][number];
+
+function makeDefineThemeTokenCommand(
+  change: Exclude<ServerCreateTokenInput, { kind: "color" | "number" | "typography" }>,
+): ThemeTokenCommand {
+  const id = ThemeTokenId.make(crypto.randomUUID());
+
+  switch (change.kind) {
+    case "opacity":
+      return { kind: "define", tokenKind: "opacity", id, name: change.name, value: change.value };
+    case "radius":
+      return { kind: "define", tokenKind: "radius", id, name: change.name, value: change.value };
+    case "spacing":
+      return { kind: "define", tokenKind: "spacing", id, name: change.name, value: change.value };
+    case "container":
+      return {
+        kind: "define",
+        tokenKind: "container",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "breakpoint":
+      return {
+        kind: "define",
+        tokenKind: "breakpoint",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontFamily":
+      return {
+        kind: "define",
+        tokenKind: "fontFamily",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontWeight":
+      return {
+        kind: "define",
+        tokenKind: "fontWeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "fontSize":
+      return {
+        kind: "define",
+        tokenKind: "fontSize",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "lineHeight":
+      return {
+        kind: "define",
+        tokenKind: "lineHeight",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+    case "letterSpacing":
+      return {
+        kind: "define",
+        tokenKind: "letterSpacing",
+        id,
+        name: change.name,
+        value: change.value,
+      };
+  }
+
+  return change satisfies never;
+}
+
 const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
   file: DesignFile,
   call: TokenCall,
@@ -1337,7 +1446,7 @@ const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
       design = yield* changeNumberVariable(design, cmd).pipe(
         Effect.mapError(({ reason }) => reject(reason)),
       );
-    } else {
+    } else if (change.kind === "typography") {
       const cmd = yield* buildTokenCommand(change, design.typographyTokens, () =>
         TypographyTokenId.make(crypto.randomUUID()),
       );
@@ -1345,6 +1454,40 @@ const planServerTokens = Effect.fn("mcp.server.planTokens")(function* (
       design = yield* changeTypographyToken(design, cmd).pipe(
         Effect.mapError(({ reason }) => reject(reason)),
       );
+    } else if (!("id" in change)) {
+      const define: ThemeTokenCommand = makeDefineThemeTokenCommand(change);
+
+      design = yield* changeThemeToken(design, define).pipe(
+        Effect.mapError(({ reason }) => reject(reason)),
+      );
+    } else {
+      const current = design.themeTokens?.find(
+        (item) => item.id === change.id && item.kind === change.kind,
+      );
+
+      if ("delete" in change) {
+        if (current === undefined) return yield* reject("Token not found.");
+        design = yield* changeThemeToken(design, { kind: "delete", id: change.id }).pipe(
+          Effect.mapError(({ reason }) => reject(reason)),
+        );
+      } else if (current === undefined) {
+        return yield* reject("Token not found.");
+      } else if (!("value" in change)) {
+        design = yield* changeThemeToken(design, {
+          kind: "alias",
+          id: change.id,
+          name: change.name,
+          target: current.alias ?? null,
+        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+      } else {
+        design = yield* changeThemeToken(design, {
+          kind: "edit",
+          id: change.id,
+          name: change.name ?? current.name,
+          value: change.value,
+          ...(change.modeId !== undefined && { modeId: change.modeId }),
+        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+      }
     }
   }
 

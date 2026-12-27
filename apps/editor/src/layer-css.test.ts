@@ -2,12 +2,14 @@ import { expect, it } from "vitest";
 import {
   blurFilter,
   BreakpointId,
+  ColorTokenId,
   defaultShaderFill,
   FontAxisTag,
   FontFeatureTag,
   googleFamilyOf,
   LayerId,
   newLayer,
+  ThemeTokenId,
   typographyOf,
   TypographyTokenId,
   type Layer,
@@ -313,4 +315,83 @@ it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", ()
   expect(tailwindClass("align-items", "baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "first baseline")).toBe("items-baseline");
   expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");
+});
+
+it("emits Tailwind v4 CSS variable prefixes for all bindable typed tokens", () => {
+  const card = css({
+    ...frame,
+    fill: "#1f7a5a",
+    fillToken: ColorTokenId.make("accent"),
+    fillOpacity: 0.8,
+    opacity: 0.5,
+    radius: 12,
+    width: 448,
+    widthSizing: { mode: "fixed", min: 320, max: 640 },
+    layout: { direction: "row", gap: 16, padding: 24, align: "start", justify: "start" },
+    tokenBindings: {
+      opacity: ThemeTokenId.make("half"),
+      fillOpacity: ThemeTokenId.make("strong"),
+      radius: ThemeTokenId.make("lg"),
+      padding: ThemeTokenId.make("lg-pad"),
+      gap: ThemeTokenId.make("md-gap"),
+      width: ThemeTokenId.make("md-ctr"),
+      minWidth: ThemeTokenId.make("sm-ctr"),
+      maxWidth: ThemeTokenId.make("xl-ctr"),
+    },
+  });
+
+  expect(card).toContain(
+    "background-color: color-mix(in srgb, var(--color-accent, #1f7a5a) var(--opacity-strong, 80%), transparent);",
+  );
+  expect(card).toContain("opacity: var(--opacity-half, 50%);");
+  expect(card).toContain("border-radius: var(--radius-lg, 12px);");
+  expect(card).toContain("padding: var(--spacing-lg-pad, 24px);");
+  expect(card).toContain("gap: var(--spacing-md-gap, 16px);");
+  expect(card).toContain("width: var(--container-md-ctr, 448px);");
+  expect(card).toContain("min-width: var(--container-sm-ctr, 320px);");
+  expect(card).toContain("max-width: var(--container-xl-ctr, 640px);");
+
+  const styledLabel = css({
+    ...label,
+    text: "Hello",
+    fontSize: 20,
+    bold: true,
+    typography: {
+      family: "Inter Variable",
+      weight: 700,
+      lineHeight: "1.5",
+      letterSpacing: "-2%",
+      align: "left",
+      transform: "none",
+      decoration: "none",
+      overflow: "visible",
+      lines: 2,
+    },
+    tokenBindings: {
+      fontFamily: ThemeTokenId.make("sans"),
+      fontWeight: ThemeTokenId.make("bold"),
+      fontSize: ThemeTokenId.make("xl"),
+      lineHeight: ThemeTokenId.make("normal"),
+      letterSpacing: ThemeTokenId.make("tight"),
+    },
+  });
+
+  expect(styledLabel).toContain("font-family: var(--font-sans, Inter Variable);");
+  expect(styledLabel).toContain("font-weight: var(--font-weight-bold, 700);");
+  expect(styledLabel).toContain("font-size: var(--text-xl, 20px);");
+  expect(styledLabel).toContain("line-height: var(--leading-normal, 1.5);");
+  expect(styledLabel).toContain("letter-spacing: var(--tracking-tight, -0.02em);");
+
+  expect(tailwindClass("font-family", "var(--font-sans, Inter Variable)")).toBe(
+    "font-[family-name:var(--font-sans,_Inter_Variable)]",
+  );
+  expect(tailwindClass("font-weight", "var(--font-weight-bold, 700)")).toBe(
+    "font-[number:var(--font-weight-bold,_700)]",
+  );
+  expect(tailwindClass("font-size", "var(--text-xl, 20px)")).toBe(
+    "text-[length:var(--text-xl,_20px)]",
+  );
+  expect(tailwindClass("opacity", "var(--opacity-half, 50%)")).toBe(
+    "opacity-[var(--opacity-half,_50%)]",
+  );
 });
