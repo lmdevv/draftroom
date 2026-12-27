@@ -28,7 +28,7 @@ import {
   type TextRun,
   type Typography,
 } from "@draftroom/core";
-import { borderOverlay, innerMinHeight } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import {
   exportGradientCss,
   exportLayerFilterCss,
@@ -59,7 +59,7 @@ import {
   needsStacking,
   showsClampedLines,
 } from "./code-fit.ts";
-import { paddingBox, type Scene } from "./geometry.ts";
+import { ancestry, paddingBox, type Scene } from "./geometry.ts";
 import { cssFontFamily } from "./typography.ts";
 
 /** One key/value entry in a React inline `style` object. */
@@ -158,6 +158,13 @@ function exportFontStack(family: Typography["family"]): string {
 /** True when text content needs `white-space: pre-wrap` to keep line breaks or spaces intact. */
 function textNeedsPreWrap(text: string): boolean {
   return /\n|\t|^ | $| {2}/.test(text);
+}
+
+/** Tailwind sets every page to narrower tabs than the browser's own, which the canvas uses. */
+function needsTabSize(scene: Scene, node: Layer): boolean {
+  if (!node.text.includes("\t")) return false;
+
+  return !ancestry(scene, node.id).some((layer) => layer.otherStyles?.["tab-size"] !== undefined);
 }
 
 /**
@@ -887,16 +894,21 @@ export function buildLayerPresentation(
     } else {
       const contentReact = new Map<string, string | number>();
       const contentClasses: string[] = [];
+      const corners = innerRadius(node);
+
+      const innerCorners = /^[\d.]*[1-9][\d.]*px$/.test(corners)
+        ? twRadius(Number.parseFloat(corners), false)
+        : [twArbitrary("border-radius", corners)];
 
       if (styleMode === "inline") contentReact.set("boxSizing", "border-box");
 
       if (styleMode === "tailwind") {
-        contentClasses.push("relative", "[border-radius:inherit]");
+        contentClasses.push("relative", ...innerCorners);
 
         if (node.heightSizing?.mode !== "hug") contentClasses.push("h-full");
       } else {
         contentReact.set("position", "relative");
-        contentReact.set("borderRadius", "inherit");
+        contentReact.set("borderRadius", corners);
 
         if (node.heightSizing?.mode !== "hug") contentReact.set("height", "100%");
       }
@@ -1326,6 +1338,9 @@ export function buildLayerPresentation(
       if (wrapCss.whiteSpace === "pre") classes.push("whitespace-pre");
       else if (type.overflow === "ellipsis") classes.push("whitespace-nowrap");
       else if (keepsSpaces) classes.push("whitespace-pre-wrap");
+
+      if (type.overflow !== "ellipsis" && needsTabSize(scene, node))
+        classes.push(twArbitrary("tab-size", "8"));
 
       if (wrapCss.textWrap === "pretty") classes.push("text-pretty");
       else if (wrapCss.textWrap === "balance") classes.push("text-balance");

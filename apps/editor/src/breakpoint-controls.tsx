@@ -14,7 +14,7 @@ import {
   type Sheet,
   isHollow,
 } from "@draftroom/core";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { axis, indexScene, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { PathArt } from "./path-art.tsx";
@@ -376,6 +376,8 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
             position: direction === undefined ? "absolute" : "relative",
             height:
               direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
+            minHeight: direction === undefined ? undefined : innerMinHeight(node),
+            borderRadius: innerRadius(node),
             ...frameStyle(node),
           }}
         >

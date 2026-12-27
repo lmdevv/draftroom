@@ -30,6 +30,7 @@ const passthroughAttrs = new Set([
   "data-draftroom-kind",
   "data-draftroom-border",
   "data-draftroom-contents",
+  "data-draftroom-shader",
   "data-final-line",
   "href",
   "rel",

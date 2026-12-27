@@ -1,6 +1,7 @@
 import { LayerId, newLayer, type Border, type Layer } from "@draftroom/core";
 import { expect, it } from "vitest";
 import { arrangementEdits } from "./arrange.ts";
+import { innerRadius } from "./borders.ts";
 import { fitFrame } from "./fit-frame.ts";
 import { contentOffset, indexScene, paddingBox } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
@@ -56,4 +57,38 @@ it("rotates the extra paint about the layer center and excludes disabled paint",
   expect(
     exportBounds({ ...frame, border: { ...border, placement: "outside", enabled: false } }),
   ).toEqual({ x: 0, y: 0, width: 340, height: 168 });
+});
+
+it("shrinks corners that do not fit before it takes the border off them", () => {
+  const none = { ...line, width: 0 };
+
+  const wide: Layer = {
+    ...frame,
+    width: 200,
+    height: 100,
+    radius: 999,
+    border: { ...line, width: 12, sides: { right: none, bottom: none, left: none } },
+  };
+
+  // Two corners of 50 px share each short side. The border takes 12 px off the top ones.
+  expect(innerRadius(wide)).toBe("50px 50px 50px 50px / 38px 38px 50px 50px");
+
+  // The left side holds 80 + 10 px in 60 px, so every corner becomes two thirds as large.
+  expect(
+    innerRadius({
+      ...wide,
+      width: 120,
+      height: 60,
+      border: { ...line, width: 2 },
+      radius: { topLeft: 80, topRight: 10, bottomRight: 10, bottomLeft: 10 },
+    }),
+  ).toBe("51.333px 4.667px 4.667px 4.667px / 51.333px 4.667px 4.667px 4.667px");
+});
+
+it("gives the inside of a centered border its own corners", () => {
+  const plain: Layer = { ...frame, radius: 16, border: { ...line, placement: "center" } };
+
+  expect(innerRadius(plain)).toBe("11px");
+  expect(innerRadius({ ...plain, border: { ...line, placement: "outside" } })).toBe("inherit");
+  expect(innerRadius({ ...plain, radius: 0 })).toBe("inherit");
 });

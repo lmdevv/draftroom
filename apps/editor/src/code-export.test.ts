@@ -870,8 +870,11 @@ describe("copied code matches the canvas", () => {
     const text = (extra: Partial<Layer>) => both(root, label("t", box(100, 40), root, extra)).tw;
     const ellipsis = { ...inter17Semi, overflow: "ellipsis" } as const;
 
-    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one two");
+    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one{'\\n'}two");
     expect(text({ text: "\u00a0a\tb\u00a0" })).toContain("&nbsp;a{'\\t'}b&nbsp;");
+    expect(text({ text: "a\tb" })).toContain("[tab-size:8]");
+    expect(text({ text: "a\tb", otherStyles: { "tab-size": "2" } })).not.toContain("tab-size:8");
+    expect(text({ text: "a b" })).not.toContain("tab-size");
     expect(text({ text: "long", keepWords: true })).toContain("break-keep wrap-normal");
 
     // Chrome would continue the word of the label before this one.

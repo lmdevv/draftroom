@@ -55,31 +55,76 @@ export function borderOverlay(node: Layer): CSSProperties | undefined {
   };
 }
 
-const less = (radius: number, inset: number) => String(Math.max(0, radius - inset)) + "px";
+/** What a border leaves of a corner, to a thousandth of a pixel. */
+const less = (radius: number, inset: number) =>
+  String(Number(Math.max(0, radius - inset).toFixed(3))) + "px";
 
-/** Corners of the area inside a border on the layer itself. An overlay border leaves them as they are. */
-export function innerRadius(node: Layer): string {
-  const line = visibleStroke(node.border);
+/** How much of both ends fits on a side. */
+const share = (side: number, first: number, second: number) =>
+  Math.max(first, second) > side ? side / Math.max(first, second) : 1;
 
-  if (node.radius === 0 || !line || (line.placement ?? "inside") !== "inside") return "inherit";
-  const inside = borderInsets(line);
+/** Radii of the layer's own box. CSS shrinks all of them together when two do not fit on a side. */
+function usedCorners(node: Layer) {
   const { topLeft, topRight, bottomRight, bottomLeft } = expandedCorners(node.radius);
 
+  const fit = Math.min(
+    share(node.width, topLeft + topRight, bottomLeft + bottomRight),
+    share(node.height, topLeft + bottomLeft, topRight + bottomRight),
+  );
+
+  return {
+    topLeft: topLeft * fit,
+    topRight: topRight * fit,
+    bottomRight: bottomRight * fit,
+    bottomLeft: bottomLeft * fit,
+  };
+}
+
+/**
+ * Corners of the area inside a border. A browser gives them to the background of the layer itself,
+ * but a box placed in that area needs them spelled out.
+ */
+export function innerRadius(node: Layer): string {
+  const line = visibleStroke(node.border);
+  const inside = borderInsets(line);
+  const { top, right, bottom, left } = inside;
+
+  if (Math.max(top, right, bottom, left) === 0) return "inherit";
+
+  if (node.kind === "Ellipse") {
+    // An even border leaves a smaller ellipse, whatever the size.
+    if (top === bottom && left === right) return "inherit";
+    const [x, y] = [node.width / 2, node.height / 2];
+
+    return (
+      [less(x, left), less(x, right), less(x, right), less(x, left)].join(" ") +
+      " / " +
+      [less(y, top), less(y, top), less(y, bottom), less(y, bottom)].join(" ")
+    );
+  }
+
+  if (node.radius === 0) return "inherit";
+  const { topLeft, topRight, bottomRight, bottomLeft } = usedCorners(node);
+
   const horizontal = [
-    less(topLeft, inside.left),
-    less(topRight, inside.right),
-    less(bottomRight, inside.right),
-    less(bottomLeft, inside.left),
+    less(topLeft, left),
+    less(topRight, right),
+    less(bottomRight, right),
+    less(bottomLeft, left),
   ];
 
   const vertical = [
-    less(topLeft, inside.top),
-    less(topRight, inside.top),
-    less(bottomRight, inside.bottom),
-    less(bottomLeft, inside.bottom),
+    less(topLeft, top),
+    less(topRight, top),
+    less(bottomRight, bottom),
+    less(bottomLeft, bottom),
   ];
 
-  return horizontal.join(" ") + " / " + vertical.join(" ");
+  const [first = "0px"] = horizontal;
+
+  return [...horizontal, ...vertical].every((radius) => radius === first)
+    ? first
+    : horizontal.join(" ") + " / " + vertical.join(" ");
 }
 
 /** A fitted frame with a minimum height aligns its children in that height, inside the border. */
