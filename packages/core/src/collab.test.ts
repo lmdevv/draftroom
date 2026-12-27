@@ -13,9 +13,11 @@ import {
   changeNumberVariable,
   changePage,
   changeTheme,
+  changeThemeToken,
   changeTypographyToken,
   ClientId,
   ColorTokenId,
+  ThemeTokenId,
   compareOrderKeys,
   ComponentPropId,
   designToReplica,
@@ -1592,6 +1594,123 @@ it("does not join undo entries that do more than set layer fields", () => {
   const before = designToReplica(base);
   const patch = diffReplica(before, { ...base, name: "Renamed" }, makeOpId("a", 1));
   assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch)));
+});
+
+it("keeps both collaborators' changes when editing different typed theme tokens concurrently", () => {
+  const spacingId = ThemeTokenId.make("space-md");
+  const radiusId = ThemeTokenId.make("radius-md");
+  const bpId = ThemeTokenId.make("bp-lg");
+  const base = starterDesign();
+  const frameId = LayerId.make("frame-a");
+  const rectId = LayerId.make("rect-1");
+
+  let shared = Effect.runSync(
+    changeThemeToken(base, {
+      kind: "define",
+      tokenKind: "spacing",
+      id: spacingId,
+      name: "md",
+      value: 16,
+    }),
+  );
+
+  shared = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "define",
+      tokenKind: "radius",
+      id: radiusId,
+      name: "md",
+      value: 8,
+    }),
+  );
+  shared = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "bind",
+      id: radiusId,
+      layerId: rectId,
+      property: "radius",
+    }),
+  );
+
+  const r0 = designToReplica(shared);
+
+  // Peer A edits spacing and creates a breakpoint token.
+  let peerA = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "edit",
+      id: spacingId,
+      name: "md",
+      value: 24,
+    }),
+  );
+
+  peerA = Effect.runSync(
+    changeThemeToken(peerA, {
+      kind: "define",
+      tokenKind: "breakpoint",
+      id: bpId,
+      name: "lg",
+      value: 1024,
+    }),
+  );
+
+  // Peer B concurrently edits radius (bound to rect-1) and binds minWidth on frame-1.
+  const ctrId = ThemeTokenId.make("ctr-sm");
+
+  let peerB = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "edit",
+      id: radiusId,
+      name: "md",
+      value: 20,
+    }),
+  );
+
+  peerB = Effect.runSync(
+    changeThemeToken(peerB, {
+      kind: "define",
+      tokenKind: "container",
+      id: ctrId,
+      name: "sm",
+      value: 384,
+    }),
+  );
+  peerB = Effect.runSync(
+    changeThemeToken(peerB, {
+      kind: "bind",
+      id: ctrId,
+      layerId: frameId,
+      property: "minWidth",
+    }),
+  );
+
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerA, makeOpId("alice", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerB, makeOpId("bob", 1))));
+  const undoA = captureUndoEntry(r0, patchA);
+
+  // Both orders converge to the exact same canonical DesignFile with BOTH edits intact.
+  const ab = normalizeReplica(applyPatch(applyPatch(r0, patchA), patchB));
+  const ba = normalizeReplica(applyPatch(applyPatch(r0, patchB), patchA));
+  assert.strictEqual(canonicalDesignJson(ab), canonicalDesignJson(ba));
+  assert.isTrue(isDesign(ab));
+
+  const tokensById = new Map((ab.themeTokens ?? []).map((t) => [t.id, t]));
+  assert.strictEqual(tokensById.get(spacingId)?.value, 24);
+  assert.strictEqual(tokensById.get(radiusId)?.value, 20);
+  assert.strictEqual(tokensById.get(bpId)?.value, 1024);
+  assert.strictEqual(tokensById.get(ctrId)?.value, 384);
+  assert.strictEqual(ab.pages[0].layers.find((l) => l.id === rectId)?.radius, 20);
+  assert.strictEqual(ab.pages[0].layers.find((l) => l.id === frameId)?.widthSizing?.min, 384);
+
+  // Undoing Alice's patch reverts Alice's tokens while leaving Bob's radius & container intact.
+  const merged = applyPatch(applyPatch(r0, patchA), patchB);
+  const { patch: undoPatch } = buildUndoPatch(merged, undoA, makeOpId("alice", 2));
+  const afterUndo = normalizeReplica(applyPatch(merged, undoPatch));
+  const afterMap = new Map((afterUndo.themeTokens ?? []).map((t) => [t.id, t]));
+  assert.strictEqual(afterMap.get(spacingId)?.value, 16);
+  assert.isUndefined(afterMap.get(bpId));
+  assert.strictEqual(afterMap.get(radiusId)?.value, 20);
+  assert.strictEqual(afterMap.get(ctrId)?.value, 384);
 });
 
 it.effect(

@@ -22,6 +22,14 @@ const text = newLayer(LayerId.make("label"), "Text", { x: 0, y: 0, width: 32, he
 
 const base = fromSheet({ version: 1, name: "Tern", layers: [text] });
 
+/** Import a file whose every token can be read. */
+const importAll = Effect.fn("test.importAll")(function* (file: DesignFile, source: string) {
+  const { design, skipped } = yield* importTokens(file, source);
+  assert.deepEqual(skipped, []);
+
+  return design;
+});
+
 const deep = ColorTokenId.make("deep");
 
 const brand = ColorTokenId.make("brand");
@@ -106,9 +114,9 @@ it.effect(
       });
 
       yield* Schema.decodeEffect(Schema.fromJsonString(schema))(json);
-      const restored = yield* importTokens(base, json);
+      const restored = yield* importAll(base, json);
       assert.deepEqual(restored, library);
-      assert.strictEqual(yield* importTokens(restored, json), restored);
+      assert.strictEqual(yield* importAll(restored, json), restored);
       assert.deepEqual(yield* readDesign(yield* writeDesign(restored)), library);
     }),
 );
@@ -156,7 +164,7 @@ it.effect(
 
 it.effect("imports external grouped forward references and rejects indirect zero widths", () =>
   Effect.gen(function* () {
-    const file = yield* importTokens(
+    const file = yield* importAll(
       base,
       JSON.stringify({
         Size: {
@@ -203,15 +211,13 @@ it.effect(
         { One: valid, Two: { $value: "{Gone}" } },
         { One: valid, Two: { $type: "color", $value: "{One}" } },
         { One: { $value: "{Two}" }, Two: { $value: "{One}" } },
-        { One: valid, Two: { $type: "duration", $value: 1 } },
         { One: valid, Two: { ...valid, Three: valid } },
         { "Invalid.Key": valid },
         { Space: { Wide: valid } },
         { One: valid, $extensions: { "org.draftroom": { version: 1, themeMode: "missing" } } },
-        { One: valid, Two: { $type: "dimension", $value: { unit: "rem", value: 2 } } },
       ])
-        assert.isTrue(yield* Effect.isFailure(importTokens(library, JSON.stringify(input))));
-      assert.isTrue(yield* Effect.isFailure(importTokens(library, "{")));
+        assert.isTrue(yield* Effect.isFailure(importAll(library, JSON.stringify(input))));
+      assert.isTrue(yield* Effect.isFailure(importAll(library, "{")));
     }),
 );
 
@@ -230,10 +236,10 @@ it.effect(
       const blue = { colorSpace: "srgb", components: [0, 0.5, 1], hex: "#0080FF", alpha: 1 };
 
       const importType = (value: Schema.Json) =>
-        importTokens(library, JSON.stringify({ Title: { $type: "typography", $value: value } }));
+        importAll(library, JSON.stringify({ Title: { $type: "typography", $value: value } }));
 
       const importBlue = (value: Schema.Json) =>
-        importTokens(library, JSON.stringify({ Blue: { $type: "color", $value: value } }));
+        importAll(library, JSON.stringify({ Blue: { $type: "color", $value: value } }));
 
       const file = yield* importType(heading);
       const title = file.typographyTokens?.at(-1);
@@ -244,13 +250,13 @@ it.effect(
       assert.strictEqual(file.pages, library.pages);
       const p3 = yield* importBlue({ colorSpace: "display-p3", components: [1, 0.123456, 0] });
       assert.strictEqual(p3.colorTokens?.at(-1)?.value, "color(display-p3 1 0.123456 0)");
-      assert.deepEqual(yield* importTokens(base, yield* exportTokens(p3)), p3);
+      assert.deepEqual(yield* importAll(base, yield* exportTokens(p3)), p3);
       const wideOklch = yield* importBlue({ colorSpace: "oklch", components: [0.7, 0.25, 145] });
       assert.strictEqual(wideOklch.colorTokens?.at(-1)?.value, "oklch(0.7 0.25 145)");
-      assert.deepEqual(yield* importTokens(base, yield* exportTokens(wideOklch)), wideOklch);
+      assert.deepEqual(yield* importAll(base, yield* exportTokens(wideOklch)), wideOklch);
       const color = yield* importBlue(blue);
       assert.strictEqual(color.colorTokens?.at(-1)?.value, blue.hex);
-      assert.deepEqual(yield* importTokens(base, yield* exportTokens(color)), color);
+      assert.deepEqual(yield* importAll(base, yield* exportTokens(color)), color);
 
       for (const value of [
         { ...heading, fontFamily: "Unknown" },

@@ -29,14 +29,11 @@ import { parseLayerTransformCss } from "./transforms.ts";
 import {
   FontAxes,
   FontFeatures,
-  genericFontFamilies,
-  googleFamilyOf,
+  fontFamilyFor,
   isLineHeight,
-  LocalFamily,
   typographyOf,
   underlineBounds,
   underlineStyles,
-  webFontFor,
   type TextUnderline,
   type Typography,
 } from "./typography.ts";
@@ -355,13 +352,9 @@ const isColor = Schema.is(Color);
 
 const isOtherStyles = Schema.is(OtherStyles);
 
-const isLocalFamily = Schema.is(LocalFamily);
-
 const decodeAxes = Schema.decodeUnknownOption(FontAxes);
 
 const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
-
-const genericSet = new Set<string>(genericFontFamilies);
 
 const underlineStyleSet = new Set<string>(underlineStyles);
 
@@ -410,28 +403,7 @@ function parsePaint(value: StyleValue): string | undefined {
 }
 
 function parseFontFamily(value: StyleValue): Typography["family"] | undefined {
-  if (Predicate.isNumber(value)) return undefined;
-
-  const trimmed = value
-    .trim()
-    .replace(/^(['"])(.*)\1$/, "$2")
-    .trim();
-
-  if (trimmed === "") return undefined;
-
-  const web = webFontFor(trimmed);
-
-  if (web !== undefined) return web;
-
-  const lower = trimmed.toLowerCase();
-
-  for (const generic of genericFontFamilies) {
-    if (generic === lower && genericSet.has(lower)) return generic;
-  }
-
-  if (isLocalFamily(trimmed)) return trimmed;
-
-  return googleFamilyOf(trimmed);
+  return Predicate.isNumber(value) ? undefined : fontFamilyFor(value);
 }
 
 function parseFontWeight(value: StyleValue): number | undefined {

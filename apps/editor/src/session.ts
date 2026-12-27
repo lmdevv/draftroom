@@ -46,7 +46,9 @@ import {
   changeBreakpoint,
   changeColorToken,
   changeTheme,
+  changeThemeToken,
   changeNumberVariable,
+  convertNumberVariableKind,
   designToReplica,
   diffReplica,
   normalizeReplica,
@@ -61,10 +63,14 @@ import {
   withSheet,
   writeDesign,
   writeDesignWithComments,
+  dropLostOverrideTokens,
   importTokens,
   exportTokens,
   type BreakpointCommand,
   type DesignFile,
+  type NumberVariableId,
+  type NumberConversionEdit,
+  type NumericThemeTokenKind,
   type PageCommand,
   type RegisterDelta,
   type Replica,
@@ -75,7 +81,8 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { themeCss } from "./theme-css.ts";
+import { tailwindThemeCss, themeCss } from "./theme-css.ts";
+import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
 import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
@@ -450,7 +457,13 @@ function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
-    : record(current, reconcileTokens(next, current.design), false, syncFrom, merge);
+    : record(
+        current,
+        dropLostOverrideTokens(reconcileTokens(next, current.design)),
+        false,
+        syncFrom,
+        merge,
+      );
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -561,7 +574,9 @@ function designAction<
 
               return record(
                 current,
-                linked === design ? design : reconcileTokens(linked, design),
+                dropLostOverrideTokens(
+                  linked === design ? design : reconcileTokens(linked, design),
+                ),
               ).pipe(Effect.map((next) => [undefined, next] as const));
             },
           }),
@@ -705,12 +720,18 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
     Effect.gen(function* () {
       if (target.file !== current.file || target.design !== current.design)
         return yield* new StaleDocument();
-      const design = yield* importTokens(current.design, source);
+      const { design, skipped } = yield* importTokens(current.design, source);
 
-      if (design === current.design) return { ...current, message: "Tokens already imported" };
+      const left =
+        skipped.length === 0
+          ? ""
+          : ". Could not read " + skipped.map(({ path }) => path).join(", ");
+
+      if (design === current.design)
+        return { ...current, message: "Tokens already imported" + left };
       const next = yield* record(current, design);
 
-      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" };
+      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" + left };
     }),
   );
 });
@@ -1255,6 +1276,11 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
             (summary.typographyTokens === 1 ? " type token" : " type tokens"),
         );
 
+      if (summary.themeTokens > 0)
+        parts.push(
+          String(summary.themeTokens) + (summary.themeTokens === 1 ? " token" : " tokens"),
+        );
+
       if (summary.modesAdded > 0)
         parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
 
@@ -1704,6 +1730,36 @@ export const session = {
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
   typographyToken: designAction(changeTypographyToken),
+  themeToken: designAction(changeThemeToken),
+  convertNumberVariableKind: designAction(
+    (
+      design,
+      command: {
+        readonly kind: "convert";
+        readonly id: NumberVariableId;
+        readonly targetKind: NumericThemeTokenKind;
+      } & NumberConversionEdit,
+    ) => convertNumberVariableKind(design, command.id, command.targetKind, command),
+  ),
+  applyStarterTheme: (): number =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const { design, added } = applyStarterTheme(current.design);
+
+          if (design === current.design) {
+            return [0, { ...current, message: "Starter theme tokens already exist." }] as const;
+          }
+
+          const next = yield* record(current, design);
+
+          return [
+            added,
+            next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
+          ] as const;
+        }),
+      ),
+    ),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
@@ -2187,6 +2243,21 @@ export const session = {
         ),
         Effect.matchEffect({
           onSuccess: () => report("Downloaded theme CSS"),
+          onFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadTailwindTheme: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) =>
+          download(
+            new Blob([tailwindThemeCss(design)], { type: "text/css" }),
+            design.name + ".tailwind.css",
+          ),
+        ),
+        Effect.matchEffect({
+          onSuccess: () => report("Downloaded Tailwind theme CSS"),
           onFailure: (error) => report(error.reason),
         }),
       ),
