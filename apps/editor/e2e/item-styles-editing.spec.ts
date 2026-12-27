@@ -48,6 +48,11 @@ async function dragBy(page: Page, name: string, dx: number, dy: number) {
   await page.mouse.move(from.x + dx, from.y + dy, { steps: 6 });
 }
 
+/** Check the left side of a layer to a tenth of a pixel. */
+async function expectLeft(page: Page, name: string, left: number) {
+  await expect.poll(async () => (await shownBox(page, name))[0]).toBeCloseTo(left, 1);
+}
+
 /** Names from left to right, as they are drawn. */
 async function drawnOrder(page: Page, names: readonly string[]) {
   const boxes = await Promise.all(
@@ -274,4 +279,22 @@ test("a high z-index stays below the pen preview", async ({ page }) => {
 
   const layer = page.locator('.camera [data-name="B"]');
   expect(await level(overlay)).toBeGreaterThan(await level(layer));
+});
+
+test("a dragged layer snaps by the place where its placement styles draw it", async ({ page }) => {
+  await openHtml(
+    page,
+    free(
+      absolute("Mark", 300, 40) + absolute("Loose", 40, 200, "margin-left:33px;translate:14px 7px"),
+    ),
+    "Board",
+  );
+  const mark = await shownBox(page, "Mark");
+  const loose = await shownBox(page, "Loose");
+
+  // Two pixels short of the left side of Mark, which is near enough to snap.
+  await dragBy(page, "Loose", mark[0] - loose[0] - 2, 41);
+  await expectLeft(page, "Loose", mark[0]);
+  await page.mouse.up();
+  await expectLeft(page, "Loose", mark[0]);
 });

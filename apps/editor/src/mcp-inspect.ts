@@ -4,6 +4,8 @@ import {
   activePage,
   contentSlotFrames,
   extractFillImage,
+  flowAxis,
+  freePlacement,
   getGuide,
   indexBranches,
   type ComponentId,
@@ -63,7 +65,35 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(element: HTMLElement | undefined, layer: Layer | undefined) {
+/**
+ * The canvas draws a free layer without its margins and translation, because its place includes
+ * them. Report them in pixels, as the exported code has them.
+ */
+function freeStyles(layer: Layer | undefined, parent: Layer | undefined) {
+  if (layer === undefined || flowAxis(parent, layer) !== undefined) return {};
+  const styles = freePlacement(layer, parent, "code").styles ?? {};
+  const side = (name: string) => styles["margin-" + name] ?? "0px";
+  const margins = [side("top"), side("right"), side("bottom"), side("left")] as const;
+  const [marginTop, marginRight, marginBottom, marginLeft] = margins;
+  const { translate } = styles;
+
+  return {
+    ...(margins.some((margin) => margin !== "0px") && {
+      margin: margins.join(" "),
+      marginTop,
+      marginRight,
+      marginBottom,
+      marginLeft,
+    }),
+    ...(translate !== undefined && { translate }),
+  };
+}
+
+function renderedStyles(
+  element: HTMLElement | undefined,
+  layer: Layer | undefined,
+  parent: Layer | undefined,
+) {
   if (element === undefined) return null;
   const otherStyles = activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled);
   const disabledOtherStyles = layer?.otherStylesDisabled;
@@ -107,6 +137,7 @@ function renderedStyles(element: HTMLElement | undefined, layer: Layer | undefin
     marginRight: box.marginRight,
     marginBottom: box.marginBottom,
     marginLeft: box.marginLeft,
+    ...freeStyles(layer, parent),
     alignSelf: box.alignSelf,
     justifySelf: box.justifySelf,
     flexGrow: box.flexGrow,
@@ -604,7 +635,11 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       nodes.push({
         id,
         pageId: source.id,
-        styles: renderedStyles(tree.elements.get(id), layer),
+        styles: renderedStyles(
+          tree.elements.get(id),
+          layer,
+          layer?.parent == null ? undefined : layers.get(layer.parent),
+        ),
       });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));

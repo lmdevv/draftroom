@@ -121,7 +121,15 @@ export function planRelinks(
         return undefined;
 
       const prior = stored[slot] ?? {};
-      const value = overridesForEdits(layerOf(shown), layerOf(record), prior, isRoot);
+      const around = record.parent === null ? undefined : current.layers[record.parent];
+
+      const value = overridesForEdits(
+        layerOf(shown),
+        layerOf(record),
+        prior,
+        isRoot,
+        around && layerOf(around),
+      );
 
       if (value === undefined) return undefined;
 

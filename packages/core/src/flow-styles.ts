@@ -184,21 +184,25 @@ function parentIn(layers: ReadonlyMap<LayerId, Layer>, layer: Layer): Layer | un
   return layer.parent === null ? undefined : layers.get(layer.parent);
 }
 
-/** Changed styles move a free layer by the difference, unless the same edit gave it a place. */
-function followStyles(
-  layer: Layer,
+/**
+ * How far a free layer moves when its margins and translations become those of `layer`. Its `x` and
+ * `y` say where it is drawn, so they have to follow. Stretch pins and a flow keep their own place.
+ *
+ * @param parents - The frame around the layer, before and after the change.
+ */
+export function styleShift(
   previous: Layer,
+  layer: Layer,
   parents: { readonly before: Layer | undefined; readonly after: Layer | undefined },
-  written: Partial<Layer>,
-): Layer {
+): Pick<Layer, "x" | "y"> {
+  if (flowAxis(parents.after, layer) !== undefined) return { x: 0, y: 0 };
   const before = placementShift(previous, parents.before);
   const after = placementShift(layer, parents.after);
 
-  const x = written.x === undefined && layer.pins?.horizontal !== "scale" ? after.x - before.x : 0;
-
-  const y = written.y === undefined && layer.pins?.vertical !== "scale" ? after.y - before.y : 0;
-
-  return x === 0 && y === 0 ? layer : { ...layer, x: layer.x + x, y: layer.y + y };
+  return {
+    x: layer.pins?.horizontal === "scale" ? 0 : after.x - before.x,
+    y: layer.pins?.vertical === "scale" ? 0 : after.y - before.y,
+  };
 }
 
 /**
@@ -233,10 +237,17 @@ export function settleFlowStyles(
     if (sameParent && kind === "change") {
       const restyled = own?.otherStyles !== undefined || own?.otherStylesDisabled !== undefined;
 
-      if (from === undefined && to === undefined)
-        return restyled
-          ? followStyles(layer, previous, { before: container, after: parent }, own)
-          : layer;
+      if (from === undefined && to === undefined) {
+        if (!restyled) return layer;
+        const { x, y } = styleShift(previous, layer, { before: container, after: parent });
+
+        // The same edit can give the layer a place.
+        return {
+          ...layer,
+          x: own.x === undefined ? layer.x + x : layer.x,
+          y: own.y === undefined ? layer.y + y : layer.y,
+        };
+      }
 
       // As in CSS, a parent that becomes a stack finds the margins that its children have.
       if (from === undefined || restyled) return layer;

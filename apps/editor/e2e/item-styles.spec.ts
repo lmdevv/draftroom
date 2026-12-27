@@ -418,6 +418,23 @@ test("MCP write_html, write_jsx, update_styles, get_computed_styles, and get_jsx
       ],
     });
 
+    await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: boardId,
+      html: `<div layer-name="Loose" style="position:absolute;left:30px;top:60px;width:50px;height:30px;margin:0 0 0 10%;translate:50% 6px;background:#22c55e"></div>`,
+    });
+
+    const looseId = await page.locator('.camera [data-name="Loose"]').getAttribute("data-id");
+
+    // The canvas draws a free layer at its place without these styles, but they are still there.
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [looseId] })).toMatchObject({
+      nodes: [
+        {
+          styles: { margin: "0px 0px 0px 36px", marginLeft: "36px", translate: "25px 6px" },
+        },
+      ],
+    });
+
     const inlineReply = await invoke(client, "get_jsx", { nodeId: boardId, styles: "inline" });
     expect(inlineReply).toMatchObject({ jsx: expect.stringContaining("marginTop") });
     expect(inlineReply).toMatchObject({ jsx: expect.stringContaining("alignSelf") });
