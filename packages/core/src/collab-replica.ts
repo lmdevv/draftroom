@@ -3802,7 +3802,13 @@ function reconcileAllTokens(
           }
         }
 
-        next = hasAny ? { ...next, numberBindings: kept } : Struct.omit(next, ["numberBindings"]);
+        // A layer that keeps all its links stays the same object, so that it does not look changed.
+        const keepsAll =
+          next.numberBindings === bindings &&
+          Object.keys(kept).length === Object.keys(bindings).length;
+
+        if (!hasAny) next = Struct.omit(next, ["numberBindings"]);
+        else if (!keepsAll) next = { ...next, numberBindings: kept };
       }
 
       if (next.tokenBindings !== undefined) {
