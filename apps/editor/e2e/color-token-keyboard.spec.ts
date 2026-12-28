@@ -166,6 +166,9 @@ test("links, creates, edits and detaches with the keyboard alone", async ({ page
   await expect(page.getByRole("menuitem", { name: "Rose" })).toBeFocused();
   await keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Sea" })).toBeFocused();
+  // The linked row has a color of its own, so the ring alone shows the focus there.
+  await expect(page.getByRole("menuitem", { name: "Sea" })).toHaveCSS("outline-style", "solid");
+  await page.screenshot({ path: "test-results/token-focus-menu-linked.png" });
   await keyboard.press("ArrowUp");
   await page.screenshot({ path: "test-results/token-focus-menu.png" });
   await keyboard.press("Enter");

@@ -240,7 +240,11 @@
 .ct-option:hover,
 .ct-option:focus-visible {
   background: var(--soft, #f4f4f7);
-  outline: none;
+}
+
+.ct-option:focus-visible {
+  outline: 2px solid var(--accent, #6346ed);
+  outline-offset: -2px;
 }
 
 .ct-option[data-active="true"] {
