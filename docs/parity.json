@@ -833,7 +833,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not. The desktop app keeps the choice by path through a restart, Save As and moves (desktop-thumbnail.spec.ts). Shared rooms have no thumbnail choice."
+      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not. The desktop app keeps the choice by path through a restart, Save As and moves (desktop-thumbnail.spec.ts). Shared rooms have no thumbnail choice. A thumbnail list from a newer version is left unchanged."
     },
     {
       "id": "text.inline-editing",
@@ -1777,7 +1777,7 @@
         "productTest": "apps/editor/e2e/images.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not. A placeholder in the final size shows while a picture loads. It never enters the file, undo or exports (image-placeholders.spec.ts)."
+      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not. A placeholder in the final size shows while a picture loads. It never enters the file, undo or exports (image-placeholders.spec.ts). Unreadable pictures in a batch are named and the others are placed. Another person's edit does not cancel an import (image-import-room.spec.ts)."
     },
     {
       "id": "import.html-css-paste",
@@ -2236,7 +2236,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending. Font collections are read, and damaged faces in them are skipped. Exports embed a subset of each used face and name the fonts left out. See desktop-ttc.spec.ts and desktop-local-fonts.spec.ts."
+      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending. Font collections are read, and damaged faces in them are skipped. Exports embed a subset of each used face and name the fonts left out. See desktop-ttc.spec.ts and desktop-local-fonts.spec.ts. Subsets also keep characters that browsers ask for by themselves, such as mirrored signs. font-subset-pixels.spec.ts compares subset and whole font. Damaged fonts are named as missing, and PDFs use installed fonts of any size."
     },
     {
       "id": "desktop.offline-and-mcp-bridge",

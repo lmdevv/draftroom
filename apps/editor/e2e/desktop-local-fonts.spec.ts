@@ -5,9 +5,14 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { Schema } from "effect";
 import { LayerId, LocalFamily, newLayer, typographyOf } from "@draftroom/core";
 import { makeDir, removeTree, writeFixture } from "../../desktop/src/host-fixture.ts";
-import { buildNamedTtf, buildRepoTtcFixture } from "../../desktop/src/ttc-test-fixture.ts";
+import {
+  buildNamedTtf,
+  buildRepoTtcFixture,
+  packWoff,
+} from "../../desktop/src/ttc-test-fixture.ts";
 import { launchDesktop } from "./electron-launch.ts";
 import { button } from "./mcp-client.ts";
+import { extractPdfText, inspectPdfFonts, writePdfArtifact } from "./pdf-verify.ts";
 
 const testEntry = resolve(import.meta.dirname, "../../desktop/dist/test-entry.mjs");
 
@@ -202,6 +207,73 @@ test("files contain only the installed faces they use, follow the license and na
     await button(page, "Export HTML").click();
     await expect(page.locator("header .status")).toContainText(/fonts included: Repo Duo \(\d+ KB/);
     await page.screenshot({ path: info.outputPath("desktop-local-fonts.png") });
+  } finally {
+    await close(app);
+  }
+});
+
+test("damaged and locked compressed fonts are named as missing, and a huge one still prints", async () => {
+  const info = test.info();
+
+  const { app } = await openWithFonts(
+    {
+      "RepoBroken-Regular.ttf": await buildNamedTtf("Repo Broken", 0, (tables) =>
+        tables.set("loca", new Uint8Array(40)),
+      ),
+      "RepoPacked-Regular.woff": packWoff(await buildNamedTtf("Repo Packed", 0x0002)),
+      // A table for the Mac keeps the font whole, and makes it larger than what a picture holds.
+      "RepoHuge-Regular.ttf": await buildNamedTtf("Repo Huge", 0, (tables) =>
+        tables.set("kerx", new Uint8Array(21 * 1024 * 1024)),
+      ),
+    },
+    [
+      { id: "broken", family: "Repo Broken" },
+      { id: "packed", family: "Repo Packed" },
+      { id: "huge", family: "Repo Huge" },
+    ],
+  );
+
+  try {
+    const page = await editorPage(app);
+    await expect(button(page, "huge")).toBeVisible({ timeout: 20_000 });
+    await Promise.all([fontReady(page, "Repo Packed"), fontReady(page, "Repo Huge")]);
+    const client = await connectMcp(app, page);
+
+    const call = (nodeId: string, format: string) =>
+      client.callTool({ name: "export", arguments: { nodeId, format } });
+
+    try {
+      const damaged = { exports: [{ missingFonts: ["Repo Broken (is damaged)"] }] };
+      const broken = await call("broken", "svg");
+      expect(broken.structuredContent).toMatchObject(damaged);
+      expect(broken.structuredContent).not.toHaveProperty("exports.0.embeddedFonts");
+      expect((await call("broken", "png")).structuredContent).toMatchObject(damaged);
+      expect((await call("packed", "svg")).structuredContent).toMatchObject({
+        exports: [{ missingFonts: ["Repo Packed (its license does not allow embedding)"] }],
+      });
+      expect((await call("huge", "png")).structuredContent).toMatchObject({
+        exports: [{ missingFonts: [expect.stringContaining("too large to include")] }],
+      });
+
+      const printed = await call("huge", "pdf");
+      expect(printed.structuredContent).not.toHaveProperty("exports.0.missingFonts");
+      const path = info.outputPath("huge.pdf");
+      await writePdfArtifact(
+        path,
+        Buffer.from(decodeFile(printed).content[0].resource.blob, "base64"),
+      );
+      expect(inspectPdfFonts(path)).toContain("RepoHuge");
+      expect(extractPdfText(path)).toContain("Harbor 2");
+    } finally {
+      await client.close();
+    }
+
+    await button(page, "broken").click();
+    await button(page, "Export HTML").click();
+    const status = page.locator("header .status");
+    await expect(status).toContainText("missing fonts: Repo Broken (is damaged)");
+    await expect(status).not.toContainText("fonts included");
+    await page.screenshot({ path: info.outputPath("damaged-font.png") });
   } finally {
     await close(app);
   }

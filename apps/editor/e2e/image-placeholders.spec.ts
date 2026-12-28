@@ -227,6 +227,40 @@ test("multiple chosen pictures each get a placeholder and failure clears them wi
   await expect(placeholders).toHaveCount(0);
 });
 
+test("the readable pictures of a batch are placed and one message names the others", async ({
+  page,
+}, info) => {
+  const picture = await fixture(page, 60, 40, "Pier");
+  const broken = Buffer.from("this is not a picture at all");
+
+  const files = Array.from({ length: 30 }, (_, index) =>
+    index === 0 || index === 17
+      ? { name: `Torn ${String(index)}.png`, mimeType: "image/png", buffer: broken }
+      : { ...picture, name: `Pier ${String(index)}.png` },
+  );
+
+  await field(page, "Image files").setInputFiles(files);
+  const layers = page.locator(".camera [data-id]");
+  await expect(layers).toHaveCount(28);
+  await expect(page.locator("header .status")).toContainText(
+    "Could not read Torn 0.png, Torn 17.png",
+  );
+  await expect(page.getByTestId("image-placeholder")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("partial-import.png") });
+
+  // The row has no holes where the two others would have been.
+  const boxes = await Promise.all(
+    [16, 18].map((index) => page.locator(`[data-name="Pier ${String(index)}"]`).boundingBox()),
+  );
+
+  const [before, after] = boxes;
+
+  if (!before || !after) throw new Error("Missing pictures");
+  expect((after.x - before.x) / before.width).toBeCloseTo((60 + 24) / 60, 1);
+  await button(page, "Undo").click();
+  await expect(layers).toHaveCount(0);
+});
+
 test("switching pages clears the placeholder and reduced motion stops the animation", async ({
   page,
 }) => {

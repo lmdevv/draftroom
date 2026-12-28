@@ -621,6 +621,14 @@ function decompressBrotli(
     }
 
     const metaBlockLength = reader.readBits(mnibbles * 4) + 1;
+
+    // A small file could otherwise grow without end.
+    if (
+      expectedLength !== undefined &&
+      expectedLength > 0 &&
+      pos + metaBlockLength > expectedLength
+    )
+      return undefined;
     const isUncompressed = !isLast && reader.readBits(1) === 1;
 
     if (isUncompressed) {
