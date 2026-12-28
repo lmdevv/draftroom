@@ -41,7 +41,7 @@ export const artworkFields = {
 /** Quality preset controlling embedded raster image downsampling during vector PDF export. */
 export const PdfQuality = Schema.Literals(["high", "medium", "low"]);
 
-/** Format accepted by the MCP `export` tool (`webm` is accepted in the schema to return a clear refusal). */
+/** Format accepted by the MCP `export` tool. */
 export const ExportFormat = Schema.Literals([
   "png",
   "jpg",
@@ -67,6 +67,7 @@ export const ExportMimeType = Schema.Literals([
   "image/svg+xml",
   "application/pdf",
   "video/mp4",
+  "video/webm",
   "text/html",
   "text/css",
   "text/plain",
@@ -305,7 +306,7 @@ export const tools = [
   ),
   tool(
     "export",
-    "Export one or more visible nodes as png, jpg, webp, avif, svg, pdf, or mp4 and return the data directly to the agent without writing to disk. Supply nodeId or nodeIds (up to 20). Supports scale (1, 2, 3), durationSeconds and fps for mp4, and pdfQuality/pdfResampling for pdf. Or set savedExports true instead of a format to export every row saved on those nodes with set_exports, using each row's own format, size, suffix and options; omit nodeId and nodeIds to export every visible layer in the file that has saved rows. Fails with NoSavedExports when there are none. Output size is bounded; unsupported formats such as webm are refused with a typed error.",
+    "Export one or more visible nodes as png, jpg, webp, avif, svg, pdf, mp4, or webm and return the data directly to the agent without writing to disk. Supply nodeId or nodeIds (up to 20). Supports scale (1, 2, 3), durationSeconds and fps for mp4 and webm, and pdfQuality/pdfResampling for pdf. Or set savedExports true instead of a format to export every row saved on those nodes with set_exports, using each row's own format, size, suffix and options; omit nodeId and nodeIds to export every visible layer in the file that has saved rows. Fails with NoSavedExports when there are none. Output size and video duration are bounded.",
     exportQuery,
   ),
   tool(
@@ -1006,6 +1007,7 @@ function attachmentBlock(attachment: ReplyAttachment) {
     "application/pdf": "artboards.pdf",
     "image/svg+xml": "export.svg",
     "video/mp4": "export.mp4",
+    "video/webm": "export.webm",
     "text/html": "export.html",
     "text/css": "export.css",
     "text/plain": "export.tsx",

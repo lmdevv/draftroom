@@ -44,7 +44,7 @@ const generalInstructions: GuideEntry = {
     "## Export clean code and assets",
     "- Use `get_jsx` and `get_jsx_component` when you need editing-oriented markup with internal layer IDs.",
     "- Use `export_jsx` and `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes.",
-    "- Use `export` for single or multi-node raster/vector/PDF/MP4 data, `export_combined_pdf` for multi-artboard PDFs, and `get_fill_image` for original full-resolution image fills.",
+    "- Use `export` for single or multi-node raster/vector/PDF/MP4/WebM data, `export_combined_pdf` for multi-artboard PDFs, and `get_fill_image` for original full-resolution image fills.",
     "",
     "## Permissions and disconnect safety",
     "- Canvas connections start read-only; editing requires per-file user approval.",
