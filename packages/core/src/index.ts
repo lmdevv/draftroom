@@ -173,6 +173,43 @@ export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
+export {
+  changedWebSnapshotStyle,
+  decodeWebSnapshot,
+  encodeWebSnapshot,
+  forbiddenWebSnapshotTags,
+  initialWebSnapshotStyle,
+  maxWebSnapshotBytes,
+  maxWebSnapshotDepth,
+  maxWebSnapshotHeight,
+  maxWebSnapshotImageChars,
+  maxWebSnapshotLines,
+  maxWebSnapshotNodes,
+  maxWebSnapshotOmissions,
+  maxWebSnapshotSvgChars,
+  maxWebSnapshotTextChars,
+  maxWebSnapshotTitleChars,
+  maxWebSnapshotTotalImageChars,
+  maxWebSnapshotWidth,
+  webSnapshotBackgroundUrl,
+  webSnapshotClipboardMarker,
+  webSnapshotClipboardVersion,
+  WebSnapshotError,
+  WebSnapshotExternalImage,
+  WebSnapshotImage,
+  WebSnapshotRect,
+  WebSnapshotStyle,
+  type WebSnapshotDocument,
+  type WebSnapshotElementNode,
+  type WebSnapshotImageOmissionReason,
+  type WebSnapshotMode,
+  type WebSnapshotNode,
+  type WebSnapshotOmission,
+  type WebSnapshotSvgNode,
+  type WebSnapshotTextLine,
+  type WebSnapshotTextNode,
+} from "./web-snapshot.ts";
+
 export { encodeStyles, pasteStyles, type StyleTarget } from "./style-transfer.ts";
 
 export { parentsFirst, updatedIds } from "./style-updates.ts";
@@ -973,6 +1010,7 @@ export {
   webFontFamilies,
   webFontFor,
   webFonts,
+  fontFamilyFor,
   matchFontWeight,
   type WebFamily,
   genericFontFamilies,
@@ -1833,3 +1871,5 @@ export function newLayer(
     border: { color: "#242333", width: 2, placement: "center" },
   };
 }
+
+export { isRasterDataUrl } from "./raster-data.ts";
