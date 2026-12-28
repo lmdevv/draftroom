@@ -3,11 +3,13 @@ import {
   GridDefinition,
   GridPlacement,
   ImageFill,
+  OtherStyles,
   blendModes,
   borderInsets,
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
+  justifySelfValues,
   newLayer,
   parseFilterCss,
   fixedSizing,
@@ -40,6 +42,8 @@ class SnapshotImportError extends Schema.TaggedError<
   SnapshotImportError,
   { readonly brand: unique symbol }
 >()("SnapshotImportError", { reason: Schema.String }) {}
+
+const validJustifySelfValues: ReadonlySet<string> = new Set(justifySelfValues);
 
 /** Minimum supported capture viewport width in CSS pixels. */
 export const minSnapshotViewportWidth = 240;
@@ -98,6 +102,8 @@ export type SnapshotStyle = {
   readonly alignItems: string;
   readonly alignSelf: string;
   readonly alignContent: string;
+  readonly justifyItems?: string;
+  readonly justifySelf?: string;
   readonly justifyContent: string;
   readonly rowGap: string;
   readonly columnGap: string;
@@ -1395,7 +1401,27 @@ function childSizing(
 
   if (!inFlow) return { mode: "fixed", min, max };
 
-  if (parentLayout.direction === "grid") return { mode: horizontal ? "fill" : "fixed", min, max };
+  if (parentLayout.direction === "grid") {
+    const own = (horizontal ? (style.justifySelf ?? "") : style.alignSelf).trim().toLowerCase();
+
+    const inherited = (
+      horizontal ? (parentStyle?.justifyItems ?? "") : (parentStyle?.alignItems ?? "")
+    )
+      .trim()
+      .toLowerCase()
+      .replace(/^legacy\s+/, "");
+
+    const effective = own === "" || own === "auto" ? inherited : own;
+    const authored = horizontal ? style.authoredWidth : style.authoredHeight;
+    const unauthored = authored === undefined || authored === "" || authored === "auto";
+
+    if (unauthored && (effective === "" || effective === "normal" || effective === "stretch"))
+      return { mode: "fill", min, max };
+
+    if (kind === "Text" || childAutoLayout) return { mode: "hug", min, max };
+
+    return { mode: "fixed", min, max };
+  }
 
   if (along) {
     if (kind === "Text") {
@@ -1986,6 +2012,29 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         if (Schema.is(GridPlacement)(column) && Schema.is(GridPlacement)(row)) {
           if (column !== "auto" || row !== "auto") layer = { ...layer, gridCell: { column, row } };
         } else addOmission(omissions, "unsupported grid placement");
+
+        if (layer.widthSizing?.mode !== "fill") {
+          const ownJustify = (style.justifySelf ?? "").trim().toLowerCase();
+
+          const inheritedJustify = (parent.style.justifyItems ?? "")
+            .trim()
+            .toLowerCase()
+            .replace(/^legacy\s+/, "");
+
+          const effectiveJustify =
+            ownJustify === "" || ownJustify === "auto" ? inheritedJustify : ownJustify;
+
+          if (
+            effectiveJustify !== "" &&
+            effectiveJustify !== "normal" &&
+            effectiveJustify !== "stretch" &&
+            validJustifySelfValues.has(effectiveJustify)
+          ) {
+            const nextOther = { ...layer.otherStyles, "justify-self": effectiveJustify };
+
+            if (Schema.is(OtherStyles)(nextOther)) layer = { ...layer, otherStyles: nextOther };
+          }
+        }
       }
 
       if (filters.length > 0) layer = { ...layer, filters };
@@ -2189,6 +2238,8 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     alignItems: style.alignItems,
     alignSelf: style.alignSelf,
     alignContent: style.alignContent,
+    justifyItems: style.justifyItems,
+    justifySelf: style.justifySelf,
     justifyContent: style.justifyContent,
     rowGap: style.rowGap,
     columnGap: style.columnGap,

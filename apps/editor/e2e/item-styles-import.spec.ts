@@ -105,6 +105,32 @@ const groups = {
     name: `h${String(index)}`,
     html: `<div layer-name="h${String(index)} grid" style="display:grid;grid-template-columns:140px 140px;grid-auto-rows:80px;width:300px;height:180px"><div layer-name="h${String(index)} a" style="display:flex;padding:5px;${style};${red}"><div layer-name="h${String(index)} aa" style="flex-shrink:0;width:60px;height:30px;${blue}"></div></div><div layer-name="h${String(index)} b" style="${blue}"></div></div>`,
   })),
+  "align-items stretch and justify-items reach unsized children as in CSS": [
+    {
+      name: "as0",
+      html: `<div layer-name="as0 row" style="display:flex;width:280px;height:120px;gap:12px;padding:10px;background:#e2e8f0"><div layer-name="as0 a" style="width:70px;flex-shrink:0;${red}"></div><div layer-name="as0 b" style="width:70px;height:40px;flex-shrink:0;${blue}"></div><p layer-name="as0 c" style="margin:0;width:70px;flex-shrink:0">Stretch</p></div>`,
+    },
+    {
+      name: "as1",
+      html: `<div layer-name="as1 col" style="display:flex;flex-direction:column;align-items:stretch;width:240px;height:160px;gap:10px;padding:12px;background:#e2e8f0"><div layer-name="as1 a" style="height:36px;flex-shrink:0;${red}"></div><div layer-name="as1 b" style="width:80px;height:36px;flex-shrink:0;${blue}"></div><div layer-name="as1 c" style="height:36px;align-self:center;width:90px;flex-shrink:0;${red}"></div></div>`,
+    },
+    {
+      name: "as2",
+      html: `<div layer-name="as2 row" style="display:flex;align-items:stretch;width:280px;height:120px;gap:12px;padding:10px;background:#e2e8f0"><div layer-name="as2 a" style="width:70px;height:30px;margin-top:auto;flex-shrink:0;${red}"></div><div layer-name="as2 b" style="width:70px;flex-shrink:0;${blue}"></div></div>`,
+    },
+    {
+      name: "ji0",
+      html: `<div layer-name="ji0 grid" style="display:grid;grid-template-columns:120px 120px;grid-auto-rows:70px;justify-items:center;align-items:center;width:260px;height:160px;padding:10px;background:#e2e8f0"><div layer-name="ji0 a" style="width:60px;height:30px;${red}"></div><div layer-name="ji0 b" style="display:flex;padding:6px;${blue}"><div layer-name="ji0 ba" style="width:40px;height:20px;flex-shrink:0;${red}"></div></div><div layer-name="ji0 c" style="justify-self:stretch;align-self:stretch;${red}"></div><div layer-name="ji0 d" style="justify-self:end;width:50px;height:24px;${blue}"></div></div>`,
+    },
+    {
+      name: "ji1",
+      html: `<div layer-name="ji1 grid" style="display:grid;grid-template-columns:120px 120px;grid-auto-rows:70px;justify-items:end;align-items:stretch;width:260px;height:160px;padding:10px;background:#e2e8f0"><div layer-name="ji1 a" style="width:54px;${red}"></div><div layer-name="ji1 b" style="display:flex;padding:4px;${blue}"><div layer-name="ji1 ba" style="width:48px;height:22px;flex-shrink:0;${red}"></div></div><div layer-name="ji1 c" style="justify-self:start;width:50px;${blue}"></div></div>`,
+    },
+    {
+      name: "ji2",
+      html: `<div layer-name="ji2 grid" style="display:grid;grid-template-columns:120px 120px;grid-auto-rows:70px;place-items:start center;width:260px;height:160px;padding:10px;background:#e2e8f0"><div layer-name="ji2 a" style="width:50px;height:28px;${red}"></div><div layer-name="ji2 b" style="display:flex;padding:4px;${blue}"><div layer-name="ji2 ba" style="width:40px;height:20px;flex-shrink:0;${red}"></div></div></div>`,
+    },
+  ],
 } satisfies Readonly<Record<string, readonly PlacementCase[]>>;
 
 test.describe("placement styles land where the browser puts them", () => {

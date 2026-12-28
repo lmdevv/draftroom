@@ -57,6 +57,7 @@ import {
   OtherStyles,
   parentContentBox,
   hasSizingOtherStyle,
+  justifySelfValues,
   marginProperties,
   parseAspectRatioValue,
   parseFilterCss,
@@ -208,7 +209,7 @@ function emptyKind(
 function basicAlignment(value: string): BasicAlign {
   if (value === "center") return "center";
 
-  return value === "end" || value === "flex-end" ? "end" : "start";
+  return value === "end" || value === "flex-end" || value === "self-end" ? "end" : "start";
 }
 
 function rowAlignment(value: string): RowAlign {
@@ -393,13 +394,20 @@ function layoutOf(
   };
 }
 
+type ParentAlignContext = {
+  /** Authored CSS `align-items` on the parent flex/grid container (empty = CSS default `normal`). */
+  readonly alignItems: string;
+  /** Authored CSS `justify-items` on the parent grid container (empty = CSS default `normal`). */
+  readonly justifyItems: string;
+};
+
 type SizeContext = {
   readonly parent: Layout | undefined;
   /** The part of its parent that the element takes, if the parent has a size. */
   readonly percent: number | undefined;
   readonly intrinsic: boolean;
-  /** `align-items` of the grid in copied code, where an item says exactly how it sits. */
-  readonly gridAlign: string | undefined;
+  /** Alignment declared on the enclosing HTML flex/grid container. */
+  readonly parentAlign: ParentAlignContext | undefined;
   /** Length resolution context for non-px authored sizes. */
   readonly lengthCtx: CssLengthContext;
   /** Whether the parent lays out CSS blocks, where the styles of flex items do nothing. */
@@ -407,6 +415,28 @@ type SizeContext = {
   /** Whether the element keeps a ratio between its sides. */
   readonly hasRatio: boolean;
 };
+
+const validJustifySelfValues: ReadonlySet<string> = new Set(justifySelfValues);
+
+function normalizeJustifyItems(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^legacy\s+/, "")
+    .replace(/\s+/g, " ");
+}
+
+function isStretchAlign(value: string): boolean {
+  return value === "" || value === "normal" || value === "stretch";
+}
+
+function hasAutoMarginOnAxis(style: CSSStyleDeclaration, horizontal: boolean): boolean {
+  const sides = horizontal
+    ? [style.marginLeft, style.marginRight, style.marginInlineStart, style.marginInlineEnd]
+    : [style.marginTop, style.marginBottom, style.marginBlockStart, style.marginBlockEnd];
+
+  return sides.some((value) => value.trim().toLowerCase() === "auto");
+}
 
 /** Whether the element uses Draftroom's canonical `flex: 1` (`1 1 0%` / `1 1 0px`) shorthand. */
 function isStandardFlexFill(style: CSSStyleDeclaration): boolean {
@@ -425,30 +455,48 @@ function isStandardFlexFill(style: CSSStyleDeclaration): boolean {
 function fillsCell(
   style: CSSStyleDeclaration,
   horizontal: boolean,
-  gridAlign: string | undefined = "",
+  parent: Layout,
+  parentAlign: ParentAlignContext | undefined,
 ) {
-  const own = horizontal ? style.justifySelf : style.alignSelf;
-  const inherited = horizontal ? "" : gridAlign;
+  if (hasAutoMarginOnAxis(style, horizontal)) return false;
+  const own = (horizontal ? style.justifySelf : style.alignSelf).trim().toLowerCase();
 
-  return ["", "normal", "stretch"].includes(own === "" || own === "auto" ? inherited : own);
+  const inherited = horizontal
+    ? normalizeJustifyItems(parentAlign?.justifyItems ?? "")
+    : (parentAlign?.alignItems ?? parent.align).trim().toLowerCase();
+
+  return isStretchAlign(own === "" || own === "auto" ? inherited : own);
 }
 
 /**
  * A grid cell stretches the width of a box with a ratio when neither side has a size. Otherwise only
  * an explicit `stretch` does, and the ratio gives the other side.
  */
-function ratioFillsCell(element: HTMLElement, horizontal: boolean): boolean {
+function ratioFillsCell(
+  element: HTMLElement,
+  horizontal: boolean,
+  parent: Layout,
+  parentAlign: ParentAlignContext | undefined,
+): boolean {
+  if (hasAutoMarginOnAxis(element.style, horizontal)) return false;
   const { style } = element;
-  const own = style.alignSelf === "" || style.alignSelf === "auto";
-  const inherited = own ? element.parentElement?.style.alignItems : style.alignSelf;
-  const stretchY = inherited === "stretch";
+  const ownAlign = style.alignSelf.trim().toLowerCase();
+  const inheritedAlign = (parentAlign?.alignItems ?? parent.align).trim().toLowerCase();
+  const effectiveAlign = ownAlign === "" || ownAlign === "auto" ? inheritedAlign : ownAlign;
+  const stretchY = effectiveAlign === "stretch";
 
   if (!horizontal) return stretchY;
 
+  const ownJustify = style.justifySelf.trim().toLowerCase();
+  const inheritedJustify = normalizeJustifyItems(parentAlign?.justifyItems ?? "");
+
+  const effectiveJustify =
+    ownJustify === "" || ownJustify === "auto" ? inheritedJustify : ownJustify;
+
   return (
-    style.justifySelf === "stretch" ||
+    effectiveJustify === "stretch" ||
     (!stretchY &&
-      ["", "auto", "normal"].includes(style.justifySelf) &&
+      isStretchAlign(effectiveJustify) &&
       (style.height === "" || style.height === "auto"))
   );
 }
@@ -463,27 +511,41 @@ interface SizingResult {
 function sizing(
   element: HTMLElement,
   side: "width" | "height",
-  { parent, percent, intrinsic, gridAlign, lengthCtx, inBlock, hasRatio }: SizeContext,
+  { parent, percent, intrinsic, parentAlign, lengthCtx, inBlock, hasRatio }: SizeContext,
 ): SizingResult {
   const { style } = element;
   const horizontal = side === "width";
   const along = parent?.direction === (horizontal ? "row" : "column");
-  const unauthoredAxis = style[side] === "" || style[side] === "auto";
+
+  const unauthoredAxis =
+    (style[side] === "" || style[side] === "auto") &&
+    givenSize(element, side) === undefined &&
+    percent === undefined;
+
   const standardFlex = along && !inBlock && isStandardFlexFill(style);
+  const ownAlign = style.alignSelf.trim().toLowerCase();
+  const ownJustify = style.justifySelf.trim().toLowerCase();
+
+  const inheritedFlexAlign = (parentAlign?.alignItems ?? "start").trim().toLowerCase();
+  const effectiveFlexAlign = ownAlign === "" || ownAlign === "auto" ? inheritedFlexAlign : ownAlign;
+
+  const flexCrossStretch =
+    parent !== undefined &&
+    !inBlock &&
+    style.position !== "absolute" &&
+    parent.direction !== "grid" &&
+    parent.direction !== "free" &&
+    !along &&
+    unauthoredAxis &&
+    !hasAutoMarginOnAxis(style, horizontal) &&
+    isStretchAlign(effectiveFlexAlign);
 
   const usedAlignSelfStretch =
     parent !== undefined &&
     !inBlock &&
     style.position !== "absolute" &&
-    ((parent.direction === "grid" &&
-      !horizontal &&
-      unauthoredAxis &&
-      style.alignSelf === "stretch") ||
-      (parent.direction !== "grid" &&
-        parent.direction !== "free" &&
-        !along &&
-        unauthoredAxis &&
-        style.alignSelf === "stretch"));
+    ((parent.direction === "grid" && !horizontal && unauthoredAxis && ownAlign === "stretch") ||
+      (flexCrossStretch && ownAlign === "stretch"));
 
   const usedJustifySelfStretch =
     parent !== undefined &&
@@ -491,7 +553,7 @@ function sizing(
     parent.direction === "grid" &&
     horizontal &&
     unauthoredAxis &&
-    style.justifySelf === "stretch";
+    ownJustify === "stretch";
 
   const flowFill =
     parent !== undefined &&
@@ -499,10 +561,12 @@ function sizing(
     style.position !== "absolute" &&
     (parent.direction === "grid"
       ? unauthoredAxis &&
-        (hasRatio ? ratioFillsCell(element, horizontal) : fillsCell(style, horizontal, gridAlign))
+        (hasRatio
+          ? ratioFillsCell(element, horizontal, parent, parentAlign)
+          : fillsCell(style, horizontal, parent, parentAlign))
       : along
         ? standardFlex || (Number(style.flexGrow) > 0 && unauthoredAxis)
-        : usedAlignSelfStretch);
+        : flexCrossStretch);
 
   const min = resolveCssPixels(horizontal ? style.minWidth : style.minHeight, lengthCtx);
   const max = resolveCssPixels(horizontal ? style.maxWidth : style.maxHeight, lengthCtx);
@@ -885,6 +949,7 @@ function parse(
     element: HTMLElement | SVGSVGElement,
     parent?: Layer,
     inherited?: ImportedType,
+    parentAlign?: ParentAlignContext,
   ): HtmlImportError | undefined {
     if (element instanceof SVGSVGElement) {
       const { drawing, box } = splitDrawing(element);
@@ -905,7 +970,7 @@ function parse(
       if (pixels(box.style.width) === undefined) box.dataset["width"] = String(own.width);
 
       if (pixels(box.style.height) === undefined) box.dataset["height"] = String(own.height);
-      visit(box, parent, inherited);
+      visit(box, parent, inherited, parentAlign);
       const placed = layers.pop();
 
       if (placed === undefined) return undefined;
@@ -1660,7 +1725,7 @@ function parse(
       intrinsic,
       inBlock,
       hasRatio: aspectRatio !== undefined,
-      gridAlign: code ? (element.parentElement?.style.alignItems ?? "") : undefined,
+      parentAlign,
       lengthCtx,
     };
 
@@ -1759,6 +1824,19 @@ function parse(
 
       if (translate === undefined) skipped = true;
       else mergedOther = { ...mergedOther, translate };
+    }
+
+    if (parent?.layout?.direction === "grid" && !positioned && widthSizing.mode !== "fill") {
+      const ownJustify = inlineStyleValue(element, "justify-self").trim().toLowerCase();
+      const inheritedJustify = normalizeJustifyItems(parentAlign?.justifyItems ?? "");
+
+      if (
+        (ownJustify === "" || ownJustify === "auto") &&
+        !isStretchAlign(inheritedJustify) &&
+        validJustifySelfValues.has(inheritedJustify)
+      ) {
+        mergedOther = { ...mergedOther, "justify-self": inheritedJustify };
+      }
     }
 
     if (mergedOther !== undefined) {
@@ -2090,9 +2168,18 @@ function parse(
           blocks,
         });
 
+      const childAlignCtx: ParentAlignContext | undefined = automatic
+        ? {
+            alignItems: inlineStyleValue(content, "align-items"),
+            justifyItems: gridDisplay(layoutStyle)
+              ? inlineStyleValue(content, "justify-items")
+              : "",
+          }
+        : undefined;
+
       for (const child of children) {
         const at = layers.length;
-        const error = visit(child, node, childType);
+        const error = visit(child, node, childType, childAlignCtx);
 
         if (error !== undefined) return error;
         const added = layers[at];
