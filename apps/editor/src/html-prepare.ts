@@ -1,3 +1,4 @@
+import { hasPageBox, settlePageBoxes } from "./html-boxes.ts";
 import { withDrawing } from "./html-drawing.ts";
 import { bakeLooks, type ControlNotes } from "./html-look.ts";
 import { splitParagraphs, type RowNotes } from "./html-rows.ts";
@@ -12,6 +13,8 @@ const picturesInText = ":is(p,span,a,label,li,td,th,h1,h2,h3,h4,h5,h6,div) > :is
 type PrepareOptions = {
   readonly width: number | undefined;
   readonly reset: boolean;
+  /** Whether box sizes and margins count as a browser draws them on a page. */
+  readonly page: boolean;
   /** Whether the markup follows the rules of a page, where a block is as wide as its parent. */
   readonly blocks: boolean;
   readonly pictureSize: (
@@ -46,7 +49,11 @@ function fillsBlock(element: HTMLElement): boolean {
 
 /** What the importer has to know about prepared markup besides its styles. */
 export type PreparedNotes = Pick<RowNotes, "fills"> &
-  ControlNotes & { readonly split: () => boolean };
+  ControlNotes & {
+    /** Elements with a least height that their content passes. */
+    readonly outgrown: WeakSet<Element>;
+    readonly split: () => boolean;
+  };
 
 /**
  * Rewrite the parts of the markup that only a browser can lay out: lines with boxes in them,
@@ -62,6 +69,7 @@ export function prepareMarkup(root: HTMLElement, options: PrepareOptions): Prepa
     hints: new WeakMap<Element, string>(),
     arrows: new WeakSet<Element>(),
     bare: new WeakSet<Element>(),
+    outgrown: new WeakSet<Element>(),
     split: () => {
       split = true;
     },
@@ -78,6 +86,7 @@ export function prepareMarkup(root: HTMLElement, options: PrepareOptions): Prepa
     hasOwnBoxLook(element, { fontSize: 16, rootFontSize: 16 }, usual);
 
   if (
+    !(options.page && [root, ...all].some(hasPageBox)) &&
     !root.matches(drawnTags) &&
     root.querySelector(drawnTags) === null &&
     root.querySelector(picturesInText) === null &&
@@ -99,6 +108,7 @@ export function prepareMarkup(root: HTMLElement, options: PrepareOptions): Prepa
   const { width, blocks: _blocks, ...rest } = options;
 
   withDrawing(root, { ...rest, ...(width !== undefined && { width }) }, (drawing) => {
+    if (options.page) notes.outgrown = settlePageBoxes(elements, root, drawing);
     splitParagraphs(elements, drawing, notes);
     bakeLooks(elements, drawing, notes);
   });

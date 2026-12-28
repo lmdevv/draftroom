@@ -934,6 +934,8 @@ function runVisit(first: Visit): HtmlImportError | undefined {
 }
 
 type HtmlImportOptions = {
+  /** The markup is a part of a web page, so box sizes and margins count as a browser draws them. */
+  readonly page?: boolean;
   readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
   /** Enclosing parent frame when inserting directly into an existing container (e.g. MCP write_html). */
   readonly parent?: Layer;
@@ -1012,6 +1014,7 @@ function parse(
               ? undefined
               : parentContentBox(around, true).width,
           reset: source.includes(resetMarker),
+          page: !code && options?.page === true,
           blocks: !code || source.includes(resetMarker),
           pictureSize: (picture) => {
             const url = normalizeImageUrl(picture.getAttribute("src") ?? "");
@@ -2516,6 +2519,7 @@ function parse(
       if (!automatic && !code)
         blockParents.set(node.id, {
           contained: !inBlock || positioned || !["", "visible"].includes(layoutStyle.overflow),
+          outgrown: prepared?.outgrown.has(element) === true,
           blocks,
         });
 

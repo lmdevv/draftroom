@@ -47,7 +47,7 @@ const measuredAttributes = [
 
 const address = /url|image|src|attr|expression/i;
 
-/** The importer leaves out the margins that a browser adds to blocks, so the copy does too. */
+/** The markup of an agent has the box sizes of the canvas, and no margins but its own. */
 const usualSheet = `
 *{box-sizing:border-box}
 blockquote,dl,fieldset,figure,form,h1,h2,h3,h4,h5,h6,hr,menu,ol,p,pre,ul{margin:0}
@@ -71,6 +71,8 @@ type DrawingOptions = {
   readonly width?: number;
   /** The markup comes from Tailwind, which resets the styles of the browser. */
   readonly reset: boolean;
+  /** The markup is a part of a page, which keeps the styles of the browser. */
+  readonly page: boolean;
   readonly pictureSize: (picture: HTMLImageElement) => Size | undefined;
 };
 
@@ -145,7 +147,7 @@ export function withDrawing<A>(
   const code = cssFontFamily("monospace");
 
   sheet.replaceSync(
-    (options.reset ? resetSheet : usualSheet) +
+    (options.reset ? resetSheet : options.page ? "" : usualSheet) +
       `code,kbd,pre,samp{font-family:${code};font-size:1em}`,
   );
   shadow.adoptedStyleSheets = [sheet];

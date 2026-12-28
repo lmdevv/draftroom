@@ -211,7 +211,7 @@ async function paintDifferences(
  * rest is its own work.
  */
 const browserRules =
-  "*{box-sizing:border-box}html{font-size:16px}body{margin:0}" +
+  "html{font-size:16px}body{margin:0}" +
   "[layer-name]{position:relative;isolation:isolate;overflow-wrap:break-word}";
 
 /** Lay out HTML with nothing but the browser. */

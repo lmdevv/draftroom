@@ -255,7 +255,7 @@ const parityCases: readonly ParityCase[] = [
 
 async function measureReference(page: Page, html: string, root: string, items: readonly string[]) {
   await page.setContent(
-    `<!doctype html><html><head><style>*{box-sizing:border-box}html{font-size:16px}body{margin:0;font-size:16px}</style></head><body>${html}</body></html>`,
+    `<!doctype html><html><head><style>html{font-size:16px}body{margin:0;font-size:16px}</style></head><body>${html}</body></html>`,
   );
 
   const entries = await page.evaluate(

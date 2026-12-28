@@ -133,6 +133,8 @@ test("exports item styles identically across PNG, SVG, HTML, PDF, CSS, React, an
   await page.keyboard.press("Escape");
   await page.mouse.move(2, 2);
 
+  // The size on the page is the one of the content, with 12 px of padding around it.
+  const [width, height] = [364, 164];
   const card = page.locator('.camera [data-name="Card"]');
   const canvasShot = await card.screenshot({ path: info.outputPath("item-styles-canvas.png") });
 
@@ -144,7 +146,7 @@ test("exports item styles identically across PNG, SVG, HTML, PDF, CSS, React, an
   await field(page, "Export scale").selectOption("1");
   const pngPath = info.outputPath("item-styles.png");
   await (await download(page, "Download PNG")).saveAs(pngPath);
-  await comparePixels(page, canvasShot, await readFile(pngPath), 340, 140);
+  await comparePixels(page, canvasShot, await readFile(pngPath), width, height);
 
   await format.selectOption("svg");
   const svgPath = info.outputPath("item-styles.svg");
@@ -183,11 +185,11 @@ test("exports item styles identically across PNG, SVG, HTML, PDF, CSS, React, an
   try {
     await offline.goto(pathToFileURL(svgPath).href);
     const svgShot = await offline.locator("svg").screenshot();
-    await comparePixels(page, canvasShot, svgShot, 340, 140);
+    await comparePixels(page, canvasShot, svgShot, width, height);
 
     await offline.goto(pathToFileURL(htmlPath).href);
     const htmlShot = await offline.locator('[layer-name="Card"]').screenshot();
-    await comparePixels(page, canvasShot, htmlShot, 340, 140);
+    await comparePixels(page, canvasShot, htmlShot, width, height);
   } finally {
     await offline.close();
   }
@@ -206,7 +208,7 @@ test("exports item styles identically across PNG, SVG, HTML, PDF, CSS, React, an
       path: info.outputPath(`item-styles-rt-${label}.png`),
     });
 
-    await comparePixels(page, canvasShot, roundTripShot, 340, 140);
+    await comparePixels(page, canvasShot, roundTripShot, width, height);
   };
 
   await verifyRoundTrip("react", tsx);

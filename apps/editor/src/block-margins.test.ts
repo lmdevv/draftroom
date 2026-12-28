@@ -69,4 +69,28 @@ describe("merging the margins of CSS blocks", () => {
       leaf: {},
     });
   });
+
+  it("keeps a last margin in a block with a least height, unless the content is higher", () => {
+    const outer = block("outer", "root", undefined);
+
+    const layers = [
+      block("root", null, undefined),
+      { ...outer, heightSizing: { mode: "hug", min: 40, max: null } } as const,
+      block("inner", "outer", { "margin-bottom": "9px" }),
+    ];
+
+    const merged = (outgrown: boolean) =>
+      margins(
+        mergeBlockMargins(
+          layers,
+          new Map([
+            [LayerId.make("root"), parentOf(true, "outer")],
+            [LayerId.make("outer"), { ...parentOf(false, "inner"), outgrown }],
+          ]),
+        ),
+      );
+
+    expect(merged(false)["inner"]).toEqual({ "margin-bottom": "9px" });
+    expect(merged(true)["outer"]).toEqual({ "margin-bottom": "9px" });
+  });
 });

@@ -140,7 +140,8 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   await expect(card).toBeVisible();
   await expect(page.locator("output.status")).toHaveText("Saved locally");
   expect(await page.locator(".bounds").boundingBox()).toEqual(await card.boundingBox());
-  await expect(card).toHaveCSS("width", "380px");
+  // The page gives the width to the content. The padding and the border come on top of it.
+  await expect(card).toHaveCSS("width", "430px");
   await expect(card).toHaveCSS("border-top-width", "3px");
   await expect(card).toHaveCSS("border-top-color", "rgb(24, 79, 69)");
   await expect(card).toHaveCSS("border-radius", "18px");

@@ -1437,7 +1437,7 @@ const paste = Effect.fn("document.paste")(function* (
         skipped,
         failedImages,
         notes: importNotes,
-      } = yield* importHtml(markup, center, fresh, current.design, { images });
+      } = yield* importHtml(markup, center, fresh, current.design, { images, page: true });
 
       const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
@@ -1701,7 +1701,12 @@ const targetSource = Effect.fn("document.targetSource")(function* (
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
   const markup = jsxToHtml(input.text) ?? input.text;
   const images = yield* resolveHtmlRemoteImages(markup);
-  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
+
+  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, {
+    images,
+    page: true,
+  });
+
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)

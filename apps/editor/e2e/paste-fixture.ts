@@ -4,7 +4,7 @@ import { savedText } from "./menu.ts";
 /** Draw markup with nothing but Chromium, on a page without margins of its own. */
 export async function drawInChromium(page: Page, body: string, css = "") {
   await page.setContent(
-    `<!doctype html><style>${css}</style><style>*{box-sizing:border-box}body{margin:0;background:#fff}</style><div id="case" style="display:inline-block">${body}</div>`,
+    `<!doctype html><style>${css}</style><style>body{margin:0;background:#fff}</style><div id="case" style="display:inline-block">${body}</div>`,
   );
   await page.evaluate(() => document.fonts.ready);
 }

@@ -10,6 +10,8 @@ import {
 export type BlockParent = {
   /** Its own margins never merge with those of its children, as in a flex item or a clipped box. */
   readonly contained: boolean;
+  /** The content passes the least height, so margins merge as if there were none. */
+  readonly outgrown?: boolean;
   /** The children whose margins may merge. Inline ones are left out. */
   readonly blocks: ReadonlySet<LayerId>;
 };
@@ -79,7 +81,7 @@ export function mergeBlockMargins(
     return { top: marginOf(layer, "top", basis), bottom: marginOf(layer, "bottom", basis) };
   };
 
-  for (const [id, { contained, blocks }] of [...parents].toReversed()) {
+  for (const [id, { contained, outgrown, blocks }] of [...parents].toReversed()) {
     const parent = byId.get(id);
     const inside = (children.get(id) ?? []).filter((layer) => layer.pins == null && !layer.hidden);
 
@@ -113,7 +115,8 @@ export function mergeBlockMargins(
       edges.set(id, { ...own, top: merge(own.top, outer.top) });
     }
 
-    const fits = parent.heightSizing?.mode === "hug" && parent.heightSizing.min == null;
+    const fits =
+      parent.heightSizing?.mode === "hug" && (outgrown === true || parent.heightSizing.min == null);
 
     if (last !== undefined && blocks.has(last.id) && fits && border.bottom === 0 && below === 0) {
       const own = edgesOf(parent);

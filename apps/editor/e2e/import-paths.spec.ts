@@ -341,7 +341,8 @@ test("the same content gives the same layers, whatever way it comes in", async (
   const editor = await browser.context.newPage();
   await editor.setViewportSize({ width: 1484, height: 1066 });
   await editor.goto(baseURL ?? "");
-  await pasteAlone(editor, markup);
+  // Agents and components write box sizes that count the padding. A page has to say that.
+  await pasteAlone(editor, `<style>${resets}</style>` + markup);
   const pasted = await readCases(editor);
   const jsx = await asJsx(editor, markup);
 

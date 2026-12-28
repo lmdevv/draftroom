@@ -68,7 +68,7 @@ test("inline boxes table matches Chromium box positions and rendered pixels, whi
   </div>`;
 
   await reference.setContent(
-    `<!doctype html><style>*{box-sizing:border-box}body{margin:0;background:#ffffff}</style>${pixelCard}`,
+    `<!doctype html><style>body{margin:0;background:#ffffff}</style>${pixelCard}`,
   );
   await reference.evaluate(() => document.fonts.ready);
   const refShot = await reference.locator('[layer-name="InlineCard"]').screenshot();
