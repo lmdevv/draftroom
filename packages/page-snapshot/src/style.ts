@@ -1,4 +1,9 @@
-import { initialWebSnapshotStyle, type WebSnapshotStyle } from "@draftroom/core";
+import {
+  initialWebSnapshotStyle,
+  type WebSnapshotOmission,
+  type WebSnapshotStyle,
+} from "@draftroom/core";
+import { cleanCss } from "./clean-css.ts";
 import { round } from "./geometry.ts";
 
 /** A page reads the same few styles again and again, so equal ones share an object. */
@@ -138,18 +143,41 @@ export type StyleInput = {
   readonly backgroundImage: string;
   /** Values that the computed style does not tell. */
   readonly extra?: Partial<WebSnapshotStyle> | undefined;
+  /** Kinds of content that were taken out. */
+  readonly omissions: Set<WebSnapshotOmission>;
 };
+
+/** A name of a grid line or area can be any word of the page. */
+const withoutLineNames = (value: string) => value.replace(/\[[^\]]*\]\s?/g, "").trim() || "none";
+
+const gridLine = /^(?:auto|-?\d+|span \d+)$/;
+
+/** Take addresses and names out of a value. This is the only way for a style into the copy. */
+function cleanValue(name: StyleName, raw: string, omissions: Set<WebSnapshotOmission>): string {
+  if (name.startsWith("gridTemplate")) return withoutLineNames(raw);
+
+  if (/^grid(?:Column|Row)(?:Start|End)$/.test(name)) return gridLine.test(raw) ? raw : "auto";
+
+  // Most values are colors, and reading them all again takes as long as the rest of a copy.
+  if (name === "backgroundImage" || !/url\(|image|src\(|\\/i.test(raw)) return raw;
+  const { css, omissions: found } = cleanCss(raw);
+
+  for (const label of found) omissions.add(label);
+
+  return css;
+}
 
 /** Read the styles that can matter for this element. Every read costs time on a large page. */
 export function readStyle(
-  { style, parentDisplay, scale, backgroundImage, extra }: StyleInput,
+  { style, parentDisplay, scale, backgroundImage, extra, omissions }: StyleInput,
   cache: StyleCache,
 ): WebSnapshotStyle {
   const values: { -readonly [Name in StyleName]?: string } = {};
   let key = "";
 
-  const put = (name: StyleName, raw: string) => {
-    if (raw.length > longestValue) return;
+  const put = (name: StyleName, written: string) => {
+    if (written.length > longestValue) return;
+    const raw = cleanValue(name, written, omissions);
 
     const value =
       scale === 1 || name === "fontFamily" || !raw.includes("px")
@@ -207,6 +235,7 @@ export function readStyle(
 
   if (extra !== undefined)
     for (const [name, value] of Object.entries(extra)) {
+      if (value.length > longestValue) continue;
       Object.assign(values, { [name]: value });
       key += name + ":" + value + ";";
     }
@@ -218,6 +247,65 @@ export function readStyle(
   cache.set(key, read);
 
   return read;
+}
+
+const sides = ["Top", "Right", "Bottom", "Left"] as const;
+
+/**
+ * All that a copy says about the look of a place for typing or choosing. Any other property is left
+ * out.
+ */
+const typedNames: readonly StyleName[] = [
+  "display",
+  "position",
+  "alignSelf",
+  "backgroundColor",
+  ...sides.flatMap(
+    (side) =>
+      [`padding${side}`, `border${side}Width`, `border${side}Style`, `border${side}Color`] as const,
+  ),
+  "borderTopLeftRadius",
+  "borderTopRightRadius",
+  "borderBottomRightRadius",
+  "borderBottomLeftRadius",
+  "overflow",
+  "overflowX",
+  "overflowY",
+  "color",
+  "webkitTextFillColor",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "lineHeight",
+  "letterSpacing",
+  "textAlign",
+  "whiteSpace",
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
+  "float",
+  "direction",
+  ...flexItem,
+  ...stack,
+  ...gridBox,
+  ...gridItem,
+];
+
+/** Numbers, colors and words of CSS. A string or an address needs other characters. */
+const plainValue = /^[\w\s.,%#()/+-]{0,400}$/;
+
+/** Style of an element in which a person types or chooses, without anything but its layout. */
+export function typedStyle(style: WebSnapshotStyle, fontFamily: string): WebSnapshotStyle {
+  const values = Object.fromEntries(
+    typedNames.flatMap((name) => {
+      const value = style[name];
+
+      return value !== undefined && plainValue.test(value) ? [[name, value] as const] : [];
+    }),
+  );
+
+  return { ...initialWebSnapshotStyle, ...values, fontFamily };
 }
 
 const authoredNames = [

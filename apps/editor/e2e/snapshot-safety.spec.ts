@@ -83,7 +83,7 @@ for (const part of ["#root", "Full page", "Visible area"])
 
     const { text, note } = await copySnapshot(browser, page, part);
     expect(text).toContain("Your name");
-    expect(note).toContain("typed text");
+    expect(note).toContain("Text in fields was not copied.");
 
     for (const value of Object.values(typed)) expect(text).not.toContain(value);
   });
@@ -98,7 +98,11 @@ for (const part of ["#root", "Full page"])
     expect(text).toContain("page=2");
     expect(text.match(/SECRET-\w+/g) ?? []).toEqual([]);
 
-    for (const loss of ["typed text", "choices in forms", "pictures that were not loaded"])
+    for (const loss of [
+      "Text in fields was not copied.",
+      "choices in forms",
+      "pictures that were not loaded",
+    ])
       expect(note).toContain(loss);
   });
 

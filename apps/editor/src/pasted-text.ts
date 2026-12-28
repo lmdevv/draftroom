@@ -6,6 +6,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import type { LayerSource } from "./copy-layer.ts";
+import { readsSlowly } from "./import-limits.ts";
 import { cssFontFamily } from "./typography.ts";
 
 /** Anything else, such as a box, a picture or a table, is worth keeping as layers. */
@@ -19,6 +20,7 @@ const wordTags = new Set(
 );
 
 function onlyWords(html: string) {
+  if (readsSlowly(html)) return false;
   const { documentElement } = new DOMParser().parseFromString(html, "text/html");
 
   return Array.from(documentElement.querySelectorAll("*")).every((item) =>

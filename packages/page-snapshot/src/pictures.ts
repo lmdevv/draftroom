@@ -5,9 +5,11 @@ import {
   webSnapshotBackgroundUrl,
   type WebSnapshotImage,
   type WebSnapshotImageOmissionReason,
+  type WebSnapshotOmission,
 } from "@draftroom/core";
 import { cleanCss, splitCssLayers } from "./clean-css.ts";
-import { cleanSvg } from "./clean-svg.ts";
+import { cleanSvg, type PageDrawing } from "./clean-svg.ts";
+import { drawingTime } from "./drawing-work.ts";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -135,11 +137,32 @@ function loadPicture(src: string): Promise<HTMLImageElement | undefined> {
 const svgAddress = (markup: string) =>
   "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
 
+/** Time that is left to draw, in milliseconds. Drawings from anywhere share one. */
+export type DrawingBudget = { milliseconds: number };
+
+/** Longest time that the drawings of one page may take. */
+export const usualDrawingTime = 1_500;
+
+/** Whether a drawing fits in the time that is left. Its estimate is taken from the budget. */
+function affords(markup: string, size: Size, budget: DrawingBudget): boolean {
+  const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+  budget.milliseconds -= drawingTime(parsed, size);
+
+  return budget.milliseconds > 0;
+}
+
 /** Draw a cleaned drawing at the given size. As a picture it can neither run nor load anything. */
-export async function drawSvg(markup: string, size: Size): Promise<WebSnapshotImage | undefined> {
-  const image = await loadPicture(svgAddress(markup));
+export async function drawSvg(
+  markup: string,
+  size: Size,
+  budget: DrawingBudget,
+): Promise<WebSnapshotImage | undefined> {
   const scale = Math.min(2, longestSide / Math.max(size.width, size.height, 1));
-  const drawing = newCanvas({ width: size.width * scale, height: size.height * scale });
+  const pixels = { width: size.width * scale, height: size.height * scale };
+
+  if (!affords(markup, pixels, budget)) return undefined;
+  const image = await loadPicture(svgAddress(markup));
+  const drawing = newCanvas(pixels);
 
   if (image === undefined || drawing === undefined) return undefined;
   const { canvas, context } = drawing;
@@ -213,13 +236,28 @@ function decodeSvgAddress(address: string): string | undefined {
 }
 
 /** Markup of a drawing inside a data address, cleaned. */
-export function svgFromAddress(address: string, omissions: Set<string>): string | undefined {
+export function svgFromAddress(
+  address: string,
+  omissions: Set<WebSnapshotOmission>,
+  page?: PageDrawing,
+): string | undefined {
   const markup = decodeSvgAddress(address);
 
-  return markup === undefined ? undefined : cleanSvg(markup, omissions);
+  return markup === undefined ? undefined : cleanSvg(markup, omissions, page);
 }
 
-type Background = {
+/** The same drawing as a data address without anything that runs, loads or takes too long. */
+export function cleanSvgAddress(
+  address: string,
+  omissions: Set<WebSnapshotOmission>,
+): string | undefined {
+  const markup = svgFromAddress(address, omissions);
+
+  return markup === undefined ? undefined : svgAddress(markup);
+}
+
+/** Background list of an element, with the address of the one picture that it can keep. */
+export type Background = {
   /** Background list that refers to the picture, without any other address. */
   readonly css: string;
   readonly address?: string;
@@ -228,7 +266,7 @@ type Background = {
 const pictureLayer = /^url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\s*\)$/i;
 
 /** Take the first picture out of a background list. A layer can hold one picture of its own. */
-export function readBackground(css: string, omissions: Set<string>): Background {
+export function readBackground(css: string, omissions: Set<WebSnapshotOmission>): Background {
   if (!/url\(|image-set\(/i.test(css)) return { css };
   let address: string | undefined;
 
@@ -260,7 +298,8 @@ export function readBackground(css: string, omissions: Set<string>): Background 
 export async function loadBackground(
   address: string,
   shown: Size,
-  omissions: Set<string>,
+  omissions: Set<WebSnapshotOmission>,
+  budget: DrawingBudget,
 ): Promise<HTMLImageElement | undefined> {
   const source = address.startsWith("data:") ? address : await cachedPicture(address);
 
@@ -269,7 +308,7 @@ export async function loadBackground(
   if (isRasterDataUrl(source)) return loadPicture(source);
   const markup = svgFromAddress(source, omissions);
 
-  if (markup === undefined) return undefined;
+  if (markup === undefined || !affords(markup, shown, budget)) return undefined;
   const image = await loadPicture(svgAddress(markup));
 
   if (image !== undefined && image.naturalWidth === 0) {
@@ -299,7 +338,24 @@ function offsetOf(value: string | undefined, whole: number, tile: number): numbe
   return lengthOf(value, value.endsWith("%") ? whole - tile : whole) ?? 0;
 }
 
+/** Tiles of a repeated background that are drawn one by one. */
+const mostTiles = 2_000;
+
 type Placement = { readonly size: string; readonly position: string; readonly repeat: string };
+
+/** Pixels of a small tile. A drawing that repeats would be drawn again for every place. */
+function tileOf(image: HTMLImageElement, tile: Size, scale: number): CanvasImageSource {
+  const drawing =
+    tile.width * scale > longestSide || tile.height * scale > longestSide
+      ? undefined
+      : newCanvas({ width: Math.ceil(tile.width * scale), height: Math.ceil(tile.height * scale) });
+
+  if (drawing === undefined) return image;
+  const { canvas, context } = drawing;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  return canvas;
+}
 
 /**
  * Draw a sprite, a pattern or a small background as one picture of the whole box, because the
@@ -348,20 +404,47 @@ export function drawBackground(
   const repeatsY = across === "repeat-y" || (across !== "repeat-x" && down === "repeat");
 
   if (tile.width < 1 || tile.height < 1) return undefined;
+  const source = repeatsX || repeatsY ? tileOf(image, tile, scale) : image;
   const startX = repeatsX ? (left % tile.width) - tile.width : left;
   const startY = repeatsY ? (top % tile.height) - tile.height : top;
   context.scale(canvas.width / box.width, canvas.height / box.height);
-  let drawn = 0;
+  const columns = repeatsX ? (box.width - startX) / tile.width : 1;
+  const rows = repeatsY ? (box.height - startY) / tile.height : 1;
+
+  if (columns * rows > mostTiles) {
+    // Drawing each of so many tiny tiles takes long, and a pattern looks the same.
+    const pattern = source === image ? null : context.createPattern(source, "repeat");
+
+    if (pattern === null) return undefined;
+
+    pattern.setTransform(
+      new DOMMatrix()
+        .translate(left, top)
+        .scale(
+          tile.width / Math.ceil(tile.width * scale),
+          tile.height / Math.ceil(tile.height * scale),
+        ),
+    );
+    context.fillStyle = pattern;
+
+    context.fillRect(
+      repeatsX ? 0 : left,
+      repeatsY ? 0 : top,
+      repeatsX ? box.width : tile.width,
+      repeatsY ? box.height : tile.height,
+    );
+
+    return encode(canvas);
+  }
 
   for (let row = startY; row < box.height; row += tile.height) {
     for (let column = startX; column < box.width; column += tile.width) {
-      context.drawImage(image, column, row, tile.width, tile.height);
-      drawn += 1;
+      context.drawImage(source, column, row, tile.width, tile.height);
 
-      if (!repeatsX || drawn > 10_000) break;
+      if (!repeatsX) break;
     }
 
-    if (!repeatsY || drawn > 10_000) break;
+    if (!repeatsY) break;
   }
 
   return encode(canvas);

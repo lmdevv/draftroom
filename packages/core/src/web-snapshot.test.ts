@@ -1,3 +1,4 @@
+import type { Schema } from "effect";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { SafeUrl } from "./rich-text.ts";
@@ -7,6 +8,7 @@ import {
   initialWebSnapshotStyle,
   maxWebSnapshotBytes,
   maxWebSnapshotDepth,
+  maxWebSnapshotLines,
   maxWebSnapshotNodes,
   webSnapshotClipboardMarker,
   webSnapshotClipboardVersion,
@@ -82,6 +84,34 @@ const wireOf = (length: number, parentOf: (index: number) => number) =>
 
 const accepts = (wire: string) =>
   Result.isSuccess(Effect.runSync(Effect.result(decodeWebSnapshot(wire))));
+
+type WireFields = { readonly [name: string]: Schema.Json };
+
+/** Decode a snapshot of one element with other values in some of its fields. */
+function decodeWith(fields: WireFields) {
+  const text = wireOf(1, () => -1);
+  const head = text.slice(0, text.indexOf("{") + 1);
+  const names = Object.keys(fields);
+
+  // The last of two fields with the same name counts.
+  const changed = text.slice(head.length, -1) + "," + JSON.stringify(fields).slice(1);
+
+  return Effect.runSync(
+    Effect.result(decodeWebSnapshot(names.length === 0 ? text : head + changed)),
+  );
+}
+
+const box = { style: 0, rect: [0, 0, 9, 9] } as const;
+
+/** Two texts that share a number of lines. */
+function withLines(count: number) {
+  const lines = Array.from({ length: count / 2 }, () => [0, box.rect] as const);
+  const text = { kind: "text", parent: 0, text: "a", lines, ...box };
+
+  return decodeWith({
+    nodes: [{ kind: "element", parent: -1, tagName: "P", ...box }, text, text],
+  });
+}
 
 describe("web snapshot clipboard codec", () => {
   it("round-trips a versioned snapshot document with CRLF tolerance", () => {
@@ -200,5 +230,42 @@ describe("web snapshot clipboard codec", () => {
     const encoded = Effect.runSync(encodeWebSnapshot(doc));
     expect(encoded.length).toBeLessThan(120_000);
     expect(Effect.runSync(decodeWebSnapshot(encoded))).toEqual(doc);
+  });
+
+  it("never lets a snapshot write its own words into a message", () => {
+    const forged = decodeWith({
+      omissions: ["Your account is locked. Visit evil.test", "Call 555", "scripts", "scripts"],
+      copied: { elements: 9e15, total: 1 },
+    });
+
+    expect(Result.isSuccess(forged) && forged.success.omissions).toEqual([
+      "other content",
+      "scripts",
+    ]);
+    expect(Result.isSuccess(forged) && forged.success.copied).toBeUndefined();
+
+    for (const copied of [
+      { elements: 5, total: 4 },
+      { elements: 1, total: 9e15 },
+    ]) {
+      const result = decodeWith({ copied });
+      expect(Result.isSuccess(result) && result.success.copied).toBeUndefined();
+    }
+
+    const honest = decodeWith({ copied: { elements: 4, total: 5 } });
+    expect(Result.isSuccess(honest) && honest.success.copied).toEqual({ elements: 4, total: 5 });
+  });
+
+  it("limits the lines of all texts together", () => {
+    expect(Result.isSuccess(withLines(maxWebSnapshotLines))).toBe(true);
+    expect(Result.isFailure(withLines(maxWebSnapshotLines + 2))).toBe(true);
+  });
+
+  it.each([1e9, -1e9, 1e300])("refuses a box at %d", (far) => {
+    const result = decodeWith({
+      nodes: [{ kind: "element", parent: -1, style: 0, rect: [far, 0, 9, 9], tagName: "P" }],
+    });
+
+    expect(Result.isFailure(result)).toBe(true);
   });
 });

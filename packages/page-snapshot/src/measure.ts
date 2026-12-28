@@ -2,10 +2,13 @@ import {
   forbiddenWebSnapshotTags,
   initialWebSnapshotStyle,
   maxWebSnapshotDepth,
+  maxWebSnapshotHeight,
+  maxWebSnapshotLines,
   maxWebSnapshotNodes,
   maxWebSnapshotOmissions,
   maxWebSnapshotTextChars,
   maxWebSnapshotTitleChars,
+  maxWebSnapshotWidth,
   SafeUrl,
   webSnapshotBackgroundUrl,
   webSnapshotClipboardVersion,
@@ -14,24 +17,31 @@ import {
   type WebSnapshotImageOmissionReason,
   type WebSnapshotMode,
   type WebSnapshotNode,
+  type WebSnapshotOmission,
   type WebSnapshotRect,
   type WebSnapshotStyle,
   type WebSnapshotTextNode,
 } from "@draftroom/core";
 import { Schema, Struct } from "effect";
+import { choiceSources, neutralStyle, quiet, readChoices, type Choices } from "./choices.ts";
 import { splitCssLayers } from "./clean-css.ts";
 import { cleanLink, isPrivateName } from "./clean-link.ts";
+import type { PageDrawing } from "./clean-svg.ts";
 import {
   attribute,
   bodyOf,
   boxOf,
   drawnChildren,
   drawnParent,
+  findEverywhere,
+  frameAround,
   frameContent,
+  isBlank,
   isElement,
   isFrame,
   isHtml,
   isImage,
+  isShadowRoot,
   isSvg,
   isText,
   lineBoxesOf,
@@ -39,7 +49,7 @@ import {
   rootOf,
 } from "./dom.ts";
 import { drawPageSvg } from "./draw-svg.ts";
-import { isEditable, readField, standInFor, type PageSource } from "./fields.ts";
+import { formChoices, readField, typedText, type PageSource } from "./fields.ts";
 import { fontCss, isIconText, readFonts, type Fonts } from "./fonts.ts";
 import {
   enter,
@@ -61,10 +71,31 @@ import {
   readBackground,
   spend,
   svgFromAddress,
+  usualDrawingTime,
+  type Background,
+  type DrawingBudget,
   type PictureBudget,
 } from "./pictures.ts";
-import { readAuthored, readStyle, type StyleCache } from "./style.ts";
+import { hideRepeated, repeatedText, standInFor, type RepeatedText } from "./repeated-text.ts";
+import { readAuthored, readStyle, typedStyle, type StyleCache } from "./style.ts";
 import { leadingSpace, textLines } from "./text-lines.ts";
+import {
+  isInTypedPlace,
+  isTypedPlace,
+  isTypedSource,
+  placesBeside,
+  typedSources,
+  typedValues,
+} from "./typed-places.ts";
+import { faintest } from "./visibility-values.ts";
+import {
+  hasInk,
+  isCovered,
+  isMaskedAway,
+  isRendered,
+  ownOpacity,
+  shownChildren,
+} from "./visibility.ts";
 
 type ElementNode = {
   -readonly [Name in keyof WebSnapshotElementNode]: WebSnapshotElementNode[Name];
@@ -93,7 +124,14 @@ type Place = {
   /** Area that positioned children count from. */
   readonly container: WebSnapshotRect;
   readonly visible: boolean;
-  readonly editable: boolean;
+  /** Opacity of this element and everything around it. */
+  readonly opacity: number;
+  /** The background of an element around the text shows through its letters. */
+  readonly painted: boolean;
+  /** A person types here, so nothing but layout may leave the page. */
+  readonly typed: boolean;
+  /** Style around a part of a form whose look tells what was chosen. */
+  readonly choice: WebSnapshotStyle | undefined;
   readonly depth: number;
 };
 
@@ -108,14 +146,24 @@ type Capture = {
   readonly source: PageSource;
   readonly page: boolean;
   readonly ignored: Element | undefined;
-  readonly omissions: Set<string>;
+  readonly omissions: Set<WebSnapshotOmission>;
   readonly styles: StyleCache;
   readonly fonts: Fonts;
   readonly lists: ListNumbers;
   readonly pictures: PictureBudget;
+  readonly drawings: DrawingBudget;
+  /** Texts of fields, which the page may repeat anywhere. */
+  readonly repeated: RepeatedText;
+  /** Elements that show the text of a field beside them. */
+  readonly beside: ReadonlySet<Element>;
+  /** Looks that depend on a choice, for every document and shadow root with a form. */
+  readonly choices: Map<Node, Choices> | undefined;
   readonly backgrounds: BackgroundJob[];
   readonly deadline: number;
   nodes: number;
+  /** Elements and texts that were looked at. */
+  visited: number;
+  lines: number;
   /** Estimated length of the copied text without pictures. */
   chars: number;
   elements: number;
@@ -135,7 +183,9 @@ export type MeasureOptions = {
 };
 
 /** What the message says about a picture that stayed on the page. */
-export const missingPictures: Readonly<Record<WebSnapshotImageOmissionReason, string>> = {
+export const missingPictures: Readonly<
+  Record<WebSnapshotImageOmissionReason, WebSnapshotOmission>
+> = {
   "cross-origin": "pictures from other sites",
   "too-large": "large pictures",
   "not-loaded": "pictures that were not loaded",
@@ -154,7 +204,16 @@ const longestText = 1_900_000;
 /** Usual length of a node on the clipboard besides its text. */
 const nodeChars = 130;
 
+/** A style of more letters than this fits in no snapshot. */
+const longestBackground = 4_096;
+
 const usualTime = 10_000;
+
+/** Longest time in milliseconds to paint the backgrounds of an open page. */
+const livePainting = 5_000;
+
+/** The same for a page file, which nobody can stop. */
+const filePainting = 1_000;
 
 const placeholder = "rgb(226, 232, 240)";
 
@@ -164,7 +223,8 @@ const skipped = new Set(
   ),
 );
 
-skipped.delete("iframe");
+// These show something that only a box can stand for.
+for (const name of ["iframe", "object", "embed"]) skipped.delete(name);
 
 const media = new Map([
   ["canvas", "Canvas"],
@@ -243,16 +303,49 @@ function isTransparent(color: string): boolean {
   return color === "" || color === "transparent" || /[,/]\s*0(?:\.0+)?%?\)$/.test(color);
 }
 
-function push(capture: Capture, chars: number): void {
+function push(capture: Capture, chars: number, lines = 0): void {
   capture.nodes += 1;
-  capture.chars += nodeChars + chars;
+  capture.lines += lines;
+  capture.chars += nodeChars + chars + lines * 40;
 
   if (
     capture.nodes >= maxWebSnapshotNodes - 8 ||
-    capture.chars > longestText ||
-    (capture.nodes % 32 === 0 && performance.now() > capture.deadline)
+    capture.lines > maxWebSnapshotLines ||
+    capture.chars > longestText
   )
     capture.stopped = true;
+}
+
+/** Count what was looked at. Hidden parts take time too, so they end a copy as well. */
+function visit(capture: Capture): void {
+  capture.visited += 1;
+
+  if (capture.visited % 64 === 0 && performance.now() > capture.deadline) capture.stopped = true;
+}
+
+const pageOf = ({ source, repeated }: Capture): PageDrawing | undefined =>
+  source === "live" ? repeated : undefined;
+
+/** Tags that no snapshot may hold become plain boxes. */
+function tagOf(name: string, display: string): string {
+  const tag = name.toUpperCase();
+
+  if (/^[A-Z][A-Z0-9-]{0,31}$/.test(tag) && !forbiddenWebSnapshotTags.has(tag)) return tag;
+
+  return display.startsWith("inline") ? "SPAN" : "DIV";
+}
+
+/** Whether the look of this element tells what was chosen in a form. */
+function choicesAt(element: Element, { choices }: Capture): Choices | undefined {
+  if (choices === undefined) return undefined;
+  const root = Node.prototype.getRootNode.call(element);
+  const known = choices.get(root);
+
+  if (known !== undefined) return known;
+  const read = readChoices(isShadowRoot(root) ? root : element.ownerDocument);
+  choices.set(root, read);
+
+  return read;
 }
 
 /** Read a style and count it when it is a new one. */
@@ -279,6 +372,7 @@ function styleOf(
       scale: options.scale,
       backgroundImage: options.backgroundImage ?? "none",
       extra: fontFamily === css.fontFamily ? options.extra : { ...options.extra, fontFamily },
+      omissions: capture.omissions,
     },
     capture.styles,
   );
@@ -336,17 +430,42 @@ function iconNode(
   };
 }
 
+/** Box around two boxes. */
+function joinBoxes(first: DOMRect | undefined, second: DOMRect): DOMRect {
+  if (first === undefined) return second;
+  const left = Math.min(first.left, second.left);
+  const top = Math.min(first.top, second.top);
+
+  return new DOMRect(
+    left,
+    top,
+    Math.max(first.right, second.right) - left,
+    Math.max(first.bottom, second.bottom) - top,
+  );
+}
+
 function captureText(node: Text, place: Place, capture: Capture): readonly WebSnapshotNode[] {
-  if (!place.visible && capture.source === "live") return [];
+  const live = capture.source === "live";
+
+  if (!place.visible && live) return [];
+  const letterSize = pixelsOf(place.css.fontSize) * place.space.scale;
+
+  // Text without color, or smaller than a pixel or two, is only there for machines.
+  if (live && ((!place.painted && !hasInk(place.css)) || letterSize < 2)) return [];
   const length = Math.min(node.data.length, maxWebSnapshotTextChars);
-  let lines = textLines(node, length, place.space.turn);
+
+  let lines = textLines(node, {
+    length,
+    turn: place.space.turn,
+    most: maxWebSnapshotLines - capture.lines + 1,
+  });
 
   if (lines.length === 0) return [];
   const clamped = place.css.getPropertyValue("-webkit-line-clamp") !== "none";
   let from = 0;
   let to = length;
 
-  if (capture.source === "live" && !clamped) {
+  if (live && !clamped) {
     const shown = lines.filter(({ box }) => meets(box, place.clip));
     const first = shown[0];
     const last = shown.at(-1);
@@ -359,9 +478,20 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
 
   let text = node.data.slice(from, to);
 
-  if (place.editable && text.trim() !== "") {
+  if (live && place.parent !== undefined && text.trim() !== "") {
+    const box = lines.reduce((whole, line) => joinBoxes(whole, line.box), lines[0]?.box);
+
+    if (
+      box !== undefined &&
+      isCovered(place.parent, box, { win: place.win, ignored: capture.ignored })
+    )
+      return [];
+  }
+
+  if (place.typed) {
     text = standInFor(text);
-    capture.omissions.add("typed text");
+
+    if (text.trim() !== "") capture.omissions.add(typedText);
   }
 
   const scale = place.space.scale * (place.parent === undefined ? 1 : zoomOf(place.parent));
@@ -394,17 +524,26 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
   }
 
   const vertical = place.css.writingMode !== "horizontal-tb";
-  const lead = turned || vertical ? 0 : round(leadingSpace(node, from, to) * place.space.pixel);
+
+  const lead =
+    turned || vertical || place.typed ? 0 : round(leadingSpace(node, from, to) * place.space.pixel);
+
   const nodes: WebSnapshotTextNode[] = [];
 
   const add = (part: string, rows: typeof placed, style: WebSnapshotStyle) => {
     const top = rows[0];
 
     if (top === undefined || part === "") return;
-    const left = Math.min(...rows.map(({ rect }) => rect.x));
-    const right = Math.max(...rows.map(({ rect }) => rect.x + rect.width));
+    let left = Infinity;
+    let right = -Infinity;
+
+    for (const { rect } of rows) {
+      left = Math.min(left, rect.x);
+      right = Math.max(right, rect.x + rect.width);
+    }
+
     const last = rows.at(-1) ?? top;
-    push(capture, JSON.stringify(part).length + (rows.length > 1 ? rows.length * 40 : 0));
+    push(capture, JSON.stringify(part).length, rows.length > 1 ? rows.length : 0);
 
     nodes.push({
       kind: "text",
@@ -428,6 +567,7 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
   if (
     !turned &&
     !vertical &&
+    !place.typed &&
     place.parent !== undefined &&
     first.rect.height > usual * 1.3 &&
     initial > 0
@@ -520,7 +660,8 @@ function captureMarker(
 
   if (css.listStyleImage !== "none") capture.omissions.add("picture bullets");
 
-  if (marker === undefined) return undefined;
+  // The page can write any text in front of an item.
+  if (marker === undefined || (place.typed && marker.kind === "text")) return undefined;
   const metrics = capture.fonts.metrics(css);
   const text = firstLine(children);
   const line = text?.lines?.[0]?.rect ?? text?.rect;
@@ -628,12 +769,18 @@ function capturePseudo(
   capture: Capture,
 ): WebSnapshotElementNode | undefined {
   const { place, content: area } = host;
+
+  // Generated content often holds the tick or the dot of a control.
+  if (place.choice !== undefined) return undefined;
   const css = place.win.getComputedStyle(element, "::" + pseudo);
 
   if (css.content === "none" || css.content === "normal" || css.display === "none")
     return undefined;
 
-  if (capture.source === "live" && (css.visibility !== "visible" || css.opacity === "0"))
+  if (
+    capture.source === "live" &&
+    (css.visibility !== "visible" || place.opacity * ownOpacity(css) < faintest)
+  )
     return undefined;
   const text = generatedText(css.content);
 
@@ -873,6 +1020,8 @@ function captureChildren(
   const found: WebSnapshotNode[] = [];
 
   for (const node of nodes) {
+    visit(capture);
+
     if (capture.stopped) break;
 
     if (isText(node)) found.push(...captureText(node, place, capture));
@@ -918,6 +1067,83 @@ function isCutAway(css: CSSStyleDeclaration, box: DOMRect): boolean {
   );
 }
 
+const isSmall = ({ width, height }: DOMRect, most: number) => width <= most && height <= most;
+
+const isPictureOf = (name: string) => name === "svg" || name === "img";
+
+/** Whether an object fell back to the elements inside it, because its content is missing. */
+const showsChildren = (element: Element, name: string) =>
+  name === "object" &&
+  drawnChildren(element).some((child) => isElement(child) && boxOf(child).height > 0);
+
+/** The viewer for PDF documents is a page with one embedded element. */
+const isPdf = (element: Element) =>
+  /pdf/i.test(attribute(element, "type") ?? "") ||
+  /\.pdf(?:[?#]|$)/i.test(attribute(element, "src") ?? attribute(element, "data") ?? "");
+
+/**
+ * An element in which a person types. Only its boxes, its plain styles and neutral letters leave
+ * the page. Whatever else an element can hold is unknown here, so it can not slip through.
+ */
+function captureTyped(
+  element: Element,
+  box: DOMRect,
+  options: {
+    readonly place: Place;
+    readonly inside: Place;
+    readonly rect: WebSnapshotRect;
+    readonly seen: boolean;
+    /** A picture, a field or a frame, which is only shown as a box. */
+    readonly closed: boolean;
+  },
+  capture: Capture,
+): readonly WebSnapshotNode[] {
+  const { place, inside, rect, seen, closed } = options;
+  const { css, style } = inside;
+  const before = capture.nodes;
+  push(capture, 0);
+
+  if (closed) capture.omissions.add(typedText);
+
+  const children = closed
+    ? []
+    : captureChildren(
+        shownChildren(element, { css, children: drawnChildren(element) }),
+        inside,
+        capture,
+      );
+
+  const marker = closed
+    ? undefined
+    : captureMarker(element, css, style, insidePadding(rect, css, 1), children, 1, inside, capture);
+
+  if (marker !== undefined) children.unshift(marker);
+
+  if (box.width <= 0 || box.height <= 0 || place.depth >= maxWebSnapshotDepth - 4) return children;
+
+  if (!seen && children.length === 0) {
+    capture.nodes = before;
+
+    return [];
+  }
+
+  const boxes = css.display === "inline" ? lineBoxesOf(element) : [];
+
+  return [
+    {
+      kind: "element",
+      tagName: css.display.startsWith("inline") ? "SPAN" : "DIV",
+      ...(!place.typed && { name: "Typed text" }),
+      rect,
+      style: closed ? { ...style, backgroundColor: placeholder } : style,
+      children,
+      ...(boxes.length > 1 && {
+        lines: boxes.map((line) => placeBox(line, place.space)),
+      }),
+    },
+  ];
+}
+
 function captureElement(
   element: Element,
   place: Place,
@@ -936,12 +1162,16 @@ function captureElement(
   }
 
   const { win, doc } = place;
+  const live = capture.source === "live";
   const css = win.getComputedStyle(element);
   const { display } = css;
 
   if (display === "none" || display.startsWith("table-column")) return [];
 
-  if (capture.source === "live" && css.opacity === "0") return [];
+  if (display !== "contents" && !isRendered(element, live)) return [];
+  const opacity = place.opacity * ownOpacity(css);
+
+  if (live && (opacity < faintest || isMaskedAway(css))) return [];
   const html = isHtml(element);
   const drawing = isSvg(element);
 
@@ -949,21 +1179,42 @@ function captureElement(
   const box = boxOf(element);
   const visible = css.visibility === "visible";
   const own = readTurn(css);
-  const editable = place.editable || isEditable(element);
+  const typed = place.typed || (live && isTypedPlace(element, capture.beside));
+  const choices = typed ? undefined : choicesAt(element, capture);
+
+  const choice = place.choice ?? (choices?.shows(element) === true ? place.style : undefined);
 
   if (own.unsupported) capture.omissions.add("skewed, stretched or 3D transforms");
 
   if (name === "br")
     return [{ kind: "break", rect: placeBox(box, place.space), style: place.style }];
+
+  if (choice !== undefined) capture.omissions.add(formChoices);
+
+  // A tick that comes and goes tells as much as its color.
+  if (
+    choices !== undefined &&
+    (choice !== undefined || choices.appears(element)) &&
+    isBlank(element) &&
+    (choices.appears(element) || (isSmall(box, 32) && isPictureOf(name)))
+  )
+    return [];
   const positioned = css.position === "absolute" || css.position === "fixed";
 
   const clip = css.position === "fixed" ? everything : positioned ? place.outerClip : place.clip;
 
   const outerScale = place.space.scale * zoomOf(element);
   const scale = outerScale * own.scale;
-  const passes = display === "contents" || (html && name === "slot" && display === "contents");
 
-  if (passes) {
+  /** Take what a person typed or chose out of a style. */
+  const quietStyle = (style: WebSnapshotStyle, fill = initialWebSnapshotStyle.backgroundColor) =>
+    typed
+      ? typedStyle(style, place.typed ? place.style.fontFamily : style.fontFamily)
+      : choice === undefined
+        ? style
+        : neutralStyle(style, choice, fill);
+
+  if (display === "contents") {
     const style = styleOf(capture, css, {
       display: place.display,
       scale,
@@ -973,14 +1224,23 @@ function captureElement(
 
     return captureChildren(
       drawnChildren(element),
-      { ...place, style, css, parent: element, editable, depth: place.depth + 1, visible },
+      {
+        ...place,
+        style: quietStyle(style),
+        css,
+        parent: element,
+        typed,
+        choice,
+        opacity,
+        depth: place.depth + 1,
+        visible,
+      },
       capture,
     );
   }
 
   if (isCutAway(css, box)) return [];
   const clips = hides(css.overflowX) || hides(css.overflowY);
-  const live = capture.source === "live";
   const seen = !live || (visible && meets(box, clip));
 
   if (live && clips && !meets(box, clip) && display !== "inline") return [];
@@ -1008,7 +1268,8 @@ function captureElement(
 
   capture.bottom = Math.max(capture.bottom, box.bottom);
   const inline = display === "inline";
-  const nodeName = nameOf(element, capture.source);
+  // The class of a control often says what was chosen, such as `checked`.
+  const nodeName = choice === undefined ? nameOf(element, capture.source) : undefined;
 
   const turn = {
     ...(own.rotation !== 0 && { rotation: own.rotation }),
@@ -1020,19 +1281,72 @@ function captureElement(
     ...decorated(css, place),
   };
 
-  const background = readBackground(css.backgroundImage, capture.omissions);
+  const background: Background =
+    typed || choice !== undefined
+      ? { css: "none" }
+      : readBackground(css.backgroundImage, capture.omissions);
 
-  const style = styleOf(capture, css, {
-    display: place.display,
-    scale,
+  // A track or a dot without a word takes one color, whatever was chosen.
+  const control = choice !== undefined && isSmall(box, 64) && isBlank(element);
+
+  const style = quietStyle(
+    styleOf(capture, css, {
+      display: place.display,
+      scale,
+      doc,
+      backgroundImage: background.css,
+      extra,
+    }),
+    control && field === undefined ? quiet : undefined,
+  );
+
+  const container = css.position !== "static" || css.transform !== "none";
+  const inner = clips && html && name !== "body" ? cut(box, clip) : clip;
+
+  const next: Place = {
+    win,
     doc,
-    backgroundImage: background.css,
-    extra,
-  });
+    space: enter(space, own, box, rect),
+    display,
+    style,
+    css,
+    parent: element,
+    clip: inner,
+    outerClip: container ? inner : place.outerClip,
+    container: container ? insideBorder(rect, css, scale) : place.container,
+    visible,
+    opacity,
+    painted: place.painted || css.backgroundClip.includes("text"),
+    typed,
+    choice,
+    depth: place.depth + 1,
+  };
+
+  if (typed)
+    return captureTyped(
+      element,
+      box,
+      {
+        place,
+        inside: next,
+        rect,
+        seen,
+        closed:
+          drawing || field !== undefined || media.has(name) || isImage(element) || isFrame(element),
+      },
+      capture,
+    );
 
   if (drawing) {
     if (!seen || name !== "svg") return [];
-    const markup = drawPageSvg(element, styledSize(css, box, 1), win, capture.omissions);
+
+    const markup = drawPageSvg(
+      element,
+      styledSize(css, box, 1),
+      win,
+      capture.omissions,
+      pageOf(capture),
+    );
 
     if (markup === undefined) return [];
     push(capture, JSON.stringify(markup).length);
@@ -1049,11 +1363,12 @@ function captureElement(
     ];
   }
 
-  const kind = media.get(name);
+  // Without its content an object shows the elements inside it.
+  const kind = showsChildren(element, name) ? undefined : media.get(name);
 
   if (kind !== undefined) {
     if (!seen) return [];
-    capture.omissions.add("videos and canvas drawings");
+    capture.omissions.add(isPdf(element) ? "PDF documents" : "videos and canvas drawings");
     push(capture, 0);
 
     return [
@@ -1072,7 +1387,7 @@ function captureElement(
 
   const base = {
     kind: "element",
-    tagName: name.toUpperCase().slice(0, 32),
+    tagName: tagOf(name, display),
     ...(nodeName !== undefined && { name: nodeName }),
     rect,
     ...turn,
@@ -1103,29 +1418,17 @@ function captureElement(
     return [node];
   }
 
-  const container = css.position !== "static" || css.transform !== "none";
-  const inner = clips && html && name !== "body" ? cut(box, clip) : clip;
   const content = insidePadding(rect, css, scale);
-
-  const next: Place = {
-    win,
-    doc,
-    space: enter(space, own, box, rect),
-    display,
-    style,
-    css,
-    parent: element,
-    clip: inner,
-    outerClip: container ? inner : place.outerClip,
-    container: container ? insideBorder(rect, css, scale) : place.container,
-    visible,
-    editable,
-    depth: place.depth + 1,
-  };
-
   const beforeCount = capture.nodes;
   push(capture, 0);
-  const children = captureChildren(drawnChildren(element), next, capture);
+
+  // The dot inside a switch stands where the choice put it.
+  const children = captureChildren(
+    control ? [] : shownChildren(element, { css, children: drawnChildren(element) }),
+    next,
+    capture,
+  );
+
   const host = { css, content, place: next };
   const before = capturePseudo(element, "before", host, children, capture);
   const after = capturePseudo(element, "after", host, children, capture);
@@ -1157,7 +1460,7 @@ function captureElement(
   }
 
   const boxes = inline ? lineBoxesOf(element) : [];
-  const href = name === "a" ? linkOf(element, doc, capture.source) : undefined;
+  const href = name === "a" ? linkOf(element, doc, capture) : undefined;
   const rowSpan = Number(attribute(element, "rowspan") ?? 1);
 
   const node: ElementNode = {
@@ -1179,10 +1482,14 @@ function captureElement(
   return [node];
 }
 
-function linkOf(element: Element, doc: Document, source: PageSource): SafeUrl | undefined {
+function linkOf(
+  element: Element,
+  doc: Document,
+  { source, repeated }: Capture,
+): SafeUrl | undefined {
   const raw = attribute(element, "href");
 
-  if (source === "live") return cleanLink(raw, doc.baseURI);
+  if (source === "live") return cleanLink(raw, doc.baseURI, repeated.isIn);
 
   return Schema.is(SafeUrl)(raw) ? raw : undefined;
 }
@@ -1227,7 +1534,7 @@ function captureImage(
   push(capture, 0);
 
   if (/^data:image\/svg/i.test(address)) {
-    const markup = svgFromAddress(address, capture.omissions);
+    const markup = svgFromAddress(address, capture.omissions, pageOf(capture));
 
     if (markup !== undefined) {
       capture.chars += markup.length;
@@ -1254,7 +1561,12 @@ function captureImage(
   if (capture.source === "file" && address === "") return [];
 
   capture.omissions.add(missingPictures[copied.reason]);
-  const url = cleanLink(address === "" ? attribute(image, "src") : address, image.baseURI);
+
+  const url = cleanLink(
+    address === "" ? attribute(image, "src") : address,
+    image.baseURI,
+    capture.repeated.isIn,
+  );
 
   return [
     {
@@ -1262,7 +1574,6 @@ function captureImage(
       externalImage: {
         reason: copied.reason,
         ...(url !== undefined && { url }),
-        ...(alt !== undefined && { alt }),
       },
     },
   ];
@@ -1306,15 +1617,20 @@ function captureFrame(
     bottom: win.innerHeight,
   };
 
-  const style = styleOf(capture, css, {
+  const typed = capture.source === "live" && isTypedPlace(body, capture.beside);
+
+  const own = styleOf(capture, css, {
     display: "block",
     scale: outer.scale * zoomOf(body),
     doc,
     backgroundImage: "none",
   });
 
+  const style = typed ? typedStyle(own, own.fontFamily) : own;
+  const opacity = outer.place.opacity * ownOpacity(css);
+
   const children = captureChildren(
-    drawnChildren(body),
+    capture.source === "live" && opacity < faintest ? [] : drawnChildren(body),
     {
       win,
       doc,
@@ -1335,7 +1651,10 @@ function captureFrame(
       outerClip: visibleArea,
       container: area,
       visible: css.visibility === "visible",
-      editable: doc.designMode === "on" || isEditable(body),
+      opacity,
+      painted: false,
+      typed,
+      choice: undefined,
       depth: outer.place.depth + 1,
     },
     capture,
@@ -1366,10 +1685,18 @@ async function finishBackgrounds(capture: Capture): Promise<void> {
       Array.from(
         boxes,
         async ([address, box]) =>
-          [address, await loadBackground(address, box, capture.omissions)] as const,
+          [
+            address,
+            await loadBackground(address, box, capture.omissions, capture.drawings),
+          ] as const,
       ),
     ),
   );
+
+  // Elements that look the same share a picture. Painting and packing one takes a moment.
+  const painted = new Map<string, ReturnType<typeof pictureOf>>();
+  const numbers = new Map(Array.from(boxes.keys(), (address, index) => [address, index]));
+  const until = performance.now() + (capture.source === "file" ? filePainting : livePainting);
 
   for (const { node, address, css, box } of capture.backgrounds) {
     const picture = pictures.get(address);
@@ -1402,12 +1729,18 @@ async function finishBackgrounds(capture: Capture): Promise<void> {
         placement.position === "50% 50%" &&
         (placement.size === "cover" || placement.repeat === "no-repeat"));
 
-    const image =
-      picture === undefined
-        ? undefined
-        : covers
-          ? pictureOf(picture, box, capture.pictures.limited)
-          : drawBackground(picture, placement, box);
+    const key = JSON.stringify([numbers.get(address), covers, placement, box.width, box.height]);
+
+    if (!painted.has(key) && performance.now() < until)
+      painted.set(
+        key,
+        picture === undefined
+          ? undefined
+          : covers
+            ? pictureOf(picture, box, capture.pictures.limited)
+            : drawBackground(picture, placement, box),
+      );
+    const image = painted.get(key);
 
     if (image === undefined || !spend(capture.pictures, image)) {
       capture.omissions.add(
@@ -1491,6 +1824,29 @@ function backdropOf(element: Element, doc: Document, win: Window): string {
   return canvasColor(doc, win);
 }
 
+/** The outermost element around a target whose look tells a choice, and what stands around that. */
+function choiceAround(target: Element, capture: Capture): Element | undefined {
+  let found: Element | undefined;
+
+  for (let outer = drawnParent(target); outer !== undefined; outer = drawnParent(outer))
+    if (choicesAt(outer, capture)?.shows(outer) === true) found = drawnParent(outer) ?? outer;
+
+  return found;
+}
+
+const cutOff = { overflow: "hidden", overflowX: "hidden", overflowY: "hidden" } as const;
+
+/** The size itself when it fits, or the part of it that a snapshot can hold. */
+function withinLimits(size: Size, omissions: Set<WebSnapshotOmission>): Size {
+  if (size.width <= maxWebSnapshotWidth && size.height <= maxWebSnapshotHeight) return size;
+  omissions.add("the part beyond the size limit");
+
+  return {
+    width: Math.min(size.width, maxWebSnapshotWidth),
+    height: Math.min(size.height, maxWebSnapshotHeight),
+  };
+}
+
 /**
  * Measure an element, the visible part of a page or a whole page. Everything that leaves the page
  * is cleaned here, and the capture stops early when it gets too large or takes too long.
@@ -1507,19 +1863,50 @@ export async function measurePage(
   if (body === null || root === null) return undefined;
   const target = mode === "element" ? (element ?? body) : body;
   const live = source === "live";
+  const omissions = new Set<WebSnapshotOmission>();
+  const sources = live ? findEverywhere(doc, typedSources + ", " + choiceSources) : [];
+  const typedInto = sources.filter(isTypedSource);
+  const beside = placesBeside(typedInto);
+  const { isIn, hide } = repeatedText(typedValues(typedInto));
+
+  /** Every hidden text is named in the message. */
+  const repeated: RepeatedText = {
+    isIn: (text) => {
+      const found = isIn(text);
+
+      if (found) omissions.add(typedText);
+
+      return found;
+    },
+    hide: (text) => {
+      const hidden = hide(text);
+
+      if (hidden !== text) omissions.add(typedText);
+
+      return hidden;
+    },
+  };
 
   const capture: Capture = {
     source,
     page: live && mode === "page",
     ignored,
-    omissions: new Set(),
+    omissions,
     styles: new Map(),
     fonts: readFonts(),
     lists: new WeakMap(),
     pictures: { limited: live, chars: 0 },
+    drawings: { milliseconds: usualDrawingTime },
+    repeated,
+    beside,
+    choices: sources.some((found) => Element.prototype.matches.call(found, choiceSources))
+      ? new Map()
+      : undefined,
     backgrounds: [],
     deadline: performance.now() + (options.longest ?? usualTime),
     nodes: 0,
+    visited: 0,
+    lines: 0,
     chars: 0,
     elements: 0,
     stopped: false,
@@ -1530,16 +1917,22 @@ export async function measurePage(
   const bodyCss = win.getComputedStyle(body);
   const box = boxOf(target);
 
+  const start =
+    mode === "element" ? { x: box.left, y: box.top } : { x: -win.scrollX, y: -win.scrollY };
+
   // Nobody can scroll to what stands before the start of a page.
   const reachable: Clip = !live
     ? everything
     : mode === "viewport"
       ? { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight }
       : {
-          ...everything,
           left: rootCss.direction === "rtl" ? -Infinity : -win.scrollX,
           top: -win.scrollY,
+          right: start.x + maxWebSnapshotWidth,
+          bottom: start.y + maxWebSnapshotHeight,
         };
+
+  const parent = drawnParent(target) ?? frameAround(target);
 
   const place: Place = {
     win,
@@ -1548,14 +1941,15 @@ export async function measurePage(
     display: "block",
     style: initialWebSnapshotStyle,
     css: bodyCss,
-    parent: drawnParent(target),
+    parent,
     clip: reachable,
     outerClip: reachable,
     container: { x: 0, y: 0, width: 0, height: 0 },
     visible: true,
-    editable:
-      doc.designMode === "on" ||
-      Element.prototype.closest.call(target, "[contenteditable], [role='textbox' i]") !== null,
+    opacity: 1,
+    painted: false,
+    typed: live && parent !== undefined && isInTypedPlace(parent, beside),
+    choice: undefined,
     depth: 1,
   };
 
@@ -1570,13 +1964,20 @@ export async function measurePage(
     const outer = win.getComputedStyle(drawnParent(target) ?? target);
     const css = win.getComputedStyle(target);
     const own = readTurn(css);
+    const control = choiceAround(target, capture);
+    const styleAround = styleOf(capture, outer, { display: "", scale: around.scale, doc });
 
     const whole =
       isTurned(around.turn) || isTurned(own.turn)
         ? styledSize(css, box, around.scale * own.scale * zoomOf(target))
         : { width: box.width, height: box.height };
 
-    size = { width: Math.max(1, round(whole.width)), height: Math.max(1, round(whole.height)) };
+    const all = {
+      width: Math.max(1, round(whole.width)),
+      height: Math.max(1, round(whole.height)),
+    };
+
+    size = live ? withinLimits(all, omissions) : all;
 
     const space = {
       ...around,
@@ -1592,24 +1993,32 @@ export async function measurePage(
         ...place,
         space,
         display: outer.display,
-        style: styleOf(capture, outer, { display: "", scale: around.scale, doc }),
+        style: place.typed ? initialWebSnapshotStyle : styleAround,
         css: outer,
+        choice:
+          control === undefined
+            ? undefined
+            : styleOf(capture, win.getComputedStyle(control), { display: "", scale: 1, doc }),
       },
       capture,
     );
 
     const [first] = found;
-    name = nameOf(target, source) ?? localName(target);
+    const isTyped = place.typed || (live && isTypedPlace(target, beside));
+    name = isTyped ? "Typed text" : (nameOf(target, source) ?? localName(target));
 
     node =
       found.length === 1 && first?.kind === "element"
-        ? first
+        ? size === all
+          ? first
+          : { ...first, rect: { ...first.rect, ...size }, style: { ...first.style, ...cutOff } }
         : {
             kind: "element",
             tagName: "DIV",
             name,
             rect: { x: 0, y: 0, ...size },
-            style: initialWebSnapshotStyle,
+            style:
+              size === all ? initialWebSnapshotStyle : { ...initialWebSnapshotStyle, ...cutOff },
             children: found,
           };
   } else {
@@ -1619,19 +2028,25 @@ export async function measurePage(
     if (own.unsupported || isTurned(own.turn))
       capture.omissions.add("skewed, stretched or 3D transforms");
     const scale = own.scale * outer.scale * zoomOf(body);
-    const background = readBackground(bodyCss.backgroundImage, capture.omissions);
-    const around = readBackground(rootCss.backgroundImage, capture.omissions);
+    const typed = place.typed || (live && isTypedPlace(body, beside));
+    const bareBox: Background = { css: "none" };
+
+    const background = typed ? bareBox : readBackground(bodyCss.backgroundImage, capture.omissions);
+
+    const around = typed ? bareBox : readBackground(rootCss.backgroundImage, capture.omissions);
     const bare = background.css === "none" && around.address !== undefined;
     const paint = bare ? around : background;
 
+    const measured = styleOf(capture, bodyCss, {
+      display: "block",
+      scale,
+      doc,
+      backgroundImage: paint.css,
+      extra: readAuthored(body, false),
+    });
+
     const style = {
-      ...styleOf(capture, bodyCss, {
-        display: "block",
-        scale,
-        doc,
-        backgroundImage: paint.css,
-        extra: readAuthored(body, false),
-      }),
+      ...(typed ? typedStyle(measured, measured.fontFamily) : measured),
       ...(mode === "viewport" && { display: "block", overflow: "hidden" }),
     };
 
@@ -1657,18 +2072,20 @@ export async function measurePage(
       parent: body,
       container: { x: 0, y: 0, width: win.innerWidth, height: win.innerHeight },
       visible: bodyCss.visibility === "visible",
+      opacity: ownOpacity(rootCss) * ownOpacity(bodyCss),
+      typed,
     };
 
     const children = captureChildren(drawnChildren(body), inner, capture);
     const host = { css: bodyCss, content: insidePadding(rect, bodyCss, scale), place: inner };
-    const before = capturePseudo(body, "before", host, children, capture);
-    const after = capturePseudo(body, "after", host, children, capture);
+    const before = typed ? undefined : capturePseudo(body, "before", host, children, capture);
+    const after = typed ? undefined : capturePseudo(body, "after", host, children, capture);
 
     if (before !== undefined) children.unshift(before);
 
     if (after !== undefined) children.push(after);
 
-    size =
+    const all =
       mode === "viewport"
         ? { width: win.innerWidth, height: win.innerHeight }
         : live
@@ -1684,11 +2101,14 @@ export async function measurePage(
               ),
             };
 
+    size = live ? withinLimits(all, omissions) : all;
+    const isCut = size !== all;
+
     const page: ElementNode = {
       kind: "element",
       tagName: "BODY",
-      rect: mode === "viewport" ? { x: 0, y: 0, ...size } : rect,
-      style,
+      rect: mode === "viewport" || isCut ? { x: 0, y: 0, ...size } : rect,
+      style: isCut ? { ...style, ...cutOff } : style,
       children,
     };
 
@@ -1704,10 +2124,11 @@ export async function measurePage(
   }
 
   await finishBackgrounds(capture);
-  const total = target.querySelectorAll("*").length + 1;
+  const total = Element.prototype.querySelectorAll.call(target, "*").length + 1;
   const rootColor = rootCss.backgroundColor;
+  const rootImage = readBackground(rootCss.backgroundImage, new Set());
 
-  return {
+  const snapshot: WebSnapshotDocument = {
     version: webSnapshotClipboardVersion,
     mode,
     ...(name !== undefined && { title: name.slice(0, maxWebSnapshotTitleChars) }),
@@ -1715,16 +2136,20 @@ export async function measurePage(
     contentHeight: Math.max(1, size.height),
     htmlBackgroundColor: isTransparent(rootColor) ? canvasColor(doc, win) : rootColor,
     htmlBackgroundImage:
-      readBackground(rootCss.backgroundImage, new Set()).address === undefined
-        ? readBackground(rootCss.backgroundImage, new Set()).css.slice(0, 4_096)
+      rootImage.address === undefined && rootImage.css.length <= longestBackground
+        ? rootImage.css
         : "none",
     ...(mode === "element" && { backdropColor: backdropOf(target, doc, win) }),
     ...(capture.stopped && {
       copied: { elements: capture.elements, total: Math.max(total, capture.elements) },
     }),
-    omissions: Array.from(capture.omissions).slice(0, maxWebSnapshotOmissions),
+    omissions: [],
     body: node,
   };
+
+  const hidden = live ? hideRepeated(snapshot, repeated) : snapshot;
+
+  return { ...hidden, omissions: Array.from(omissions).slice(0, maxWebSnapshotOmissions) };
 }
 
 /** Name of an element for the picker, such as `article.card`. */

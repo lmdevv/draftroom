@@ -160,7 +160,7 @@ test("picks with the mouse and the arrow keys and pastes a card, a navigation ba
     "csrf-secret-999",
   ])
     expect(form.text).not.toContain(secret);
-  expect(form.note).toContain("typed text");
+  expect(form.note).toContain("Text in fields was not copied.");
 
   await Promise.all(
     ["form-email", "form-password", "form-role", "form-notes"].map((name) =>

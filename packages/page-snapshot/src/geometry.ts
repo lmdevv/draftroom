@@ -39,8 +39,12 @@ export type Turn = {
 
 export const upright: Linear = { a: 1, b: 0, c: 0, d: 1 };
 
+/** A page can name any size, and calculations with huge ones end in no number at all. */
+const farthest = 1e7;
+
 export function round(value: number): number {
-  const rounded = Math.round(value * 100) / 100;
+  if (Number.isNaN(value)) return 0;
+  const rounded = Math.round(Math.min(farthest, Math.max(-farthest, value)) * 100) / 100;
 
   return Object.is(rounded, -0) ? 0 : rounded;
 }

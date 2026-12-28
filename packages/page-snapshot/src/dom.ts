@@ -89,6 +89,54 @@ export function isFrame(element: Element): element is HTMLIFrameElement {
   return isHtml(element) && localName(element) === "iframe";
 }
 
+let editableProperty: PropertyDescriptor | undefined;
+
+/** What the browser itself says about an element, in design mode and in frames too. */
+export function isContentEditable(element: HTMLElement): boolean {
+  editableProperty ??= Object.getOwnPropertyDescriptor(HTMLElement.prototype, "isContentEditable");
+
+  return editableProperty?.get?.call(element) === true;
+}
+
+/** The frame that shows the document of an element, when both belong to the same site. */
+export function frameAround(element: Element): Element | undefined {
+  try {
+    return element.ownerDocument.defaultView?.frameElement ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A frame has classes of its own, so `instanceof` would not know its shadow roots. */
+export const isShadowRoot = (root: Node): root is ShadowRoot =>
+  nodeType(root) === fragmentNode && "host" in root;
+
+const allIn = (root: Document | ShadowRoot, selector: string) =>
+  isShadowRoot(root)
+    ? ShadowRoot.prototype.querySelectorAll.call(root, selector)
+    : Document.prototype.querySelectorAll.call(root, selector);
+
+/** Every element of a kind, also inside open shadow roots and frames of the same site. */
+export function findEverywhere(doc: Document, selector: string): readonly Element[] {
+  const found: Element[] = [];
+  const waiting: (Document | ShadowRoot)[] = [doc];
+
+  for (let root = waiting.pop(); root !== undefined; root = waiting.pop()) {
+    for (const element of allIn(root, selector)) found.push(element);
+
+    for (const element of allIn(root, "*")) {
+      const shadow = shadowRootOf(element);
+
+      if (shadow !== null) waiting.push(shadow);
+      const inner = isFrame(element) ? frameContent(element) : undefined;
+
+      if (inner !== undefined) waiting.push(inner.doc);
+    }
+  }
+
+  return found;
+}
+
 /** Moves through a tree without asking the nodes themselves for their neighbors. */
 const walk = (root: Node) => Document.prototype.createTreeWalker.call(document, root);
 
@@ -113,6 +161,16 @@ export function drawnChildren(node: Node): Node[] {
     children.push(child);
 
   return children;
+}
+
+/** Whether an element holds no words. */
+export function isBlank(element: Element): boolean {
+  const walker = Document.prototype.createTreeWalker.call(document, element, NodeFilter.SHOW_TEXT);
+
+  while (walker.nextNode() !== null)
+    if ((walker.currentNode.nodeValue ?? "").trim() !== "") return false;
+
+  return true;
 }
 
 /** Parent as it is drawn, or nothing at the root of the document. */

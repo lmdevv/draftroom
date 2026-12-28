@@ -1,10 +1,31 @@
-export { cleanCss, hasStyleRules, isInlineUrl, isScriptUrl, type CleanCss } from "./clean-css.ts";
+export {
+  cleanCss,
+  hasStyleRules,
+  isInlineUrl,
+  isScriptUrl,
+  mixesTooDeep,
+  nestsColorMixes,
+  withoutMixes,
+  type CleanCss,
+} from "./clean-css.ts";
 
 export { cleanLink } from "./clean-link.ts";
 
 export { cleanSvg } from "./clean-svg.ts";
 
-export { boxOf, drawnChildren, drawnParent, frameContent, isElement, isFrame } from "./dom.ts";
+export { typedText } from "./fields.ts";
+
+export {
+  bodyOf,
+  boxOf,
+  drawnChildren,
+  drawnParent,
+  frameContent,
+  isElement,
+  isFrame,
+} from "./dom.ts";
+
+export { heavyDrawings } from "./drawing-work.ts";
 
 export { fontNames } from "./fonts.ts";
 
@@ -12,4 +33,4 @@ export { round } from "./geometry.ts";
 
 export { elementLabel, measurePage, missingPictures } from "./measure.ts";
 
-export { drawSvg } from "./pictures.ts";
+export { cleanSvgAddress, drawSvg, usualDrawingTime, type DrawingBudget } from "./pictures.ts";

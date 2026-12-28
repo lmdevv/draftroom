@@ -133,7 +133,7 @@ function findSpacing(items: readonly Placed[], room: Placed, named: Spacing): Sp
     .slice(1)
     .map(({ start }, index) => start - (items[index]?.start ?? 0) - (items[index]?.size ?? 0));
 
-  const smallest = Math.min(...gaps, Infinity);
+  const smallest = gaps.reduce((least, gap) => Math.min(least, gap), Infinity);
 
   const even =
     gaps.length > 0
@@ -204,12 +204,11 @@ function growingItems(
     Number(style?.flexGrow ?? 0) > 0 ? [index] : [],
   );
 
-  const fixed = sizes.reduce((sum, size, index) => sum + (growing.includes(index) ? 0 : size), 0);
+  const grows = new Set(growing);
+  const fixed = sizes.reduce((sum, size, index) => sum + (grows.has(index) ? 0 : size), 0);
   const share = (room - fixed - gap * (items.length - 1)) / Math.max(1, growing.length);
 
-  return growing.every((index) => Math.abs((sizes[index] ?? 0) - share) <= 1.5)
-    ? new Set(growing)
-    : new Set();
+  return growing.every((index) => Math.abs((sizes[index] ?? 0) - share) <= 1.5) ? grows : new Set();
 }
 
 function arrangeStack(
@@ -279,7 +278,9 @@ function arrangeStack(
       end = Math.max(end, start + size);
     }
 
-    for (const line of lines) line.sort((a, b) => byPlace.indexOf(a) - byPlace.indexOf(b));
+    const places = new Map(byPlace.map((index, place) => [index, place]));
+
+    for (const line of lines) line.sort((a, b) => (places.get(a) ?? 0) - (places.get(b) ?? 0));
   } else lines.push(byPlace);
 
   const stack = (align: RowAlign, fields: Pick<Layout, "justify" | "gap" | "wrap">): Layout =>
@@ -302,8 +303,8 @@ function arrangeStack(
     for (const [position, line] of lines.entries()) {
       const placed = placedOf(line, along);
       const crossed = placedOf(line, beside);
-      const height = Math.max(...crossed.map(({ size }) => size));
-      const top = Math.min(...crossed.map(({ start }) => start));
+      const height = crossed.reduce((most, { size }) => Math.max(most, size), -Infinity);
+      const top = crossed.reduce((least, { start }) => Math.min(least, start), Infinity);
 
       const align =
         crossNamed === "baseline" || crossNamed === "last baseline" ? "start" : crossNamed;
@@ -346,7 +347,7 @@ function arrangeStack(
   if (spacing === undefined || align === undefined) return undefined;
   const used = placed.reduce((sum, { size }) => sum + size, spacing.gap * (placed.length - 1));
 
-  const crossUsed = Math.max(0, ...placedOf(line, beside).map(({ size }) => size));
+  const crossUsed = placedOf(line, beside).reduce((most, { size }) => Math.max(most, size), 0);
 
   return {
     layout: stack(align, {

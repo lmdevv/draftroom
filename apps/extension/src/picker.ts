@@ -1,5 +1,5 @@
 import { encodeWebSnapshot, type WebSnapshotDocument, type WebSnapshotMode } from "@draftroom/core";
-import { elementLabel, measurePage } from "@draftroom/page-snapshot";
+import { elementLabel, measurePage, typedText } from "@draftroom/page-snapshot";
 import { Effect, Match } from "effect";
 import { pickerStyles } from "./picker-style.ts";
 import {
@@ -14,10 +14,15 @@ import {
 /** Active picker session controller returned by {@link startPicker}. */
 export type PickerSession = {
   readonly stop: () => void;
+  /** Whether a person can see the picker. A page can remove or hide it. */
+  readonly isShown: () => boolean;
 };
 
-/** Puts a snapshot on the clipboard outside the page. */
-export type WriteSnapshot = (text: string) => Promise<boolean>;
+/**
+ * Puts a snapshot on the clipboard outside the page. `isWaiting` turns false when the person
+ * cancels, and nothing may be written from then on.
+ */
+export type WriteSnapshot = (text: string, isWaiting: () => boolean) => Promise<boolean>;
 
 const htmlNamespace = "http://www.w3.org/1999/xhtml";
 
@@ -84,6 +89,8 @@ function showToast(doc: Document, title: string, note: string, failed = false): 
 
 /** What the person should know about a snapshot before pasting it. */
 function noteFor({ copied, omissions }: WebSnapshotDocument): string {
+  const losses = omissions.filter((label) => label !== typedText);
+
   const parts = [
     ...(copied === undefined
       ? []
@@ -94,7 +101,10 @@ function noteFor({ copied, omissions }: WebSnapshotDocument): string {
             String(copied.total) +
             " elements. Pick a smaller part to get the rest.",
         ]),
-    ...(omissions.length === 0 ? [] : ["Not copied: " + omissions.join(", ") + "."]),
+    ...(losses.length === 0 ? [] : ["Not copied: " + losses.join(", ") + "."]),
+    ...(losses.length === omissions.length
+      ? []
+      : ["Text in fields was not copied. The page may show it in other places."]),
   ];
 
   return parts.length === 0 ? "Paste it in Draftroom to get editable layers." : parts.join(" ");
@@ -146,6 +156,9 @@ export function startPicker(
   // Keys go to the page inside a frame as long as the frame has the focus.
   if (focused !== null && focused.localName === "iframe") cover.focus({ preventScroll: true });
 
+  const isWaiting = () => state === "copying";
+  const isShown = () => host.isConnected && host.checkVisibility();
+
   const draw = () => {
     const shown = target !== undefined;
     highlight.style.display = shown ? "block" : "none";
@@ -175,6 +188,14 @@ export function startPicker(
     onFinished?.();
   };
 
+  /** Whether the page took the picker away. Its clicks and keys belong to the page again then. */
+  const isGone = () => {
+    if (isShown()) return false;
+    stop();
+
+    return true;
+  };
+
   const copy = async (mode: WebSnapshotMode, element?: Element) => {
     if (state !== "picking") return;
     state = "copying";
@@ -194,7 +215,14 @@ export function startPicker(
 
       if (snapshot === undefined) throw new Error("Nothing to copy.");
       const text = await Effect.runPromise(encodeWebSnapshot(snapshot));
-      const copied = await write(text);
+
+      // The keys and clicks that came while the page was measured are only read now.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      if (!isWaiting()) return;
+      const copied = await write(text, isWaiting);
+
+      if (!copied && !isWaiting()) return;
       stop();
 
       if (!copied) {
@@ -212,6 +240,7 @@ export function startPicker(
 
       showToast(doc, "Copied " + name + " for Draftroom", noteFor(snapshot));
     } catch {
+      if (!isWaiting()) return;
       stop();
       showToast(doc, "Could not copy this part", "Pick a smaller part of the page.", true);
     }
@@ -230,7 +259,6 @@ export function startPicker(
 
   const pressKey = (key: string, command: boolean) =>
     Match.value(key).pipe(
-      Match.when("Escape", () => stop()),
       Match.when("Enter", () => {
         if (command) void copy("page");
         else if (target !== undefined) void copy("element", target);
@@ -258,7 +286,14 @@ export function startPicker(
   const options = { capture: true, signal: controller.signal } as const;
 
   const onPage = (names: readonly string[], listener: (event: Event) => void) => {
-    for (const name of names) win.addEventListener(name, listener, options);
+    for (const name of names)
+      win.addEventListener(
+        name,
+        (event) => {
+          if (!isGone()) listener(event);
+        },
+        options,
+      );
   };
 
   // The page gets neither the click nor the parts that come before and after it.
@@ -284,7 +319,7 @@ export function startPicker(
   win.addEventListener(
     "mousemove",
     (event) => {
-      if (!event.isTrusted || state !== "picking") return;
+      if (!event.isTrusted || isGone() || state !== "picking") return;
       const hit = isOver(toolbar, event) ? undefined : aim(event);
 
       if (hit === undefined || hit === target) return;
@@ -299,7 +334,7 @@ export function startPicker(
   win.addEventListener(
     "click",
     (event) => {
-      if (!event.isTrusted) return;
+      if (!event.isTrusted || isGone()) return;
       const ours = isOurs(event);
       hold(event);
 
@@ -321,8 +356,10 @@ export function startPicker(
   win.addEventListener(
     "keydown",
     (event) => {
-      if (!event.isTrusted || !keys.has(event.key)) return;
+      if (!event.isTrusted || !keys.has(event.key) || isGone()) return;
       hold(event);
+
+      if (event.key === "Escape") stop();
 
       if (state === "picking") pressKey(event.key, event.metaKey || event.ctrlKey);
     },
@@ -334,8 +371,17 @@ export function startPicker(
   });
 
   onPage(["scroll", "resize"], draw);
+  win.addEventListener("pagehide", stop, options);
+
+  // The page may take away the picker with everything around it.
+  const observer = new MutationObserver(() => {
+    if (!host.isConnected) stop();
+  });
+
+  observer.observe(doc, { childList: true, subtree: true });
+  controller.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   target = innerElement(doc.body) ?? doc.body;
   draw();
 
-  return { stop };
+  return { stop, isShown };
 }

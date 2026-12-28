@@ -111,6 +111,7 @@ import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts"
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
+import { importProblem } from "./import-limits.ts";
 import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
@@ -1190,6 +1191,9 @@ function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosse
 
 /** A page that cannot be saved would be gone after the next reload. */
 const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
+  const problem = importProblem(layers);
+
+  if (problem !== undefined) return yield* new SnapshotImportError({ reason: problem });
   const { localFileOpen } = yield* SubscriptionRef.get(state);
 
   const saves = !localFileOpen || hasStorageRoom(JSON.stringify(layers).length);

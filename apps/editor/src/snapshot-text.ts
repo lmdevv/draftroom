@@ -55,7 +55,8 @@ export type Paragraph = {
   readonly whole: boolean;
 };
 
-const clear = /(?:,\s*0(?:\.0+)?|\/\s*0%?)\)$/;
+/** The fourth number of a color is zero. The third one is zero in black as well. */
+const clear = /^[^,]*(?:,[^,]*){2},\s*0(?:\.0+)?%?\s*\)$|\/\s*0(?:\.0+)?%?\s*\)$/;
 
 const hasColor = (color: string) => color !== "" && color !== "transparent" && !clear.test(color);
 
@@ -178,6 +179,15 @@ function runStyle(
   return href === undefined ? run : { ...run, href };
 }
 
+/** A regular expression would search the whole text again for every line. */
+function withoutLastSpaces(text: string): string {
+  let end = text.length;
+
+  while (text[end - 1] === " ") end -= 1;
+
+  return text.slice(0, end);
+}
+
 /** Join parts of a text. Spaces that meet become one, as they do on a page. */
 function joinText(parts: readonly Part[], base: WebSnapshotStyle) {
   const keep = preserves(base) && base.whiteSpace !== "pre-line";
@@ -187,9 +197,9 @@ function joinText(parts: readonly Part[], base: WebSnapshotStyle) {
   for (const part of parts) {
     let added = part.breaks === true ? part.text : collapse(part.text, part.style);
 
-    if (!keep && /[ \n]$/.test(text)) added = added.replace(/^ +/, "");
+    if (!keep && (text.endsWith(" ") || text.endsWith("\n"))) added = added.replace(/^ +/, "");
 
-    if (!keep && added.startsWith("\n")) text = text.replace(/ +$/, "");
+    if (!keep && added.startsWith("\n")) text = withoutLastSpaces(text);
     const start = text.length;
     text += added;
     const style = runStyle(part.style, base, part.href);
@@ -218,20 +228,25 @@ export function lineHeightOf(style: WebSnapshotStyle, letters: number): number {
   return pixels(style.lineHeight) ?? letters;
 }
 
-type Row = { middle: number; fragments: Fragment[] };
+type Row = { readonly fragments: Fragment[] };
 
 function rowsOf(fragments: readonly Fragment[]): readonly Row[] {
   const rows: Row[] = [];
+  /** Middles of the rows by themselves, as every line looks through them. */
+  const middles: number[] = [];
 
   for (const fragment of fragments) {
     const middle = fragment.rect.y + fragment.rect.height / 2;
+    const reach = Math.max(4, fragment.rect.height * 0.45);
+    let at = middles.length - 1;
 
-    const row = rows.findLast(
-      (other) => Math.abs(other.middle - middle) < Math.max(4, fragment.rect.height * 0.45),
-    );
+    while (at >= 0 && Math.abs((middles[at] ?? 0) - middle) >= reach) at -= 1;
+    const row = rows[at];
 
-    if (row === undefined) rows.push({ middle, fragments: [fragment] });
-    else row.fragments.push(fragment);
+    if (row === undefined) {
+      rows.push({ fragments: [fragment] });
+      middles.push(middle);
+    } else row.fragments.push(fragment);
   }
 
   return rows;
@@ -240,15 +255,19 @@ function rowsOf(fragments: readonly Fragment[]): readonly Row[] {
 const endOf = ({ x, width }: WebSnapshotRect) => x + width;
 
 function bounds(rects: readonly WebSnapshotRect[]): WebSnapshotRect {
-  const x = Math.min(...rects.map((rect) => rect.x));
-  const y = Math.min(...rects.map((rect) => rect.y));
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
 
-  return {
-    x,
-    y,
-    width: round(Math.max(...rects.map(endOf)) - x),
-    height: round(Math.max(...rects.map((rect) => rect.y + rect.height)) - y),
-  };
+  for (const { x, y, width, height } of rects) {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x + width);
+    bottom = Math.max(bottom, y + height);
+  }
+
+  return { x: left, y: top, width: round(right - left), height: round(bottom - top) };
 }
 
 /** Box of the lines, which reaches above and below the letters, or beside them in vertical text. */
@@ -272,8 +291,19 @@ function lineBox(
   return { ...letters, y: round(letters.y - extra / 2), height: round(letters.height + extra) };
 }
 
-/** Pieces of one line that stand next to each other and can share a layer. */
-function piecesOfRow({ fragments }: Row, walls: readonly WebSnapshotRect[]): readonly Fragment[][] {
+/** Comparisons of texts with boxes in one paragraph. More would take a noticeable time. */
+const mostComparisons = 1_000_000;
+
+/**
+ * Pieces of one line that stand next to each other and can share a layer.
+ *
+ * @param walls - Boxes that end a piece, or nothing when they are too many to look at. Every
+ *   fragment is a piece of its own then, which looks the same.
+ */
+function piecesOfRow(
+  { fragments }: Row,
+  walls: readonly WebSnapshotRect[] | undefined,
+): readonly Fragment[][] {
   const pieces: Fragment[][] = [];
 
   for (const fragment of fragments.toSorted((a, b) => a.rect.x - b.rect.x)) {
@@ -283,6 +313,7 @@ function piecesOfRow({ fragments }: Row, walls: readonly WebSnapshotRect[]): rea
     const separate =
       piece === undefined ||
       before === undefined ||
+      walls === undefined ||
       differs(before.style, fragment.style) ||
       Math.abs(fragment.rect.x - endOf(before.rect)) > 1.5 ||
       walls.some((wall) => holds(wall, before.rect) !== holds(wall, fragment.rect));
@@ -328,7 +359,10 @@ const afterSpace = (rect: WebSnapshotRect, { lead, style }: Fragment): WebSnapsh
 });
 
 /** Cut a text into layers that stand exactly where the page showed them. */
-function cutText(rows: readonly Row[], walls: readonly WebSnapshotRect[]): readonly TextPiece[] {
+function cutText(
+  rows: readonly Row[],
+  walls: readonly WebSnapshotRect[] | undefined,
+): readonly TextPiece[] {
   const found: { rows: Fragment[][]; rect: WebSnapshotRect; style: WebSnapshotStyle }[] = [];
 
   for (const row of rows) {
@@ -491,7 +525,9 @@ export function readParagraph(
   if (!whole) {
     const walls = boxes.flatMap((box) => box.lines ?? [box.rect]);
 
-    return { text: cutText(rows, walls), boxes, atoms, whole: false };
+    const few = walls.length * fragments.length <= mostComparisons;
+
+    return { text: cutText(rows, few ? walls : undefined), boxes, atoms, whole: false };
   }
 
   const letters = first.rect.height;

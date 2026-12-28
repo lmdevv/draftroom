@@ -44,9 +44,53 @@ const maxInputTextChars = 4_096;
 
 const maxOmissionChars = 200;
 
-const maxViewportSpan = 16_384;
+/** Widest page or element in pixels. A copy ends there. */
+export const maxWebSnapshotWidth = 16_384;
 
-const maxContentSpan = 65_536;
+/** Highest page or element in pixels. A copy ends there. */
+export const maxWebSnapshotHeight = 65_536;
+
+/** Maximum number of lines that all texts and wrapped elements of one snapshot name together. */
+export const maxWebSnapshotLines = 20_000;
+
+/** Farther away than any browser puts a box, and near enough to calculate with. */
+const farthest = 1e8;
+
+/** Elements of the largest page that the message still names. */
+const mostElements = 10_000_000;
+
+const omissionLabels = [
+  "background pictures that were not loaded",
+  "choices in forms",
+  "deeply nested elements",
+  "embedded frames",
+  "external assets",
+  "external images",
+  "external stylesheets",
+  "frames from other sites",
+  "further background pictures",
+  "icons from another file",
+  "large pictures",
+  "oversized SVG elements",
+  "PDF documents",
+  "picture bullets",
+  "pictures from other sites",
+  "pictures in generated content",
+  "pictures that were not loaded",
+  "scripts",
+  "skewed, stretched or 3D transforms",
+  "slow styles",
+  "text in fields",
+  "the part beyond the size limit",
+  "unsupported media",
+  "unsupported SVG elements",
+  "videos and canvas drawings",
+] as const;
+
+/** What a snapshot can name as left out. The message shows these words, and no others. */
+export type WebSnapshotOmission = (typeof omissionLabels)[number];
+
+const knownOmissions: ReadonlySet<string> = new Set(omissionLabels);
 
 /** HTML tag names that are never allowed in a serialized snapshot tree. */
 export const forbiddenWebSnapshotTags: ReadonlySet<string> = new Set([
@@ -78,7 +122,9 @@ const optionalBoundedCss = Schema.optionalKey(boundedCss);
 
 const boundedName = Schema.String.check(Schema.isMaxLength(maxWebSnapshotTitleChars));
 
-const nonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -farthest, maximum: farthest }));
+
+const span = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: farthest }));
 
 const positiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -90,10 +136,10 @@ const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** Viewport- or root-relative bounding box of a captured DOM node. */
 export const WebSnapshotRect = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: nonNegativeFinite,
-  height: nonNegativeFinite,
+  x: coordinate,
+  y: coordinate,
+  width: span,
+  height: span,
 });
 
 export type WebSnapshotRect = typeof WebSnapshotRect.Type;
@@ -418,8 +464,8 @@ const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const documentFields = {
   mode: Schema.Literals(webSnapshotModes),
   title: Schema.optionalKey(boundedName),
-  viewportWidth: positiveFinite.check(Schema.isLessThanOrEqualTo(maxViewportSpan)),
-  contentHeight: positiveFinite.check(Schema.isLessThanOrEqualTo(maxContentSpan)),
+  viewportWidth: positiveFinite.check(Schema.isLessThanOrEqualTo(maxWebSnapshotWidth)),
+  contentHeight: positiveFinite.check(Schema.isLessThanOrEqualTo(maxWebSnapshotHeight)),
   htmlBackgroundColor: boundedCss,
   htmlBackgroundImage: boundedCss,
   /** Color behind a picked element that has no background of its own. */
@@ -439,7 +485,7 @@ export interface WebSnapshotDocument extends Schema.Schema.Type<typeof DocumentF
   readonly body: WebSnapshotElementNode;
 }
 
-const wireRect = Schema.Tuple([Schema.Finite, Schema.Finite, nonNegativeFinite, nonNegativeFinite]);
+const wireRect = Schema.Tuple([coordinate, coordinate, span, span]);
 
 type WireRect = typeof wireRect.Type;
 
@@ -464,7 +510,7 @@ const WireNode = Schema.Union([
     ...wirePlace,
     text: Schema.String.check(Schema.isMaxLength(maxWebSnapshotTextChars)),
     lines: Schema.optionalKey(Schema.Array(Schema.Tuple([count, wireRect]))),
-    lead: Schema.optionalKey(nonNegativeFinite),
+    lead: Schema.optionalKey(span),
   }),
   Schema.Struct({ kind: Schema.Literal("break"), ...wirePlace }),
   Schema.Struct({
@@ -606,8 +652,9 @@ function toWire(doc: WebSnapshotDocument): Omit<WireDocument, "nodes"> & {
 const badTree = () => new WebSnapshotError({ reason: "Snapshot nodes do not form a tree." });
 
 const fromWire = Effect.fnUntraced(function* (wire: WireDocument) {
-  const { styles: changed, images, nodes, ...fields } = wire;
+  const { styles: changed, images, nodes, copied, omissions, ...fields } = wire;
   let imageChars = 0;
+  let lineCount = 0;
 
   const styles = yield* Effect.forEach(changed, (values) =>
     decodeStyle({ ...initialWebSnapshotStyle, ...values }),
@@ -627,6 +674,10 @@ const fromWire = Effect.fnUntraced(function* (wire: WireDocument) {
     if (position === 0 ? node.parent !== -1 : siblings === undefined || node.parent >= position)
       return yield* badTree();
     depths[position] = depth;
+
+    if ("lines" in node) lineCount += node.lines.length;
+
+    if (lineCount > maxWebSnapshotLines) return yield* badTree();
     const rect = fromWireRect(node.rect);
     let built: WebSnapshotNode;
 
@@ -680,7 +731,18 @@ const fromWire = Effect.fnUntraced(function* (wire: WireDocument) {
 
   if (body === undefined) return yield* badTree();
 
-  return { ...fields, body } satisfies WebSnapshotDocument;
+  // These end up in a message of Draftroom, so nobody else may write it.
+  const counted =
+    copied !== undefined && copied.elements <= copied.total && copied.total <= mostElements;
+
+  return {
+    ...fields,
+    ...(counted && { copied }),
+    omissions: Array.from(
+      new Set(omissions.map((label) => (knownOmissions.has(label) ? label : "other content"))),
+    ),
+    body,
+  } satisfies WebSnapshotDocument;
 });
 
 const invalid = () =>

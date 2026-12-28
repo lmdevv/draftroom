@@ -1,5 +1,7 @@
-import { isRasterDataUrl, maxWebSnapshotSvgChars } from "@draftroom/core";
-import { cleanCss, isScriptUrl } from "./clean-css.ts";
+import { isRasterDataUrl, maxWebSnapshotSvgChars, type WebSnapshotOmission } from "@draftroom/core";
+import { cleanCss, isScriptUrl, nestsColorMixes } from "./clean-css.ts";
+import { isLightDrawing } from "./drawing-work.ts";
+import { alphaOf, faintest } from "./visibility-values.ts";
 
 /** Namespace of SVG elements. */
 export const svgNamespace = "http://www.w3.org/2000/svg";
@@ -91,14 +93,62 @@ function isElement(node: Node): node is Element {
   return node.nodeType === elementNode;
 }
 
+/** Value that an element sets itself, in an attribute or in its own style. */
+function ownValue(element: Element, name: string): string {
+  const style = element.getAttribute("style") ?? "";
+  const written = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;!]+)`, "i").exec(style)?.[1];
+
+  return (written ?? element.getAttribute(name) ?? "").trim();
+}
+
+/** Whether an element hides a text by itself. Rules of a style sheet are not looked at. */
+function hidesText(element: Element): boolean {
+  const isFaint = (name: string) => {
+    const value = Number.parseFloat(ownValue(element, name));
+
+    return Number.isFinite(value) && value < faintest;
+  };
+
+  const isEmpty = (name: string) =>
+    ownValue(element, name) === "none" || alphaOf(ownValue(element, name) || "black") < faintest;
+
+  return (
+    isFaint("opacity") ||
+    ownValue(element, "display") === "none" ||
+    ownValue(element, "visibility") === "hidden" ||
+    (textElements.has(element.localName) &&
+      (isFaint("fill-opacity") || isEmpty("fill")) &&
+      (ownValue(element, "stroke") === "" || isEmpty("stroke")))
+  );
+}
+
+/** A drawing inside the style of a drawing would have to be cleaned again and again. */
+const withoutDrawing = () => undefined;
+
+/** What a copy of a page adds to the cleaning. */
+export type PageDrawing = {
+  /** Replaces what a person typed. */
+  readonly hide: (text: string) => string;
+};
+
 /**
  * Rebuild a drawing from the elements and attributes that only draw. The result is a new document,
  * so nothing unknown can slip through, and it loads and runs nothing.
  *
- * @returns Nothing when the markup is not a drawing or is too long.
+ * @param page - Given for a page of a visitor. Text that nobody sees is left out then.
+ * @returns Nothing when the markup is not a drawing, is too long or would take too long to draw.
  */
-export function cleanSvg(markup: string, omissions: Set<string>): string | undefined {
-  if (markup.length > maxWebSnapshotSvgChars) {
+export function cleanSvg(
+  markup: string,
+  omissions: Set<WebSnapshotOmission>,
+  page?: PageDrawing,
+): string | undefined {
+  // Entities could multiply the markup or hide what it holds.
+  if (
+    markup.length > maxWebSnapshotSvgChars ||
+    /<!ENTITY/i.test(markup) ||
+    nestsColorMixes(markup)
+  ) {
     omissions.add("oversized SVG elements");
 
     return undefined;
@@ -132,7 +182,7 @@ export function cleanSvg(markup: string, omissions: Set<string>): string | undef
         continue;
       }
 
-      const cleaned = cleanCss(value);
+      const cleaned = cleanCss(value, withoutDrawing);
 
       for (const label of cleaned.omissions) omissions.add(label);
       to.setAttribute(name, cleaned.css.trim());
@@ -143,11 +193,11 @@ export function cleanSvg(markup: string, omissions: Set<string>): string | undef
         const text = child.nodeValue ?? "";
 
         if (from.localName !== "style") {
-          to.append(output.createTextNode(text));
+          to.append(output.createTextNode(page === undefined ? text : page.hide(text)));
           continue;
         }
 
-        const cleaned = cleanCss(text);
+        const cleaned = cleanCss(text, withoutDrawing);
 
         for (const label of cleaned.omissions) omissions.add(label);
         to.append(output.createTextNode(cleaned.css));
@@ -162,10 +212,17 @@ export function cleanSvg(markup: string, omissions: Set<string>): string | undef
         continue;
       }
 
+      if (page !== undefined && hidesText(child)) continue;
       const copy = output.createElementNS(svgNamespace, child.localName);
       to.append(copy);
       waiting.push([child, copy]);
     }
+  }
+
+  if (!isLightDrawing(output)) {
+    omissions.add("oversized SVG elements");
+
+    return undefined;
   }
 
   return new XMLSerializer().serializeToString(output.documentElement);
