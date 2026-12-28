@@ -1103,6 +1103,17 @@ export const ColorTokenRecord = Schema.Struct({
   value: ColorToken.fields.value,
   overrides: Schema.optionalKey(colorOverrides),
   order: OrderKey,
+  /**
+   * The deleted token that this one followed, and the colors that it left. An undo of the deletion
+   * gives the alias back while they are still the same.
+   */
+  ended: Schema.optionalKey(
+    Schema.Struct({
+      alias: ColorTokenId,
+      value: ColorToken.fields.value,
+      overrides: Schema.optionalKey(colorOverrides),
+    }),
+  ),
 });
 
 export type ColorTokenRecord = typeof ColorTokenRecord.Type;

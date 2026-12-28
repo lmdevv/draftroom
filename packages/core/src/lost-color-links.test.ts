@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Schema, Struct } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import { firstFill } from "./collab-fills.ts";
 import {
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
+  changeColorToken,
   ClientId,
   ColorTokenId,
   defaultShaderFill,
@@ -816,6 +817,274 @@ describe("the place of a link that comes back", () => {
     assert.deepStrictEqual(layer.fillStack?.above, [extra({ fill: "#ff0000", fillToken: ink })]);
     assert.deepStrictEqual(layer.fillStack?.below, [added]);
   });
+
+  it("tells a fill above the main one from an equal one below in an override", () => {
+    const part = LayerId.make("solid");
+    const one = LayerId.make("one");
+
+    const inOne = (room: Replica) =>
+      normalizeReplica(room).pages[0].layers.find(
+        (layer) => layer.parent === one && layer.sourceNodeId === part,
+      );
+
+    const base = designToReplica(startColorRoom(true));
+    const target = inOne(base)?.id;
+    assert.isDefined(target);
+    const linked = extra({ fill: "#112233", fillToken: ink });
+    const free = extra({ fill: "#112233" });
+
+    const { room: start } = edit(
+      base,
+      change(target, { fillStack: { above: [free], below: [linked] } }),
+    );
+
+    const deleted = edit(start, deleteInk);
+
+    // The one above gets a link of its own before the undo.
+    const sea = extra({ fill: "#008899", fillToken: ColorTokenId.make("sea") });
+
+    const since = edit(
+      deleted.room,
+      change(target, { fillStack: { above: [sea], below: [free] } }),
+    );
+
+    const back = inOne(undoOf(since.room, deleted.undo).room);
+
+    assert.deepStrictEqual(back?.fillStack, { above: [sea], below: [linked] });
+  });
+});
+
+const brand = ColorTokenId.make("brand");
+
+const leaf = ColorTokenId.make("leaf");
+
+/** Brand follows Ink, whose color is red by now. A layer follows both of them. */
+function aliasedRoom(): Replica {
+  const { room } = edit(recoloredRoom(), (file) => ({
+    ...file,
+    colorTokens: [
+      ...(file.colorTokens ?? []),
+      { id: brand, name: "Brand", alias: ink, value: "#ff0000" },
+      { id: leaf, name: "Leaf", value: "#00ff00" },
+    ],
+  }));
+
+  return edit(
+    room,
+    change(card, { fillToken: brand, border: { width: 1, color: "#ff0000", colorToken: ink } }),
+  ).room;
+}
+
+const tokenIn = (room: Replica, id: ColorTokenId) =>
+  normalizeReplica(room).colorTokens?.find((token) => token.id === id);
+
+function followed(room: Replica) {
+  const { border, shadows } = layerIn(room);
+
+  return [border?.colorToken, shadows?.[0]?.colorToken, pageFill(room)?.colorToken];
+}
+
+describe("a place that followed two tokens, both deleted by now", () => {
+  it("only goes back to the later one, on a layer and on a page", () => {
+    const { room: start } = edit(aliasedRoom(), (file) => ({
+      ...file,
+      colorTokens: [
+        ...(file.colorTokens ?? []).filter(({ id }) => id === ink),
+        { id: leaf, name: "Leaf", value: "#ff0000" },
+      ],
+    }));
+
+    const [page] = Object.values(start.pages);
+    assert.isDefined(page);
+
+    /** Give a border, a shadow and the page a link to a token that has the color they show. */
+    const follow = (room: Replica, token: ColorTokenId) =>
+      send(room, {
+        ops: [
+          {
+            op: "layer.set",
+            id: card,
+            set: { field: "border", value: { width: 1, color: "#ff0000", colorToken: token } },
+          },
+          {
+            op: "layer.set",
+            id: card,
+            set: { field: "shadows", value: [shadow(4, { color: "#ff0000", colorToken: token })] },
+          },
+          {
+            op: "page.fill",
+            id: page.id,
+            value: { color: "#ff0000", colorToken: token, opacity: 1 },
+          },
+        ],
+      });
+
+    const first = edit(follow(start, ink), deleteInk);
+
+    const second = edit(follow(first.room, leaf), (file) =>
+      deleteTokens(file, [{ family: "color", id: leaf }]),
+    );
+
+    const withInk = undoOf(second.room, first.undo).room;
+    assert.deepStrictEqual(followed(withInk), [undefined, undefined, undefined]);
+    assert.deepStrictEqual(followed(undoOf(withInk, second.undo).room), [leaf, leaf, leaf]);
+
+    const withLeaf = undoOf(second.room, second.undo).room;
+    assert.deepStrictEqual(followed(undoOf(withLeaf, first.undo).room), [leaf, leaf, leaf]);
+  });
+});
+
+describe("a color token that follows a deleted one", () => {
+  const pointAtLeaf: SyncPatch["ops"] = [{ op: "colorToken.alias", id: brand, value: leaf }];
+
+  const paintBlue: SyncPatch["ops"] = [{ op: "colorToken.value", id: brand, value: "#0000ff" }];
+
+  it("keeps the color it showed, and follows the token again after an undo", () => {
+    const start = aliasedRoom();
+    const deleted = edit(start, deleteInk);
+
+    assert.deepStrictEqual(deleted.patch.ops, [{ op: "colorToken.alive", id: ink, value: false }]);
+    assert.deepStrictEqual(tokenIn(deleted.room, brand), {
+      id: brand,
+      name: "Brand",
+      value: "#ff0000",
+    });
+
+    const undone = undoOf(throughTheSavedForm(deleted.room), deleted.undo);
+    assert.deepStrictEqual(normalizeReplica(undone.room), normalizeReplica(start));
+
+    // A redo leaves the color that is shown now.
+    const recolored = send(undone.room, {
+      ops: [{ op: "colorToken.value", id: ink, value: "#0000ff" }],
+    });
+
+    const redone = undoOf(recolored, undone.inverse).room;
+    assert.strictEqual(tokenIn(redone, brand)?.value, "#0000ff");
+    assert.strictEqual(layerIn(redone).fill, "#0000ff");
+  });
+
+  it("keeps what someone else made of it, also when the undo has not seen that", () => {
+    const deleted = edit(aliasedRoom(), deleteInk);
+    const { patch: undo } = undoOf(deleted.room, deleted.undo);
+
+    for (const ops of [pointAtLeaf, paintBlue]) {
+      const changed = send(deleted.room, { ops });
+      const unseen = normalizeReplica(applyPatch(changed, undo));
+      const seen = normalizeReplica(undoOf(changed, deleted.undo).room);
+      const kept = tokenIn(changed, brand);
+
+      assert.deepStrictEqual(unseen, seen);
+      assert.deepStrictEqual(
+        unseen.colorTokens?.find(({ id }) => id === brand),
+        kept,
+      );
+    }
+  });
+
+  it("does not take a color that someone gave the deleted token at the same time", () => {
+    const start = aliasedRoom();
+    const deleted = edit(start, deleteInk);
+
+    const recolor = diffReplica(
+      start,
+      settleEdit(
+        normalizeReplica(start),
+        Effect.runSync(
+          changeColorToken(normalizeReplica(start), { kind: "edit", id: ink, value: "#0000ff" }),
+        ),
+        false,
+      ),
+      opId("ben"),
+    );
+
+    assert.deepStrictEqual(recolor.ops, [{ op: "colorToken.value", id: ink, value: "#0000ff" }]);
+
+    const colors = (order: readonly SyncPatch[]) => {
+      const { fill, border } = layerIn(
+        order.reduce((room, patch) => applyPatch(room, patch), start),
+      );
+
+      return [fill, border?.color];
+    };
+
+    assert.deepStrictEqual(colors([deleted.patch, recolor]), ["#ff0000", "#ff0000"]);
+    assert.deepStrictEqual(colors([recolor, deleted.patch]), ["#0000ff", "#0000ff"]);
+  });
+
+  it("is spelled out for older apps, and remembered for a server that forgets it", () => {
+    const start = send(aliasedRoom(), {
+      ops: [{ op: "colorToken.value", id: ink, value: "#0000ff" }],
+    });
+
+    const deleted = edit(start, deleteInk);
+
+    assert.deepStrictEqual(explicitPatch(start, deleted.patch).ops.slice(0, 3), [
+      { op: "colorToken.alive", id: ink, value: false },
+      { op: "colorToken.alias", id: brand, value: null },
+      { op: "colorToken.value", id: brand, value: "#0000ff" },
+    ]);
+
+    const { patch } = undoOf(deleted.room, deleted.undo);
+
+    assert.deepStrictEqual(explicitPatch(deleted.room, patch).ops.slice(0, 2), [
+      { op: "colorToken.alive", id: ink, value: true },
+      { op: "colorToken.alias", id: brand, value: ink },
+    ]);
+
+    const forgetful: Replica = {
+      ...deleted.room,
+      colorTokens: Object.fromEntries(
+        Object.values(deleted.room.colorTokens).map((token) => [
+          token.id,
+          Struct.omit(token, ["ended"]),
+        ]),
+      ),
+      layers: Object.fromEntries(
+        Object.values(deleted.room.layers).map((layer) => [
+          layer.id,
+          Struct.omit(layer, ["ended"]),
+        ]),
+      ),
+    };
+
+    assert.deepStrictEqual(
+      normalizeReplica(undoOf(forgetful, deleted.undo).room),
+      normalizeReplica(start),
+    );
+  });
+
+  it("gives each of two equal places its own token back when both tokens went together", () => {
+    const stop = { position: 50, color: "#ff0000", opacity: 1 };
+
+    const fill: Layer["fill"] = {
+      kind: "linear",
+      angle: 0,
+      stops: [
+        { ...stop, colorToken: brand },
+        { ...stop, colorToken: ink },
+      ],
+    };
+
+    const { room: start } = edit(aliasedRoom(), (file) =>
+      reviseLayers(file, (layer) => ({ ...Struct.omit(layer, ["fillToken"]), fill })),
+    );
+
+    const deleted = edit(start, (file) =>
+      deleteTokens(file, [
+        { family: "color", id: ink },
+        { family: "color", id: brand },
+      ]),
+    );
+
+    const back = layerIn(undoOf(deleted.room, deleted.undo).room).fill;
+    assert.isTrue(isGradient(back));
+
+    if (isGradient(back))
+      assert.deepStrictEqual(
+        back.stops.map(({ colorToken }) => colorToken),
+        [brand, ink],
+      );
+  });
 });
 
 describe("instances of a component when a deleted token returns", () => {
@@ -906,6 +1175,30 @@ describe("instances of a component when a deleted token returns", () => {
 });
 
 describe("one edit that deletes a color token and more", () => {
+  it("leaves one color, also for an edit that arrives later with the link", () => {
+    const { room: start } = edit(recoloredRoom(styled), (file) => ({
+      ...file,
+      themeModes: [{ id: dark, name: "Dark" }],
+      themeMode: dark,
+      colorTokens: [
+        { id: ink, name: "Ink", value: "#ff0000", overrides: [{ modeId: dark, value: "#eeddcc" }] },
+      ],
+    }));
+
+    const border = layerIn(start).border;
+    assert.isDefined(border);
+    assert.strictEqual(border.color, "#eeddcc");
+    const offline = edit(start, change(card, { border: { ...border, width: 8 } })).patch;
+
+    const deleted = edit(start, (file) =>
+      Struct.omit(deleteInk(file), ["themeMode", "themeModes"]),
+    ).room;
+
+    assert.strictEqual(layerIn(deleted).border?.color, "#eeddcc");
+    const late = layerIn(applyPatch(deleted, offline)).border;
+    assert.deepStrictEqual([late?.width, late?.color, late?.colorToken], [8, "#eeddcc", undefined]);
+  });
+
   it("gets its links back after a theme mode went in the same edit", () => {
     const plain = recoloredRoom({ fill: "#112233", fillToken: ink });
 

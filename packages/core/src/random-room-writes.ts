@@ -2,6 +2,7 @@ import { Predicate, Schema, Struct } from "effect";
 import { readRows } from "./collab-fills.ts";
 import type { LayerRecord, Replica } from "./collab-schema.ts";
 import type { LayerId } from "./model.ts";
+import type { DesignFile } from "./pages.ts";
 
 /**
  * Who wrote each value of a room last, for a test of undo.
@@ -93,12 +94,56 @@ const isDerived = ({ fields }: LayerRecord) =>
   fields.variantOf !== undefined ||
   fields.variantId !== undefined;
 
+/** What the parts of instances show, by the names of the overrides that would hold it. */
+function shownInParts({ pages }: DesignFile): Values {
+  const values = new Map<string, string>();
+
+  for (const { layers } of pages) {
+    const around = new Map<LayerId, readonly LayerId[]>();
+
+    for (const layer of layers) {
+      const outer = layer.parent === null ? [] : (around.get(layer.parent) ?? []);
+      around.set(layer.id, layer.instanceOf === undefined ? outer : [...outer, layer.id]);
+      const { fill, fillToken, fillStack, shadows, typography, runs } = layer;
+
+      const shown = {
+        ...Struct.pick(layer, ["border", "outline", "textStroke"]),
+        fill: {
+          fill,
+          ...(fillToken !== undefined && { fillToken }),
+          ...(fillStack !== undefined && { fillStack }),
+        },
+        ...(shadows !== undefined && { shadows: { shadows } }),
+        ...(typography !== undefined && { typography: { typography } }),
+        ...(runs !== undefined && { runs }),
+      };
+
+      // The instance itself is stored under the ID of its main component.
+      const names = [
+        ...(layer.instanceOf === undefined ? [] : [layer.id + " " + layer.instanceOf]),
+        ...(layer.sourceNodeId === undefined
+          ? []
+          : outer.map((instance) => instance + " " + String(layer.sourceNodeId))),
+      ];
+
+      for (const name of names) addValues("part " + name, asJson(shown), values);
+    }
+  }
+
+  return values;
+}
+
 /** The values of a room that people write themselves. */
 function writtenValues(room: Replica): Values {
   const values = new Map<string, string>();
 
-  for (const { id, order: _order, ...token } of Object.values(room.colorTokens))
-    addValues("token " + id, asJson(token), values);
+  // Nothing reads the colors beside an alias. The memory of an ended one is not a value.
+  for (const { id, order: _order, ended: _ended, ...token } of Object.values(room.colorTokens))
+    addValues(
+      "token " + id,
+      asJson(token.alias === undefined ? token : Struct.omit(token, ["value", "overrides"])),
+      values,
+    );
 
   for (const page of Object.values(room.pages))
     addValues("page " + page.id, asJson({ fill: page.fill ?? null }), values);
@@ -149,7 +194,8 @@ const colorTokenOf = (value: string | undefined) =>
     : undefined;
 
 /** The value belongs to a list whose items a test can add, remove, move or split. */
-const isListed = (name: string) => /\.(?:shadows|stops|runs)\./.test(name);
+const isListed = (name: string) =>
+  /\.(?:shadows|stops|runs)\./.test(name) || /^part .*\.fillStack\./.test(name);
 
 type Ended = {
   readonly token: string;
@@ -166,9 +212,40 @@ type Step = {
   readonly current: boolean;
   /** The tokens that the undone edit deleted. Someone else can have deleted the same one. */
   readonly deleted: readonly string[];
-  /** An undo that writes links itself, as apps from before version 7 do. */
+  /** The tokens that this change deletes, also ones that are gone already. */
+  readonly deletes: readonly string[];
+  /** A change that writes links itself, as apps from before version 7 do. */
   readonly spellsLinks: boolean;
+  /**
+   * The person's own room without and with the change, if others changed the room at the same time.
+   * Two people can write the same value, and then the room shows only the first one.
+   */
+  readonly own?: { readonly before: Replica; readonly after: Replica };
+  /** The document that the room shows. */
+  readonly shown: (room: Replica) => DesignFile;
 };
+
+/** The values that one change writes, without the links that the room ends for a deleted token. */
+function ownWrites(
+  { before, after }: NonNullable<Step["own"]>,
+  { spellsLinks }: Pick<Step, "spellsLinks">,
+): Values {
+  const was = writtenValues(before);
+
+  return new Map(
+    [...writtenValues(after)].filter(([name, value]) => {
+      const former = was.get(name);
+      const token = colorTokenOf(former);
+
+      const endedByRoom =
+        !spellsLinks &&
+        token !== undefined &&
+        Object.values(after.colorTokens).some(({ id, alive }) => id === token && !alive);
+
+      return former !== value && !endedByRoom;
+    }),
+  );
+}
 
 export type RoomWrites = {
   /**
@@ -194,6 +271,9 @@ export function trackWrites(): RoomWrites {
   const undone = new Set<string>();
   // The value that each person left. Others can change it and bring it back.
   const left = new Map<string, string>();
+  // Tokens that an app from before version 7 deleted. It writes every color itself, so the room does
+  // not know which links ended, and a color that someone chose meanwhile is gone.
+  const spelled = new Set<string>();
   const links = { returned: 0, unclear: 0 };
 
   function change(before: Replica, after: Replica, wanted: Replica, step: Step): readonly string[] {
@@ -205,6 +285,8 @@ export function trackWrites(): RoomWrites {
 
       if (token !== undefined) followed.add(name + " " + token);
     }
+
+    const wrote = step.own === undefined ? new Map<string, string>() : ownWrites(step.own, step);
 
     const problems: string[] = [];
 
@@ -218,13 +300,20 @@ export function trackWrites(): RoomWrites {
       Object.values(after.colorTokens).flatMap((token) => (token.alive ? [token.id] : [])),
     );
 
+    // Without its token, an instance can need an override for a color that it only showed before.
+    const [parts, leftInParts] = Object.values(before.colorTokens).some(
+      (token) => token.alive && !alive.has(token.id),
+    )
+      ? [shownInParts(step.shown(before)), shownInParts(step.shown(after))]
+      : [new Map<string, string>(), new Map<string, string>()];
+
     const checksLinks = step.undoes && !step.spellsLinks;
 
     for (const [name, link] of checksLinks ? ended : []) {
-      if (!returned.has(link.token) || was.get(name) !== link.left) continue;
+      if (!returned.has(link.token) || was.get(name) !== link.left || !is.has(name)) continue;
 
       if (colorTokenOf(is.get(name)) === link.token) links.returned += 1;
-      else if (isListed(name)) links.unclear += 1;
+      else if (isListed(name) || spelled.has(link.token)) links.unclear += 1;
       else problems.push(name + " did not get its link to " + link.token + " back");
     }
 
@@ -236,19 +325,29 @@ export function trackWrites(): RoomWrites {
       if (late !== undefined && !alive.has(late))
         ended.set(name, { token: late, left: value, by: step.by });
 
-      if (former === value) continue;
+      if (former === value) {
+        if (wrote.get(name) === value) {
+          writers.set(name, step.by);
+          left.set(name + " " + step.by, value);
+        }
+
+        continue;
+      }
+
       const token = colorTokenOf(value);
       const writer = writers.get(name);
       const [lost, link] = [colorTokenOf(former), ended.get(name)];
+      const comesBack = token !== undefined && returned.has(token) && link?.token === token;
 
       if (checksLinks && token !== undefined && returned.has(token) && former !== undefined) {
         const wentBack = undone.has(name) && followed.has(name + " " + token);
 
-        if (link?.token !== token && writer !== step.by && !wentBack)
+        if (link?.token !== token && writer !== step.by && !wentBack && !spelled.has(token))
           problems.push(name + " got a link to " + token + " that it did not have");
       } else if (
         step.undoes &&
         step.current &&
+        !comesBack &&
         former !== undefined &&
         writer !== undefined &&
         writer !== step.by &&
@@ -267,18 +366,35 @@ export function trackWrites(): RoomWrites {
       if (step.undoes) undone.add(name);
       else undone.delete(name);
 
-      const gone = late ?? lost;
+      const gone =
+        late ?? lost ?? (former === undefined ? colorTokenOf(parts.get(name)) : undefined);
 
       if (gone !== undefined && token === undefined && !alive.has(gone))
-        ended.set(name, { token: gone, left: value, by: late === undefined ? writer : step.by });
-      else ended.delete(name);
+        ended.set(name, {
+          token: gone,
+          left: value,
+          by: late === undefined ? writer : step.by,
+        });
+      else if (former !== undefined || link?.left !== value) ended.delete(name);
     }
 
-    for (const name of was.keys())
+    for (const [name, value] of was)
       if (!is.has(name)) {
+        const token = colorTokenOf(value);
+        const shown = leftInParts.get(name);
+
+        // An instance drops an override that only had the link. Someone can add one there again.
+        if (token !== undefined && !alive.has(token) && shown !== undefined)
+          ended.set(name, { token, left: shown, by: writers.get(name) });
+        else ended.delete(name);
         writers.delete(name);
-        ended.delete(name);
       }
+
+    for (const [name, { token }] of ended) if (alive.has(token)) ended.delete(name);
+
+    for (const token of alive) spelled.delete(token);
+
+    if (step.spellsLinks) for (const token of step.deletes) spelled.add(token);
 
     return problems;
   }

@@ -53,7 +53,14 @@ const editNames = ["nudge", "undo", "type", "resize", "color", "text", "move"] a
 
 const componentEditNames = ["instance", "main"] as const;
 
-const tokenEditNames = ["nudge", "recolor", "recolor-nudge", "delete", "delete-nudge"] as const;
+const tokenEditNames = [
+  "nudge",
+  "recolor",
+  "recolor-nudge",
+  "delete",
+  "undo-delete",
+  "delete-nudge",
+] as const;
 
 type EditName =
   | (typeof editNames)[number]
@@ -422,6 +429,13 @@ async function prepare(page: Page, name: EditName, run: number): Promise<() => P
       return () => page.getByRole("button", { name: "Delete color token" }).click();
     }
 
+    case "undo-delete": {
+      await openToken(page);
+      await page.getByRole("button", { name: "Delete color token" }).click();
+
+      return () => page.getByLabel("Undo", { exact: true }).click();
+    }
+
     case "delete-nudge": {
       await openToken(page);
       await page.getByRole("button", { name: "Delete color token" }).click();
@@ -478,7 +492,7 @@ async function measureOnce(
     await settle(page, cdp);
   }
 
-  if (name !== "undo" && (await undo.isDisabled()))
+  if (name !== "undo" && name !== "undo-delete" && (await undo.isDisabled()))
     throw new Error(name + " did not change the document");
 
   if (name === "delete" || name === "delete-nudge") {

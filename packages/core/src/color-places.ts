@@ -39,7 +39,7 @@ type ColorItem = { readonly color?: Color; readonly colorToken?: ColorTokenId };
 const describe = (
   item:
     | ColorItem
-    | Omit<FillPaint, "fill" | "fillToken">
+    | (Omit<FillPaint, "fill" | "fillToken"> & { readonly side: "above" | "below" })
     | { readonly start: number; readonly length: number },
 ) =>
   Object.entries(item)
@@ -112,8 +112,8 @@ function linkNested(fill: Exclude<Fill, string>, row: string | undefined, give: 
 const describeRun = ({ start, end, ...style }: TextRun) =>
   describe({ ...style, start, length: end - start });
 
-const linkRow = (paint: FillPaint, give: GiveLink) =>
-  linkPaint(paint, describe(Struct.omit(paint, ["fill", "fillToken"])), give);
+const linkRow = (side: "above" | "below", give: GiveLink) => (paint: FillPaint) =>
+  linkPaint(paint, describe({ ...Struct.omit(paint, ["fill", "fillToken"]), side }), give);
 
 function linkFills(values: LinkedValues, give: GiveLink): LinkedValues {
   const { fill, fillToken, fillStack } = values;
@@ -123,8 +123,8 @@ function linkFills(values: LinkedValues, give: GiveLink): LinkedValues {
   const paint = linkPaint(own, undefined, give);
 
   if (fillStack === undefined) return paint === own ? values : { ...values, ...paint };
-  const above = mapSame(fillStack.above, (row) => linkRow(row, give));
-  const below = mapSame(fillStack.below, (row) => linkRow(row, give));
+  const above = mapSame(fillStack.above, linkRow("above", give));
+  const below = mapSame(fillStack.below, linkRow("below", give));
 
   if (paint === own && above === fillStack.above && below === fillStack.below) return values;
 
@@ -316,9 +316,13 @@ type FormerPlace = { readonly key: string; readonly linked: boolean };
  * is most like. It gets a link only when it cannot be a former place that had none.
  */
 function findPlaces(link: Lost, now: readonly ColorPlace[]): ReadonlySet<ColorPlace> {
+  const same = now.filter((place) => place.token === undefined && hasColor(place, link.color));
+
+  if (!link.places.some(isDescribed))
+    return new Set(same.filter(({ key }) => link.places.includes(key)));
+
   const unlinked = new Set(link.unlinked);
   const former = link.places.map((key, index) => ({ key, linked: !unlinked.has(index) }));
-  const same = now.filter((place) => place.token === undefined && hasColor(place, link.color));
   const lost = new Set<FormerPlace>(former);
   const open = new Set(same);
   const found = new Set<ColorPlace>();
@@ -363,30 +367,66 @@ function findPlaces(link: Lost, now: readonly ColorPlace[]): ReadonlySet<ColorPl
   return found;
 }
 
+const countOf = (places: readonly string[], key: string) =>
+  places.filter((place) => place === key).length;
+
+const linkedPlaces = ({ places, unlinked = [] }: Lost) =>
+  places.filter((_, index) => !unlinked.includes(index));
+
+/**
+ * The link without the places that someone gave to another token later. When that one was deleted
+ * as well, only its own return gives them a link again.
+ *
+ * @param later - Links of the same value that ended after this one, or together with it.
+ */
+export function withoutRelinked<Link extends Lost>(link: Link, later: readonly Lost[]): Link {
+  const isRelinked = (key: string) =>
+    later.some((other) => {
+      const own = countOf(linkedPlaces(other), key);
+      const both = own + countOf(linkedPlaces(link), key);
+
+      // Two places that were there at the same time are both in the longer list.
+      return own > 0 && countOf(link.places, key) < both && countOf(other.places, key) < both;
+    });
+
+  if (later.length === 0 || !link.places.some(isRelinked)) return link;
+  const { unlinked = [] } = link;
+
+  const left = link.places.flatMap((key, index) =>
+    isRelinked(key) ? [] : [{ key, linked: !unlinked.includes(index) }],
+  );
+
+  return {
+    ...link,
+    places: left.map(({ key }) => key),
+    unlinked: left.flatMap(({ linked }, index) => (linked ? [] : [index])),
+  };
+}
+
 /**
  * Give one value the links back that it lost, and nothing else.
  *
+ * @param links - All that return together. Each is looked for among the places of the others.
  * @returns The same object when no place is left for them.
  */
-export function returnLinks(values: LinkedValues, at: LinkedValue, link: Lost): LinkedValues {
-  if (!link.places.some(isDescribed)) {
-    const isLost = ({ key, color, token, inShader }: ColorPlace) =>
-      token === undefined && link.places.includes(key) && hasColor({ color, inShader }, link.color);
-
-    return colorPlaces(values, at).some(isLost)
-      ? mapPlaces(values, at, (place) => (isLost(place) ? link.token : undefined))
-      : values;
-  }
-
+export function returnLinks(
+  values: LinkedValues,
+  at: LinkedValue,
+  links: readonly Lost[],
+): LinkedValues {
   const now = colorPlaces(values, at);
-  const found = findPlaces(link, now);
-  const places = now.values();
+  const tokens = new Map<ColorPlace, ColorTokenId>();
 
-  if (found.size === 0) return values;
+  for (const link of links)
+    for (const place of findPlaces(link, now))
+      if (!tokens.has(place)) tokens.set(place, link.token);
+
+  if (tokens.size === 0) return values;
+  const places = now.values();
 
   return mapPlaces(values, at, () => {
     const place = places.next().value;
 
-    return place !== undefined && found.has(place) ? link.token : undefined;
+    return place && tokens.get(place);
   });
 }

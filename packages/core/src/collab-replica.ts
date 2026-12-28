@@ -242,6 +242,8 @@ type TokenFamilyOps<Id extends string, Value> = {
   readonly alive: (id: Id, value: boolean) => PatchOp;
   /** Undoes a deletion, for a family where that does more than bring the token back. */
   readonly revive?: (id: Id) => PatchOp;
+  /** The room ends the aliases of a deleted token, so nothing reads the value beside an alias. */
+  readonly endsAliases?: true;
   readonly name: (id: Id, value: string) => PatchOp;
   readonly alias: (id: Id, value: Id | null) => PatchOp;
   readonly value: (id: Id, value: Value) => PatchOp;
@@ -275,6 +277,7 @@ const colorTokenOps: TokenFamilyOps<ColorTokenId, ColorToken["value"]> = {
   }),
   alive: (id, value) => ({ op: "colorToken.alive", id, value }),
   revive: (id) => ({ op: "colorToken.alive", id, value: true, links: true }),
+  endsAliases: true,
   name: (id, value) => ({ op: "colorToken.name", id, value }),
   alias: (id, value) => ({ op: "colorToken.alias", id, value }),
   value: (id, value) => ({ op: "colorToken.value", id, value }),
@@ -490,9 +493,12 @@ function diffTokenFamily<Id extends string, Value>(
     if ((prev.alias ?? null) !== (item.alias ?? null))
       ops.push(spec.alias(item.id, item.alias ?? null));
 
-    if (!spec.equalValue(prev.value, item.value)) ops.push(spec.value(item.id, item.value));
+    const showsOwn = spec.endsAliases !== true || item.alias === undefined;
 
-    if (!spec.equalOverrides(prev.overrides, item.overrides))
+    if (showsOwn && !spec.equalValue(prev.value, item.value))
+      ops.push(spec.value(item.id, item.value));
+
+    if (showsOwn && !spec.equalOverrides(prev.overrides, item.overrides))
       ops.push(spec.overrides(item.id, item.overrides ?? null));
 
     if (prev.order !== order) ops.push(spec.order(item.id, order));
@@ -1578,6 +1584,98 @@ function lostColorTokens(
   return new Map(every.filter(({ id }) => gone.has(id)).map((token) => [token.id, token]));
 }
 
+const shownThemeModes = ({ themeModes }: Replica): ReadonlySet<ThemeModeId> =>
+  new Set(Object.values(themeModes).flatMap(({ id, alive }) => (alive ? [id] : [])));
+
+/** End the aliases of deleted color tokens. What followed one keeps the colors that it showed. */
+function endLostAliases(replica: Replica): Replica {
+  const followers = Object.values(replica.colorTokens).filter(
+    ({ alive, alias }) =>
+      alive && alias !== undefined && replica.colorTokens[alias]?.alive !== true,
+  );
+
+  if (followers.length === 0) return replica;
+  const lost = lostColorTokens(replica, shownThemeModes(replica));
+  const colorTokens: Record<ColorTokenId, ColorTokenRecord> = { ...replica.colorTokens };
+
+  for (const { alias, ...token } of followers) {
+    const target = alias === undefined ? undefined : lost.get(alias);
+
+    if (alias === undefined || target === undefined) {
+      colorTokens[token.id] = token;
+      continue;
+    }
+
+    const { value, overrides } = target;
+    const colors = { value, ...(overrides !== undefined && { overrides }) };
+
+    colorTokens[token.id] = {
+      ...Struct.omit(token, ["overrides"]),
+      ...colors,
+      ended: { alias, ...colors },
+    };
+  }
+
+  return { ...replica, colorTokens };
+}
+
+/** Let color tokens follow a returned one again, unless someone changed them since. */
+function returnLostAliases(replica: Replica, tokens: ReadonlySet<ColorTokenId>): Replica {
+  const colorTokens: Record<ColorTokenId, ColorTokenRecord> = { ...replica.colorTokens };
+  let changed = false;
+
+  for (const { ended, ...token } of Object.values(replica.colorTokens)) {
+    if (ended === undefined || !tokens.has(ended.alias)) continue;
+
+    const isLeft =
+      token.alias === undefined &&
+      colorTokenOps.equalValue(token.value, ended.value) &&
+      colorTokenOps.equalOverrides(token.overrides, ended.overrides);
+
+    colorTokens[token.id] = isLeft ? { ...token, alias: ended.alias } : token;
+    changed = true;
+  }
+
+  return changed ? { ...replica, colorTokens } : replica;
+}
+
+/**
+ * The color tokens to compare a document with. When the document deletes a token, the room ends its
+ * aliases, so what they leave is not a change that someone has to send.
+ */
+function comparedColorTokens(before: Replica, after: DesignFile): Replica["colorTokens"] {
+  const items = new Map((after.colorTokens ?? []).map((token) => [token.id, token]));
+  const records = Object.values(before.colorTokens);
+
+  if (records.every(({ id, alive }) => !alive || items.has(id))) return before.colorTokens;
+  const colorTokens: Record<ColorTokenId, ColorTokenRecord> = {};
+
+  for (const token of records)
+    colorTokens[token.id] = items.has(token.id) ? token : { ...token, alive: false };
+
+  const settled = endLostAliases({ ...before, colorTokens }).colorTokens;
+  const modes = new Set((after.themeModes ?? []).map(({ id }) => id));
+  const compared: Record<ColorTokenId, ColorTokenRecord> = { ...before.colorTokens };
+
+  for (const [id, item] of items) {
+    const left = settled[id];
+
+    if (left === undefined || left === before.colorTokens[id] || item.alias !== undefined) continue;
+    const kept = left.overrides?.filter(({ modeId }) => modes.has(modeId));
+
+    if (
+      colorTokenOps.equalValue(left.value, item.value) &&
+      colorTokenOps.equalOverrides(kept?.length === 0 ? undefined : kept, item.overrides)
+    )
+      compared[id] = {
+        ...Struct.omit(left, ["overrides"]),
+        ...(item.overrides !== undefined && { overrides: item.overrides }),
+      };
+  }
+
+  return compared;
+}
+
 /** Reads stored fills the way a room shows them. */
 export type ShownFills = {
   readonly onLayer: (record: LayerRecord) => LayerRecord;
@@ -1952,7 +2050,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
   }
 
   // Tokens (shared generic path across color tokens, typography tokens, number variables, and theme tokens)
-  diffTokenFamily(before.colorTokens, after.colorTokens, colorTokenOps, ops);
+  diffTokenFamily(comparedColorTokens(before, after), after.colorTokens, colorTokenOps, ops);
   diffTokenFamily(before.typographyTokens, after.typographyTokens, typographyTokenOps, ops);
   diffTokenFamily(before.numberVariables, after.numberVariables, numberVariableOps, ops);
   diffThemeTokens(before.themeTokens, after.themeTokens, ops);
@@ -2145,10 +2243,7 @@ function endLostLinks(replica: Replica, touched?: ReadonlySet<LayerId>): Replica
 
   if (linked.length === 0 && linkedPages.length === 0) return replica;
 
-  const modeIds = new Set(
-    Object.values(replica.themeModes).flatMap(({ id, alive }) => (alive ? [id] : [])),
-  );
-
+  const modeIds = shownThemeModes(replica);
   const lost = lostColorTokens(replica, modeIds);
   const byMode = new Map<ThemeModeId | null, LinkRelease & { readonly colors: string }>();
 
@@ -2202,21 +2297,23 @@ function returnLostLinks(replica: Replica, tokens: ReadonlySet<ColorTokenId>): R
   const pages: Record<PageId, PageRecord> = { ...replica.pages };
   let changed = false;
 
-  for (const record of Object.values(replica.layers)) {
-    const next = returnRecordLinks(record, tokens);
+  const keeping: LayerRecord[] = [];
 
-    if (next === record) continue;
-    layers[record.id] = next;
+  for (const record of Object.values(replica.layers)) {
+    if (record.ended === undefined && record.kept === undefined) continue;
+    const next = returnRecordLinks(record, tokens);
+    layers[record.id] = record.kept === undefined ? forgetLinks(next, tokens) : next;
     changed = true;
+
+    if (record.kept !== undefined) keeping.push(next);
   }
 
+  // What an instance gets back depends on the links that its parts have by now.
   const partOf = slotRecords(layers);
 
-  for (const record of Object.values(layers)) {
-    if (record.ended === undefined && record.kept === undefined) continue;
+  for (const record of keeping) {
     const settled = settleKeptOverrides(record, tokens, (slot) => partOf(record.id, slot));
     layers[record.id] = forgetLinks(settled, tokens);
-    changed = true;
   }
 
   for (const page of Object.values(replica.pages)) {
@@ -2338,7 +2435,14 @@ function keptColors(
       changedOverrides(slot, partOf(id, slot) ?? instance, overrides?.[slot], next?.[slot], lost),
     );
 
-    kept.set(id, { ops, changed, former: overrides });
+    // An override that stays has lost its links already.
+    const comesOrGoes = ({ op, slot, ...write }: OverrideOp) => {
+      const field = "set" in write ? write.set.field : write.field;
+
+      return op === "layer.override.unset" || !hasOverride(overrides?.[slot], field);
+    };
+
+    kept.set(id, { ops: ops.filter(comesOrGoes), changed, former: overrides });
   }
 
   return kept;
@@ -2508,13 +2612,16 @@ function applySteps(
     const ops = start === 0 && end === patch.ops.length ? patch.ops : patch.ops.slice(start, end);
     const applied = applyOps(room, { opId: patch.opId, ops }, serverSeq);
 
+    const freed = applied.colorTokens === room.colorTokens ? applied : endLostAliases(applied);
+
     const ended = ops.some(deletesColorToken)
-      ? endLostLinks(applied)
-      : endLostLinks(applied, new Set(ops.flatMap((op) => (isLayerOp(op) ? [op.id] : []))));
+      ? endLostLinks(freed)
+      : endLostLinks(freed, new Set(ops.flatMap((op) => (isLayerOp(op) ? [op.id] : []))));
 
     if (ended !== applied) onSettle({ at: end, before: applied, after: ended });
     const revived = new Set(ops.flatMap((op) => (returnsLinks(op) ? [op.id] : [])));
-    room = revived.size === 0 ? ended : returnLostLinks(ended, revived);
+
+    room = revived.size === 0 ? ended : returnLostLinks(returnLostAliases(ended, revived), revived);
 
     if (room !== ended) onSettle({ at: end, before: ended, after: room });
     start = end;
@@ -2526,6 +2633,20 @@ function applySteps(
 /** The operations that say what the room did to its links on its own. */
 function settledLinkOps({ before, after }: SettledLinks): readonly PatchOp[] {
   const ops: PatchOp[] = [];
+
+  for (const token of Object.values(after.colorTokens)) {
+    const prev = before.colorTokens[token.id];
+
+    if (prev === undefined || prev === token) continue;
+    const { id, alias, value, overrides } = token;
+
+    if (alias !== prev.alias) ops.push(colorTokenOps.alias(id, alias ?? null));
+
+    if (!colorTokenOps.equalValue(prev.value, value)) ops.push(colorTokenOps.value(id, value));
+
+    if (!colorTokenOps.equalOverrides(prev.overrides, overrides))
+      ops.push(colorTokenOps.overrides(id, overrides ?? null));
+  }
 
   for (const page of Object.values(after.pages)) {
     if (page !== before.pages[page.id])
@@ -2582,7 +2703,8 @@ function inFormerWords(op: PatchOp): PatchOp {
  * End the links to deleted tokens in a saved room from before rooms did that themselves. Such a
  * room wrote every color, so the stored color is the one that it showed.
  */
-export function settleSavedLinks(replica: Replica): Replica {
+export function settleSavedLinks(saved: Replica): Replica {
+  const replica = withoutLostAliases(saved);
   const ends = (id: ColorTokenId) => replica.colorTokens[id]?.alive !== true;
   const linked = Object.values(replica.layers).filter((record) => hasEndedLink(record, ends));
 
@@ -2618,12 +2740,36 @@ export function settleSavedLinks(replica: Replica): Replica {
   return { ...replica, pages, layers };
 }
 
+/** Those rooms also kept the current colors of a token beside its alias. */
+function withoutLostAliases(replica: Replica): Replica {
+  const { colorTokens } = replica;
+
+  const isLost = ({ alive, alias }: ColorTokenRecord) =>
+    alive && alias !== undefined && colorTokens[alias]?.alive !== true;
+
+  if (!Object.values(colorTokens).some(isLost)) return replica;
+
+  return {
+    ...replica,
+    colorTokens: Object.fromEntries(
+      Object.values(colorTokens).map((token) => [
+        token.id,
+        isLost(token) ? Struct.omit(token, ["alias"]) : token,
+      ]),
+    ),
+  };
+}
+
 function forgetToken(
   id: ColorTokenId,
   layers: Record<LayerId, LayerRecord>,
   pages: Record<PageId, PageRecord>,
+  tokens: Record<ColorTokenId, ColorTokenRecord>,
 ): void {
   const token = new Set([id]);
+
+  for (const record of Object.values(tokens))
+    if (record.ended?.alias === id) tokens[record.id] = Struct.omit(record, ["ended"]);
 
   for (const record of Object.values(layers)) layers[record.id] = forgetLinks(record, token);
 
@@ -2791,7 +2937,7 @@ function applyOps(replica: Replica, patch: SyncPatch, serverSeq: ServerSeq): Rep
 
           // Someone defined the token anew, so what followed the former one is not part of it.
           if (was?.alive === false && !returnsLinks(op) && colorTokens[was.id]?.alive === true)
-            forgetToken(was.id, layers, pages);
+            forgetToken(was.id, layers, pages, colorTokens);
         } else if (tokenOp.family === "typographyToken")
           applyTokenMutation(typographyTokens, tokenOp.mutation);
         else applyTokenMutation(numberVariables, tokenOp.mutation);
@@ -4544,6 +4690,7 @@ type TokenRegisterDelta<Id extends string, Value> =
 
 /** The links that ended with a color token, by layer and page. */
 type RememberedLinks = {
+  readonly tokens: readonly Pick<ColorTokenRecord, "id" | "ended">[];
   readonly layers: readonly Pick<LayerRecord, "id" | "ended" | "kept">[];
   readonly pages: readonly Pick<PageRecord, "id" | "ended">[];
 };
@@ -5048,8 +5195,15 @@ function rememberedLinks(room: Replica, token: ColorTokenId): RememberedLinks {
     return ended.length === 0 ? [] : [{ id: page.id, ended }];
   });
 
-  return { layers, pages };
+  const tokens = Object.values(room.colorTokens).flatMap(({ id, ended }) =>
+    ended?.alias === token ? [{ id, ended }] : [],
+  );
+
+  return { tokens, layers, pages };
 }
+
+const isForgotten = ({ tokens, layers, pages }: RememberedLinks) =>
+  tokens.length + layers.length + pages.length === 0;
 
 /**
  * Keep a copy of what the room remembers of a deleted token. A server from before version 7 does
@@ -5071,16 +5225,22 @@ function noteEndedLinks(
 function withRememberedLinks(room: Replica, deltas: readonly RegisterDelta[]): Replica {
   const lost = deltas.flatMap((delta) => {
     if (!revivesToken(delta) || delta.links === undefined) return [];
-    const { layers, pages } = rememberedLinks(room, delta.delta.id);
 
-    return layers.length + pages.length === 0 ? [delta.links] : [];
+    return isForgotten(rememberedLinks(room, delta.delta.id)) ? [delta.links] : [];
   });
 
-  if (lost.every((links) => links.layers.length + links.pages.length === 0)) return room;
+  if (lost.every(isForgotten)) return room;
+  const colorTokens: Record<ColorTokenId, ColorTokenRecord> = { ...room.colorTokens };
   const layers: Record<LayerId, LayerRecord> = { ...room.layers };
   const pages: Record<PageId, PageRecord> = { ...room.pages };
 
   for (const links of lost) {
+    for (const { id, ended } of links.tokens) {
+      const token = colorTokens[id];
+
+      if (token !== undefined && ended !== undefined) colorTokens[id] = { ...token, ended };
+    }
+
     for (const { id, ended = [], kept = [] } of links.layers) {
       const record = layers[id];
 
@@ -5098,7 +5258,7 @@ function withRememberedLinks(room: Replica, deltas: readonly RegisterDelta[]): R
     }
   }
 
-  return { ...room, layers, pages };
+  return { ...room, colorTokens, layers, pages };
 }
 
 function captureDeltas(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {

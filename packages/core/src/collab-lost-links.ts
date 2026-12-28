@@ -26,6 +26,7 @@ import {
   colorPlaces,
   lostPlaces,
   returnLinks,
+  withoutRelinked,
   type LinkedPlace,
   type LinkedValues,
 } from "./color-places.ts";
@@ -383,13 +384,35 @@ export function releaseRecordOnce(
   return releaseAndRemember(record, colors, own, (slot) => inSlots.get(slot) ?? own);
 }
 
+/**
+ * A link can arrive after its token went, in an edit from someone who had not seen that. Where the
+ * deletion left a color, the link leaves the same one, also when another theme mode is shown by now.
+ */
+function leavingTheSame(
+  { ended }: LayerRecord,
+  slot: LayerId | undefined,
+  release: LinkRelease,
+): LinkRelease {
+  if (ended === undefined) return release;
+
+  return {
+    ...release,
+    lastColor: (token, isShader) =>
+      ended.find((link) => link.slot === slot && link.token === token)?.color ??
+      release.lastColor(token, isShader),
+  };
+}
+
 function releaseAndRemember(
   record: LayerRecord,
   colors: string,
   own: LinkRelease,
   inSlot: (slot: LayerId) => LinkRelease,
 ): LayerRecord {
-  const next = releaseRecord(record, own, inSlot);
+  const next = releaseRecord(record, leavingTheSame(record, undefined, own), (slot) =>
+    leavingTheSame(record, slot, inSlot(slot)),
+  );
+
   const result = rememberLinks(next, endedLinks(record, next, own.ends));
   released.set(record, { colors, released: result });
 
@@ -532,8 +555,10 @@ function endedLinks(before: LayerRecord, after: LayerRecord, ends: Ends): readon
   return links;
 }
 
-const samePlace = (a: EndedLink, b: EndedLink) =>
-  a.token === b.token && a.at === b.at && a.fill === b.fill && a.slot === b.slot;
+const sameValue = (a: LinkedPlace, b: LinkedPlace) =>
+  a.at === b.at && a.fill === b.fill && a.slot === b.slot;
+
+const samePlace = (a: EndedLink, b: EndedLink) => a.token === b.token && sameValue(a, b);
 
 /** Note which links a layer lost. A value that lost the same link before was replaced since. */
 export function rememberLinks(record: LayerRecord, links: readonly EndedLink[]): LayerRecord {
@@ -544,13 +569,19 @@ export function rememberLinks(record: LayerRecord, links: readonly EndedLink[]):
   return { ...record, ended: [...kept, ...links] };
 }
 
-function returnFillLink(record: LayerRecord, fill: FillId, link: EndedLink): LayerRecord {
+function returnFillLinks(
+  record: LayerRecord,
+  fill: FillId,
+  links: readonly EndedLink[],
+): LayerRecord {
   // Without names there is only the layer's own fill, and it needs none now either.
   const unnamed = fill === firstFill && record.fills === undefined;
-  const paint = unnamed ? Struct.pick(record.fields, ["fill", "fillToken"]) : paintOf(record, fill);
+  const { fill: own, fillToken } = record.fields;
+  const ownPaint = fillToken === undefined ? { fill: own } : { fill: own, fillToken };
+  const paint = unnamed ? ownPaint : paintOf(record, fill);
 
   if (paint === undefined) return record;
-  const next = returnLinks(paint, "fill", link);
+  const next = returnLinks(paint, "fill", links);
 
   if (next === paint || next.fill === undefined) return record;
 
@@ -565,8 +596,11 @@ function returnFillLink(record: LayerRecord, fill: FillId, link: EndedLink): Lay
 }
 
 /** Give one value of a layer its links back, wherever the color is still the one they left. */
-function returnLink(record: LayerRecord, link: EndedLink): LayerRecord {
-  const { at, fill, slot } = link;
+function returnValueLinks(
+  record: LayerRecord,
+  { at, fill, slot }: LinkedPlace,
+  links: readonly EndedLink[],
+): LayerRecord {
   const { fields } = record;
 
   if (slot !== undefined) {
@@ -574,7 +608,7 @@ function returnLink(record: LayerRecord, link: EndedLink): LayerRecord {
 
     if (override === undefined) return record;
     const values = overrideValues(override);
-    const next = returnLinks(values, at, link);
+    const next = returnLinks(values, at, links);
 
     if (next === values) return record;
     const overrides = { ...fields.overrides, [slot]: withOverrideValue(override, at, next) };
@@ -582,8 +616,8 @@ function returnLink(record: LayerRecord, link: EndedLink): LayerRecord {
     return { ...record, fields: { ...fields, overrides } };
   }
 
-  if (fill !== undefined) return returnFillLink(record, fill, link);
-  const next = returnLinks(fields, at, link);
+  if (fill !== undefined) return returnFillLinks(record, fill, links);
+  const next = returnLinks(fields, at, links);
 
   return next === fields ? record : { ...record, fields: { ...fields, ...next } };
 }
@@ -608,10 +642,36 @@ export function returnRecordLinks(
   record: LayerRecord,
   tokens: ReadonlySet<ColorTokenId>,
 ): LayerRecord {
-  return (record.ended ?? []).reduce(
-    (result, link) => (tokens.has(link.token) ? returnLink(result, link) : result),
-    record,
+  const { ended = [] } = record;
+
+  const links = ended.flatMap((link, index) =>
+    tokens.has(link.token)
+      ? [
+          withoutRelinked(
+            link,
+            ended.slice(index + 1).filter((other) => sameValue(other, link)),
+          ),
+        ]
+      : [],
   );
+
+  const [first, ...others] = links;
+
+  if (first === undefined) return record;
+
+  if (others.length === 0) return returnValueLinks(record, first, links);
+
+  return links
+    .filter((link, index) => links.findIndex((other) => sameValue(other, link)) === index)
+    .reduce(
+      (result, place) =>
+        returnValueLinks(
+          result,
+          place,
+          links.filter((link) => sameValue(link, place)),
+        ),
+      record,
+    );
 }
 
 /** End the link of a page background and note it. */
@@ -641,11 +701,12 @@ export function returnPageLinks(page: PageRecord, tokens: ReadonlySet<ColorToken
 
   if (fill === undefined || fill.colorToken !== undefined) return page;
 
-  const link = page.ended?.find(
-    ({ token, color }) => tokens.has(token) && sameTokenColor(color, fill.color),
-  );
+  // An earlier one was replaced by the last one.
+  const link = page.ended?.at(-1);
 
-  return link === undefined ? page : { ...page, fill: { ...fill, colorToken: link.token } };
+  return link !== undefined && tokens.has(link.token) && sameTokenColor(link.color, fill.color)
+    ? { ...page, fill: { ...fill, colorToken: link.token } }
+    : page;
 }
 
 type Links = { readonly tokens: ReadonlySet<ColorTokenId>; readonly unreadable: boolean };

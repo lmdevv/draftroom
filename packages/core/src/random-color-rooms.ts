@@ -90,11 +90,16 @@ const app: RoomApp = {
   normalizeReplica,
 };
 
-/** Sends what an app from before version 7 does: the color of every link that it ends. */
+/** Sends what an app from before version 7 does: every link that it ends or gives back. */
 const olderApp: RoomApp = {
   ...app,
   diffReplica: (before: Replica, after: DesignFile, opId: OpId) =>
     deletingColorsLast(explicitPatch(before, diffReplica(before, after, opId))),
+  buildUndoPatch: (room, deltas, opId) => {
+    const { patch, inverse } = buildUndoPatch(room, deltas, opId);
+
+    return { patch: deletingColorsLast(explicitPatch(room, patch)), inverse };
+  },
 };
 
 const person = (name: string, version = ROOM_VERSION): RoomMember => ({
@@ -1095,7 +1100,13 @@ function looks(file: DesignFile): Looks {
       (layer) =>
         [
           layer.id,
-          fieldsOf(JSON.stringify(Struct.omit(withoutColorLinks(layer), ["overrides"]))),
+          // A layer without an opacity looks like one with all of it.
+          fieldsOf(
+            JSON.stringify({
+              fillOpacity: 1,
+              ...Struct.omit(withoutColorLinks(layer), ["overrides"]),
+            }),
+          ),
         ] as const,
     ),
   ]);
@@ -1234,6 +1245,8 @@ type Sent = {
   readonly patch: SyncPatch;
   readonly name: string;
   readonly undoes?: Entry;
+  /** The person's own room around the edit, if others edit at the same time. */
+  readonly own?: { readonly before: Replica; readonly after: Replica };
 };
 
 const encodeRoom = Schema.encodeSync(Schema.fromJsonString(Replica));
@@ -1324,7 +1337,7 @@ export function runColorRoom(
 
   /** What the server does with a patch, and what everybody gets. */
   function deliver(edit: Sent, receivers: readonly Lane[], current = true): void {
-    const { lane, patch: sent, name, undoes } = edit;
+    const { lane, patch: sent, name, undoes, own } = edit;
     const known = lane.version < shaderLinkVersion ? patchFromOlderApp(sent, server) : sent;
     const patch = lane.version < colorLinkVersion ? deletingColorsLast(known) : known;
     const before = server;
@@ -1340,6 +1353,10 @@ export function runColorRoom(
 
     for (const [, token = ""] of storedLinks(server))
       if (!alive(token)) fail("The room still stores a link to " + token);
+
+    for (const token of Object.values(server.colorTokens))
+      if (token.alive && token.alias !== undefined && !alive(token.alias))
+        fail(token.id + " still follows " + token.alias);
 
     onDisk = applyPatch(onDisk, decodePatch(encodePatch(patch)), seq);
 
@@ -1360,7 +1377,12 @@ export function runColorRoom(
       undoes: undoes !== undefined,
       current: current || (undoes?.deletes === true && lane.version >= colorLinkVersion),
       deleted: undoes === undefined ? [] : deletedTokens(undoes),
+      deletes: patch.ops.flatMap((op) =>
+        op.op === "colorToken.alive" && !op.value ? [op.id] : [],
+      ),
       spellsLinks: lane.version < colorLinkVersion,
+      ...(own !== undefined && { own }),
+      shown: (room) => (room === server ? design : normalizeReplica(room)),
     });
 
     if (problems.length > 0)
@@ -1395,7 +1417,7 @@ export function runColorRoom(
   function compare(expected: DesignFile | undefined): DesignFile {
     const shown = normalizeReplica(server);
 
-    if (expected !== undefined && canonicalDesignJson(shown) !== canonicalDesignJson(expected))
+    if (expected !== undefined && !sameFile(shown, expected))
       fail("The room differs from the local file:\n" + differences(shown, expected));
 
     for (const lane of lanes) {
@@ -1478,8 +1500,9 @@ export function runColorRoom(
           applied.push({ lane, edit: made.edit });
         }
 
-        lane.room = lane.app.applyPatch(lane.room, sent.patch);
-        queue.push(sent);
+        const before = lane.room;
+        lane.room = lane.app.applyPatch(before, sent.patch);
+        queue.push({ ...sent, own: { before, after: lane.room } });
       }
 
       return queue;

@@ -875,11 +875,10 @@ describe("color token links on every color", () => {
         });
 
         const patchA = diffReplica(start, afterTokenEdit, op("peer-a", 1));
-        // Only token value ops (Accent and its alias Brand) are emitted — zero spurious layer/page writes!
-        assert.deepStrictEqual(
-          patchA.ops.map((entry) => entry.op),
-          ["colorToken.value", "colorToken.value"],
-        );
+        // Only the value of Accent is sent. Its alias Brand and every layer and page follow it.
+        assert.deepStrictEqual(patchA.ops, [
+          { op: "colorToken.value", id: accent, value: "#00aa88" },
+        ]);
 
         // Peer B concurrently reorders card's extra fills AND widens border AND links page fill to Ink
         const card = layerOf(fixture, cardId);
