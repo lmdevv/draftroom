@@ -1,14 +1,58 @@
 import {
+  clearAxisItemStyles,
   constrained,
   fixedDimensions,
   flowAxis,
+  hasFlexItemSizing,
+  layerItemStyles,
   typographyOf,
   type Layer,
+  type LayerSizing,
   type Patch,
   type Point,
 } from "@draftroom/core";
 
 export { fixedDimensions, freezeFill } from "@draftroom/core";
+
+/**
+ * The styles of a layer that got a size by hand. `flex-grow` and the like would overrule a size
+ * along the stack, so that side gives them up.
+ */
+export function sizedByHand(layer: Layer, parent: Layer | undefined, patch: Patch): Patch {
+  const direction = layer.pins == null ? parent?.layout?.direction : undefined;
+  const side = direction === "row" ? "width" : "height";
+
+  if ((direction !== "row" && direction !== "column") || patch[side] === undefined) return patch;
+
+  return { ...clearAxisItemStyles(layer, direction, side, "fixed"), ...patch };
+}
+
+/** What the sizing menu can say. Flex sizing that neither fits another entry nor grows is "flex". */
+export type ShownSizing = LayerSizing["mode"] | "flex";
+
+/**
+ * How a side of a layer gets its size. Along a stack, flex sizing overrules the saved mode.
+ *
+ * @param saved - The mode that holds without flex sizing.
+ * @param drawn - The size on screen.
+ */
+export function shownSizing(
+  saved: LayerSizing["mode"],
+  layer: Layer,
+  { parent, side, drawn }: { parent: Layer | undefined; side: "width" | "height"; drawn: number },
+): ShownSizing {
+  const flow = parent?.layout?.direction === "grid" ? undefined : flowAxis(parent, layer);
+  const item = layerItemStyles(layer);
+
+  if (flow === undefined || side !== (flow === "row" ? "width" : "height")) return saved;
+
+  if (!hasFlexItemSizing(item)) return saved;
+
+  if ((item.flexGrow ?? (saved === "fill" ? 1 : 0)) > 0) return "fill";
+  const shrunk = saved === "fixed" && drawn < layer[side] - 0.5;
+
+  return shrunk || (item.flexBasis ?? "auto") !== "auto" ? "flex" : saved;
+}
 
 /** Keep the local top left in place as the center of a rotated layer moves. */
 export function resizeFromCorner(
@@ -30,7 +74,7 @@ export function resizeFromCorner(
     height === layer.height ? undefined : height,
   );
 
-  if (flowAxis(parent, layer) !== undefined) return dimensions;
+  if (flowAxis(parent, layer) !== undefined) return sizedByHand(layer, parent, dimensions);
   const angle = (layer.rotation * Math.PI) / 180;
   const dw = (width - layer.width) / 2;
   const dh = (height - layer.height) / 2;

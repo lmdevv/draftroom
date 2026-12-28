@@ -1,0 +1,489 @@
+import { Predicate } from "effect";
+import type { Layer } from "./model.ts";
+import {
+  activeOtherStyles,
+  isValidOtherStyle,
+  normalizeOtherStyleProperty,
+  normalizeOtherStylesDisabled,
+  parseOtherStyleDeclaration,
+  splitTopLevel,
+  type OtherStyles,
+  type OtherStylesDisabled,
+} from "./other-styles.ts";
+import { isZeroCssLength } from "./css-length.ts";
+import { layerTransformCss, type LayerTransform } from "./transforms.ts";
+
+/** Valid `align-self` keyword values supported on flow items. */
+export const alignSelfValues = [
+  "auto",
+  "normal",
+  "stretch",
+  "center",
+  "start",
+  "end",
+  "self-start",
+  "self-end",
+  "flex-start",
+  "flex-end",
+  "baseline",
+  "first baseline",
+  "last baseline",
+] as const;
+
+export type AlignSelfValue = (typeof alignSelfValues)[number];
+
+/** Valid `justify-self` keyword values supported on grid items. */
+export const justifySelfValues = [...alignSelfValues, "left", "right"] as const;
+
+export type JustifySelfValue = (typeof justifySelfValues)[number];
+
+/**
+ * Typed placement and flex/grid item styles extracted once from a layer's active `otherStyles`.
+ * Layout, canvas projection, code export, and editing helpers read this structured view rather
+ * than scattering raw string parsing across modules.
+ */
+export type ItemPlacementStyles = {
+  readonly marginTop?: string | undefined;
+  readonly marginRight?: string | undefined;
+  readonly marginBottom?: string | undefined;
+  readonly marginLeft?: string | undefined;
+  readonly marginInlineStart?: string | undefined;
+  readonly marginInlineEnd?: string | undefined;
+  readonly marginBlockStart?: string | undefined;
+  readonly marginBlockEnd?: string | undefined;
+  readonly alignSelf?: AlignSelfValue | undefined;
+  readonly justifySelf?: JustifySelfValue | undefined;
+  readonly flexGrow?: number | undefined;
+  readonly flexShrink?: number | undefined;
+  readonly flexBasis?: string | undefined;
+  readonly order?: number | undefined;
+  readonly zIndex?: number | "auto" | undefined;
+  readonly minWidth?: string | undefined;
+  readonly maxWidth?: string | undefined;
+  readonly minHeight?: string | undefined;
+  readonly maxHeight?: string | undefined;
+  readonly aspectRatio?: string | undefined;
+  readonly translate?: string | undefined;
+  readonly transform?: string | undefined;
+  readonly clipPath?: string | undefined;
+  readonly perspective?: string | undefined;
+  readonly isolation?: "auto" | "isolate" | undefined;
+};
+
+/** Physical and logical margin longhand property names. */
+export const marginProperties: ReadonlySet<string> = new Set([
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block-start",
+  "margin-block-end",
+]);
+
+const flexSizingProperties: ReadonlySet<string> = new Set([
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+]);
+
+const responsiveOtherStyleProperties: ReadonlySet<string> = new Set([
+  ...marginProperties,
+  ...flexSizingProperties,
+  "align-self",
+  "justify-self",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+  "aspect-ratio",
+]);
+
+/** Placement/item properties handled explicitly by `layerStyle` and `buildLayerPresentation`. */
+export const managedItemStyleProperties: ReadonlySet<string> = new Set([
+  "align-self",
+  "justify-self",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "z-index",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+  "transform",
+]);
+
+function matchLiteral<const T extends readonly string[]>(
+  allowed: T,
+  value: string | undefined,
+): T[number] | undefined {
+  if (value === undefined) return undefined;
+  const lower = value.toLowerCase();
+
+  return allowed.find((item) => item === lower);
+}
+
+function parseFiniteNonNegative(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function parseInteger(value: string | undefined): number | undefined {
+  if (value === undefined || !/^[+-]?\d+$/.test(value)) return undefined;
+  const parsed = Number.parseInt(value, 10);
+
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function parseZIndex(value: string | undefined): number | "auto" | undefined {
+  if (value === undefined) return undefined;
+
+  if (value.toLowerCase() === "auto") return "auto";
+
+  return parseInteger(value);
+}
+
+/** Parse a layer's active `otherStyles` into a typed {@link ItemPlacementStyles} record. */
+export function parseItemPlacementStyles(
+  otherStyles: OtherStyles | undefined,
+): ItemPlacementStyles {
+  if (otherStyles === undefined) return {};
+
+  const isolation = otherStyles["isolation"]?.toLowerCase();
+
+  return {
+    marginTop: otherStyles["margin-top"],
+    marginRight: otherStyles["margin-right"],
+    marginBottom: otherStyles["margin-bottom"],
+    marginLeft: otherStyles["margin-left"],
+    marginInlineStart: otherStyles["margin-inline-start"],
+    marginInlineEnd: otherStyles["margin-inline-end"],
+    marginBlockStart: otherStyles["margin-block-start"],
+    marginBlockEnd: otherStyles["margin-block-end"],
+    alignSelf: matchLiteral(alignSelfValues, otherStyles["align-self"]),
+    justifySelf: matchLiteral(justifySelfValues, otherStyles["justify-self"]),
+    flexGrow: parseFiniteNonNegative(otherStyles["flex-grow"]),
+    flexShrink: parseFiniteNonNegative(otherStyles["flex-shrink"]),
+    flexBasis: otherStyles["flex-basis"],
+    order: parseInteger(otherStyles["order"]),
+    zIndex: parseZIndex(otherStyles["z-index"]),
+    minWidth: otherStyles["min-width"],
+    maxWidth: otherStyles["max-width"],
+    minHeight: otherStyles["min-height"],
+    maxHeight: otherStyles["max-height"],
+    aspectRatio: otherStyles["aspect-ratio"],
+    translate: otherStyles["translate"],
+    transform: otherStyles["transform"],
+    clipPath: otherStyles["clip-path"],
+    perspective: otherStyles["perspective"],
+    isolation: isolation === "auto" || isolation === "isolate" ? isolation : undefined,
+  };
+}
+
+const noItemStyles: ItemPlacementStyles = {};
+
+/** Layers never change in place, so the same styles need reading only once. */
+const parsedStyles = new WeakMap<
+  OtherStyles,
+  { readonly disabled: OtherStylesDisabled | undefined; readonly item: ItemPlacementStyles }
+>();
+
+/** Parse the active placement styles directly from a layer, honoring `otherStylesDisabled`. */
+export function layerItemStyles(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
+): ItemPlacementStyles {
+  const { otherStyles, otherStylesDisabled } = layer;
+
+  if (otherStyles === undefined) return noItemStyles;
+  const known = parsedStyles.get(otherStyles);
+
+  if (known !== undefined && known.disabled === otherStylesDisabled) return known.item;
+  const item = parseItemPlacementStyles(activeOtherStyles(otherStyles, otherStylesDisabled));
+  parsedStyles.set(otherStyles, { disabled: otherStylesDisabled, item });
+
+  return item;
+}
+
+/** Whether explicit flex item sizing (`flex-grow`, `flex-shrink`, or `flex-basis`) is active. */
+export function hasFlexItemSizing(styles: ItemPlacementStyles): boolean {
+  return (
+    styles.flexGrow !== undefined ||
+    styles.flexShrink !== undefined ||
+    styles.flexBasis !== undefined
+  );
+}
+
+/** Whether any active `otherStyles` declaration can change a layer's rendered dimensions. */
+export function hasSizingOtherStyle(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
+): boolean {
+  const active = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled);
+
+  if (active === undefined) return false;
+
+  for (const property of Object.keys(active)) {
+    if (responsiveOtherStyleProperties.has(property)) return true;
+  }
+
+  return false;
+}
+
+/** Whether any active margin declaration is present on the layer. */
+export function hasMarginOtherStyle(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
+): boolean {
+  const active = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled);
+
+  if (active === undefined) return false;
+
+  for (const property of Object.keys(active)) {
+    if (marginProperties.has(property)) return true;
+  }
+
+  return false;
+}
+
+/** CSS flex/grid visual order for a layer (defaults to `0`). */
+export function itemOrder(layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">): number {
+  return layerItemStyles(layer).order ?? 0;
+}
+
+/** Numeric width/height ratio from a CSS `aspect-ratio` value (e.g. `"16 / 9"` -> `1.777...`). */
+export function parseAspectRatioValue(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+
+  if (trimmed.toLowerCase() === "auto") return undefined;
+  const cleaned = trimmed.replace(/^auto\s+/i, "").replace(/\s+auto$/i, "");
+  const parts = cleaned.split("/").map((part) => part.trim());
+
+  if (parts.length === 1) {
+    const ratio = Number(parts[0]);
+
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : undefined;
+  }
+
+  if (parts.length === 2) {
+    const numerator = Number(parts[0]);
+    const denominator = Number(parts[1]);
+
+    return Number.isFinite(numerator) &&
+      Number.isFinite(denominator) &&
+      numerator > 0 &&
+      denominator > 0
+      ? numerator / denominator
+      : undefined;
+  }
+
+  return undefined;
+}
+
+type RatioSides = { readonly width: boolean; readonly height: boolean };
+
+/** The sides of a layer that follow the other one through its `aspect-ratio`. */
+export function ratioSides(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled" | "widthSizing" | "heightSizing">,
+  { aspectRatio }: ItemPlacementStyles = layerItemStyles(layer),
+): RatioSides {
+  const active = aspectRatio !== undefined && aspectRatio.toLowerCase() !== "auto";
+  const width = active && layer.widthSizing?.mode === "hug";
+  const height = active && layer.heightSizing?.mode === "hug";
+
+  return { width: width && !height, height: height && !width };
+}
+
+/** Combine a layer's rotation/flip CSS transform with an optional translation-only transform. */
+export function mergeLayerTransformCss(
+  layer: LayerTransform,
+  extraTransform: string | undefined,
+): string {
+  const base = layerTransformCss(layer);
+
+  if (extraTransform === undefined) return base;
+
+  return base === "rotate(0deg)" ? extraTransform : base + " " + extraTransform;
+}
+
+/** Shorthand property names expanded into canonical `otherStyles` longhands at boundaries. */
+export const otherStyleShorthands: ReadonlyMap<string, readonly string[]> = new Map([
+  ["margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"]],
+  ["margin-inline", ["margin-inline-start", "margin-inline-end"]],
+  ["margin-block", ["margin-block-start", "margin-block-end"]],
+  ["flex", ["flex-grow", "flex-shrink", "flex-basis"]],
+]);
+
+/** Whether a normalized property name is a supported `otherStyles` shorthand. */
+export function isOtherStyleShorthand(property: string): boolean {
+  return otherStyleShorthands.has(property);
+}
+
+/** As in CSS, a side without a value takes the one of the opposite side, and else the first. */
+function expandMargins(
+  sides: readonly string[],
+  tokens: readonly string[],
+  omitZeros: boolean,
+): readonly (readonly [string, string])[] | undefined {
+  if (tokens.length > sides.length) return undefined;
+
+  const entries = sides.flatMap((side, index) => {
+    const value = tokens[index] ?? tokens[index - 2] ?? tokens[0];
+
+    return value === undefined ? [] : [[side, value] as const];
+  });
+
+  if (!entries.every(([side, value]) => isValidOtherStyle(side, value))) return undefined;
+
+  return omitZeros ? entries.filter(([, value]) => !isZeroCssLength(value)) : entries;
+}
+
+function isFlexFactor(token: string) {
+  return isValidOtherStyle("flex-grow", token);
+}
+
+function isFlexBasis(token: string) {
+  return isValidOtherStyle("flex-basis", token);
+}
+
+const flexKeywords: ReadonlyMap<string, string> = new Map([
+  ["none", "0 0 auto"],
+  ["auto", "1 1 auto"],
+  ["initial", "0 1 auto"],
+]);
+
+function expandFlexShorthand(rawText: string): readonly (readonly [string, string])[] | undefined {
+  const text = rawText.trim();
+  const tokens = splitTopLevel(flexKeywords.get(text.toLowerCase()) ?? text, " ") ?? [];
+  const last = tokens.at(-1);
+
+  if (last === undefined) return undefined;
+  // A zero can be a factor or a basis. Only the third value has to be the basis.
+  const basis = tokens.length === 3 || !isFlexFactor(last) ? last : undefined;
+  const factors = basis === undefined ? tokens : tokens.slice(0, -1);
+  const [grow = "1", shrink = "1"] = factors;
+
+  if (factors.length > 2 || !factors.every(isFlexFactor)) return undefined;
+
+  if (basis !== undefined && !isFlexBasis(basis)) return undefined;
+
+  return [
+    ["flex-grow", grow],
+    ["flex-shrink", shrink],
+    ["flex-basis", basis ?? "0%"],
+  ];
+}
+
+/**
+ * Expand a supported shorthand (`margin`, `margin-inline`, `margin-block`, `flex`) into
+ * validated canonical longhand declarations. Returns `undefined` for non-shorthands or invalid values.
+ */
+export function expandOtherStyleShorthand(
+  rawProperty: string,
+  rawValue: string | number,
+  options: { readonly omitZeroMargins?: boolean } = {},
+): readonly (readonly [string, string])[] | undefined {
+  const property = normalizeOtherStyleProperty(rawProperty);
+
+  const longhands = property === undefined ? undefined : otherStyleShorthands.get(property);
+
+  if (longhands === undefined) return undefined;
+
+  const rawText = Predicate.isNumber(rawValue)
+    ? Number.isFinite(rawValue)
+      ? String(Object.is(rawValue, -0) ? 0 : rawValue) + (property === "flex" ? "" : "px")
+      : ""
+    : rawValue.trim().replace(/\s+/g, " ");
+
+  if (rawText === "") return undefined;
+
+  if (property === "flex") return expandFlexShorthand(rawText);
+
+  const tokens = splitTopLevel(rawText, " ");
+
+  return tokens === undefined || tokens.length === 0
+    ? undefined
+    : expandMargins(longhands, tokens, options.omitZeroMargins === true);
+}
+
+/** The fields of a layer without these extra CSS properties, or undefined when it has none. */
+export function omitOtherStyles(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
+  drop: ReadonlySet<string>,
+):
+  | {
+      readonly otherStyles?: OtherStyles;
+      readonly otherStylesDisabled?: OtherStylesDisabled;
+    }
+  | undefined {
+  if (layer.otherStyles === undefined) return undefined;
+  let removed = false;
+  const next: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(layer.otherStyles)) {
+    if (drop.has(key)) {
+      removed = true;
+      continue;
+    }
+
+    next[key] = value;
+  }
+
+  if (!removed) return undefined;
+  const disabled = normalizeOtherStylesDisabled(next, layer.otherStylesDisabled);
+
+  return {
+    otherStyles: next,
+    ...(layer.otherStylesDisabled !== undefined && {
+      otherStylesDisabled: disabled ?? [],
+    }),
+  };
+}
+
+/**
+ * Remove `otherStyles` properties that conflict with an explicit sizing mode change on `axis`
+ * (for example clearing `flex-grow`/`flex-shrink`/`flex-basis` when switching the main axis to
+ * Fixed, Hug, Fill, or Relative, or clearing `align-self` when setting cross-axis Fill).
+ */
+export function clearAxisItemStyles(
+  layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
+  parentDirection: "row" | "column" | "grid" | "free" | undefined,
+  axis: "width" | "height",
+  mode: "fixed" | "hug" | "fill" | "relative",
+) {
+  if (layer.otherStyles === undefined) return undefined;
+  const drop = new Set<string>();
+
+  if (parentDirection === "row" || parentDirection === "column") {
+    const main = parentDirection === "row" ? "width" : "height";
+
+    if (axis === main) {
+      for (const prop of flexSizingProperties) drop.add(prop);
+    } else if (mode === "fill") {
+      drop.add("align-self");
+    }
+  } else if (parentDirection === "grid" && mode === "fill") {
+    drop.add(axis === "width" ? "justify-self" : "align-self");
+  }
+
+  if (drop.size === 0) return undefined;
+
+  return omitOtherStyles(layer, drop);
+}
+
+/** Parse one validated declaration or expand a supported shorthand into canonical pairs. */
+export function parseOrExpandOtherStyle(
+  rawProperty: string,
+  rawValue: string | number,
+  options: { readonly omitZeroMargins?: boolean } = {},
+): readonly (readonly [string, string])[] | undefined {
+  const expanded = expandOtherStyleShorthand(rawProperty, rawValue, options);
+
+  if (expanded !== undefined) return expanded;
+
+  const single = parseOtherStyleDeclaration(rawProperty, rawValue);
+
+  return single === undefined ? undefined : [[single.property, single.value]];
+}

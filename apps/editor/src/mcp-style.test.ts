@@ -325,12 +325,12 @@ describe("stylePatch layer-kind constraints and atomic failures", () => {
       width: "200px",
       opacity: 0.8,
       backgroundColor: "#224466",
-      zIndex: 4,
+      pointerEvents: "none",
     });
 
     assert.isTrue(Schema.is(InvalidStyle)(error));
     assert.isTrue(Predicate.isTagged("InvalidStyle")(error));
-    assert.equal(error.property, "zIndex");
+    assert.equal(error.property, "pointerEvents");
     assert.deepEqual(rect, before);
 
     const caught = Effect.runSync(

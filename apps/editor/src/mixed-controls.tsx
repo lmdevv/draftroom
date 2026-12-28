@@ -1,6 +1,6 @@
 import { parseOpaqueCssColor, type Color } from "@draftroom/core";
 import type { ReactElement } from "react";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelTarget } from "./color-panel-target.ts";
 import { ColorPicker, type PaintPanel } from "./color-picker.tsx";
 import "./mixed-controls.css";

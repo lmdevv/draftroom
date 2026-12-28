@@ -1,4 +1,4 @@
-import { pixels } from "./css-pixels.ts";
+import { pixels } from "@draftroom/core";
 import { inline, referenceSelector } from "./html-tags.ts";
 
 type Piece =

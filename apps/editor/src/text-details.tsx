@@ -16,7 +16,7 @@ import {
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelChange } from "./color-panel-target.ts";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";

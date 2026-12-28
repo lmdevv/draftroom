@@ -162,8 +162,8 @@ describe("import-jsx round-trip parsing", () => {
   });
 
   it("names the classes and attributes that no layer can hold", () => {
-    expect(jsxToHtml('<div className="mt-4 w-20 hover:bg-red-500" />')).toBe(
-      '<!--copied-code--><div style="width:80px" data-draftroom-ignored="mt-4 hover:bg-red-500"></div>',
+    expect(jsxToHtml('<div className="animate-pulse w-20 hover:bg-red-500" />')).toBe(
+      '<!--copied-code--><div style="width:80px" data-draftroom-ignored="animate-pulse hover:bg-red-500"></div>',
     );
     expect(jsxToHtml('<div className="w-20">{items.map((item) => item.name)}</div>')).toContain(
       "<x-draftroom-omitted>",

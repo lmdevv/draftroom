@@ -4,13 +4,13 @@ import {
   activePage,
   contentSlotFrames,
   extractFillImage,
+  flowAxis,
+  freePlacement,
   getGuide,
   indexBranches,
   type ComponentId,
   type DesignFile,
   type Layer,
-  type OtherStyles,
-  type OtherStylesDisabled,
   toWorld,
   typographyOf,
   variantValue,
@@ -65,12 +65,38 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
+/**
+ * The canvas draws a free layer without its margins and translation, because its place includes
+ * them. Report them in pixels, as the exported code has them.
+ */
+function freeStyles(layer: Layer | undefined, parent: Layer | undefined) {
+  if (layer === undefined || flowAxis(parent, layer) !== undefined) return {};
+  const styles = freePlacement(layer, parent, "code").styles ?? {};
+  const side = (name: string) => styles["margin-" + name] ?? "0px";
+  const margins = [side("top"), side("right"), side("bottom"), side("left")] as const;
+  const [marginTop, marginRight, marginBottom, marginLeft] = margins;
+  const { translate } = styles;
+
+  return {
+    ...(margins.some((margin) => margin !== "0px") && {
+      margin: margins.join(" "),
+      marginTop,
+      marginRight,
+      marginBottom,
+      marginLeft,
+    }),
+    ...(translate !== undefined && { translate }),
+  };
+}
+
 function renderedStyles(
   element: HTMLElement | undefined,
-  otherStyles?: OtherStyles,
-  disabledOtherStyles?: OtherStylesDisabled,
+  layer: Layer | undefined,
+  parent: Layer | undefined,
 ) {
   if (element === undefined) return null;
+  const otherStyles = activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled);
+  const disabledOtherStyles = layer?.otherStylesDisabled;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
   const stroke = overlay ? getComputedStyle(overlay) : box;
@@ -105,6 +131,27 @@ function renderedStyles(
     outline: box.outline,
     outlineOffset: box.outlineOffset,
     transform: box.transform,
+    translate: box.translate,
+    margin: box.margin,
+    marginTop: box.marginTop,
+    marginRight: box.marginRight,
+    marginBottom: box.marginBottom,
+    marginLeft: box.marginLeft,
+    ...freeStyles(layer, parent),
+    alignSelf: box.alignSelf,
+    justifySelf: box.justifySelf,
+    flexGrow: box.flexGrow,
+    flexShrink: box.flexShrink,
+    flexBasis: box.flexBasis,
+    order: box.order,
+    minWidth: box.minWidth,
+    maxWidth: box.maxWidth,
+    minHeight: box.minHeight,
+    maxHeight: box.maxHeight,
+    aspectRatio: box.aspectRatio,
+    zIndex: box.zIndex,
+    perspective: box.perspective,
+    isolation: box.isolation,
     color: inner.color,
     WebkitTextStrokeColor: inner.webkitTextStrokeColor,
     WebkitTextStrokeWidth: inner.webkitTextStrokeWidth,
@@ -590,8 +637,8 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         pageId: source.id,
         styles: renderedStyles(
           tree.elements.get(id),
-          activeOtherStyles(layer?.otherStyles, layer?.otherStylesDisabled),
-          layer?.otherStylesDisabled,
+          layer,
+          layer?.parent == null ? undefined : layers.get(layer.parent),
         ),
       });
     } else {
