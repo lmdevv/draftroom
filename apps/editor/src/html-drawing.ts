@@ -197,6 +197,8 @@ export function withDrawing<A>(
         waiting.push({ from: child, to: copy });
     }
 
+    // What it hides becomes hidden layers, which need places too.
+    if (copy instanceof HTMLDetailsElement) copy.open = true;
     to.appendChild(copy);
   }
 

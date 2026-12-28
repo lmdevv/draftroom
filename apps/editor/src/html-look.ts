@@ -671,7 +671,12 @@ export function bakeLooks(
 
   // Reading comes before writing, and the copy never changes, so one layout answers everything.
   for (const element of elements) {
-    if (element.tagName === "FIELDSET") settleFieldset(element, drawing);
+    if (element.tagName === "DETAILS") {
+      const below = takeMargins(element, "bottom", drawing);
+      const own = pixelsOf(drawing.css(element)?.marginBottom ?? "");
+
+      if (below > own) element.style.marginBottom = px(below);
+    } else if (element.tagName === "FIELDSET") settleFieldset(element, drawing);
     else if (controlTags.has(element.tagName)) bakeControl(element, drawing, notes, fonts);
     else if (element.tagName === "UL" || element.tagName === "OL")
       bakeList(element, drawing, notes, fonts, numbers);

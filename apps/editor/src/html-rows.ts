@@ -852,8 +852,11 @@ function splitRun(
 
     if (rtl) line.style.direction = "rtl";
 
+    // The arrow of a summary stands in its first line, but it is a layer beside the words.
+    const afterArrow = element.tagName === "SUMMARY" && row === rows[0];
+
     const indent =
-      justify !== "flex-start" || first === undefined
+      justify !== "flex-start" || first === undefined || afterArrow
         ? undefined
         : rtl
           ? inner.right - first.right

@@ -12,7 +12,7 @@ import {
   twoPages,
 } from "./paste-fixture.ts";
 import { codeBoardFile } from "./copied-code-boards.ts";
-import { savedText } from "./menu.ts";
+import { savedFiles, savedText } from "./menu.ts";
 
 test.describe.configure({ mode: "parallel" });
 
@@ -63,6 +63,7 @@ const cases = {
   "blocks of a page keep their distances": {
     "paragraphs in a list": `<p>before1</p><ol><li><p>${long}</p><p>second6</p></li><li>third7</li><li><p>last8</p></li></ol><p>after9</p>`,
     "lists in a list": `<ul><li>one1<ul><li>two2</li><li><p>three3</p></li></ul></li><li style="margin-bottom:20px">four4</li><li>five5</li></ul><p>after6</p>`,
+    "words that open": `<details open><summary>title1</summary>body2<p>last3</p></details><p>after4</p>`,
     "a field set": `<p>before1</p><fieldset><legend>legend2</legend><p style="margin:0">inside3</p></fieldset><p>after4</p>`,
   },
   "a part that a page hides is no break": {
@@ -277,6 +278,21 @@ test("what a page shows only after a click is a hidden layer", async ({ page }) 
   expect(await statusOf(page)).toContain("Some HTML omitted");
 });
 
+test("words of closed details stay beside their boxes as hidden layers", async ({ page }) => {
+  await page.goto("/");
+  await pasteAlone(
+    page,
+    sheet(
+      `<details><summary>title1</summary><kbd style="border:1px solid #999">key2</kbd> words3 <em>slanted4</em> tail5<p>last6</p></details>`,
+    ),
+  );
+  const saved = await savedText(page);
+
+  for (const word of ["title1", "key2", "words3", "slanted4", "tail5", "last6"])
+    expect(saved).toContain(word);
+  await expect(page.locator(".camera").getByText("tail5")).toHaveCount(0);
+});
+
 test("a table of more than a thousand rows keeps the height of its rows", async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto("/");
@@ -356,3 +372,69 @@ for (const name of ["BorderPanels", "PartPanels"] as const)
 
     expect(drawings.filter((off) => off > 1)).toEqual([]);
   });
+
+const manyRows = (count: number) =>
+  sheet(
+    Array.from(
+      { length: count },
+      (_, index) => `<div style="padding:4px;background:#e2e8f0">line${String(index)}</div>`,
+    ).join(""),
+  );
+
+test("a long paste says so before the editor stops", async ({ page }) => {
+  await page.goto("/");
+  await pasteAlone(page, sheet("<p>small1</p>"));
+  await page.evaluate(() => {
+    const status = document.querySelector("output.status");
+    const seen: string[] = [];
+
+    if (status === null) throw new Error("Missing status");
+    new MutationObserver(() => {
+      seen.push(status.textContent);
+      document.documentElement.dataset["seen"] = JSON.stringify(seen);
+    }).observe(status, { childList: true, characterData: true, subtree: true });
+  });
+  await pasteAlone(page, manyRows(1_200));
+  await expect.poll(() => layerCount(page), { timeout: 20_000 }).toBeGreaterThan(1_200);
+  const seen = await page.evaluate(() => document.documentElement.dataset["seen"] ?? "");
+  expect(seen).toContain("Pasting a large page…");
+  expect(await statusOf(page)).toContain("Saved locally");
+});
+
+test("a page that the browser cannot save changes nothing", async ({ page }) => {
+  await page.goto("/");
+  await pasteAlone(page, sheet("<p>before1</p>"));
+  const layers = await layerCount(page);
+  const before = await savedFiles(page);
+
+  // Leave less room than the page needs.
+  await page.evaluate(() => {
+    for (let size = 1_000_000; size >= 10_000; size = Math.floor(size / 2))
+      for (let index = 0; index < 20; index += 1)
+        try {
+          localStorage.setItem(`filler-${String(size)}-${String(index)}`, "x".repeat(size));
+        } catch {
+          break;
+        }
+
+    localStorage.removeItem("filler-125000-0");
+  });
+
+  await page.evaluate((html) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", html);
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  }, manyRows(900));
+  await expect(page.locator("output.status")).toContainText("no room left to save the content");
+  expect(await layerCount(page)).toBe(layers);
+  expect(await savedFiles(page)).toEqual(before);
+
+  // Work goes on, and it is still saved.
+  await page.getByRole("button", { name: "Rectangle", exact: true }).first().click();
+  await page.mouse.move(900, 700);
+  await page.mouse.down();
+  await page.mouse.move(980, 760);
+  await page.mouse.up();
+  await expect(page.locator("output.status")).toHaveText("Saved locally");
+  expect(await savedFiles(page)).not.toEqual(before);
+});

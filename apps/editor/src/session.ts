@@ -170,6 +170,7 @@ import {
   type FilesChanged,
 } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { nextPaint } from "./next-paint.ts";
 import { hasStorageRoom } from "./storage-room.ts";
 import {
   accessEnded,
@@ -1344,16 +1345,18 @@ function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosse
 }
 
 /** A page that cannot be saved would be gone after the next reload. */
-const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
-  const { localFileOpen } = yield* SubscriptionRef.get(state);
-
+const refuseUnsavable = Effect.fnUntraced(function* (
+  layers: readonly Layer[],
+  { localFileOpen }: Pick<State, "localFileOpen">,
+  what: "snapshot" | "content" = "snapshot",
+) {
   const saves = !localFileOpen || hasStorageRoom(JSON.stringify(layers).length);
 
   return yield* saves
     ? Effect.void
     : new SnapshotImportError({
         reason:
-          "This browser has no room left to save the snapshot. Nothing pasted. " +
+          `This browser has no room left to save the ${what}. Nothing pasted. ` +
           "Copy a smaller part or delete files you no longer need.",
       });
 });
@@ -1366,7 +1369,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
   const imported = yield* importWebSnapshot(html, options, fresh);
-  yield* refuseUnsavable(imported.layers);
+  yield* refuseUnsavable(imported.layers, target);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -1380,6 +1383,27 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
       return [imported.root, withSnapshotOmissions(next, imported)] as const;
     }),
   );
+});
+
+/** A paste with more elements or characters than this can stop the editor for some seconds. */
+const largePaste = { elements: 1_000, characters: 1_000_000 };
+
+/** Say that a large paste begins, and wait until the person can see it. */
+const announceLarge = Effect.fnUntraced(function* (source: string) {
+  const elements =
+    source.length < largePaste.elements ? 0 : (source.match(/<[a-z]/gi)?.length ?? 0);
+
+  if (elements < largePaste.elements && source.length < largePaste.characters) return;
+  yield* report("Pasting a large page…");
+  yield* Effect.promise(nextPaint);
+});
+
+/** Markup of a page or of copied code, together with the pictures that it names. */
+const readMarkup = Effect.fnUntraced(function* (source: string) {
+  yield* announceLarge(source);
+  const markup = jsxToHtml(source) ?? source;
+
+  return { markup, images: yield* resolveHtmlRemoteImages(markup) };
 });
 
 const paste = Effect.fn("document.paste")(function* (
@@ -1398,13 +1422,15 @@ const paste = Effect.fn("document.paste")(function* (
       y: Math.round(center.y - 450),
     };
 
+    yield* announceLarge(html);
+
     const options: SnapshotCaptureOptions =
       fileName === ""
         ? { viewportWidth: defaultSnapshotViewportWidth, origin }
         : { viewportWidth: defaultSnapshotViewportWidth, origin, name: fileName };
 
     const imported = yield* importWebSnapshot(html, options, fresh);
-    yield* refuseUnsavable(imported.layers);
+    yield* refuseUnsavable(imported.layers, target);
 
     return yield* SubscriptionRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
@@ -1420,8 +1446,7 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
-  const markup = jsxToHtml(html) ?? html;
-  const images = yield* resolveHtmlRemoteImages(markup);
+  const { markup, images } = yield* readMarkup(html);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -1439,6 +1464,7 @@ const paste = Effect.fn("document.paste")(function* (
         notes: importNotes,
       } = yield* importHtml(markup, center, fresh, current.design, { images, page: true });
 
+      yield* refuseUnsavable(layers, current, "content");
       const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
 
@@ -1587,7 +1613,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
     Match.when("figma", () => figmaLayers(input.text, fresh)),
     Match.when("snapshot", () =>
       importClipboardSnapshot(input.text, fresh).pipe(
-        Effect.tap(({ layers }) => refuseUnsavable(layers)),
+        Effect.tap(({ layers }) => refuseUnsavable(layers, target)),
         Effect.map(({ layers, omissions, copied }) => ({
           layers,
           omissions,
@@ -1655,7 +1681,7 @@ class PasteSourceError extends Schema.TaggedError<
 
 const targetSource = Effect.fn("document.targetSource")(function* (
   input: LayerSource,
-  design: DesignFile,
+  target: State,
   fresh: () => LayerId,
 ) {
   if (input.format === "native")
@@ -1680,7 +1706,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "snapshot") {
     const imported = yield* importClipboardSnapshot(input.text, fresh);
-    yield* refuseUnsavable(imported.layers);
+    yield* refuseUnsavable(imported.layers, target);
 
     if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
       return yield* new PasteSourceError({
@@ -1699,14 +1725,14 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const markup = jsxToHtml(input.text) ?? input.text;
-  const images = yield* resolveHtmlRemoteImages(markup);
+  const { markup, images } = yield* readMarkup(input.text);
 
-  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, {
+  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, target.design, {
     images,
     page: true,
   });
 
+  yield* refuseUnsavable(imported.layers, target, "content");
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
@@ -1734,7 +1760,7 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
   fresh: () => LayerId,
 ) {
   const target = yield* SubscriptionRef.get(state);
-  const imported = yield* targetSource(input, target.design, fresh);
+  const imported = yield* targetSource(input, target, fresh);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
