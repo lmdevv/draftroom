@@ -3730,7 +3730,7 @@ function reconcileAllTokens(
   const pages = Arr.map(file.pages, (page) => {
     const modes = layerModes(page.layers, file.themeMode, validModes);
 
-    const layers = updateLayers(page.layers, (layer) => {
+    const follow = (layer: Layer): Layer => {
       const mode = modes.get(layer.id) ?? null;
       let next = followOnce(layer, colors, mode, colorsIn(mode));
 
@@ -3802,7 +3802,13 @@ function reconcileAllTokens(
           }
         }
 
-        next = hasAny ? { ...next, numberBindings: kept } : Struct.omit(next, ["numberBindings"]);
+        // A layer that keeps all its links stays the same object, so that it does not look changed.
+        const keepsAll =
+          next.numberBindings === bindings &&
+          Object.keys(kept).length === Object.keys(bindings).length;
+
+        if (!hasAny) next = Struct.omit(next, ["numberBindings"]);
+        else if (!keepsAll) next = { ...next, numberBindings: kept };
       }
 
       if (next.tokenBindings !== undefined) {
@@ -3826,8 +3832,12 @@ function reconcileAllTokens(
       }
 
       return next;
-    });
+    };
 
+    // Without a change nothing resizes. A room can keep stale colors beside links for a long time.
+    const keepsLayers = !hasLinkedColor && page.layers.every((layer) => follow(layer) === layer);
+
+    const layers = keepsLayers ? page.layers : updateLayers(page.layers, follow);
     const pageWithFill = followPageColorToken(page, colors, docMode);
 
     return { ...pageWithFill, layers };
