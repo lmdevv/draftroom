@@ -956,11 +956,16 @@ export class CollabClient {
     if (this.held === null && this.readable(patch)) this.sendPatch(patch);
   }
 
+  /** The room with every edit of this tab, or null while no copy of the room is here. */
+  private readonly roomWithEdits = (): Replica | null =>
+    this.confirmed === null ? null : rebasePending(this.confirmed, this.pending);
+
   /** Hold a patch that the server is known not to read, and everything after it. */
   private readable(patch: SyncPatch): boolean {
     const { serverVersion } = this;
 
-    if (serverVersion === null || canReadPatch(serverVersion, patch)) return true;
+    if (serverVersion === null || canReadPatch(serverVersion, patch, this.roomWithEdits))
+      return true;
 
     this.held = {
       from: patch.opId,
@@ -968,7 +973,7 @@ export class CollabClient {
       warning: cannotShare(
         namesContentSlots(patch)
           ? "component slots"
-          : namesNewColorLinks(patch)
+          : namesNewColorLinks(patch, this.roomWithEdits)
             ? "color token links"
             : "linked shader colors and new shader values",
         serverVersion,
@@ -982,7 +987,7 @@ export class CollabClient {
     this.unanswered.push({
       kind: "patch",
       opId: patch.opId,
-      label: designChangeKinds(patch.ops),
+      label: designChangeKinds(patch.ops, this.roomWithEdits),
     });
     this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
   }

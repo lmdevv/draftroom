@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Effect, Predicate, Redacted, Schema } from "effect";
+import { Effect, Predicate, Redacted, Schema, Struct } from "effect";
 import { WebSocket } from "ws";
 import {
   applyPatch,
@@ -30,6 +30,8 @@ import {
   ServerSeq,
   withShaderColorToken,
   type DesignFile,
+  type FillPaint,
+  type Gradient,
   type Layer,
   type PatchOp,
   type Replica,
@@ -231,6 +233,12 @@ const body: Layer = {
 
 const note = (id: string): Layer =>
   newLayer(LayerId.make(id), "Rectangle", { x: 300, y: 0, width: 20, height: 20 });
+
+const paint = (fill: Pick<FillPaint, "fill" | "fillToken">): FillPaint => ({
+  fillEnabled: true,
+  fillOpacity: 1,
+  ...fill,
+});
 
 const addSlot = setLayers((layers) => [...layers, slotCard, body]);
 
@@ -532,6 +540,130 @@ describe("apps of different versions in one room", () => {
     await v7.until(() => v7.count("PatchAccepted") === 1);
     await v6.until(() => v6.count("ServerError") === 1);
     expect(v6.received.at(-1)?.raw).toContain("color token links");
+  });
+
+  it("keeps a version 6 app when a fill gets a link after it became the main one", async () => {
+    const v6 = await join(server, room, "v6-client", "?roomVersion=6");
+    const v7 = await join(server, room, "v7-client", currentVersion);
+    const edit = editor(v7, "v7-client");
+    const ink = ColorTokenId.make("ink");
+
+    const card: Layer = {
+      ...note("card"),
+      fill: "#aabbcc",
+      fillStack: { above: [paint({ fill: "#112233" })], below: [] },
+    };
+
+    await edit((doc) => ({
+      ...setLayers((layers) => [...layers, card])(doc),
+      colorTokens: [{ id: ink, name: "Ink", value: "#112233" }],
+    }));
+    await v7.until(() => v7.count("PatchAccepted") === 1);
+
+    const change = (next: (layer: Layer) => Layer) =>
+      edit(
+        setLayers((layers) => layers.map((layer) => (layer.id === card.id ? next(layer) : layer))),
+      );
+
+    // Someone removes the main fill, so the other one takes its place.
+    await change((layer) => ({ ...Struct.omit(layer, ["fillStack"]), fill: "#112233" }));
+    await v7.until(() => v7.count("PatchAccepted") === 2);
+    const { patch } = await change((layer) => ({ ...layer, fillToken: ink }));
+    await v6.until(() => v6.count("PatchAccepted") + v6.count("ServerError") === 3);
+
+    // The write names a paint that was not the main one when the layer was made.
+    expect(patch.ops.map(({ op }) => op)).toEqual(["layer.fill.set"]);
+    expect(v6.count("ServerError")).toBe(0);
+    const shown = normalizeReplica(v6.room()).pages[0].layers.find(({ id }) => id === card.id);
+    expect(shown?.fillToken).toBe(ink);
+
+    const late = await join(server, room, "late-v6", "?roomVersion=6");
+    expect(late.count("ServerError")).toBe(0);
+
+    // The same link on the other paint is new in version 7.
+    await change((layer) => ({
+      ...layer,
+      fillStack: { above: [paint({ fill: "#112233", fillToken: ink })], below: [] },
+    }));
+    await v6.until(() => v6.count("ServerError") === 1);
+    expect(v6.received.at(-1)?.raw).toContain("color token links");
+  });
+
+  it("opens for a version 6 app once everything with a version 7 link is deleted", async () => {
+    const v7 = await join(server, room, "v7-client", currentVersion);
+    const edit = editor(v7, "v7-client");
+    const ink = ColorTokenId.make("ink");
+    const link = { color: "#112233", colorToken: ink };
+    const extra = PageId.make("extra");
+
+    const gradient: Gradient = {
+      kind: "linear",
+      angle: 90,
+      stops: [
+        { position: 0, opacity: 1, ...link },
+        { position: 100, color: "#ffffff", opacity: 1 },
+      ],
+    };
+
+    const kept: Layer = {
+      ...note("kept"),
+      fillStack: { above: [paint({ fill: gradient })], below: [] },
+    };
+
+    const gone: Layer = { ...note("gone"), outline: { width: 2, ...link }, fill: gradient };
+
+    await edit((doc) => {
+      const linked = setLayers((layers) => [...layers, kept, gone])(doc);
+
+      return {
+        ...linked,
+        colorTokens: [{ id: ink, name: "Ink", value: "#112233" }],
+        pages: [
+          linked.pages[0],
+          { id: extra, name: "Extra", layers: [], fill: { opacity: 1, ...link } },
+        ],
+      };
+    });
+    await v7.until(() => v7.count("PatchAccepted") === 1);
+
+    const deletion = await edit((doc) => {
+      const [page] = setLayers((layers) =>
+        layers
+          .filter(({ id }) => id !== gone.id)
+          .map((layer) => (layer.id === kept.id ? Struct.omit(layer, ["fillStack"]) : layer)),
+      )(doc).pages;
+
+      return { ...doc, activePageId: page.id, pages: [page] };
+    });
+
+    await v7.until(() => v7.count("PatchAccepted") === 2);
+
+    const v6 = await join(server, room, "v6-client", "?roomVersion=6");
+    expect(v6.count("ServerError")).toBe(0);
+    expect(v6.received[0]?.raw).not.toContain('"colorToken":');
+    expect(replicaToDesign(v6.room())).toEqual(replicaToDesign(v7.room()));
+
+    // Undo brings the links back, so the older app has to leave.
+    const { patch } = buildUndoPatch(v7.room(), deletion.inverse, {
+      clientId: ClientId.make("v7-client"),
+      seq: OperationSeq.make(200),
+    });
+
+    v7.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+    await v6.until(() => v6.count("ServerError") === 1);
+    expect(v6.received.at(-1)?.raw).toContain("color token links");
+
+    const restored = replicaToDesign(
+      await Effect.runPromise(server.store.currentReplica(room.roomId)),
+    );
+
+    expect(restored.pages[1]?.fill).toEqual({ opacity: 1, ...link });
+    expect(restored.pages[0].layers.find(({ id }) => id === gone.id)?.outline).toEqual(
+      gone.outline,
+    );
+    expect(restored.pages[0].layers.find(({ id }) => id === kept.id)?.fillStack).toEqual(
+      kept.fillStack,
+    );
   });
 });
 

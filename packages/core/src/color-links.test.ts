@@ -780,9 +780,9 @@ describe("color token links on every color", () => {
         };
 
         const patchB = diffReplica(start, peerBDesign, op("peer-b", 1));
-        assert.isTrue(namesNewColorLinks(patchB));
-        assert.isFalse(canReadPatch(RoomVersion.make(6), patchB));
-        assert.isTrue(canReadPatch(colorLinkVersion, patchB));
+        assert.isTrue(namesNewColorLinks(patchB, () => start));
+        assert.isFalse(canReadPatch(RoomVersion.make(6), patchB, () => start));
+        assert.isTrue(canReadPatch(colorLinkVersion, patchB, () => start));
 
         // Merge in both orders -> identical normalized document!
         const ab = normalizeReplica(

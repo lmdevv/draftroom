@@ -44,7 +44,7 @@ import {
   themeTokenValueValidators,
 } from "./token-links.ts";
 import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
-import { dropLostOverrideTokens } from "./components.ts";
+import { dropLostOverrideTokens, settleDeletedTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 import { followColorTokens, followPageColorToken } from "./color-links.ts";
 
@@ -356,7 +356,7 @@ function updateToken<Id extends string, Value>(
         items
           .filter((item) => item !== token)
           .map((item) => (item.alias === token.id ? Struct.omit(item, ["alias"]) : item)),
-      ).pipe(Effect.map(dropLostOverrideTokens));
+      ).pipe(Effect.map((next) => settleDeletedTokens(next, file)));
 
     if (command.kind === "reorder") {
       const from = items.indexOf(token);
@@ -881,7 +881,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
             ? mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"]))
             : item,
         ),
-    ).pipe(Effect.map(dropLostOverrideTokens));
+    ).pipe(Effect.map((next) => settleDeletedTokens(next, file)));
   }
 
   const name = "name" in command ? command.name.trim() : undefined;

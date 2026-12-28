@@ -14,7 +14,7 @@ import {
   type ThemeTokenKind,
   type TypographyToken,
 } from "./model.ts";
-import { dropLostOverrideTokens } from "./components.ts";
+import { settleDeletedTokens } from "./components.ts";
 import { detachNumber, detachTokenBinding, mapPages } from "./token-links.ts";
 import type { DesignFile } from "./pages.ts";
 import { followColorTokens, followPageColorToken } from "./color-links.ts";
@@ -355,7 +355,7 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
     pages,
   };
 
-  return dropLostOverrideTokens(base);
+  return settleDeletedTokens(base, file);
 }
 
 /** Put a renamed copy after every selected item. */

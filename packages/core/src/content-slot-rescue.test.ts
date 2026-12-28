@@ -586,12 +586,13 @@ describe("a shared room with content slots", () => {
     const start = designToReplica(cards());
     const edited = (step: Edit) => diffReplica(start, step(replicaToDesign(start)), opId("me"));
 
-    assert.isFalse(canReadPatch(older, edited(stopSlot)));
-    assert.isTrue(canReadPatch(ROOM_VERSION, edited(stopSlot)));
+    assert.isFalse(canReadPatch(older, edited(stopSlot), () => start));
+    assert.isTrue(canReadPatch(ROOM_VERSION, edited(stopSlot), () => start));
     assert.isTrue(
       canReadPatch(
         older,
         edited((file) => edit(file, add(mark("mine", "card")))),
+        () => start,
       ),
     );
   });

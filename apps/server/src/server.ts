@@ -26,6 +26,7 @@ import {
   ServerSeq,
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
+  withoutDeletedColorLinks,
   withoutDeletedSlots,
   type AccessRole,
   type ClientId,
@@ -474,7 +475,8 @@ function updateReasonForCommit(
 
   if (
     version < colorLinkVersion &&
-    (namesNewColorLinks(confirmed.patch) || hasNewColorLinksInReplica(change.after))
+    (namesNewColorLinks(confirmed.patch, () => change.after) ||
+      hasNewColorLinksInReplica(change.after))
   )
     return "color token links";
 
@@ -601,7 +603,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
    * Load a room in the form that an app of this version can read.
    *
    * @returns The room, or `undefined` when it has content slots that the app cannot read. An older
-   *   app gets a room without its deleted slots and shader color links, as a full copy.
+   *   app gets a room without its shader color links and without the slots and color links of
+   *   deleted items, as a full copy.
    */
   const loadRoomFor = Effect.fn("server.loadRoomFor")(function* (
     version: RoomVersion,
@@ -622,9 +625,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (reason !== undefined) return { requiresUpdate: reason } as const;
     const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
-    const readable = version >= shaderLinkVersion ? plain : replicaForOlderApp(plain);
+    const unlinked = withoutDeletedColorLinks(plain);
+    const readable = version >= shaderLinkVersion ? unlinked : replicaForOlderApp(unlinked);
 
-    if (readable === replica && loaded.patches.every(({ patch }) => canReadPatch(version, patch)))
+    if (
+      readable === replica &&
+      loaded.patches.every(({ patch }) => canReadPatch(version, patch, () => replica))
+    )
       return yield* store.loadRoom(roomId, lastSeq);
 
     // The changes since its last visit can name what it cannot read, and do not say which linked
@@ -1485,7 +1492,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               (namesContentSlots(patch) ||
                 (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
                 ? "component slots"
-                : namesNewColorLinks(patch) ||
+                : namesNewColorLinks(patch, () =>
+                      Option.match(currentRep, {
+                        onNone: () => null,
+                        onSome: (current) => applyPatch(current, patch),
+                      }),
+                    ) ||
                     (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value))
                   ? "color token links"
                   : undefined;

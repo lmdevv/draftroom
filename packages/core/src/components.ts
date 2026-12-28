@@ -1455,11 +1455,11 @@ function capture(
   const current = alignTokens(node, before);
   const own = source === undefined ? node : alignTokens(node, source);
 
-  if (before.text !== node.text || !Equal.equals(before.runs, node.runs)) {
+  if (before.text !== node.text || !Equal.equals(before.runs, current.runs)) {
     result =
       source !== undefined &&
       node.text === source.text &&
-      Equal.equals(node.runs ?? [], source.runs ?? [])
+      Equal.equals(own.runs ?? [], source.runs ?? [])
         ? Struct.omit(result, ["text", "runs"])
         : { ...result, text: node.text, runs: node.runs ?? [] };
   }
@@ -1527,16 +1527,16 @@ function capture(
         : { ...result, exports: node.exports ?? [] };
   }
 
-  if (node.group !== true && !Equal.equals(before.border, node.border)) {
+  if (node.group !== true && !Equal.equals(before.border, current.border)) {
     result =
-      source !== undefined && sameBorder(node.border, source.border)
+      source !== undefined && sameBorder(own.border, source.border)
         ? Struct.omit(result, ["border"])
         : { ...result, border: node.border ?? null };
   }
 
-  if (node.kind === "Text" && !Equal.equals(before.textStroke, node.textStroke)) {
+  if (node.kind === "Text" && !Equal.equals(before.textStroke, current.textStroke)) {
     result =
-      source !== undefined && sameTextStroke(node.textStroke, source.textStroke)
+      source !== undefined && sameTextStroke(own.textStroke, source.textStroke)
         ? Struct.omit(result, ["textStroke"])
         : { ...result, textStroke: node.textStroke ?? null };
   }
@@ -1557,20 +1557,20 @@ function capture(
     );
   }
 
-  if (node.group !== true && !Equal.equals(before.outline, node.outline)) {
+  if (node.group !== true && !Equal.equals(before.outline, current.outline)) {
     result =
-      source !== undefined && sameOutline(node.outline, source.outline)
+      source !== undefined && sameOutline(own.outline, source.outline)
         ? Struct.omit(result, ["outline"])
         : { ...result, outline: node.outline ?? null };
   }
 
   if (
     node.group !== true &&
-    (!Equal.equals(before.shadows ?? [], node.shadows ?? []) ||
+    (!Equal.equals(before.shadows ?? [], current.shadows ?? []) ||
       (before.shadowType ?? "box") !== (node.shadowType ?? "box"))
   ) {
     result =
-      source !== undefined && sameShadows(node, source)
+      source !== undefined && sameShadows(own, source)
         ? Struct.omit(result, ["shadows"])
         : {
             ...result,
@@ -3068,6 +3068,16 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
       override.tokenBindings !== undefined,
     withoutLostToken,
   );
+}
+
+/**
+ * Finish deleting tokens without changing how anything looks.
+ *
+ * An instance in another theme mode shows another value than its main component. Without the token
+ * it would follow the main component's value, so it keeps its own as an override.
+ */
+export function settleDeletedTokens(file: DesignFile, previous: DesignFile): DesignFile {
+  return dropLostOverrideTokens(propagateComponents(file, previous));
 }
 
 /**

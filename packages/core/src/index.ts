@@ -217,7 +217,6 @@ export {
   withoutColorLinks,
   withoutNewColorLinks,
   withoutNewFillColorLinks,
-  withoutNewFillPaintColorLinks,
   withoutNewOverrideColorLinks,
   withoutPageColorLink,
 } from "./color-links.ts";
@@ -840,6 +839,7 @@ export {
   hasNewColorLinksInReplica,
   namesContentSlots,
   namesNewColorLinks,
+  withoutDeletedColorLinks,
   withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,

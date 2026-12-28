@@ -85,6 +85,10 @@ import {
   hasNewOverrideColorLinks,
   hasOverrideColorLinks,
   hasPageColorLink,
+  withoutNewColorLinks,
+  withoutNewFillColorLinks,
+  withoutNewOverrideColorLinks,
+  withoutPageColorLink,
   type ColorLinkFields,
 } from "./color-links.ts";
 import {
@@ -114,11 +118,13 @@ import {
   type LayerFieldsRecord,
   type LayerLink,
   type LayerOverrideFieldKey,
+  type FillId,
   type LayerRecord,
   type OpId,
   type OptionalLayerField,
   type OverrideLinkKey,
   type OverrideTokenKey,
+  type StoredFill,
   type PageRecord,
   type PatchOp,
   type Replica,
@@ -5514,7 +5520,10 @@ export function hasContentSlots(replica: Replica): boolean {
   return Object.values(replica.layers).some(({ alive, fields }) => alive && hasSlotFields(fields));
 }
 
-function patchOpUsesNewColorLinks(op: PatchOp): boolean {
+function patchOpUsesNewColorLinks(
+  op: PatchOp,
+  isMainFill: (id: LayerId, fill: FillId) => boolean,
+): boolean {
   if (op.op === "page.create") return op.fill?.colorToken !== undefined;
 
   if (op.op === "page.fill") return op.value?.colorToken !== undefined;
@@ -5558,7 +5567,7 @@ function patchOpUsesNewColorLinks(op: PatchOp): boolean {
   if (op.op === "layer.fill.set")
     return (
       (op.write.field === "fill" && hasNewFillColorLinks(op.write.value)) ||
-      (op.write.field === "fillToken" && op.write.value !== null && op.fill !== firstFill)
+      (op.write.field === "fillToken" && op.write.value !== null && !isMainFill(op.id, op.fill))
     );
 
   if (op.op === "layer.fill.restore")
@@ -5597,9 +5606,100 @@ function patchOpUsesNewColorLinks(op: PatchOp): boolean {
   return false;
 }
 
-/** Whether a patch carries color token links that apps before version 7 cannot read. */
-export function namesNewColorLinks(patch: Pick<SyncPatch, "ops">): boolean {
-  return patch.ops.some(patchOpUsesNewColorLinks);
+/**
+ * Whether a patch carries color token links that apps before version 7 cannot read.
+ *
+ * @param roomWithPatch - The room once it has the patch. Older apps know a link on the main fill,
+ *   and only the room can tell which fill that is.
+ */
+export function namesNewColorLinks(
+  patch: Pick<SyncPatch, "ops">,
+  roomWithPatch: () => Replica | null,
+): boolean {
+  let room: Replica | null | undefined;
+
+  const isMainFill = (id: LayerId, fill: FillId): boolean => {
+    room ??= roomWithPatch();
+    const record = room?.layers[id];
+
+    return fill === (record === undefined ? firstFill : primaryFill(record));
+  };
+
+  return patch.ops.some((op) => patchOpUsesNewColorLinks(op, isMainFill));
+}
+
+function withoutLinksInFields(record: LayerRecord): LayerRecord {
+  let fields = withoutNewColorLinks(record.fields);
+  const { overrides } = fields;
+
+  if (overrides !== undefined && Object.values(overrides).some(hasNewOverrideColorLinks)) {
+    const plain = { ...overrides };
+
+    for (const slot of Struct.keys(overrides)) {
+      const value = overrides[slot];
+
+      if (value !== undefined) plain[slot] = withoutNewOverrideColorLinks(value);
+    }
+
+    fields = { ...fields, overrides: plain };
+  }
+
+  return fields === record.fields ? record : { ...record, fields };
+}
+
+function withoutNewStoredFillLinks({ fill, ...rest }: StoredFill): StoredFill {
+  return { ...Struct.omit(rest, ["fillToken"]), fill: withoutNewFillColorLinks(fill) };
+}
+
+function withoutLinksInRemovedFills(record: LayerRecord): LayerRecord {
+  const { fills } = record;
+
+  if (fills === undefined) return record;
+
+  const removed = fills.removed.map((entry) => {
+    const { paint, primary } = entry;
+
+    // Older apps know the link of a removed main fill.
+    const plain: StoredFill =
+      primary === true
+        ? { ...paint, fill: withoutNewFillColorLinks(paint.fill) }
+        : withoutNewStoredFillLinks(paint);
+
+    return Equal.equals(plain, paint) ? entry : { ...entry, paint: plain };
+  });
+
+  return removed.every((entry, index) => entry === fills.removed[index])
+    ? record
+    : { ...record, fills: { ...fills, removed } };
+}
+
+/**
+ * Leave the color links of deleted layers, pages and fills out for an app before version 7. Only
+ * for a room without {@link hasNewColorLinksInReplica}. The colors stay, and without such a link
+ * the same object comes back.
+ */
+export function withoutDeletedColorLinks(replica: Replica): Replica {
+  const pages = { ...replica.pages };
+  const layers = { ...replica.layers };
+  let changed = false;
+
+  for (const page of Object.values(replica.pages)) {
+    const plain = withoutPageColorLink(page);
+
+    if (plain === page) continue;
+    pages[page.id] = plain;
+    changed = true;
+  }
+
+  for (const record of Object.values(replica.layers)) {
+    const plain = withoutLinksInRemovedFills(record.alive ? record : withoutLinksInFields(record));
+
+    if (plain === record) continue;
+    layers[record.id] = plain;
+    changed = true;
+  }
+
+  return changed ? { ...replica, pages, layers } : replica;
 }
 
 /** Whether a room holds any live color token link that apps before version 7 cannot read. */

@@ -3,6 +3,7 @@ import {
   namesNewColorLinks,
   ROOM_VERSION,
   type PatchOp,
+  type Replica,
   type RoomVersion,
 } from "@draftroom/core";
 
@@ -42,11 +43,18 @@ function designChangeKind(op: PatchOp): string {
   return "theme and variable changes";
 }
 
-/** Name what a design edit changes, for a message about changes that cannot be shared. */
-export function designChangeKinds(ops: readonly PatchOp[]): string {
+/**
+ * Name what a design edit changes, for a message about changes that cannot be shared.
+ *
+ * @param roomWithEdit - The room once it has the edit.
+ */
+export function designChangeKinds(
+  ops: readonly PatchOp[],
+  roomWithEdit: () => Replica | null,
+): string {
   const kinds = new Set(ops.map(designChangeKind));
 
-  if (namesNewColorLinks({ ops })) {
+  if (namesNewColorLinks({ ops }, roomWithEdit)) {
     return "color token links";
   }
 

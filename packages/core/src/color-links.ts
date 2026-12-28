@@ -400,8 +400,10 @@ export function withoutColorLinks(layer: Layer): Layer {
 }
 
 /** Remove only room version 7 color token links from a layer, preserving `fillToken` and shader links. */
-export function withoutNewColorLinks(layer: Layer): Layer {
-  return mergeColorLinkFields(layer, stripColorLinkFields(layer, true));
+export function withoutNewColorLinks<Item extends ColorLinkFields>(layer: Item): Item {
+  const next = stripColorLinkFields(layer, true);
+
+  return next === layer ? layer : { ...layer, ...next };
 }
 
 /** Remove only room version 7 color token links from a `Fill` (gradient stops). */
@@ -409,16 +411,6 @@ export function withoutNewFillColorLinks(fill: Fill): Fill {
   if (!isGradient(fill) || !hasGradientLinks(fill)) return fill;
 
   return reviseGradient(fill, (color) => ({ color, token: undefined }));
-}
-
-/** Remove only room version 7 color token links from a `FillPaint` (extra fill `fillToken` and gradient stops). */
-export function withoutNewFillPaintColorLinks(paint: FillPaint): FillPaint {
-  if (!hasFillPaintLinks(paint, false)) return paint;
-
-  return reviseFillPaint(paint, (color, token, isShader) => ({
-    color,
-    token: isShader ? token : undefined,
-  }));
 }
 
 const stripNewColor: ReviseColor = (color, token, isShader) => ({

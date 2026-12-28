@@ -133,7 +133,7 @@ describe("a room with linked shader colors and an older app", () => {
     const patch: SyncPatch = { opId: opId(1), ops: [{ op: "doc.name", value: "Next" }] };
     const change = { before: plain, after: applyPatch(plain, patch) };
     assert.strictEqual(patchForOlderApp(patch, change), patch);
-    assert.isTrue(canReadPatch(older, patch));
+    assert.isTrue(canReadPatch(older, patch, () => room));
   });
 
   it("keeps the older app's copy in step with edits and token changes", () => {
@@ -263,8 +263,8 @@ describe("a room with linked shader colors and an older app", () => {
 
   it("knows which side can read a patch", () => {
     const link = editShader(room, (fill) => ({ ...fill, scale: 2 }));
-    assert.isFalse(canReadPatch(older, link));
-    assert.isTrue(canReadPatch(shaderLinkVersion, link));
-    assert.isTrue(canReadPatch(older, recolor(room, "#ff0000")));
+    assert.isFalse(canReadPatch(older, link, () => room));
+    assert.isTrue(canReadPatch(shaderLinkVersion, link, () => room));
+    assert.isTrue(canReadPatch(older, recolor(room, "#ff0000"), () => room));
   });
 });

@@ -306,10 +306,19 @@ function mapOps(patch: SyncPatch, revise: (op: PatchOp) => PatchOp): SyncPatch {
   return ops.every((op, index) => op === patch.ops[index]) ? patch : { ...patch, ops };
 }
 
-/** Whether a side with this version can read every shader, content slot, and color token link in the patch. */
-export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
+/**
+ * Whether a side with this version can read every shader, content slot, and color token link in the
+ * patch.
+ *
+ * @param roomWithPatch - The room once it has the patch.
+ */
+export function canReadPatch(
+  version: RoomVersion,
+  patch: SyncPatch,
+  roomWithPatch: () => Replica | null,
+): boolean {
   return (
-    (version >= colorLinkVersion || !namesNewColorLinks(patch)) &&
+    (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= shaderLinkVersion ||
       patch.ops.every((op) => mapShaders(op, (fill) => plainShader(fill)) === op))
