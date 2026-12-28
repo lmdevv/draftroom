@@ -3,6 +3,13 @@ import { dragRatio, dropEdgeOf, dropIndex, type DropEdge } from "./drag-order.ts
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { useSidebarMenu } from "./sidebar-menu.ts";
 import {
+  DEFAULT_PAGE_LIST_MAX_HEIGHT,
+  MIN_PAGE_LIST_HEIGHT,
+  clampPageListHeight,
+  maxPageListHeight,
+} from "./panel-sizes.ts";
+import { ResizeSeparator } from "./resize-separator.tsx";
+import {
   useEffect,
   useId,
   useLayoutEffect,
@@ -18,6 +25,8 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   Ellipsis,
   Files,
   Link2,
@@ -39,11 +48,21 @@ import {
 } from "@draftroom/core";
 import { PAGE_ICON_OPTIONS, PageGlyph } from "./page-icons.tsx";
 
+type PageListResizeProps = {
+  readonly height: number | null;
+  readonly onCommit: (height: number) => void;
+  readonly onReset: () => void;
+};
+
 type PagesProps = {
   readonly design: DesignFile;
   readonly change: (command: PageCommand) => void;
   readonly onCopyLink?: (pageId: PageId) => void;
+  readonly canCopyTheme?: boolean;
+  readonly onCopyTheme?: () => void;
+  readonly onPasteTheme?: () => void;
   readonly readOnly?: boolean;
+  readonly resize?: PageListResizeProps;
 };
 
 type PageEntry = DesignFile["pages"][number];
@@ -58,11 +77,23 @@ function handleButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
  * Compact page list above Layers in the left sidebar for adding, switching,
  * renaming, styling, dividing, reordering, and deleting document pages.
  */
-export function Pages({ design, change, onCopyLink, readOnly = false }: PagesProps): ReactElement {
+export function Pages({
+  design,
+  change,
+  onCopyLink,
+  canCopyTheme = false,
+  onCopyTheme,
+  onPasteTheme,
+  readOnly = false,
+  resize,
+}: PagesProps): ReactElement {
   const headingId = useId();
+  const listId = useId();
   const menuId = useId();
   const iconHeadingId = useId();
   const { triggerRef, menuRef, menuOpen, handleMenuToggle, toggleMenu } = useSidebarMenu();
+  const sectionRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const iconGridRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const switchRefs = useRef(new Map<PageId, HTMLButtonElement>());
@@ -70,6 +101,9 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
   const restoreFocusIdRef = useRef<PageId | null>(null);
   const [editingId, setEditingId] = useState<PageId | null>(null);
   const [draft, setDraft] = useState("");
+  const [panelHeight, setPanelHeight] = useState(800);
+  const [measuredListHeight, setMeasuredListHeight] = useState(DEFAULT_PAGE_LIST_MAX_HEIGHT);
+  const [draftListHeight, setDraftListHeight] = useState<number | null>(null);
 
   const [listOpen, setListOpen] = useState(true);
 
@@ -154,6 +188,44 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
 
     switchRefs.current.get(design.activePageId)?.scrollIntoView({ block: "nearest" });
   }, [design.activePageId, menuRef]);
+
+  useLayoutEffect(() => {
+    const panel = sectionRef.current?.closest<HTMLElement>(".left-panel");
+    const list = listRef.current;
+
+    if (panel === null || panel === undefined) return undefined;
+
+    function measure() {
+      if (panel !== null && panel !== undefined && panel.clientHeight > 0) {
+        setPanelHeight(panel.clientHeight);
+      }
+
+      if (list !== null) {
+        const nextHeight = Math.round(list.getBoundingClientRect().height);
+
+        if (nextHeight > 0) setMeasuredListHeight(nextHeight);
+      }
+    }
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+
+    if (list !== null) observer.observe(list);
+
+    return () => observer.disconnect();
+  }, [listOpen]);
+
+  const maxListHeight = maxPageListHeight(panelHeight);
+
+  const effectiveListHeight = clampPageListHeight(
+    draftListHeight ?? resize?.height ?? null,
+    panelHeight,
+  );
+
+  const currentListHeight =
+    effectiveListHeight ??
+    Math.min(maxListHeight, Math.max(MIN_PAGE_LIST_HEIGHT, measuredListHeight));
 
   function handleMenuButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
     event.stopPropagation();
@@ -296,7 +368,23 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
         ? []
         : [{ id: "link", label: "Copy link", run: () => onCopyLink(id) }];
 
-    if (readOnly) return [link];
+    const theme: readonly MenuItem[] = [
+      ...(onCopyTheme === undefined
+        ? []
+        : [
+            {
+              id: "copy-theme",
+              label: "Copy theme",
+              disabled: !canCopyTheme,
+              run: onCopyTheme,
+            },
+          ]),
+      ...(!readOnly && onPasteTheme !== undefined
+        ? [{ id: "paste-theme", label: "Paste theme", run: onPasteTheme }]
+        : []),
+    ];
+
+    if (readOnly) return [link, theme].filter((group) => group.length > 0);
 
     return [
       [...link, { id: "rename", label: "Rename page", run: () => startRename(page) }],
@@ -346,6 +434,7 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
           ],
         },
       ],
+      ...(theme.length > 0 ? [theme] : []),
       [
         {
           id: "delete",
@@ -450,6 +539,20 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
     onCopyLink(activePage.id);
   }
 
+  function handleCopyTheme(restoreFocus: boolean) {
+    if (onCopyTheme === undefined || !canCopyTheme) return;
+
+    closeMenu(restoreFocus);
+    onCopyTheme();
+  }
+
+  function handlePasteTheme(restoreFocus: boolean) {
+    if (onPasteTheme === undefined) return;
+
+    closeMenu(restoreFocus);
+    onPasteTheme();
+  }
+
   function handleSelectIcon(icon: PageIcon, restoreFocus: boolean) {
     if (activePage === undefined) return;
 
@@ -474,7 +577,7 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
   const menuEntry = entries.find((entry) => entry.id === rowMenu?.id);
 
   return (
-    <section className="pages-section" aria-labelledby={headingId}>
+    <section ref={sectionRef} className="pages-section" aria-labelledby={headingId}>
       <div className="pages-header">
         <h2 id={headingId} className="pages-heading">
           <button
@@ -507,7 +610,17 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
         )}
       </div>
 
-      <ul className="pages-list" hidden={!listOpen}>
+      <ul
+        ref={listRef}
+        id={listId}
+        className="pages-list"
+        hidden={!listOpen}
+        style={
+          effectiveListHeight !== null
+            ? { height: effectiveListHeight, maxHeight: "none" }
+            : { maxHeight: Math.min(DEFAULT_PAGE_LIST_MAX_HEIGHT, maxListHeight) }
+        }
+      >
         {entries.map((entry, index) => {
           if (entry.type === "divider") {
             return (
@@ -698,6 +811,38 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
               Copy link
             </button>
           ) : null}
+          {onCopyTheme !== undefined || onPasteTheme !== undefined ? (
+            <>
+              <hr className="pages-menu-divider" aria-hidden="true" />
+              {onCopyTheme !== undefined ? (
+                <button
+                  type="button"
+                  className="pages-menu-item"
+                  disabled={!canCopyTheme}
+                  onKeyDown={handleMenuButtonKeyDown}
+                  onClick={(event) => {
+                    handleCopyTheme(event.detail === 0);
+                  }}
+                >
+                  <Copy aria-hidden="true" />
+                  Copy theme
+                </button>
+              ) : null}
+              {onPasteTheme !== undefined ? (
+                <button
+                  type="button"
+                  className="pages-menu-item"
+                  onKeyDown={handleMenuButtonKeyDown}
+                  onClick={(event) => {
+                    handlePasteTheme(event.detail === 0);
+                  }}
+                >
+                  <ClipboardPaste aria-hidden="true" />
+                  Paste theme
+                </button>
+              ) : null}
+            </>
+          ) : null}
           <hr className="pages-menu-divider" aria-hidden="true" />
           <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
             <div className="pages-icon-header">
@@ -753,6 +898,26 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
           anchor={rowMenu.anchor}
           close={() => setRowMenu(null)}
           passKey={() => false}
+        />
+      ) : null}
+      {resize !== undefined && listOpen ? (
+        <ResizeSeparator
+          orientation="horizontal"
+          label="Resize page list"
+          controls={listId}
+          className="pages-resize-handle"
+          title="Drag to resize page list. Double-click to reset."
+          value={currentListHeight}
+          min={MIN_PAGE_LIST_HEIGHT}
+          max={maxListHeight}
+          readStart={() =>
+            listRef.current === null
+              ? currentListHeight
+              : Math.round(listRef.current.getBoundingClientRect().height)
+          }
+          onPreview={setDraftListHeight}
+          onCommit={resize.onCommit}
+          onReset={resize.onReset}
         />
       ) : null}
     </section>

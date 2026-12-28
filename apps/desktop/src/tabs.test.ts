@@ -122,6 +122,18 @@ describe("matchShellShortcut", () => {
     expect(
       matchShellShortcut({ ...base, control: true, shift: true, key: "D", code: "KeyD" }, "linux"),
     ).toEqual({ kind: "dashboard" });
+    expect(matchShellShortcut({ ...base, control: true, key: "l", code: "KeyL" }, "linux")).toEqual(
+      { kind: "copy-link" },
+    );
+    expect(matchShellShortcut({ ...base, meta: true, key: "l", code: "KeyL" }, "darwin")).toEqual({
+      kind: "copy-link",
+    });
+    expect(
+      matchShellShortcut({ ...base, control: true, shift: true, key: "L", code: "KeyL" }, "linux"),
+    ).toBeUndefined();
+    expect(
+      matchShellShortcut({ ...base, control: true, alt: true, key: "l", code: "KeyL" }, "linux"),
+    ).toBeUndefined();
     expect(matchShellShortcut({ ...base, control: true, key: "r", code: "KeyR" }, "linux")).toEqual(
       { kind: "reload-or-rename" },
     );
@@ -144,5 +156,6 @@ describe("matchShellShortcut", () => {
     });
     expect(ipcShortcutToAction("tab-9")).toEqual({ kind: "select-tab-digit", digit: 9 });
     expect(ipcShortcutToAction("reopen-closed-tab")).toEqual({ kind: "reopen-closed-tab" });
+    expect(ipcShortcutToAction("copy-link")).toEqual({ kind: "copy-link" });
   });
 });

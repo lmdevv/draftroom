@@ -57,6 +57,7 @@ import {
   shaderDefinition,
   shaderGroupLabels,
   shaderGroups,
+  shaderImageSrc,
   shaderPrimaryColors,
   shaderRegistry,
   stylePatch,
@@ -1716,7 +1717,9 @@ function seedFromLayer(layer: Layer) {
   if (isShaderFill(fill)) {
     const colors = shaderPrimaryColors(fill);
 
-    return fill.image !== undefined ? { colors, image: fill.image } : { colors };
+    const image = shaderImageSrc(fill.image);
+
+    return image !== undefined ? { colors, image } : { colors };
   }
 
   return undefined;

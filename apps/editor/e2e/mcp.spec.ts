@@ -71,7 +71,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(await get("get_selection")).toMatchObject({ selection: [], viewport: { zoom: 1 } });
     await button(page, "New document").click();
     expect(await get("get_basic_info")).toMatchObject({
-      document: { name: "Untitled" },
+      document: { name: expect.stringMatching(/^[A-Z][a-z]+ [a-z]+$/) },
       artboards: [],
     });
 
@@ -216,7 +216,9 @@ test("MCP authorizes one tab, rejects foreign origins and revokes its token on d
       ]);
 
       expect(a.structuredContent).toMatchObject({ document: { name: "Forma • Poster study" } });
-      expect(b.structuredContent).toMatchObject({ document: { name: "Untitled" } });
+      expect(b.structuredContent).toMatchObject({
+        document: { name: expect.stringMatching(/^[A-Z][a-z]+ [a-z]+$/) },
+      });
       await button(other, "Disconnect MCP").click();
       await expect
         .poll(async () =>

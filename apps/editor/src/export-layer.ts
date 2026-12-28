@@ -33,7 +33,12 @@ export type ExportOptions =
       readonly scale: RasterSize;
       readonly colorSpace?: ExportColorSpace;
     }
-  | { readonly format: "pdf"; readonly quality: PdfQualityValue; readonly resample?: boolean }
+  | {
+      readonly format: "pdf";
+      readonly quality: PdfQualityValue;
+      readonly combine?: boolean;
+      readonly resample?: boolean;
+    }
   | { readonly format: "tsx" | "tailwind"; readonly liveShaders?: boolean }
   | { readonly format: "html" | "css" | "svg" };
 

@@ -84,12 +84,20 @@ export function RowName({
   useLayoutEffect(() => {
     const input = inputRef.current;
 
-    if (input === null) return;
+    if (input === null) return undefined;
     onType(id, opened, input.value);
     fitBesideButtons(input);
     input.scrollIntoView({ block: "nearest" });
     input.focus({ preventScroll: true });
     input.select();
+
+    const panel = input.closest(".left-panel");
+
+    if (panel === null) return undefined;
+    const observer = new ResizeObserver(() => fitBesideButtons(input));
+    observer.observe(panel);
+
+    return () => observer.disconnect();
   }, [id, onType, opened]);
 
   function commit(raw: string) {

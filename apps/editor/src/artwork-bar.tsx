@@ -23,6 +23,7 @@ import { VectorizeDialog } from "./vectorize-dialog.tsx";
 import type { GenerateHandle } from "./generate-panel.tsx";
 import {
   displacedReason,
+  nameFromPrompt,
   unchangedImage,
   type ImageTarget,
   type Preview,
@@ -47,6 +48,16 @@ type Props = {
 type Mode = "image" | "svg";
 
 type Tool = "create" | "menu" | "cutout" | "trace" | readonly string[];
+
+type ActiveJob = {
+  readonly id: string;
+  readonly label: string;
+  /** What was asked for. Equal requests have equal keys. */
+  readonly key: string;
+};
+
+/** A double click or a held Enter key must not pay for the same artwork again. */
+const repeatDelayMs = 1000;
 
 /** Place on the page as it is now, because it can change while a paid request runs. */
 function place(previews: readonly Preview[], focus: Props["focus"]) {
@@ -114,9 +125,10 @@ export function ArtworkBar({
   const [prompts, setPrompts] = useState({ image: "", svg: "" });
   const [selected, setSelected] = useState({ image: 0, svg: 0 });
   const [ratio, setRatio] = useState<Ratio>("1:1");
-  const [pending, setPending] = useState(false);
+  const [jobs, setJobs] = useState<readonly ActiveJob[]>([]);
   const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
+  const controllers = useRef(new Map<string, AbortController>());
+  const lastAttempt = useRef(0);
   const prompt = useRef<HTMLInputElement>(null);
   const choice = choices[mode][selected[mode]] ?? choices[mode][0];
   const connected = state !== undefined && state.storage !== "none";
@@ -135,22 +147,33 @@ export function ArtworkBar({
     (item.models.every((id) => !state.available.includes(id)) ||
       (item.format === "gif" && !state.gif));
 
-  function cancel() {
-    request.current?.abort();
-    request.current = null;
-    setPending(false);
+  const disabled = removing
+    ? state?.available.includes(cutout) !== true
+    : unavailable(choice) || prompts[mode].trim() === "";
+
+  function cancelJob(id: string) {
+    const controller = controllers.current.get(id);
+
+    if (controller === undefined) return;
+    controllers.current.delete(id);
+    controller.abort();
+    setJobs((current) => current.filter((job) => job.id !== id));
+  }
+
+  function cancelAll() {
+    for (const controller of controllers.current.values()) controller.abort();
+    controllers.current.clear();
+    setJobs([]);
   }
 
   function close() {
-    cancel();
+    cancelAll();
     setOpen(false);
     setSettings(false);
     setError("");
   }
 
   function show(next: Mode) {
-    if (request.current) return;
-
     if (!open) {
       setState(undefined);
       setCanConfigure(false);
@@ -167,6 +190,8 @@ export function ArtworkBar({
   useLayoutEffect(() => {
     if (!open) return undefined;
     const controller = new AbortController();
+    const activeControllers = controllers.current;
+
     Effect.runFork(
       connection("status").pipe(
         Effect.match({
@@ -186,8 +211,10 @@ export function ArtworkBar({
 
     return () => {
       controller.abort();
-      request.current?.abort();
-      request.current = null;
+
+      for (const token of activeControllers.values()) token.abort();
+      activeControllers.clear();
+      setJobs([]);
     };
   }, [open]);
 
@@ -196,20 +223,21 @@ export function ArtworkBar({
   }, [open, active, mode]);
 
   function perform<A>(
+    { label, key }: Omit<ActiveJob, "id">,
     action: Effect.Effect<A, { readonly reason: string }>,
     success: (value: A) => void,
   ) {
-    if (request.current) return;
     const file = session.get().file;
+    const id = crypto.randomUUID();
     const token = new AbortController();
-    request.current = token;
+    controllers.current.set(id, token);
     setError("");
-    setPending(true);
+    setJobs((current) => [...current, { id, label, key }]);
 
     function complete(done: () => void) {
-      if (request.current !== token) return;
-      request.current = null;
-      setPending(false);
+      if (controllers.current.get(id) !== token) return;
+      controllers.current.delete(id);
+      setJobs((current) => current.filter((job) => job.id !== id));
 
       if (session.get().file !== file || collab.isReadOnly())
         setError("This file can no longer be edited. No artwork was placed.");
@@ -230,50 +258,77 @@ export function ArtworkBar({
   function extract() {
     if (!target) return;
     const { image, layer } = target;
-    perform(extractImageRaster(image, layer.width, layer.height), (raster) => {
-      const colors = imageColors(raster.rgba);
+    const label = "Extract colors";
 
-      if (colors.length === 0) setError("The image has no visible colors.");
-      else setTool(colors);
-    });
+    perform(
+      { label, key: label },
+      extractImageRaster(image, layer.width, layer.height),
+      (raster) => {
+        const colors = imageColors(raster.rgba);
+
+        if (colors.length === 0) setError("The image has no visible colors.");
+        else setTool(colors);
+      },
+    );
   }
 
   function send() {
-    if (!connected || pending || (removing && !target)) return;
+    if (!connected || disabled || (removing && !target)) return;
+
+    const currentTarget = target;
+    const currentRemoving = removing;
 
     const input =
-      removing && target
-        ? originalReference(target.image).pipe(Effect.map((url) => ({ url, text: "" })))
+      currentRemoving && currentTarget
+        ? originalReference(currentTarget.image).pipe(Effect.map((url) => ({ url, text: "" })))
         : selectionReference(sheet, stage.current ?? undefined, members, fresh);
 
-    const parameters = removing
+    const parameters = currentRemoving
       ? { prompt: "Remove background", format: "png" as const }
       : { prompt: prompts[mode], format: choice.format };
 
+    const label = currentRemoving
+      ? "Remove background"
+      : nameFromPrompt(parameters.prompt, parameters.format);
+
+    const key =
+      currentRemoving && currentTarget
+        ? "cutout " + currentTarget.layer.id
+        : JSON.stringify([parameters, choice.models, chosenRatio]);
+
+    const now = performance.now();
+    const repeated = now - lastAttempt.current < repeatDelayMs;
+    lastAttempt.current = now;
+
+    // The same artwork can be asked for again on purpose, but a layer needs only one cutout.
+    if ((repeated || currentRemoving) && jobs.some((job) => job.key === key)) return;
+
     perform(
+      { label, key },
       input.pipe(
         Effect.flatMap((reference) =>
           liveBatch(
-            removing ? [cutout] : choice.models,
+            currentRemoving ? [cutout] : choice.models,
             parameters,
-            { ratio: removing ? undefined : chosenRatio, reference },
+            { ratio: currentRemoving ? undefined : chosenRatio, reference },
             fresh,
           ),
         ),
       ),
       ({ previews, failures }) => {
-        const cut = removing ? previews[0]?.fill : undefined;
+        const cut = currentRemoving ? previews[0]?.fill : undefined;
 
         const notes = failures.map(({ model, reason }) => modelNames[model] + " — " + reason);
 
-        if (cut && target && replaceImage(target, cut)) setTool("create");
+        if (cut && currentTarget && replaceImage(currentTarget, cut))
+          setTool((current) => (current === "cutout" ? "create" : current));
         else {
           place(previews, focus);
 
           if (cut) notes.push(displacedReason);
         }
 
-        setError(notes.join(" "));
+        if (notes.length > 0) setError(notes.join(" "));
       },
     );
   }
@@ -284,10 +339,6 @@ export function ArtworkBar({
 
   const referenceLabel =
     members.length === 1 ? "1 selected layer" : String(members.length) + " selected layers";
-
-  const disabled = removing
-    ? state?.available.includes(cutout) !== true
-    : unavailable(choice) || prompts[mode].trim() === "";
 
   const stageNode = stage.current;
 
@@ -312,8 +363,9 @@ export function ArtworkBar({
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !settings && active !== "trace") {
                   event.preventDefault();
+                  const latest = jobs.at(-1);
 
-                  if (pending) cancel();
+                  if (latest !== undefined) cancelJob(latest.id);
                   else close();
                 }
               }}
@@ -321,7 +373,6 @@ export function ArtworkBar({
               <div className="art-row">
                 <button
                   type="button"
-                  disabled={pending}
                   aria-label="Image"
                   aria-pressed={mode === "image" && active === "create"}
                   onClick={() => show("image")}
@@ -330,7 +381,6 @@ export function ArtworkBar({
                 </button>
                 <button
                   type="button"
-                  disabled={pending}
                   aria-label="Vector"
                   aria-pressed={mode === "svg" && active === "create"}
                   aria-keyshortcuts="Control+Shift+J Meta+Shift+J"
@@ -344,7 +394,6 @@ export function ArtworkBar({
                     type="button"
                     aria-label="Image tools"
                     title="Image tools"
-                    disabled={pending}
                     aria-expanded={active === "menu"}
                     onClick={() => {
                       setError("");
@@ -356,7 +405,7 @@ export function ArtworkBar({
                 ) : null}
                 <button
                   type="button"
-                  disabled={pending || !canConfigure}
+                  disabled={!canConfigure}
                   aria-label="OpenRouter settings"
                   title="OpenRouter settings"
                   onClick={() => setSettings(true)}
@@ -381,10 +430,10 @@ export function ArtworkBar({
                   >
                     Vectorize
                   </button>
-                  <button type="button" disabled={pending} onClick={extract}>
+                  <button type="button" onClick={extract}>
                     Extract colors
                   </button>
-                  <button type="button" disabled={pending} onClick={() => setTool("cutout")}>
+                  <button type="button" onClick={() => setTool("cutout")}>
                     Remove background
                   </button>
                 </div>
@@ -428,7 +477,6 @@ export function ArtworkBar({
                         }
                         maxLength={600}
                         value={prompts[mode]}
-                        disabled={pending}
                         onChange={(event) =>
                           setPrompts({ ...prompts, [mode]: event.currentTarget.value })
                         }
@@ -436,7 +484,6 @@ export function ArtworkBar({
                       <div className="art-row">
                         <select
                           aria-label="Artwork model"
-                          disabled={pending}
                           value={selected[mode]}
                           onChange={(event) =>
                             setSelected({ ...selected, [mode]: event.currentTarget.selectedIndex })
@@ -451,7 +498,7 @@ export function ArtworkBar({
                         </select>
                         <select
                           aria-label="Artwork aspect ratio"
-                          disabled={pending || chosenRatio === undefined}
+                          disabled={chosenRatio === undefined}
                           value={chosenRatio ?? ""}
                           onChange={(event) => {
                             const next = event.currentTarget.value;
@@ -468,7 +515,6 @@ export function ArtworkBar({
                         </select>
                         <button
                           type="button"
-                          disabled={pending}
                           onClick={() => {
                             close();
                             offline(choice.format);
@@ -492,12 +538,7 @@ export function ArtworkBar({
                             ". Your account is charged."
                         : "Connect OpenRouter to use live models."}
                     </p>
-                    {/* Keep Cancel separate so its click cannot turn into a form submission. */}
-                    {pending ? (
-                      <button key="cancel" type="button" onClick={cancel}>
-                        Cancel
-                      </button>
-                    ) : connected ? (
+                    {connected ? (
                       <button
                         key="submit"
                         className="art-primary"
@@ -523,7 +564,18 @@ export function ArtworkBar({
                   ) : null}
                 </form>
               )}
-              {pending ? <output>Working…</output> : null}
+              {jobs.length > 0 ? (
+                <ul className="art-jobs" aria-label="Active artwork generations">
+                  {jobs.map((job) => (
+                    <li key={job.id} className="art-job">
+                      <output className="art-job-label">Working… {job.label}</output>
+                      <button type="button" onClick={() => cancelJob(job.id)}>
+                        Cancel
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {error !== "" ? <p role="alert">{error}</p> : null}
               {settings ? (
                 <ArtworkSettings
