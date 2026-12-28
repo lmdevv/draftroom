@@ -24,6 +24,13 @@
   justify-content: space-between;
   padding: 5px 5px 5px 13px;
   border-bottom: 1px solid var(--line);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.shortcut-title[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .shortcut-title h2 {

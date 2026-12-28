@@ -29,6 +29,52 @@ const genericLabels: ReadonlyMap<Typography["family"], string> = new Map([
 
 const bundledLowerNames = new Set(webFontFamilies.map((id) => webFonts[id].label.toLowerCase()));
 
+/** Guidance shown in the font menu when a search matches no listed font. */
+type FontMenuEmptyHint = {
+  readonly environment: "desktop" | "browser-local-fonts" | "browser-no-local-fonts";
+  readonly message: string;
+  readonly canReload: boolean;
+  readonly buttonLabel?: string;
+};
+
+/**
+ * Describe what is actually true for newly installed system fonts in the current runtime.
+ * Desktop can rescan system fonts immediately; Chromium browsers with Local Font Access can
+ * re-query fonts immediately (with page reload/restart fallback); other browsers cannot read
+ * local fonts directly.
+ */
+export function fontMenuEmptyHint(options: {
+  readonly isDesktop: boolean;
+  readonly hasLocalFontAccess: boolean;
+}): FontMenuEmptyHint {
+  if (options.isDesktop) {
+    return {
+      environment: "desktop",
+      message:
+        "Just installed a font? Reload local fonts to scan again, or restart Draftroom if it still does not appear.",
+      canReload: true,
+      buttonLabel: "Reload local fonts",
+    };
+  }
+
+  if (options.hasLocalFontAccess) {
+    return {
+      environment: "browser-local-fonts",
+      message:
+        "Just installed a font? Reload local fonts to check again, or reload the page or restart your browser if it still does not appear.",
+      canReload: true,
+      buttonLabel: "Reload local fonts",
+    };
+  }
+
+  return {
+    environment: "browser-no-local-fonts",
+    message:
+      "This browser cannot read local fonts. Open Draftroom Desktop for newly installed fonts, or reload or restart your browser after installing system fonts.",
+    canReload: false,
+  };
+}
+
 /** Human-readable display label for any saved Typography family reference. */
 export function fontFamilyLabel(family: Typography["family"]): string {
   const bundled = webFontFor(family);

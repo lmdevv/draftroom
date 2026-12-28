@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile, stat, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile, stat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,7 +29,22 @@ export function removeTree(path: string): Promise<void> {
   return rm(path, { recursive: true, force: true });
 }
 
+/** Move a file or folder, as a file manager does. */
+export function moveTree(from: string, to: string): Promise<void> {
+  return rename(from, to);
+}
+
 /** Create a symbolic link inside a temporary test directory. */
 export function makeSymlink(target: string, linkPath: string): Promise<void> {
   return symlink(target, linkPath);
+}
+
+/** Ensure a directory exists inside a test fixture tree. */
+export async function makeDir(path: string): Promise<void> {
+  await mkdir(path, { recursive: true });
+}
+
+/** Write UTF-8 or binary bytes to a file inside a test fixture tree. */
+export function writeFixture(path: string, data: string | Uint8Array): Promise<void> {
+  return writeFile(path, data);
 }

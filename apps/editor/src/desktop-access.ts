@@ -1,5 +1,5 @@
 import { parseDesktopKey } from "./deep-link.ts";
-import type { DesktopFont, DesktopPreload } from "./desktop-protocol.ts";
+import type { DesktopPreload } from "./desktop-protocol.ts";
 
 declare global {
   interface Window {
@@ -31,16 +31,4 @@ export function desktopTabId(): string | undefined {
 /** Name a desktop document in this browser's storage. An unsaved one belongs to its tab. */
 export function desktopFileKey(path: string): string {
   return path === "" ? "desktop-tab:" + (desktopTabId() ?? "") : "desktop:" + path;
-}
-
-let activeDesktopFonts: readonly (typeof DesktopFont.Type)[] = [];
-
-/** Update the active desktop local font descriptors for vector PDF printing. */
-export function setDesktopFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
-  activeDesktopFonts = fonts;
-}
-
-/** Return the currently registered desktop local font descriptors for vector PDF printing. */
-export function currentDesktopFonts(): readonly (typeof DesktopFont.Type)[] {
-  return activeDesktopFonts;
 }

@@ -31,6 +31,11 @@ export function readE2eText(path: string): Promise<string> {
   return readFile(path, "utf8");
 }
 
+/** Read a binary fixture in Playwright tests without importing `node:fs` alongside Effect. */
+export async function readE2eBytes(path: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await readFile(path));
+}
+
 /** Create a temporary directory in Playwright tests without importing `node:fs` alongside Effect. */
 export async function prepareE2eDir(path: string): Promise<void> {
   await mkdir(path, { recursive: true });

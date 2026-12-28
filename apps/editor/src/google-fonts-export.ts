@@ -106,25 +106,20 @@ export function trackGoogleExportFace(
   target.set(key, { ...face });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+/** Encode binary data for a `data:` URL. */
+export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   const parts: string[] = [];
 
   for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
-    const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
-    let chunk = "";
-
-    for (const byte of slice) {
-      chunk += String.fromCharCode(byte);
-    }
-
-    parts.push(chunk);
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
   }
 
   return btoa(parts.join(""));
 }
 
-function detectFontFormat(bytes: Uint8Array) {
+/** Read the type of a font file from its first bytes. */
+export function detectFontFormat(bytes: Uint8Array) {
   if (bytes.byteLength >= 4) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const sig = view.getUint32(0, false);

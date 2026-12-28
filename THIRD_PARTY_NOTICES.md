@@ -44,6 +44,13 @@ The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variabl
   - Based on Geist Mono, Copyright (c) 2023 Vercel, in collaboration with basement.studio
 - **Usage:** Bundled static monospace family (weights 100–800) available offline in the editor, hosted server, desktop app, starter theme, and standalone HTML, SVG, PDF, and code exports. Standalone exports that embed Paper Mono include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
 
+## Unicode mirror pairs
+
+- **Source:** https://www.unicode.org/Public/17.0.0/ucd/BidiMirroring.txt
+- **License:** Unicode License v3 (`Unicode-3.0`, https://www.unicode.org/license.txt)
+- **Copyright:** Copyright © 1991-2025 Unicode, Inc.
+- **Usage:** The 214 mirror pairs in `apps/editor/src/font-characters.ts`, stored as compact runs, keep both signs of a pair in a cut-down font.
+
 ## @paper-design/shaders
 
 - **Package:** `@paper-design/shaders@0.0.84`

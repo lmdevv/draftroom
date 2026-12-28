@@ -892,6 +892,28 @@ Known gaps: an instance that someone offline moves into another mode while its t
 
 Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
 
+## Local fonts, thumbnails and placeholders
+
+Pictures and exports embed only the characters they use from installed fonts, including those a browser asks for by itself, such as mirrored signs, other letter cases and joined accents. A font that Draftroom does not fully understand is used whole. In 5,840 random texts over 73 fonts the reduced font drew exactly like the whole one. HTML and SVG leave out fonts that are damaged, whose license forbids embedding or cannot be read, or that are over 4 MB, and the message names them. PDFs use installed fonts of any size. Fonts allowed in the browser return after a reload.
+
+The desktop app reads font collections, starts before the fonts are listed and keeps thumbnail choices in `thumbnails.json` in its profile. It can keep the Figma token in the system keyring. Pictures show a placeholder while they load, and generated artwork lands where its placeholder was. Unreadable pictures in a batch are named and the others are placed, even when someone else edits meanwhile. Agents can switch the page in an open tab and export WebM.
+
+Known gaps: a Chinese, Japanese or Korean font still adds about 740 KB, and CFF2, color, AAT, WOFF and WOFF2 fonts are embedded whole. The canvas does not mark a damaged font as missing. Rotation from EXIF is read in JPEG only for the placeholder. A file moved to another disk starts without its thumbnail choice. Real keyrings and font collections on macOS and Windows were not tried.
+
+Tests: [local fonts](../apps/editor/e2e/desktop-local-fonts.spec.ts), [browser fonts](../apps/editor/e2e/browser-local-fonts.spec.ts), [collections](../apps/editor/e2e/desktop-ttc.spec.ts), [thumbnails](../apps/editor/e2e/desktop-thumbnail.spec.ts), [placeholders](../apps/editor/e2e/image-placeholders.spec.ts), [Figma token](../apps/editor/e2e/desktop-figma-token.spec.ts), [page switch](../apps/editor/e2e/mcp-switch-page.spec.ts), [font comparison](../apps/editor/e2e/font-subset-pixels.spec.ts) and [imports in a room](../apps/editor/e2e/image-import-room.spec.ts).
+
+## Canvas habits and path editing
+
+A path drawn with the pen gets an SVG container that acts as one drawing. A click selects the container and a drag moves it. It always fits its paths, and it goes away with its last path in the same undo step. Exports show the whole stroke. The pen starts a new drawing instead of adding to a covered one. Imported SVGs keep their own rules. While editing points, P continues the path and M moves points.
+
+Typing is saved after two seconds without a key, at least every ten seconds, and at once when the page is left. A crash can lose those few seconds. Moves, sizes and styles that other people change while someone types stay and show. An emptied text is removed, and typing that is taken back leaves undo and redo as they were. If the text or its frame is deleted meanwhile, a message shows the typed text.
+
+Outlines hide for a moment while nudging, undoing, redoing and changing Selection colors. Ctrl or Command keeps the children of a resized frame in place, and makes a dropped layer Absolute, also inside its own stack. A held second press drags the inner layer. Floating windows can be dragged by their title, and Enter never closes one that holds something typed.
+
+Known gaps: two people who type in the same text at the same time still overwrite each other. Two people who each delete one of the last two paths of a drawing at the same moment can leave an empty container. The inspector shows the fill and stroke of a drawing only after a path inside is selected. Sharp stroke corners can be cut in exports, as with a path alone. The pen cannot split a path.
+
+Tests: [drawings](../apps/editor/e2e/drawings.spec.ts), [saving text](../apps/editor/e2e/text-saving.spec.ts), [text in rooms](../apps/editor/e2e/text-room.spec.ts), [canvas habits](../apps/editor/e2e/canvas-habits.spec.ts) and [rooms](../apps/editor/e2e/canvas-habits-room.spec.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

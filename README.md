@@ -13,9 +13,9 @@ pnpm dev
 
 Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Double-click text to edit it directly. Press Escape to commit. Use the right panel to edit properties.
 
-Press **P** to draw a path. Click for corners or drag to create a smooth point. Backspace removes the last point. Press Enter or click the last point to leave the path open. After three points, click the first point to close and fill the shape. Escape discards the unfinished drawing.
+Press **P** to draw a path. Draftroom puts it in an **SVG** container, which moves as one layer, always fits its paths and goes away with its last path. A path that you start inside a visible drawing joins that drawing. Click for corners or drag to create a smooth point. Backspace removes the last point. Press Enter or click the last point to leave the path open. After three points, click the first point to close and fill the shape. Escape discards the unfinished drawing.
 
-Double-click a path or select it and press Enter to edit its points. Click a segment to insert a point or drag the segment to bend it. Drag a point to move it and press Delete to remove it. Double-click a point to switch between a corner and a curve. Drag a handle with Alt or Option to leave the other handle in place. Escape cancels a drag or exits editing.
+Double-click a drawing to select a path inside. Double-click a path or select it and press Enter to edit its points. Click a segment to insert a point or drag the segment to bend it. Drag a point to move it and press Delete to remove it. Double-click a point to switch between a corner and a curve. Drag a handle with Alt or Option to leave the other handle in place. Escape cancels a drag or exits editing. Points snap to half pixels when pixel snapping is on. While you edit points, press **P** to continue the path from the end you selected, or from its last point, and **M** to move points again.
 
 Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
@@ -25,7 +25,7 @@ Each visible top-level frame has an artboard title. Drag the title to move the f
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
-The hover outline shows what a click will select. A nested frame or group stays together until you select a layer inside it. Hold Ctrl or Command to target the innermost layer. Shift-double-click adds it to your selection. For that behavior by default, clear the selection and check **Deep selection** in the right panel. The setting stays in this browser. Dragging a selection rectangle inside a frame still requires Ctrl or Command.
+The hover outline shows what a click will select. A nested frame or group stays together until you select a layer inside it. Hold Ctrl or Command to target the innermost layer. Shift-double-click adds it to your selection. For that behavior by default, clear the selection and check **Deep selection** in the right panel. The setting stays in this browser. Dragging a selection rectangle inside a frame still requires Ctrl or Command. Double-click, hold and drag to move an inner layer in one gesture.
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
@@ -59,7 +59,7 @@ Press Ctrl or Command with Shift and `?` for a list of every shortcut. Search by
 
 Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels, and how far their other edges are out of line. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
 
-With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
+With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes. Outlines hide for a moment while you nudge, undo or redo, so you can see the result.
 
 Drag a square handle to resize a selection. Alt or Option resizes from the center. Hold Shift on a corner to keep the aspect ratio. Multi-selection corners scale the layers together. Drag the round handle to rotate, or hold Shift while rotating for 15° steps.
 
@@ -91,13 +91,15 @@ In **Variables**, choose a property and **Create number variable** to name its c
 
 The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
 
-For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines. While you edit, undo goes back one burst of typing or one format at a time. After you leave the text, one undo reverses the whole edit.
+For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines. While you edit, undo goes back one burst of typing or one format at a time. After you leave the text, one undo reverses the whole edit. Typing is saved after a pause of two seconds, at least every ten seconds, and when you leave the page. Text editing stays open when you switch to another window. A text layer without text is removed. If someone deletes the text while you type, a message shows what you typed.
 
 Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
 The inspector's typography applies to the whole text layer. While you edit a text, selected characters can have their own weight, italics, lines, color and link. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
+
+Each axis of a variable font shows its lowest and highest look beside the slider. If a font you just installed is missing, search for it in the font menu and choose **Reload local fonts**.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
@@ -131,7 +133,7 @@ Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appea
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
-Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. If some of the pictures cannot be read, Draftroom places the others and names the ones it left out. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
 
@@ -141,7 +143,7 @@ Select a frame or shape to change its border width, color, opacity and style. Ch
 
 In **Underline**, set thickness, offset, color, opacity and line style. Hide or remove the underline or its custom color separately.
 
-Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
+Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color. Outlines hide for a moment after each change. Color fields also take pasted CSS such as `background: blue;`.
 
 **Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Margins, flex sizing, `order`, `z-index` and size limits from pasted HTML or an agent are here too, and the canvas follows them. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
@@ -232,6 +234,8 @@ Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. B
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
+Exports include only the installed fonts and characters they use. HTML and SVG leave out fonts that are damaged, whose license forbids embedding or cannot be read, or that are over 4 MB, and the export message names them. A PDF can use installed fonts of any size.
+
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
 ### Comments
@@ -319,7 +323,7 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_image` for a layer's original full-resolution embedded image fill, `get_jsx` / `get_jsx_component` for editing-oriented React markup with internal IDs, or `export_jsx` / `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
 
-Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
+Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, `mp4`, or `webm`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB). WebM needs a browser that can encode it. With editing allowed, `switch_page` shows another page in the open tab, without an undo step.
 
 To use the export rows saved on a layer in the inspector or with `set_exports`, pass `"savedExports": true` instead of a `format`. Each row keeps its own format, size, suffix and options. Leave out `nodeId` and `nodeIds` to export every visible layer in the file that has saved rows. The call fails with `NoSavedExports` if a requested layer, or the whole file, has none. Cancelling an `export` call or closing the client stops the work in the tab.
 
@@ -448,6 +452,8 @@ pnpm desktop
 ```
 
 Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP. Press **Ctrl/Command + L** to copy a link to the open file or shared room. The link holds no credentials.
+
+The desktop app also reads font collections (`.ttc`) and remembers the thumbnail you choose for each file. When you load missing Figma pictures, you can keep the Figma token in the system keyring and remove it there again.
 
 ### Sharing and multiplayer in the desktop app
 

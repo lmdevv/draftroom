@@ -9,15 +9,32 @@ import {
   type PageFill,
   type Sheet,
 } from "@draftroom/core";
-import { indexScene, insideParent, localPoint, type Scene } from "./geometry.ts";
+import {
+  ancestry,
+  indexScene,
+  insideParent,
+  isDrawing,
+  localPoint,
+  type Scene,
+} from "./geometry.ts";
 import { relativePose, worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
-import { penPath, refitPath, toggleCurve, penDrag, type Contour } from "./pen-motion.ts";
+import {
+  isSvgContainer,
+  penDrag,
+  penPath,
+  refitPath,
+  svgWrapper,
+  toggleCurve,
+  type Contour,
+} from "./pen-motion.ts";
 import { pathData, sizedContours } from "./path-geometry.ts";
 import type { Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 import { readableColor } from "./text-defaults.ts";
 import "./pen.css";
+
+type EditTool = "move" | "pen";
 
 type Mode =
   | {
@@ -30,17 +47,20 @@ type Mode =
     }
   | {
       kind: "edit";
+      tool: EditTool;
       source: Sheet["layers"];
       scene: Scene;
       id: LayerId;
       selected: number;
       contour: number;
+      end: "start" | "end";
     };
 
 type Drag = {
   source: readonly Anchor[];
   motion: ReturnType<typeof penDrag>;
   result: ReturnType<ReturnType<typeof penDrag>>;
+  removeIndex?: number;
 };
 
 type Pose = Point & { rotation: number };
@@ -86,6 +106,24 @@ function targetOf(target: EventTarget | null) {
     } as const;
 
   return undefined;
+}
+
+/**
+ * A drawing moves as one, so it is selected as one. Someone who had opened it, or draws in an
+ * imported SVG, goes on with the new path.
+ */
+function drawnSelection(
+  { scene, parent, previous }: Extract<Mode, { kind: "draw" }>,
+  [first]: readonly [Layer, ...Layer[]],
+): LayerId {
+  if (parent === null || first.parent !== parent || !isDrawing(scene.byId.get(parent)))
+    return first.id;
+
+  const opened = [...previous].some((id) =>
+    ancestry(scene, scene.byId.get(id)?.parent ?? null).some((frame) => frame.id === parent),
+  );
+
+  return opened ? first.id : parent;
 }
 
 type Options = {
@@ -152,9 +190,12 @@ export function usePen({
   const nodes = drag?.result.nodes ?? contour?.nodes ?? [];
 
   const selected =
-    drag?.result.selected ?? (mode?.kind === "edit" ? mode.selected : nodes.length - 1);
+    drag?.result.selected ??
+    (mode?.kind === "edit"
+      ? Math.min(mode.selected, Math.max(0, nodes.length - 1))
+      : nodes.length - 1);
 
-  const pixels = pixelSnapping(snap);
+  const pixels = pixelSnapping(snap, 0.5);
 
   function reset() {
     setMode(null);
@@ -176,32 +217,101 @@ export function usePen({
     // Drawing cleared the selection, but undo should bring back what was selected before.
     session.select(mode.previous);
     const color = readableColor(mode.scene, mode.parent, pageFill);
-    session.dispatch({
-      kind: "add",
-      layers: [penPath(id, mode.parent, { nodes, closed }, color)],
-    });
+
+    const layers: readonly [Layer, ...Layer[]] = isSvgContainer(mode.scene, mode.parent)
+      ? [penPath(id, mode.parent, { nodes, closed }, color)]
+      : svgWrapper(fresh(), id, mode.parent, { nodes, closed }, color);
+
+    session.dispatch({ kind: "add", layers });
     reset();
-    select(new Set([id]));
+    select(new Set([drawnSelection(mode, layers)]));
     choose("Select");
   }
 
-  function commit(next: readonly Anchor[], index: number) {
+  function commit(next: readonly Anchor[], index: number, closedOverride?: boolean) {
     if (mode?.kind !== "edit" || !layer || !contour) return;
+    const nextClosed = (closedOverride ?? contour.closed) && next.length > 2;
 
-    if (next !== contour.nodes)
-      session.dispatch(
-        editCommand(layer, { closed: contour.closed && next.length > 2, nodes: next }, current),
-      );
+    if (next !== contour.nodes || nextClosed !== contour.closed)
+      session.dispatch(editCommand(layer, { closed: nextClosed, nodes: next }, current));
     setMode({ ...mode, selected: index });
   }
 
   function begin(scene: Scene, parent: LayerId | null, world: Point, target: EventTarget) {
     const hit = targetOf(target);
 
-    if (mode?.kind === "edit" && (!hit || !frame || !contour)) {
-      reset();
+    if (mode?.kind === "edit") {
+      if (!frame || !contour) {
+        reset();
 
-      return false;
+        return false;
+      }
+
+      if (!hit) {
+        if (mode.tool === "pen" && !contour.closed) {
+          const origin = pixels.point(frame.toLocal(world));
+          const part = mode.end === "start" ? "prepend" : "add";
+          const index = part === "prepend" ? 0 : contour.nodes.length;
+          const motion = penDrag(contour.nodes, index, part, origin, zoom);
+          setDrag({ source: contour.nodes, motion, result: motion(origin, false) });
+          setCursor(null);
+
+          return true;
+        }
+
+        reset();
+
+        return false;
+      }
+
+      if (mode.tool === "pen") {
+        const at = hit.contour;
+        const targetContour = contours[at];
+
+        if (targetContour === undefined) return false;
+        const source = targetContour.nodes;
+
+        if (hit.part === "node") {
+          const oppositeEnd =
+            !targetContour.closed &&
+            at === current &&
+            source.length >= 3 &&
+            ((mode.end === "end" && hit.index === 0) ||
+              (mode.end === "start" && hit.index === source.length - 1));
+
+          if (oppositeEnd) {
+            commit(source, hit.index, true);
+            setCursor(null);
+
+            return true;
+          }
+
+          const isEndpoint =
+            !targetContour.closed && (hit.index === 0 || hit.index === source.length - 1);
+
+          const nextEnd = isEndpoint ? (hit.index === 0 ? "start" : "end") : mode.end;
+
+          if (at !== current || nextEnd !== mode.end)
+            setMode({ ...mode, contour: at, selected: hit.index, end: nextEnd });
+
+          const origin = pixels.point(frame.toLocal(world));
+          const motion = penDrag(source, hit.index, "curve", origin, zoom);
+
+          const removeIndex =
+            !isEndpoint && source.length > (targetContour.closed ? 3 : 2) ? hit.index : undefined;
+
+          setDrag({
+            source,
+            motion,
+            result: motion(origin, false),
+            ...(removeIndex !== undefined && { removeIndex }),
+          });
+
+          setCursor(null);
+
+          return true;
+        }
+      }
     }
 
     if (tool !== "Path" && mode?.kind !== "edit") return false;
@@ -245,7 +355,8 @@ export function usePen({
     const point = pixels.point(frame.toLocal(world));
 
     if (!drag) {
-      if (mode.kind === "draw") setCursor(point);
+      if (mode.kind === "draw" || (mode.tool === "pen" && contour?.closed === false))
+        setCursor(point);
 
       return;
     }
@@ -258,11 +369,15 @@ export function usePen({
       return;
     }
 
+    const removeIndex = drag.removeIndex;
     setDrag(null);
 
     if (mode.kind === "draw") setMode({ ...mode, nodes: result.nodes });
-    else if (result.nodes === drag.source) setMode({ ...mode, selected: result.selected });
-    else commit(result.nodes, result.selected);
+    else if (result.nodes === drag.source) {
+      if (removeIndex !== undefined)
+        commit(drag.source.toSpliced(removeIndex, 1), Math.max(0, removeIndex - 1));
+      else setMode({ ...mode, selected: result.selected });
+    } else commit(result.nodes, result.selected);
   }
 
   function key(e: KeyboardEvent) {
@@ -274,6 +389,28 @@ export function usePen({
       e.target instanceof HTMLSelectElement
     )
       return false;
+
+    if (mode.kind === "edit" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const lower = e.key.toLowerCase();
+
+      if (lower === "p") {
+        if (!drag) {
+          const end = selected === 0 && contour?.closed === false ? "start" : "end";
+          setMode({ ...mode, tool: "pen", end });
+        }
+
+        return true;
+      }
+
+      if (lower === "m") {
+        if (!drag) {
+          setMode({ ...mode, tool: "move" });
+          setCursor(null);
+        }
+
+        return true;
+      }
+    }
 
     if (e.key === "Escape" || e.key === "Enter") {
       if (mode.kind === "draw" && nodes.length >= 2) finishDrawing(false);
@@ -331,23 +468,53 @@ export function usePen({
     dragging: drag !== null,
     cancel: () => setDrag(null),
     edit: (scene: Scene, id: LayerId) => {
-      setMode({ kind: "edit", source: doc.layers, id, scene, selected: 0, contour: 0 });
+      const path = scene.byId.get(id)?.path;
+
+      setMode({
+        kind: "edit",
+        tool: "move",
+        source: doc.layers,
+        id,
+        scene,
+        // Drawing goes on where it stopped, at the last point of an open path.
+        selected: path === undefined || path.closed ? 0 : path.nodes.length - 1,
+        contour: 0,
+        end: "end",
+      });
       setDrag(null);
+      setCursor(null);
     },
     overlay: frame
-      ? contours.map((part, index) => (
-          <PenOverlay
-            key={index}
-            contourIndex={index}
-            nodes={index === current ? nodes : part.nodes}
-            closed={part.closed}
-            zoom={zoom}
-            pose={frame.pose}
-            selected={current === index ? selected : -1}
-            draft={mode?.kind === "draw"}
-            cursor={cursor}
-          />
-        ))
+      ? contours.map((part, index) => {
+          const partNodes = index === current ? nodes : part.nodes;
+
+          const extendFrom =
+            index !== current || part.closed
+              ? undefined
+              : mode?.kind === "draw"
+                ? partNodes.at(-1)
+                : mode?.kind === "edit" && mode.tool === "pen"
+                  ? mode.end === "start"
+                    ? partNodes[0]
+                    : partNodes.at(-1)
+                  : undefined;
+
+          return (
+            <PenOverlay
+              key={index}
+              contourIndex={index}
+              nodes={partNodes}
+              closed={part.closed}
+              zoom={zoom}
+              pose={frame.pose}
+              selected={current === index ? selected : -1}
+              draft={mode?.kind === "draw"}
+              editTool={mode?.kind === "edit" ? mode.tool : "draw"}
+              extendFrom={extendFrom}
+              cursor={index === current ? cursor : null}
+            />
+          );
+        })
       : null,
     hint:
       tool === "Path"
@@ -355,7 +522,9 @@ export function usePen({
           ? "Click to add points · Drag for curves"
           : "Enter or Esc to finish · Click the first point to close"
         : mode?.kind === "edit"
-          ? "Click a segment to add a point · Drag to bend · Esc to finish"
+          ? mode.tool === "pen"
+            ? "Pen: click canvas to continue · click a point to remove · drag to curve · M for Move · Esc to finish"
+            : "Move: drag points or segments · P for Pen · Esc to finish"
           : null,
   };
 }
@@ -368,6 +537,8 @@ function PenOverlay({
   pose,
   selected,
   draft,
+  editTool,
+  extendFrom,
   cursor,
 }: Contour & {
   contourIndex: number;
@@ -375,21 +546,27 @@ function PenOverlay({
   pose: Pose;
   selected: number;
   draft: boolean;
+  editTool: "draw" | EditTool;
+  extendFrom: Point | undefined;
   cursor: Point | null;
 }) {
   const unit = 1 / zoom;
-  const last = nodes.at(-1);
 
   return (
     <svg
       className="pen-overlay"
       data-contour={contourIndex}
+      data-pen-tool={editTool}
       width="1"
       height="1"
       style={{ left: pose.x, top: pose.y, transform: "rotate(" + String(pose.rotation) + "deg)" }}
     >
-      {draft && last && cursor ? (
-        <path d={pathData([last, cursor], false)} strokeDasharray={4 * unit} strokeWidth={unit} />
+      {extendFrom && cursor ? (
+        <path
+          d={pathData([extendFrom, cursor], false)}
+          strokeDasharray={4 * unit}
+          strokeWidth={unit}
+        />
       ) : null}
       <path d={pathData(nodes, closed)} strokeWidth={(draft ? 2 : 1) * unit} />
       {!draft

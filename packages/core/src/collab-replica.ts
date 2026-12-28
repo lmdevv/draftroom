@@ -4414,22 +4414,83 @@ function joinDeltas(earlier: MergeableDelta, delta: MergeableDelta): MergeableDe
   return undefined;
 }
 
+/** Smaller differences between two positions are rounding. */
+const positionTolerance = 1e-6;
+
+/**
+ * Two moves of one layer with a move by someone else in between. The undo takes back both and keeps
+ * the other one. Undefined when nobody moved the layer in between.
+ */
+function joinMoves(earlier: MergeableDelta, delta: MergeableDelta): FieldDelta | undefined {
+  if (
+    earlier.kind !== "layer.field" ||
+    delta.kind !== "layer.field" ||
+    (delta.field !== "x" && delta.field !== "y")
+  )
+    return undefined;
+  const from = earlier.restore?.value;
+  const own = earlier.expected?.value;
+  const other = delta.restore?.value;
+  const last = delta.expected?.value;
+
+  if (
+    !Predicate.isNumber(from) ||
+    !Predicate.isNumber(own) ||
+    !Predicate.isNumber(other) ||
+    !Predicate.isNumber(last)
+  )
+    return undefined;
+  const value = from + other - own;
+
+  return {
+    ...delta,
+    restore: {
+      field: delta.field,
+      value: Math.abs(value - last) < positionTolerance ? last : value,
+    },
+  };
+}
+
+/** The layers that an entry created. */
+function createdLayers(deltas: readonly RegisterDelta[]): ReadonlySet<LayerId> {
+  return new Set(
+    deltas.flatMap((delta) =>
+      delta.kind === "layer.alive" && delta.expected && !delta.restore ? [delta.id] : [],
+    ),
+  );
+}
+
 /**
  * Joins two consecutive undo entries that only set layer fields. The first restore value and the
  * last expected value survive for each field. Returns undefined when either entry does more, or when
  * someone else changed a field in between, because the joined entry would undo their edit too.
+ *
+ * With `session` both entries belong to one long edit, such as the typing in a text. Then a move by
+ * someone else in between stays out of the undo, a layer that the edit created takes its later
+ * changes with it, and fields that are back at their first value drop out.
  */
 export function mergeUndoEntries(
   first: readonly RegisterDelta[],
   second: readonly RegisterDelta[],
   /** The room after the second edit. */
   after: Replica,
+  { session = false }: { readonly session?: boolean } = {},
 ): readonly RegisterDelta[] | undefined {
   const merged = new Map<string, MergeableDelta>();
+  const created = session ? createdLayers(first) : new Set<LayerId>();
+  const creations = new Map<LayerId, RegisterDelta>();
 
   for (const delta of [...first, ...second]) {
+    if (delta.kind === "layer.alive" && created.has(delta.id)) {
+      if (delta.restore) creations.delete(delta.id);
+      else creations.set(delta.id, delta);
+
+      continue;
+    }
+
     if (!isMergeable(delta)) return undefined;
 
+    if (created.has(delta.id)) continue;
     const key = mergeKey(delta);
     const earlier = merged.get(key);
 
@@ -4438,15 +4499,27 @@ export function mergeUndoEntries(
       continue;
     }
 
-    if (canonicalJson(earlier.expected ?? null) !== canonicalJson(delta.restore ?? null))
-      return undefined;
-    const joined = joinDeltas(earlier, delta);
+    const untouched =
+      canonicalJson(earlier.expected ?? null) === canonicalJson(delta.restore ?? null);
+
+    const joined = untouched
+      ? joinDeltas(earlier, delta)
+      : session
+        ? joinMoves(earlier, delta)
+        : undefined;
 
     if (joined === undefined) return undefined;
     merged.set(key, joined);
   }
 
-  return noteDrivenValues([...merged.values()], () => after);
+  const kept = [...merged.values()].filter(
+    (delta) =>
+      !session ||
+      delta.kind !== "layer.field" ||
+      canonicalJson(delta.expected ?? null) !== canonicalJson(delta.restore ?? null),
+  );
+
+  return noteDrivenValues([...creations.values(), ...kept], () => after);
 }
 
 type LinkDelta = Extract<

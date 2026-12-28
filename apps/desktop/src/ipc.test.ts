@@ -439,6 +439,24 @@ describe("navigationDecision", () => {
     expect(navigationDecision("https://127.0.0.1:41234/", appOrigin)).toBe("external");
   });
 
+  it("routes documented VS Code and Cursor MCP install deeplinks externally and denies other editor URLs", () => {
+    expect(
+      navigationDecision("vscode:mcp/install?%7B%22name%22%3A%22draftroom%22%7D", appOrigin),
+    ).toBe("external");
+    expect(
+      navigationDecision(
+        "cursor://anysphere.cursor-deeplink/mcp/install?name=draftroom&config=e30%3D",
+        appOrigin,
+      ),
+    ).toBe("external");
+    expect(navigationDecision("vscode:mcp/install", appOrigin)).toBe("deny");
+    expect(navigationDecision("vscode://file/etc/passwd", appOrigin)).toBe("deny");
+    expect(navigationDecision("cursor://file/etc/passwd", appOrigin)).toBe("deny");
+    expect(navigationDecision("cursor://anysphere.cursor-deeplink/mcp/install", appOrigin)).toBe(
+      "deny",
+    );
+  });
+
   it("denies non-web schemes and malformed URLs", () => {
     expect(navigationDecision("file:///etc/passwd", appOrigin)).toBe("deny");
     expect(navigationDecision("javascript:alert(1)", appOrigin)).toBe("deny");

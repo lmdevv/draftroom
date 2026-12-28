@@ -118,7 +118,7 @@ function changesLook(layer: Layer): boolean {
 }
 
 function nativeSvg(scene: Scene, source: Layer) {
-  const bounds = exportBounds({ ...source, x: 0, y: 0 });
+  const bounds = exportBounds({ ...source, x: 0, y: 0 }, scene);
 
   const svg = element("svg", {
     width: bounds.width,
@@ -246,13 +246,16 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
   });
 
   if (native !== undefined) {
-    const missingFonts: readonly string[] = [];
+    const none: readonly string[] = [];
 
-    return { svg: native, missingFonts };
+    return { svg: native, missingFonts: none, embeddedFonts: none };
   }
 
-  const { css, selected, missingFonts } = yield* standalone(scene, layer, "image");
-  const bounds = exportBounds(layer);
+  const { css, selected, missingFonts, embeddedFonts } = yield* standalone(scene, layer, "image", {
+    localFonts: "file",
+  });
+
+  const bounds = exportBounds(layer, scene);
 
   const svg = yield* Effect.try({
     try: () =>
@@ -267,5 +270,5 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
     catch: () => new VectorFailure(),
   });
 
-  return { svg, missingFonts };
+  return { svg, missingFonts, embeddedFonts };
 });

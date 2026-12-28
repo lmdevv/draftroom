@@ -8,6 +8,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { readCommentImageFile } from "./comment-geometry.ts";
+import { useEnterKey, useFloatingWindow } from "./floating-window.ts";
 
 type ComposerProps = {
   readonly anchor: CommentAnchor;
@@ -42,6 +43,15 @@ export function CommentComposer({
   const [body, setBody] = useState("");
   const [attachments, setAttachments] = useState<readonly CommentAttachment[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
+
+  const floating = useFloatingWindow({
+    panelRef,
+    bounds: () => ({ width: stageWidth, height: stageHeight }),
+    margin: 12,
+    resetKey: anchor,
+  });
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -50,6 +60,12 @@ export function CommentComposer({
   }, []);
 
   const canSubmit = body.trim().length > 0 || attachments.length > 0;
+
+  // Enter closes an empty window. With a draft it leads back to the text.
+  useEnterKey(() => {
+    if (body === "" && attachments.length === 0) onCancel();
+    else textareaRef.current?.focus();
+  });
 
   async function addFiles(files: readonly File[]) {
     setError(null);
@@ -85,13 +101,19 @@ export function CommentComposer({
 
   return (
     <dialog
+      ref={panelRef}
       open
+      tabIndex={-1}
       className="comment-composer"
       data-testid="comment-composer"
       aria-label="New comment"
-      style={clampCardPosition(screen, stageWidth, stageHeight)}
+      style={{ ...clampCardPosition(screen, stageWidth, stageHeight), ...floating.style }}
     >
-      <div className="comment-composer-head">
+      <div
+        className="comment-composer-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <span className="comment-popover-title">{targetLabel}</span>
         <button
           type="button"

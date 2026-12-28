@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
 import { Schema, Struct } from "effect";
 import {
@@ -18,6 +18,7 @@ import {
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
+import { AxisPreviewsShown, axisPreviewSample, axisPreviewStyle } from "./axis-preview.ts";
 import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelChange, ColorPanelTokenTarget } from "./color-panel-target.ts";
 import { ColorTokenControl } from "./color-token-control.tsx";
@@ -53,62 +54,86 @@ function AxisSlider({
   mixed,
   axis,
   value,
+  typography,
+  sample,
   onCommit,
 }: {
   readonly mixed: boolean;
   readonly axis: InspectorAxis;
   readonly value: number;
+  readonly typography: Typography;
+  readonly sample: string;
   readonly onCommit: (next: number) => void;
 }) {
+  const inputId = useId();
   const dragging = useRef(false);
   const [draft, setDraft] = useState<number | null>(null);
   const displayed = draft ?? value;
   const step = axisStep(axis);
+  const shown = useContext(AxisPreviewsShown) && axis.drawn;
+
+  const preview = (end: "min" | "max") =>
+    shown ? (
+      <span
+        className="axis-preview"
+        data-testid={"axis-preview-" + axis.tag + "-" + end}
+        title={axis.label + ": " + String(Number(axis[end].toFixed(2)))}
+        aria-hidden="true"
+        style={axisPreviewStyle(typography, axis, axis[end])}
+      >
+        {sample}
+      </span>
+    ) : null;
 
   return (
-    <label className="axis-slider">
+    <div className="axis-slider">
       <div className="axis-slider-head">
-        <span>{axis.label}</span>
+        <label htmlFor={inputId}>{axis.label}</label>
         <span className="axis-slider-value">
           {mixed && draft === null ? "–" : Number(displayed.toFixed(2))}
         </span>
       </div>
-      <input
-        type="range"
-        aria-label={axis.label}
-        title={mixed ? "Mixed" : undefined}
-        min={axis.min}
-        max={axis.max}
-        step={step}
-        value={displayed}
-        onPointerDown={() => {
-          dragging.current = true;
-        }}
-        onChange={(event) => {
-          const next = Number(event.currentTarget.value);
+      <div className="axis-slider-control">
+        {preview("min")}
+        <input
+          id={inputId}
+          type="range"
+          aria-label={axis.label}
+          title={mixed ? "Mixed" : undefined}
+          min={axis.min}
+          max={axis.max}
+          step={step}
+          value={displayed}
+          onPointerDown={() => {
+            dragging.current = true;
+          }}
+          onChange={(event) => {
+            const next = Number(event.currentTarget.value);
 
-          if (!Number.isFinite(next)) return;
+            if (!Number.isFinite(next)) return;
 
-          if (dragging.current) {
-            setDraft(next);
-          } else if (next !== value) {
-            onCommit(next);
-          }
-        }}
-        onPointerUp={() => {
-          dragging.current = false;
+            if (dragging.current) {
+              setDraft(next);
+            } else if (next !== value) {
+              onCommit(next);
+            }
+          }}
+          onPointerUp={() => {
+            dragging.current = false;
 
-          if (draft !== null && draft !== value) onCommit(draft);
-          setDraft(null);
-        }}
-        onBlur={() => {
-          dragging.current = false;
+            if (draft !== null && draft !== value) onCommit(draft);
+            setDraft(null);
+          }}
+          onBlur={() => {
+            dragging.current = false;
 
-          if (draft !== null && draft !== value) onCommit(draft);
-          setDraft(null);
-        }}
-      />
-    </label>
+            if (draft !== null && draft !== value) onCommit(draft);
+            setDraft(null);
+          }}
+        />
+        {preview("max")}
+      </div>
+    </div>
   );
 }
 
@@ -146,12 +171,14 @@ function toggleFeature(
 export function TextDetailsPanel({
   typography,
   fontSize,
+  previewText,
   capabilities,
   read,
   change,
 }: {
   readonly typography: Typography;
   readonly fontSize: number;
+  readonly previewText?: string | undefined;
   readonly capabilities: FontCapabilities;
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
   readonly change: (edit: (type: Typography) => Typography) => void;
@@ -159,6 +186,7 @@ export function TextDetailsPanel({
   const opszAxis = capabilities.axes.find((axis) => axis.tag === opszTag);
   const otherAxes = capabilities.axes.filter((axis) => axis.tag !== opszTag);
   const autoOptical = read((type) => type.opticalSizing !== "none");
+  const sample = axisPreviewSample(previewText);
 
   const existingFeatureTags = Object.keys(typography.features ?? {}).filter(isFeatureTag);
 
@@ -181,6 +209,8 @@ export function TextDetailsPanel({
         key={axis.tag}
         mixed={mixed}
         value={value}
+        typography={typography}
+        sample={sample}
         onCommit={(next) =>
           change((type) => {
             const position = mixed
@@ -655,7 +685,7 @@ export function UnderlineSection({
                   return;
                 }
 
-                const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
+                const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true, loose: true });
 
                 if (parsed !== undefined && parsed !== color) {
                   change(paintUnderline({ color: parsed }));

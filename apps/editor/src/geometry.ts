@@ -36,6 +36,19 @@ export type Scene = {
 
 export { axis, flowAxis } from "@draftroom/core";
 
+/**
+ * The SVG container that the pen puts around its paths. It fits them and exists only for them. An
+ * imported SVG has a view box of its own, so it clips, and a group of layers never turns its fill off.
+ */
+export function isDrawing(layer: Layer | undefined): boolean {
+  return (
+    layer?.kind === "Frame" &&
+    layer.group === true &&
+    layer.fillEnabled === false &&
+    layer.overflow === "visible"
+  );
+}
+
 /** Layout guides and CSS gradients both span the area inside the visible border. */
 export function paddingBox(layer: Layer) {
   const inset = borderInsets(layer.border);

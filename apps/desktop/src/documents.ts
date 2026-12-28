@@ -1,4 +1,4 @@
-import { readDesign } from "@draftroom/core";
+import { readDesign, type LayerId } from "@draftroom/core";
 import {
   DesktopEvent,
   DesktopRequest,
@@ -7,6 +7,7 @@ import {
 import { Effect, Schema, Semaphore } from "effect";
 import { normalize } from "node:path";
 import { atomicWrite, readText, watchFile } from "./disk.ts";
+import type { ThumbnailStore } from "./thumbnails.ts";
 import { disk, DiskError, DocumentPath, type windowState } from "./window-state.ts";
 
 type Settings = Effect.Success<ReturnType<typeof windowState>>;
@@ -34,7 +35,11 @@ function read(path: Path) {
 }
 
 /** Serialize watcher callbacks with saves so a rename never conflicts with its own writer. */
-export function documents(settings: Settings, send: (message: typeof DesktopEvent.Type) => void) {
+export function documents(
+  settings: Settings,
+  thumbnails: Pick<ThumbnailStore, "find" | "choose">,
+  send: (message: typeof DesktopEvent.Type) => void,
+) {
   const lock = Semaphore.makeUnsafe(1);
   /** Disk contents as this tab last knew them, for files that are not open now. */
   const baselines = new Map<string, string | null>();
@@ -68,6 +73,15 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       ),
     );
   }
+
+  const chooseCover = (path: Path, cover: LayerId | null) =>
+    thumbnails
+      .choose(path, cover)
+      .pipe(
+        Effect.catchTag("DiskError", ({ message }) =>
+          Effect.sync(() => send(event.Warning.make({ message }))),
+        ),
+      );
 
   const check = Effect.fn("desktop.checkDisk")(function* (path: Path) {
     if (active?.path !== path) return;
@@ -114,7 +128,15 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       });
     yield* readDesign(source);
     yield* activate(path, source);
-    send(event.Opened.make({ path, source, recent: settings.current().recent }));
+    const cover = yield* thumbnails.find(path);
+    send(
+      event.Opened.make({
+        path,
+        source,
+        ...(cover !== undefined && { cover }),
+        recent: settings.current().recent,
+      }),
+    );
 
     return yield* check(path);
   });
@@ -123,6 +145,7 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     path: raw,
     source,
     overwrite,
+    cover,
   }: typeof DesktopRequest.cases.Save.Type) {
     const path = yield* parsePath(raw);
     yield* readDesign(source);
@@ -147,7 +170,14 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     if (active?.path === path) {
       active.source = source;
       dirty = false;
-    } else yield* activate(path, source);
+      // Saving replaces the file, so its choice must be found under the new one after a move.
+      yield* thumbnails.find(path);
+    } else {
+      yield* activate(path, source);
+
+      if (cover !== undefined) yield* chooseCover(path, cover);
+    }
+
     send(event.Saved.make({ path, recent: settings.current().recent }));
     yield* check(path);
   });
@@ -177,6 +207,8 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
           Effect.sync(() => send(event.Warning.make({ message }))),
         ),
       );
+    // The content came from a room, so the choice for a replaced file no longer fits.
+    yield* chooseCover(path, null);
     send(event.SavedCopy.make({ path, recent: settings.current().recent }));
   });
 
@@ -249,7 +281,10 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       Attach: ({ path }) => attach(path),
       Snapshot: () => Effect.void,
       Files: () => Effect.void,
+      RefreshFonts: () => Effect.void,
       Open: ({ path }) => open(path),
+      Cover: ({ path, cover }) =>
+        parsePath(path).pipe(Effect.flatMap((file) => chooseCover(file, cover))),
       Save: save,
       SaveCopy: saveCopy,
       Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {

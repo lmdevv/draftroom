@@ -132,7 +132,7 @@ test("drop anchors the natural image at the pointer and pasting JPEG works after
   await expect(field(page, "Image fit")).toHaveValue("cover");
 });
 
-test("cancel the picker, reject a corrupt batch, then place two images in one undo step", async ({
+test("cancel the picker, leave out a corrupt picture, then place two images in one undo step", async ({
   page,
 }) => {
   const layers = page.locator(".camera [data-id]");
@@ -150,8 +150,11 @@ test("cancel the picker, reject a corrupt batch, then place two images in one un
   const png = await fixture(page, "png", "Wind");
   await (await pick()).setFiles([webp, { ...png, buffer: png.buffer.subarray(0, 12) }]);
   await expect(
-    page.getByText("Choose a readable PNG, JPEG, GIF, WebP, HEIC or HEIF image."),
+    page.getByText("Wind.png: Choose a readable PNG, JPEG, GIF, WebP, HEIC or HEIF image."),
   ).toBeVisible();
+  await expect(layers).toHaveCount(1);
+  await expect(kite(page)).toHaveCount(1);
+  await button(page, "Undo").click();
   await expect(layers).toHaveCount(0);
   await (await pick()).setFiles([webp, png]);
   await expect(layers).toHaveCount(2);

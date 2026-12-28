@@ -162,3 +162,70 @@ test("setup copy reports clipboard denial without disconnecting or leaking crede
   await expect(page.locator(".mcp-peer")).toHaveText("Waiting for client to connect…");
   await expect(page.locator(".mcp-snippet")).toContainText("Bearer <token>");
 });
+
+test("shows one-click VS Code and Cursor install links beside the snippet without leaking the session token", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.goto("/");
+  await button(page, "MCP connection").click();
+
+  const clientSelect = page.getByLabel("MCP client");
+  const installLink = page.locator(".mcp-install-link");
+  await expect(installLink).toHaveCount(0);
+
+  await button(page, "Enable MCP").click();
+  await button(page, "Copy token").click();
+  const liveToken = await page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  expect(liveToken.length).toBeGreaterThan(10);
+
+  await clientSelect.selectOption("vscode");
+  await expect(installLink).toHaveText("Install in VS Code");
+  const vscodeHref = (await installLink.getAttribute("href")) ?? "";
+  expect(vscodeHref.startsWith("vscode:mcp/install?")).toBe(true);
+  expect(vscodeHref).not.toContain(liveToken);
+
+  const vscodeJson = Schema.decodeSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        name: Schema.String,
+        type: Schema.String,
+        url: Schema.String,
+        headers: Schema.Struct({ Authorization: Schema.String }),
+      }),
+    ),
+  )(decodeURIComponent(vscodeHref.slice("vscode:mcp/install?".length)));
+
+  expect(vscodeJson.name).toBe("draftroom");
+  expect(vscodeJson.type).toBe("http");
+  expect(vscodeJson.headers.Authorization).toBe("Bearer <token>");
+  await page.screenshot({ path: "test-results/p8-mcp-vscode-install-link.png" });
+
+  await clientSelect.selectOption("cursor");
+  await expect(installLink).toHaveText("Install in Cursor");
+  const cursorHref = (await installLink.getAttribute("href")) ?? "";
+  expect(cursorHref.startsWith("cursor://anysphere.cursor-deeplink/mcp/install?")).toBe(true);
+  expect(cursorHref).not.toContain(liveToken);
+
+  const cursorParsed = new URL(cursorHref);
+  expect(cursorParsed.searchParams.get("name")).toBe("draftroom");
+
+  const decodedCursor = Schema.decodeSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        url: Schema.String,
+        headers: Schema.Struct({ Authorization: Schema.String }),
+      }),
+    ),
+  )(Buffer.from(cursorParsed.searchParams.get("config") ?? "", "base64").toString("utf8"));
+
+  expect(decodedCursor.headers.Authorization).toBe("Bearer <token>");
+
+  await clientSelect.selectOption("codex");
+  await expect(installLink).toHaveCount(0);
+  await clientSelect.selectOption("http");
+  await expect(installLink).toHaveCount(0);
+});

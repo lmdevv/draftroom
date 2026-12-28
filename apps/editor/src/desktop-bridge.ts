@@ -14,13 +14,14 @@ import {
   writeDesignWithComments,
   type CommentThread,
   type DesignFile,
+  type LayerId,
   type LocalFamily,
 } from "@draftroom/core";
 import { commentStore } from "./comment-store.ts";
 import { collab } from "./collab-client.ts";
 import type { RoomConfig } from "./collab-config.ts";
 import { packTabFiles, unpackTabFiles } from "./desktop-files.ts";
-import { desktopKey, desktopPreload, desktopTabId, setDesktopFonts } from "./desktop-access.ts";
+import { desktopKey, desktopPreload, desktopTabId } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
@@ -44,6 +45,7 @@ import {
   type DiskCopy,
 } from "./disk-copies.ts";
 import type { Directory, FileId } from "./file-directory.ts";
+import { setLocalFaces } from "./local-faces.ts";
 import { saveOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
@@ -71,25 +73,52 @@ const shortcuts = new Map<string, Command>([
 /** Installed families are available only in a connected editor. */
 export const DesktopFonts = createContext<readonly Family[]>([]);
 
-function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
-  setDesktopFonts(fonts);
+export type ReloadLocalFontsResult =
+  | { readonly ok: true; readonly count: number }
+  | { readonly ok: false; readonly reason: string };
 
-  const faces = fonts.map((font) => {
+/** Trigger a live local font re-scan when the current runtime supports it without a page reload. */
+export const ReloadLocalFonts = createContext<(() => Promise<ReloadLocalFontsResult>) | undefined>(
+  undefined,
+);
+
+const registeredFonts = new Map<string, FontFace>();
+
+/** Draw with these installed fonts. A font that stays is left alone, so its text does not flash. */
+function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  setLocalFaces(
+    fonts.map((font) => ({
+      ...font,
+      address: 'url("/fonts/' + font.id + '")',
+      read: async () => {
+        const response = await fetch("/fonts/" + font.id);
+
+        if (!response.ok) throw new Error("Font unavailable");
+
+        return await response.arrayBuffer();
+      },
+    })),
+  );
+
+  for (const font of fonts) {
+    if (registeredFonts.has(font.id)) continue;
+
     const face = new FontFace(font.family, 'url("/fonts/' + font.id + '")', {
       style: font.italic ? "italic" : "normal",
       weight: String(font.weight),
     });
 
     document.fonts.add(face);
+    registeredFonts.set(font.id, face);
+  }
 
-    return face;
-  });
+  const current = new Set<string>(fonts.map((font) => font.id));
 
-  return () => {
-    setDesktopFonts([]);
-
-    for (const face of faces) document.fonts.delete(face);
-  };
+  for (const [id, face] of registeredFonts) {
+    if (current.has(id)) continue;
+    document.fonts.delete(face);
+    registeredFonts.delete(id);
+  }
 }
 
 type RoomLink = typeof IpcRoomLink.Type;
@@ -257,6 +286,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
   const inRoom = collabState.status !== "local";
   const fileId = directory.current.id;
   const socket = useRef<WebSocket | null>(null);
+  const fontRefreshWaiters = useRef<Array<(result: ReloadLocalFontsResult) => void>>([]);
   const pending = useRef<DesignFile | null>(null);
   /** The file that `pending` belongs to. Another one can be open when the disk answers. */
   const pendingFile = useRef(fileId);
@@ -281,6 +311,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
+  const [fontsPending, setFontsPending] = useState(false);
   const pendingComments = useRef(commentStore.getThreadsForExport());
   const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
   const [activeCollabOrigin, setActiveCollabOrigin] = useState<string | undefined>(undefined);
@@ -310,7 +341,12 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     // A page that has just loaded knows nothing yet. The host may have files to give back.
     if (filesUnreadable.current) return undefined;
 
-    if (!filesSent.current && files.files.length === 0 && files.folders.length === 0)
+    if (
+      !filesSent.current &&
+      files.files.length === 0 &&
+      files.folders.length === 0 &&
+      files.current.cover === undefined
+    )
       return undefined;
 
     return Option.getOrUndefined(
@@ -442,7 +478,9 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     pendingComments.current = commentStore.getThreadsForExport();
     pendingSaveCopy.current = false;
 
-    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
+    const cover = session.get().directory.current.cover ?? null;
+
+    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite, cover }))) {
       pending.current = null;
       settleSave("failed");
     }
@@ -609,6 +647,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         send(request.Detach.make({}));
         setDiskCopy({ path: "", saved: blank, conflict: false });
         session.loadDesktop(blank);
+        session.showCover(new Set([openFileId()]), undefined);
         commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
@@ -667,9 +706,19 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     DesktopEvent.match(message, {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
+        setFontsPending(next.fontsPending === true);
         setRecent(next.recent);
         setActiveCollabOrigin(next.activeCollabOrigin);
         setReady(true);
+      },
+      Fonts: (next) => {
+        const nextFamilies = [...new Set(next.fonts.map((font) => font.family))];
+        setFamilies(nextFamilies);
+        setFontsPending(false);
+        const waiters = fontRefreshWaiters.current;
+        fontRefreshWaiters.current = [];
+
+        for (const resolve of waiters) resolve({ ok: true, count: nextFamilies.length });
       },
       Restored: (next) => {
         const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
@@ -757,6 +806,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
           setRecent(next.recent);
           setError("");
           session.loadDesktop(parsed.value.design);
+          session.showCover(new Set([openFileId()]), next.cover);
           commentStore.loadOpenedFileComments(
             session.get().directory.current.id,
             parsed.value.comments,
@@ -764,6 +814,15 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         };
 
         void applyOpen();
+      },
+      CoverChanged: (next) => {
+        const files = session.get().directory;
+
+        const ids = [files.current, ...files.files].flatMap(({ id }) =>
+          diskCopy(copies, id).path === next.path ? [id] : [],
+        );
+
+        if (ids.length > 0) session.showCover(new Set(ids), next.cover ?? undefined);
       },
       Exists: (next) => {
         const wasCopy = pendingSaveCopy.current;
@@ -952,8 +1011,6 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     );
 
     socket.current = ws;
-    let unregister = () => {};
-
     let last = "";
 
     function bounds() {
@@ -982,9 +1039,10 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
 
       if (Option.isNone(parsed)) return ws.close();
 
-      if (DesktopEvent.guards.Ready(parsed.value)) {
-        unregister = registerFonts(parsed.value.fonts);
-        bounds();
+      if (DesktopEvent.guards.Ready(parsed.value) || DesktopEvent.guards.Fonts(parsed.value)) {
+        registerFonts(parsed.value.fonts);
+
+        if (DesktopEvent.guards.Ready(parsed.value)) bounds();
       }
 
       receive(parsed.value);
@@ -994,6 +1052,15 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       setReady(false);
       setError("Desktop disconnected. Download a copy before closing.");
       settleSave("failed");
+      const waiters = fontRefreshWaiters.current;
+      fontRefreshWaiters.current = [];
+
+      for (const resolve of waiters) {
+        resolve({
+          ok: false,
+          reason: "Desktop host disconnected. Restart Draftroom to reload fonts.",
+        });
+      }
     }
 
     ws.addEventListener("close", disconnected);
@@ -1013,7 +1080,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
-      unregister();
+      registerFonts([]);
       ws.removeEventListener("close", disconnected);
       ws.close();
     };
@@ -1241,12 +1308,28 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     desktopPreload?.reportRoomState({ room: null, reloadToTightenCsp: false });
   }
 
+  function refreshFonts(): Promise<ReloadLocalFontsResult> {
+    if (!desktopKey || socket.current?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({
+        ok: false,
+        reason: "Desktop host unavailable. Restart Draftroom to reload fonts.",
+      });
+    }
+
+    return new Promise((resolve) => {
+      fontRefreshWaiters.current.push(resolve);
+      send(request.RefreshFonts.make({}));
+    });
+  }
+
   return {
     ready,
     dirty,
     path,
     recent,
     families,
+    fontsPending,
+    refreshFonts,
     error,
     conflict,
     activeCollabOrigin,
@@ -1257,6 +1340,12 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
+    /** Keep the chosen thumbnail with the file on disk. Without one, it goes with the first save. */
+    chooseCover: (id: FileId, cover: LayerId) => {
+      const target = inRoom && id === openFileId() ? "" : diskCopy(copies, id).path;
+
+      if (target !== "") send(request.Cover.make({ path: target, cover }));
+    },
     captureReloadDocument,
     enterRoom,
     leaveRoom: () => {

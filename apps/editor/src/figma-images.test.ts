@@ -12,9 +12,11 @@ import {
   applyResolvedFigmaImages,
   clearSessionFigmaToken,
   fetchFigmaImages,
+  getDesktopFigmaTokenStatus,
   getSessionFigmaToken,
   hasSessionFigmaToken,
   remapMissingFigmaImages,
+  removeDesktopFigmaToken,
   setSessionFigmaToken,
   type FigmaFetchLike,
 } from "./figma-images.ts";
@@ -331,5 +333,161 @@ describe("figma missing-image fetcher", () => {
 
     expect(outcome.resolved.get(layerA)?.fill.src).toBe(samplePngDataUrl);
     expect(outcome.unresolved).toEqual([]);
+  });
+
+  it("queries, uses, and deletes the desktop protected Figma token with session auth", async () => {
+    const authKey = Redacted.make("desktop-session-key-1");
+
+    const calls: {
+      readonly url: string;
+      readonly method: string | undefined;
+      readonly auth: string | null;
+      readonly tokenHeader: string | null;
+      readonly body: string | null;
+    }[] = [];
+
+    const fakeFetch: FigmaFetchLike = async (url, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        method: init?.method,
+        auth: headers.get("Authorization"),
+        tokenHeader: headers.get("X-Figma-Token"),
+        body: Predicate.isString(init?.body) ? init.body : null,
+      });
+
+      if (url === "/api/figma-token" && init?.method === "GET") {
+        return new Response('{"available":true,"saved":true}', { status: 200 });
+      }
+
+      if (url === "/api/figma-token" && init?.method === "DELETE") {
+        return new Response('{"available":true,"saved":false}', { status: 200 });
+      }
+
+      if (url === "/api/figma-images") {
+        return new Response(
+          JSON.stringify({
+            error: false,
+            status: 200,
+            meta: { images: { h1: "https://figma-cdn.example/h1.png" } },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(Buffer.from(samplePngBase64, "base64"), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    };
+
+    expect(await getDesktopFigmaTokenStatus({ fetchImpl: fakeFetch, authKey })).toEqual({
+      available: true,
+      saved: true,
+    });
+
+    const layerId = LayerId.make("saved-layer");
+
+    const outcome = await Effect.runPromise(
+      fetchFigmaImages({
+        fileKey: "SavedKey",
+        token: null,
+        useSavedToken: true,
+        useHostProxy: true,
+        desktopAuthKey: authKey,
+        items: [
+          {
+            layerId,
+            layerName: "SavedHero",
+            imageRef: "h1",
+            fit: "cover",
+            opacity: 1,
+            visible: true,
+          },
+        ],
+        fetchImpl: fakeFetch,
+        decodeImageFile: fakeDecodeImage,
+      }),
+    );
+
+    expect(outcome.resolved.get(layerId)?.fill.src).toBe(samplePngDataUrl);
+
+    expect(await removeDesktopFigmaToken({ fetchImpl: fakeFetch, authKey })).toEqual({
+      ok: true,
+      status: { available: true, saved: false },
+    });
+
+    expect(calls[0]).toEqual({
+      url: "/api/figma-token",
+      method: "GET",
+      auth: "Bearer desktop-session-key-1",
+      tokenHeader: null,
+      body: null,
+    });
+    expect(calls[1]).toEqual({
+      url: "/api/figma-images",
+      method: "POST",
+      auth: "Bearer desktop-session-key-1",
+      tokenHeader: null,
+      body: JSON.stringify({ fileKey: "SavedKey", useSavedToken: true }),
+    });
+    expect(calls[3]).toEqual({
+      url: "/api/figma-token",
+      method: "DELETE",
+      auth: "Bearer desktop-session-key-1",
+      tokenHeader: null,
+      body: null,
+    });
+  });
+
+  it("reports a saved token that could not be removed, whatever went wrong", async () => {
+    const authKey = Redacted.make("desktop-session-key-2");
+
+    const answers: readonly FigmaFetchLike[] = [
+      async () => new Response('{"available":true,"saved":true}', { status: 500 }),
+      async () => new Response('{"available":true,"saved":true}', { status: 200 }),
+      async () => new Response("not JSON", { status: 200 }),
+      () => Promise.reject(new Error("offline")),
+    ];
+
+    const outcomes = await Promise.all(
+      answers.map((fetchImpl) => removeDesktopFigmaToken({ fetchImpl, authKey })),
+    );
+
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([false, false, false, false]);
+  });
+
+  it("says whether the keyring took a token, and names a saved one that cannot be read", async () => {
+    const request = {
+      fileKey: "Key",
+      useHostProxy: true,
+      desktopAuthKey: Redacted.make("desktop-session-key-3"),
+      items: [],
+    };
+
+    const remember = (headers: Readonly<Record<string, string>>) =>
+      Effect.runPromise(
+        fetchFigmaImages({
+          ...request,
+          token: Redacted.make("figd_fake"),
+          rememberToken: true,
+          fetchImpl: () => Promise.resolve(new Response('{"meta":{"images":{}}}', { headers })),
+        }),
+      );
+
+    expect(await remember({ "X-Figma-Token-Saved": "true" })).toHaveProperty("tokenSaved", true);
+    expect(await remember({ "X-Figma-Token-Saved": "false" })).toHaveProperty("tokenSaved", false);
+    expect(await remember({})).toHaveProperty("tokenSaved", false);
+
+    const unreadable = fetchFigmaImages({
+      ...request,
+      token: null,
+      useSavedToken: true,
+      fetchImpl: () => Promise.resolve(new Response('{"code":"MissingToken"}', { status: 401 })),
+    });
+
+    expect(await Effect.runPromise(Effect.flip(unreadable))).toMatchObject({
+      code: "MissingToken",
+    });
   });
 });

@@ -691,6 +691,7 @@ export {
   writeDesignWithComments,
   type DesignWithComments,
   withSheet,
+  InvalidPageEdit,
   type DesignFile,
   type PageCommand,
 } from "./pages.ts";
@@ -990,7 +991,9 @@ export type DimensionPatch = Partial<
 /** Target pose and optional dimension updates for each root moved by a reparent command. */
 export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> &
   Partial<Pick<Layer, "flipX" | "flipY">> &
-  DimensionPatch;
+  DimensionPatch & {
+    readonly pins?: Layer["pins"];
+  };
 
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
@@ -1194,11 +1197,13 @@ function applyPlacement(
   const pins =
     parent === null
       ? null
-      : inStack
-        ? wasInStack && layer.pins != null
-          ? layer.pins
-          : null
-        : (layer.pins ?? null);
+      : placement.pins !== undefined
+        ? placement.pins
+        : inStack
+          ? wasInStack && layer.pins != null
+            ? layer.pins
+            : null
+          : (layer.pins ?? null);
 
   const base = parent === null ? layer : Struct.omit(layer, ["breakpoints", "activeBreakpoint"]);
 
@@ -1237,7 +1242,10 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   // A protected, missing or overlapping selection invalidates the entire gesture.
   if (
     roots.length !== ids.size ||
-    (before === undefined && roots.every((layer) => layer.parent === parent))
+    (before === undefined &&
+      roots.every(
+        (layer) => layer.parent === parent && placements.get(layer.id)?.pins === undefined,
+      ))
   )
     return doc;
 
@@ -1492,6 +1500,9 @@ export function patchLayer(layer: Layer, patch: Patch): Layer {
 
   if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
     next = { ...next, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+  if (edit.runs?.length === 0 && layer.sourceNodeId === undefined)
+    next = Struct.omit(next, ["runs"]);
 
   if (edit.fillBlendMode === "normal") next = Struct.omit(next, ["fillBlendMode"]);
 

@@ -400,8 +400,17 @@ export const DesktopRequest = Schema.TaggedUnion({
   Attach: { path: Schema.String },
   Open: { path: Schema.NonEmptyString },
   Keep: { path: Schema.NonEmptyString },
-  Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
+  /** The person chose the artboard that stands for a file on disk. */
+  Cover: { path: Schema.NonEmptyString, cover: LayerId },
+  Save: {
+    path: Schema.NonEmptyString,
+    source: Schema.String,
+    overwrite: Schema.Boolean,
+    /** The thumbnail choice of the tab, or null for none. It counts only for a new path. */
+    cover: Schema.optionalKey(Schema.NullOr(LayerId)),
+  },
   SaveCopy: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
+  RefreshFonts: {},
 });
 
 /** An acknowledgement only applies to the revision the editor sent. */
@@ -409,7 +418,12 @@ export const DesktopEvent = Schema.TaggedUnion({
   Ready: {
     recent: Schema.Array(Schema.String),
     fonts: Schema.Array(DesktopFont),
+    /** The app still lists the installed fonts and sends them later. */
+    fontsPending: Schema.optionalKey(Schema.Boolean),
     activeCollabOrigin: Schema.optionalKey(Schema.NonEmptyString),
+  },
+  Fonts: {
+    fonts: Schema.Array(DesktopFont),
   },
   Restored: {
     path: Schema.String,
@@ -426,7 +440,14 @@ export const DesktopEvent = Schema.TaggedUnion({
   },
   ContinuationReady: {},
   Command: { command: DesktopCommand },
-  Opened: { path: Schema.String, source: Schema.String, recent: Schema.Array(Schema.String) },
+  Opened: {
+    path: Schema.String,
+    source: Schema.String,
+    cover: Schema.optionalKey(LayerId),
+    recent: Schema.Array(Schema.String),
+  },
+  /** Another tab changed the thumbnail choice of a file, or a new file without one replaced it. */
+  CoverChanged: { path: Schema.String, cover: Schema.NullOr(LayerId) },
   Saved: { path: Schema.String, recent: Schema.Array(Schema.String) },
   SavedCopy: { path: Schema.String, recent: Schema.Array(Schema.String) },
   Exists: { path: Schema.String },

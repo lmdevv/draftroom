@@ -11,6 +11,7 @@ import {
 } from "./gif-frames.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { createMp4Muxer, type Mp4VideoCodec } from "./mp4-muxer.ts";
+import { createWebmMuxer, type WebmVideoCodec } from "./webm-muxer.ts";
 import { surfaceSvg } from "./raster.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import { shaderMinLivePixelRatio } from "./shader-render.ts";
@@ -39,8 +40,15 @@ export type VideoExportProgress = {
   readonly totalFrames: number;
 };
 
-/** Options controlling deterministic MP4 video export. */
+/** Container format produced by deterministic browser video export. */
+type VideoContainer = "mp4" | "webm";
+
+/** Codec family used inside either MP4 or WebM video export. */
+type VideoCodec = Mp4VideoCodec | WebmVideoCodec;
+
+/** Options controlling deterministic MP4 or WebM video export. */
 export type VideoExportOptions = {
+  readonly container?: VideoContainer;
   readonly scale: ExportSize;
   readonly duration: number;
   readonly fps: number;
@@ -52,7 +60,7 @@ export type VideoExportOptions = {
 export type VideoExportResult = {
   readonly name: string;
   readonly blob: Blob;
-  readonly codec: Mp4VideoCodec;
+  readonly codec: VideoCodec;
   readonly codecString: string;
   readonly width: number;
   readonly height: number;
@@ -150,10 +158,9 @@ export function selectVideoBitrate(codedWidth: number, codedHeight: number, fps:
   return Math.max(800_000, Math.min(25_000_000, raw));
 }
 
-type CodecCandidate = {
-  readonly codec: Mp4VideoCodec;
-  readonly codecString: string;
-};
+type CodecCandidate =
+  | { readonly container: "mp4"; readonly codec: Mp4VideoCodec; readonly codecString: string }
+  | { readonly container: "webm"; readonly codec: WebmVideoCodec; readonly codecString: string };
 
 function h264LevelHex(codedWidth: number, codedHeight: number, fps: number): string {
   const macroblocks = Math.ceil(codedWidth / 16) * Math.ceil(codedHeight / 16);
@@ -173,21 +180,31 @@ function h264LevelHex(codedWidth: number, codedHeight: number, fps: number): str
   return "3c"; // Level 6.0
 }
 
-/** Ordered list of WebCodecs video codec strings appropriate for the target geometry and fps. */
+/** Ordered list of WebCodecs video codec strings appropriate for the target container, geometry and fps. */
 export function videoCodecCandidates(
   codedWidth: number,
   codedHeight: number,
   fps: number,
+  container: VideoContainer = "mp4",
 ): readonly CodecCandidate[] {
-  const level = h264LevelHex(codedWidth, codedHeight, fps);
   const vp9Level = codedWidth * codedHeight > 2_228_224 ? "51" : "41";
 
+  if (container === "webm") {
+    return [
+      { container: "webm", codec: "vp9", codecString: "vp09.00." + vp9Level + ".08" },
+      { container: "webm", codec: "vp8", codecString: "vp8" },
+      { container: "webm", codec: "av1", codecString: "av01.0.08M.08" },
+    ];
+  }
+
+  const level = h264LevelHex(codedWidth, codedHeight, fps);
+
   return [
-    { codec: "avc", codecString: "avc1.6400" + level },
-    { codec: "avc", codecString: "avc1.4d00" + level },
-    { codec: "avc", codecString: "avc1.4200" + level },
-    { codec: "vp9", codecString: "vp09.00." + vp9Level + ".08" },
-    { codec: "av1", codecString: "av01.0.08M.08" },
+    { container: "mp4", codec: "avc", codecString: "avc1.6400" + level },
+    { container: "mp4", codec: "avc", codecString: "avc1.4d00" + level },
+    { container: "mp4", codec: "avc", codecString: "avc1.4200" + level },
+    { container: "mp4", codec: "vp9", codecString: "vp09.00." + vp9Level + ".08" },
+    { container: "mp4", codec: "av1", codecString: "av01.0.08M.08" },
   ];
 }
 
@@ -342,21 +359,30 @@ async function renderSvgToCanvas(
   ctx.drawImage(image, 0, 0);
 }
 
-type SelectedEncoderConfig = {
-  readonly codec: Mp4VideoCodec;
-  readonly codecString: string;
-  readonly config: VideoEncoderConfig;
-};
+type SelectedEncoderConfig =
+  | {
+      readonly container: "mp4";
+      readonly codec: Mp4VideoCodec;
+      readonly codecString: string;
+      readonly config: VideoEncoderConfig;
+    }
+  | {
+      readonly container: "webm";
+      readonly codec: WebmVideoCodec;
+      readonly codecString: string;
+      readonly config: VideoEncoderConfig;
+    };
 
 async function selectSupportedConfig(
   codedWidth: number,
   codedHeight: number,
   fps: number,
+  container: VideoContainer,
 ): Promise<SelectedEncoderConfig | undefined> {
   const bitrate = selectVideoBitrate(codedWidth, codedHeight, fps);
 
   const checks = await Promise.all(
-    videoCodecCandidates(codedWidth, codedHeight, fps).map(async (candidate) => {
+    videoCodecCandidates(codedWidth, codedHeight, fps, container).map(async (candidate) => {
       const config: VideoEncoderConfig = {
         codec: candidate.codecString,
         width: codedWidth,
@@ -369,9 +395,21 @@ async function selectSupportedConfig(
       try {
         const support = await VideoEncoder.isConfigSupported(config);
 
-        return support.supported === true
-          ? { codec: candidate.codec, codecString: candidate.codecString, config }
-          : undefined;
+        if (support.supported !== true) return undefined;
+
+        return candidate.container === "webm"
+          ? {
+              container: "webm" as const,
+              codec: candidate.codec,
+              codecString: candidate.codecString,
+              config,
+            }
+          : {
+              container: "mp4" as const,
+              codec: candidate.codec,
+              codecString: candidate.codecString,
+              config,
+            };
       } catch {
         return undefined;
       }
@@ -465,7 +503,7 @@ export const exportVideo = Effect.fn("video.export")(function* (
     });
   }
 
-  const { duration, fps, scale, signal, onProgress } = options;
+  const { container = "mp4", duration, fps, scale, signal, onProgress } = options;
 
   if (
     !Number.isFinite(duration) ||
@@ -484,7 +522,7 @@ export const exportVideo = Effect.fn("video.export")(function* (
 
   if (isAborted(signal)) return yield* new VideoExportFailure({ reason: "Cancelled" });
 
-  const bounds = exportBounds(layer);
+  const bounds = exportBounds(layer, scene);
   const rawSize = imageDimensions(bounds, scale);
   const dims = evenVideoDimensions(rawSize.width, rawSize.height);
 
@@ -510,14 +548,17 @@ export const exportVideo = Effect.fn("video.export")(function* (
   onProgress?.({ phase: "preparing", completedFrames: 0, totalFrames: frameCount });
 
   const selected = yield* Effect.tryPromise({
-    try: () => selectSupportedConfig(dims.codedWidth, dims.codedHeight, fps),
+    try: () => selectSupportedConfig(dims.codedWidth, dims.codedHeight, fps, container),
     catch: () => new VideoExportFailure({ reason: "UnsupportedCodec" }),
   });
 
   if (selected === undefined) {
     return yield* new VideoExportFailure({
       reason: "UnsupportedCodec",
-      detail: "No supported MP4 video codec was found in this browser for these dimensions.",
+      detail:
+        "No supported " +
+        (container === "webm" ? "WebM" : "MP4") +
+        " video codec was found in this browser for these dimensions.",
     });
   }
 
@@ -555,13 +596,26 @@ export const exportVideo = Effect.fn("video.export")(function* (
 
   const blob = yield* Effect.acquireUseRelease(
     Effect.sync(() => {
-      const muxer = createMp4Muxer({
-        codec: selected.codec,
-        codecString: selected.codecString,
-        width: dims.codedWidth,
-        height: dims.codedHeight,
-        timescale,
-      });
+      const webmMuxer =
+        selected.container === "webm"
+          ? createWebmMuxer({
+              codec: selected.codec,
+              width: dims.codedWidth,
+              height: dims.codedHeight,
+              fps,
+            })
+          : undefined;
+
+      const mp4Muxer =
+        selected.container === "mp4"
+          ? createMp4Muxer({
+              codec: selected.codec,
+              codecString: selected.codecString,
+              width: dims.codedWidth,
+              height: dims.codedHeight,
+              timescale,
+            })
+          : undefined;
 
       const sampleDurations: number[] = [];
 
@@ -577,20 +631,36 @@ export const exportVideo = Effect.fn("video.export")(function* (
         output: (chunk, metadata) => {
           const desc = toDescriptionBytes(metadata?.decoderConfig?.description);
 
-          if (desc !== undefined) muxer.setDescription(desc);
+          if (desc !== undefined) {
+            mp4Muxer?.setDescription(desc);
+            webmMuxer?.setDescription(desc);
+          }
 
           const data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
 
-          const durationTicks =
-            sampleDurations[encoderState.emitted] ?? Math.max(1, Math.round(timescale / fps));
-
+          const emittedIndex = encoderState.emitted;
           encoderState.emitted += 1;
-          muxer.addSample({
-            data,
-            durationTicks,
-            isKeyframe: chunk.type === "key",
-          });
+
+          if (webmMuxer !== undefined) {
+            const startMs = (emittedIndex * 1000) / fps;
+            const endMs = ((emittedIndex + 1) * 1000) / fps;
+            webmMuxer.addSample({
+              data,
+              timestampMs: startMs,
+              durationMs: Math.max(1, endMs - startMs),
+              isKeyframe: chunk.type === "key",
+            });
+          } else if (mp4Muxer !== undefined) {
+            const durationTicks =
+              sampleDurations[emittedIndex] ?? Math.max(1, Math.round(timescale / fps));
+
+            mp4Muxer.addSample({
+              data,
+              durationTicks,
+              isKeyframe: chunk.type === "key",
+            });
+          }
         },
         error: (err) => {
           encoderState.error = err instanceof Error ? err : new Error("Video encoding failed");
@@ -604,9 +674,17 @@ export const exportVideo = Effect.fn("video.export")(function* (
       paddedCanvas.width = dims.codedWidth;
       paddedCanvas.height = dims.codedHeight;
 
-      return { muxer, encoder, encoderState, renderCanvas, paddedCanvas };
+      const finalizeBlob = () => {
+        if (webmMuxer !== undefined) return webmMuxer.finalizeBlob();
+
+        if (mp4Muxer !== undefined) return mp4Muxer.finalizeBlob();
+
+        return new Blob([], { type: "video/mp4" });
+      };
+
+      return { finalizeBlob, encoder, encoderState, renderCanvas, paddedCanvas };
     }),
-    ({ muxer, encoder, encoderState, renderCanvas, paddedCanvas }) =>
+    ({ finalizeBlob, encoder, encoderState, renderCanvas, paddedCanvas }) =>
       Effect.gen(function* () {
         yield* Effect.try({
           try: () => encoder.configure(selected.config),
@@ -754,7 +832,7 @@ export const exportVideo = Effect.fn("video.export")(function* (
           });
         }
 
-        return muxer.finalizeBlob();
+        return finalizeBlob();
       }),
     ({ encoder, renderCanvas, paddedCanvas }) =>
       Effect.sync(() => {
@@ -767,7 +845,7 @@ export const exportVideo = Effect.fn("video.export")(function* (
   );
 
   return {
-    name: layer.name + ".mp4",
+    name: layer.name + (container === "webm" ? ".webm" : ".mp4"),
     blob,
     codec: selected.codec,
     codecString: selected.codecString,

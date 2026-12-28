@@ -10,6 +10,7 @@ import {
   type VideoExportOptions,
   type VideoExportProgress,
 } from "./export-video.ts";
+import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { useRenderedSize } from "./resize-controls.tsx";
@@ -30,6 +31,7 @@ export type VideoExportHandler = (options: VideoExportOptions) => Promise<boolea
 /** Video export settings, progress indicator, cancellation, and browser-support notice. */
 export function VideoExportControls({
   layer,
+  scene,
   stage,
   scale,
   onExportVideo,
@@ -38,6 +40,7 @@ export function VideoExportControls({
   started,
 }: {
   readonly layer: Layer;
+  readonly scene: Scene;
   readonly stage: RefObject<HTMLElement | null>;
   readonly scale: ExportSize;
   readonly onExportVideo: VideoExportHandler;
@@ -55,7 +58,7 @@ export function VideoExportControls({
   const supported = isVideoExportSupported();
 
   const { width, height } = useRenderedSize(layer, stage);
-  const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height });
+  const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height }, scene);
   const raw = imageDimensions(bounds, scale);
   const even = evenVideoDimensions(raw.width, raw.height);
 

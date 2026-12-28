@@ -311,6 +311,29 @@ describe("MCP protocol schemas and toolResult", () => {
     );
   });
 
+  it("validates switch_page arguments", () => {
+    assert.isTrue(
+      Effect.runSync(
+        Effect.isSuccess(
+          decodeBridgeCall({ name: "switch_page", arguments: { pageId: "canvas" } }),
+        ),
+      ),
+    );
+    assert.isTrue(
+      Effect.runSync(Effect.isFailure(decodeBridgeCall({ name: "switch_page", arguments: {} }))),
+    );
+    assert.isTrue(
+      Effect.runSync(
+        Effect.isFailure(
+          decodeBridgeCall({
+            name: "switch_page",
+            arguments: { pageId: "canvas", extra: true },
+          }),
+        ),
+      ),
+    );
+  });
+
   it("formats single and multiple attachments in toolResult", () => {
     const png = ReplyAttachment.make({ mimeType: "image/png", data: samplePngBase64 });
 

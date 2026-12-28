@@ -8,7 +8,13 @@ import {
   type SetStateAction,
 } from "react";
 import { Effect, Redacted, Schema, Option, Match, Predicate } from "effect";
-import { findLostEdit, lostEditReason, settleEdit, type LayerId } from "@draftroom/core";
+import {
+  InvalidPageEdit,
+  findLostEdit,
+  lostEditReason,
+  settleEdit,
+  type LayerId,
+} from "@draftroom/core";
 import {
   EditCall,
   FileCall,
@@ -276,6 +282,44 @@ export function McpConnection(editor: LiveEditor) {
 
         if (call.name === "set_comment_thread_status") {
           return { data: yield* setCommentThreadStatus(commentStore, call.arguments) };
+        }
+
+        if (call.name === "switch_page") {
+          const before = session.get();
+
+          if (before.file !== grantFile) return yield* new ReadOnly();
+          const target = before.design.pages.find((page) => page.id === call.arguments.pageId);
+
+          if (target === undefined) {
+            return yield* new InvalidPageEdit({ reason: "Unknown page" });
+          }
+
+          const switched = before.design.activePageId !== target.id;
+
+          if (switched) {
+            session.pageCommand({ kind: "select", id: target.id });
+            const after = session.get();
+
+            if (after.sheet !== before.sheet && rendered.current === before.sheet) {
+              yield* Effect.callback<void>((resume) => {
+                const notify = () => resume(Effect.void);
+                waiting.current.add(notify);
+
+                return Effect.sync(() => {
+                  waiting.current.delete(notify);
+                });
+              });
+            }
+          }
+
+          return {
+            data: {
+              pageId: target.id,
+              name: target.name,
+              switched,
+              pages: describePages(session.get().design),
+            },
+          };
         }
 
         const lifetime = grantLifetime.current;

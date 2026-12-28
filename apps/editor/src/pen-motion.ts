@@ -7,6 +7,7 @@ import {
   type VectorPath,
 } from "@draftroom/core";
 import { Struct } from "effect";
+import type { Scene } from "./geometry.ts";
 import {
   bendSegment,
   nearestOnSegment,
@@ -26,7 +27,7 @@ function delta(a: Point, b: Point) {
 }
 
 function opposite(p: Point) {
-  return { x: -p.x, y: -p.y };
+  return { x: p.x === 0 ? 0 : -p.x, y: p.y === 0 ? 0 : -p.y };
 }
 
 function smooth(node: Anchor, direction: Point) {
@@ -82,6 +83,42 @@ export function penPath(id: LayerId, parent: LayerId | null, contour: Contour, c
   };
 }
 
+/** Whether a layer is a group frame that serves as an SVG container. */
+export function isSvgContainer(scene: Scene, id: LayerId | null): boolean {
+  if (id === null) return false;
+  const layer = scene.byId.get(id);
+
+  return layer?.kind === "Frame" && layer.group === true;
+}
+
+/** Wrap a newly drawn pen path in a transparent SVG group frame at its bounds. */
+export function svgWrapper(
+  svgId: LayerId,
+  pathId: LayerId,
+  parent: LayerId | null,
+  contour: Contour,
+  color: string,
+): readonly [Layer, Layer] {
+  const raw = penPath(pathId, parent, contour, color);
+
+  const svg: Layer = {
+    ...newLayer(
+      svgId,
+      "Frame",
+      { x: raw.x, y: raw.y, width: raw.width, height: raw.height },
+      parent,
+    ),
+    group: true,
+    fillEnabled: false,
+    overflow: "visible",
+    name: "SVG",
+  };
+
+  const child: Layer = { ...raw, parent: svgId, x: 0, y: 0 };
+
+  return [svg, child];
+}
+
 /** Recenter around edited bounds without moving intact points in rotated layers. */
 export function refitPath(layer: Layer, contour: Contour, index: number) {
   const path = layer.path;
@@ -119,7 +156,7 @@ export function toggleCurve({ nodes, closed }: Contour, index: number) {
   return nodes.with(index, smooth(node, { x: span.x / 6, y: span.y / 6 }));
 }
 
-type PenTarget = "add" | "node" | "segment" | Side;
+type PenTarget = "add" | "prepend" | "node" | "curve" | "segment" | Side;
 
 /** A segment click inserts an anchor. Dragging it bends the curve through the grab point. */
 export function penDrag(nodes: Nodes, index: number, part: PenTarget, origin: Point, zoom: number) {
@@ -131,7 +168,13 @@ export function penDrag(nodes: Nodes, index: number, part: PenTarget, origin: Po
     const moved = Math.hypot(move.x, move.y) * zoom >= 2;
 
     if (part === "add")
-      return { nodes: [...nodes, moved ? smooth(origin, move) : origin], selected: index };
+      return { nodes: [...nodes, moved ? smooth(origin, move) : origin], selected: nodes.length };
+
+    if (part === "prepend") {
+      const added = moved ? { ...origin, incoming: move, outgoing: opposite(move) } : origin;
+
+      return { nodes: [added, ...nodes], selected: 0 };
+    }
 
     if (!start) return { nodes, selected: index };
 
@@ -150,6 +193,13 @@ export function penDrag(nodes: Nodes, index: number, part: PenTarget, origin: Po
         nodes: nodes.with(index, { ...start, x: start.x + move.x, y: start.y + move.y }),
         selected: index,
       };
+
+    if (part === "curve") {
+      const anchor = independent ? { ...start, outgoing: move } : smooth(start, move);
+
+      return { nodes: nodes.with(index, anchor), selected: index };
+    }
+
     const offset = delta(point, start);
     const other = part === "incoming" ? "outgoing" : "incoming";
 

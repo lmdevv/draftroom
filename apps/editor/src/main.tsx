@@ -13,6 +13,15 @@ import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
 import { transitionPageView, type PageView } from "./page-views.ts";
 import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
+import {
+  arrangeArtwork,
+  failPlaceholder,
+  prunePlaceholderBatches,
+  removePlaceholderBatch,
+  resolvePlaceholders,
+  updatePlaceholderSize,
+  type ImagePlaceholderBatch,
+} from "./image-placeholders.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
@@ -138,6 +147,7 @@ import {
 import { MIN_SIDEBAR_WIDTH, clampSidebarWidth, maxSidebarWidth } from "./panel-sizes.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import { selectionChrome } from "./selection-chrome.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
@@ -211,9 +221,11 @@ import { sizeLabel } from "./export-size.ts";
 import { useExportSettings } from "./export-settings.ts";
 import type { ExportSectionRequest } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
+import { AxisPreviewsShown } from "./axis-preview.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
-import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
+import { DesktopFonts, ReloadLocalFonts, useDesktop } from "./desktop-bridge.ts";
+import { useBrowserLocalFonts } from "./browser-local-fonts.ts";
 import {
   buildOpenInDesktopUrl,
   openDesktopUrl,
@@ -256,7 +268,12 @@ import {
   fetchFigmaImages,
   type PendingFigmaImages,
 } from "./figma-images.ts";
-import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
+import {
+  FigmaImagesDialog,
+  tokenNotSavedNotice,
+  type FigmaImagesOutcome,
+  type FigmaImagesSubmission,
+} from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
@@ -520,7 +537,42 @@ function Editor() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
+
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
+
+  const [uploadPlaceholders, setUploadPlaceholders] = useState<readonly ImagePlaceholderBatch[]>(
+    [],
+  );
+
+  const [artworkPlaceholders, setArtworkPlaceholders] = useState<readonly ImagePlaceholderBatch[]>(
+    [],
+  );
+
+  useEffect(() => {
+    setUploadPlaceholders((current) =>
+      prunePlaceholderBatches(current, activeFile, design.activePageId),
+    );
+  }, [activeFile, design.activePageId]);
+
+  const shownArtwork = useMemo(
+    () =>
+      arrangeArtwork(
+        prunePlaceholderBatches(artworkPlaceholders, activeFile, design.activePageId),
+        sheet.layers,
+      ),
+    [artworkPlaceholders, activeFile, design.activePageId, sheet.layers],
+  );
+
+  const canvasPlaceholders = useMemo(
+    () =>
+      resolvePlaceholders(
+        [...uploadPlaceholders, ...shownArtwork],
+        activeFile,
+        design.activePageId,
+      ),
+    [uploadPlaceholders, shownArtwork, activeFile, design.activePageId],
+  );
+
   const main = useRef<HTMLElement>(null);
   useEffect(
     () => session.measureWith((source) => measureNow(source, main.current ?? undefined)),
@@ -1083,6 +1135,7 @@ function Editor() {
     setSelection(kept);
 
     if (!same) restoredSelection.current = { restored: kept, departing };
+    selectionChrome.hideTemporarily();
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
@@ -1926,17 +1979,46 @@ function Editor() {
   async function addImages(files: readonly File[], point?: { x: number; y: number }) {
     const stage = main.current;
 
-    if (!stage || !files.length || hasActiveGesture() || sample !== null) return;
+    if (viewer || !stage || !files.length || hasActiveGesture() || sample !== null) return;
     const at = toWorld(camera, point ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+    const snapshot = session.get();
+    const batchId = crypto.randomUUID();
 
-    const ids = await session.importImages(files, {
-      kind: "add",
+    const batch: ImagePlaceholderBatch = {
+      id: batchId,
+      file: snapshot.file,
+      pageId: snapshot.design.activePageId,
       at,
-      density: devicePixelRatio,
-      fresh,
-    });
+      gap: 24,
+      align: "center",
+      source: "upload",
+      items: files.map((file, index) => ({
+        id: batchId + ":" + String(index),
+        label: file.name.replace(/\.[^.]+$/, "") || "Image",
+        size: undefined,
+      })),
+    };
 
-    selectPasted(ids);
+    setUploadPlaceholders((current) => [...current, batch]);
+
+    try {
+      const ids = await session.importImages(files, {
+        kind: "add",
+        at,
+        density: devicePixelRatio,
+        fresh,
+        onMeasure: (index, size) => {
+          setUploadPlaceholders((current) => updatePlaceholderSize(current, batchId, index, size));
+        },
+        onFail: (index) => {
+          setUploadPlaceholders((current) => failPlaceholder(current, batchId, index));
+        },
+      });
+
+      selectPasted(ids);
+    } finally {
+      setUploadPlaceholders((current) => removePlaceholderBatch(current, batchId));
+    }
   }
 
   async function importWebSnapshot(submission: WebSnapshotSubmission) {
@@ -1976,9 +2058,11 @@ function Editor() {
     return items.length > 0 ? { fileKey: pendingFigmaImages.fileKey, items } : null;
   }, [pendingFigmaImages, sheet.layers]);
 
-  async function fetchMissingFigmaImages(submission: FigmaImagesSubmission) {
+  async function fetchMissingFigmaImages(
+    submission: FigmaImagesSubmission,
+  ): Promise<FigmaImagesOutcome> {
     if (activePendingImages === null) {
-      return { ok: false as const, reason: "No pending Figma images remain on this page." };
+      return { ok: false, reason: "No pending Figma images remain on this page." };
     }
 
     const result = await Effect.runPromise(
@@ -1986,21 +2070,26 @@ function Editor() {
         fetchFigmaImages({
           fileKey: submission.fileKey,
           token: submission.token,
+          ...(submission.rememberToken === true && { rememberToken: true }),
+          ...(submission.useSavedToken === true && { useSavedToken: true }),
           items: activePendingImages.items,
         }),
       ),
     );
 
     if (Result.isFailure(result)) {
-      return { ok: false as const, reason: result.failure.reason };
+      return { ok: false, reason: result.failure.reason };
     }
 
+    const { tokenSaved } = result.success;
+    const saving = tokenSaved === undefined ? {} : { tokenSaved };
     const current = session.get();
     const applied = applyResolvedFigmaImages(current.design, result.success.resolved);
 
     if (applied.appliedCount === 0) {
       return {
-        ok: false as const,
+        ...saving,
+        ok: false,
         reason: "Figma returned no matching image URLs for these layers.",
       };
     }
@@ -2022,18 +2111,18 @@ function Editor() {
       current.file,
       current.design,
       applied.design,
-      summary,
+      tokenSaved === false ? summary + ". " + tokenNotSavedNotice : summary,
     );
 
     if (!committed) {
-      return { ok: false as const, reason: "Document changed while fetching images. Try again." };
+      return { ...saving, ok: false, reason: "Document changed while fetching images. Try again." };
     }
 
     setPendingFigmaImages(
       remaining.length > 0 ? { fileKey: submission.fileKey, items: remaining } : null,
     );
 
-    return { ok: true as const };
+    return { ...saving, ok: true };
   }
 
   async function openPickedFile(file: File) {
@@ -2489,6 +2578,8 @@ function Editor() {
           onReleaseUnusedCollabOrigin: desktop.releaseUnusedCollabOrigin,
         };
 
+  const browserFonts = useBrowserLocalFonts(design.pages, desktop === null);
+
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
     desktopFamilies: desktop?.families ?? noDesktopFamilies,
@@ -2642,18 +2733,17 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles(directory, {
+
+        const problem = session.manageFiles(directory, {
           ...directory,
           current: { ...directory.current, cover: first.id },
         });
+
+        if (problem === null) desktop?.chooseCover(directory.current.id, first.id);
       }),
-      // Only My files has thumbnails.
+      // Both browser and desktop dashboards show file thumbnails; shared rooms stay without it.
       shown: () =>
-        single() &&
-        first !== undefined &&
-        isVisibleArtboard(first) &&
-        desktop === null &&
-        !collab.isCollaborative(),
+        single() && first !== undefined && isVisibleArtboard(first) && !collab.isCollaborative(),
     },
     "next-page": { run: idle(() => turnPage(1)) },
     "previous-page": { run: idle(() => turnPage(-1)) },
@@ -3129,6 +3219,7 @@ function Editor() {
 
         if (direction !== undefined) {
           session.dispatch({ kind: "order", ids: selection, direction, flow: true });
+          selectionChrome.hideTemporarily();
           e.preventDefault();
 
           return;
@@ -3145,6 +3236,8 @@ function Editor() {
         if (edits.size > 0) {
           const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
           session.dispatch({ kind: "change", edits }, { merge: burst });
+
+          if (!command) selectionChrome.hideTemporarily();
         }
       }
 
@@ -3270,6 +3363,7 @@ function Editor() {
           design={design}
           warning={autosave === "ready" ? null : message}
           close={() => setDashboard(false)}
+          coverChosen={desktop?.chooseCover}
         />
       )}
       {snapshotDialog && (
@@ -3567,6 +3661,7 @@ function Editor() {
               index={fillIndex}
               target={imageTarget}
               fresh={fresh}
+              onPlaceholders={setArtworkPlaceholders}
               offline={(format) => offline.current?.open(format)}
               focus={(ids) => {
                 selectPasted(ids);
@@ -3636,15 +3731,28 @@ function Editor() {
           </button>
         )}
       </header>
-      {pageFonts.missing.length > 0 ? (
+      {pageFonts.missing.length > 0 || browserFonts.missing.length > 0 ? (
         <div className="font-notices">
           <output>
-            Missing font · {pageFonts.missing.join(", ")}.
+            Missing font · {[...pageFonts.missing, ...browserFonts.missing].join(", ")}.
             {pageFonts.disabled ? " Google Fonts disabled in preferences." : " Using fallback."}
+            {browserFonts.problem === undefined ? null : " " + browserFonts.problem}
           </output>
-          <button type="button" onClick={pageFonts.retry}>
-            Retry
-          </button>
+          {pageFonts.missing.length > 0 ? (
+            <button type="button" onClick={pageFonts.retry}>
+              Retry
+            </button>
+          ) : null}
+          {browserFonts.missing.length > 0 && browserFonts.reload !== undefined ? (
+            <button
+              type="button"
+              onClick={() => {
+                void browserFonts.reload?.();
+              }}
+            >
+              Reload fonts
+            </button>
+          ) : null}
         </div>
       ) : null}
       <LeftPanel
@@ -3781,6 +3889,7 @@ function Editor() {
           panelPreview={panelPreview}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
+          placeholders={canvasPlaceholders}
           dropImages={addImages}
           cssHost={cssHost}
           fillIndex={fillIndex}
@@ -4103,74 +4212,79 @@ function Editor() {
       ) : !viewer && tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => selectTool("Select")} />
       ) : (
-        <DesktopFonts value={desktop?.families ?? []}>
-          <Inspector
-            readOnly={viewer}
-            focusLayer={focusLayer}
-            selectLayers={(ids) => setSelection(new Set(ids))}
-            design={design}
-            cssHostRef={setCssHost}
-            paintMode={{
-              active: gradientEditing,
-              toggle: toggleGradient,
-              index: fillIndex,
-              ...(fillName !== undefined && { id: fillName }),
-              ids: fillNames,
-              onMoveFill: noteFillMove,
-              select: focusPaint,
-            }}
-            guides={{ shown: showGuides, setShown: setShowGuides }}
-            stage={main}
-            resizeSelection={resizeSelection}
-            sample={beginSample}
-            styles={(action) => {
-              void transfer(action);
-            }}
-            swap={swapSelectionPaints}
-            exportControls={{
-              ...exportSettings,
-              onExport: exportSelection,
-              onExportSaved: exportSavedRowsSelection,
-              savedFiles: savedRows.length,
-              selectedArtboards: selectedRoots.filter(
-                (layer) => layer.parent === null && layer.kind === "Frame" && layer.group !== true,
-              ).length,
-              onExportVideo: exportVideoSelection,
-              saved:
-                exportTargets.length === 1 && exportTargets[0] !== undefined
-                  ? exportMemory.find(exportTargets[0].id)
-                  : undefined,
-              save: (settings) =>
-                exportMemory.save(
-                  exportTargets.map((layer) => layer.id),
-                  settings,
-                ),
-              request: exportRequest,
-              answer: () => setExportRequest(null),
-            }}
-            breakpointPreview={breakpointPreview}
-            toggleBreakpointPreview={toggleBreakpointPreview}
-            nudge={nudge}
-            deepSelection={deepSelection}
-            wheel={wheel}
-            googleFonts={googleFonts}
-            order={order}
-            arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
-            wrap={canWrap ? wrap : undefined}
-            addsFlex={canAddLayout}
-            removeLayout={canRemoveLayout ? removeLayout : undefined}
-            group={canGroup ? () => wrap("group") : undefined}
-            ungroup={canUngroup ? ungroup : undefined}
-            setAbsolute={setAbsolute}
-            setSizing={setSizing}
-            setSize={setSize}
-            previewSize={previewSize}
-            scene={tree}
-            layers={members}
-            selection={selection}
-            duplicate={duplicate}
-            remove={remove}
-          />
+        <DesktopFonts value={desktop?.families ?? browserFonts.families}>
+          <ReloadLocalFonts value={desktop !== null ? desktop.refreshFonts : browserFonts.reload}>
+            <AxisPreviewsShown value={interfaceMode === "full" || interfaceMode === "minimal"}>
+              <Inspector
+                readOnly={viewer}
+                focusLayer={focusLayer}
+                selectLayers={(ids) => setSelection(new Set(ids))}
+                design={design}
+                cssHostRef={setCssHost}
+                paintMode={{
+                  active: gradientEditing,
+                  toggle: toggleGradient,
+                  index: fillIndex,
+                  ...(fillName !== undefined && { id: fillName }),
+                  ids: fillNames,
+                  onMoveFill: noteFillMove,
+                  select: focusPaint,
+                }}
+                guides={{ shown: showGuides, setShown: setShowGuides }}
+                stage={main}
+                resizeSelection={resizeSelection}
+                sample={beginSample}
+                styles={(action) => {
+                  void transfer(action);
+                }}
+                swap={swapSelectionPaints}
+                exportControls={{
+                  ...exportSettings,
+                  onExport: exportSelection,
+                  onExportSaved: exportSavedRowsSelection,
+                  savedFiles: savedRows.length,
+                  selectedArtboards: selectedRoots.filter(
+                    (layer) =>
+                      layer.parent === null && layer.kind === "Frame" && layer.group !== true,
+                  ).length,
+                  onExportVideo: exportVideoSelection,
+                  saved:
+                    exportTargets.length === 1 && exportTargets[0] !== undefined
+                      ? exportMemory.find(exportTargets[0].id)
+                      : undefined,
+                  save: (settings) =>
+                    exportMemory.save(
+                      exportTargets.map((layer) => layer.id),
+                      settings,
+                    ),
+                  request: exportRequest,
+                  answer: () => setExportRequest(null),
+                }}
+                breakpointPreview={breakpointPreview}
+                toggleBreakpointPreview={toggleBreakpointPreview}
+                nudge={nudge}
+                deepSelection={deepSelection}
+                wheel={wheel}
+                googleFonts={googleFonts}
+                order={order}
+                arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
+                wrap={canWrap ? wrap : undefined}
+                addsFlex={canAddLayout}
+                removeLayout={canRemoveLayout ? removeLayout : undefined}
+                group={canGroup ? () => wrap("group") : undefined}
+                ungroup={canUngroup ? ungroup : undefined}
+                setAbsolute={setAbsolute}
+                setSizing={setSizing}
+                setSize={setSize}
+                previewSize={previewSize}
+                scene={tree}
+                layers={members}
+                selection={selection}
+                duplicate={duplicate}
+                remove={remove}
+              />
+            </AxisPreviewsShown>
+          </ReloadLocalFonts>
         </DesktopFonts>
       )}
       {shortcutsOpen ? <ShortcutPanel close={() => setShortcutsOpen(false)} /> : null}
