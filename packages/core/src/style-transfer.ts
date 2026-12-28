@@ -20,6 +20,7 @@ import type { DesignFile } from "./pages.ts";
 import { itemStyleProperties } from "./other-styles.ts";
 import { updateLayers } from "./resize.ts";
 import { showsTokenColor } from "./shader-links.ts";
+import { canStyleLayer, svgGroupIds } from "./svg-group.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
 const paintFields = [
@@ -184,6 +185,7 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
   const base = {
     ...Struct.omit(layer, lookFields),
     ...Struct.pick(style, paintFields),
+    ...(layer.group === true && style.fillEnabled === undefined && { fillEnabled: true }),
     ...mergeExtraStyles(layer, style),
   };
 
@@ -253,27 +255,32 @@ export const pasteStyles = Effect.fn("style.paste")(function* (
   const tokens = new Map((target?.design.colorTokens ?? []).map((token) => [token.id, token]));
   const modes = layerModes(sheet.layers, target?.design.themeMode);
   const sameDocument = style.documentId !== undefined && style.documentId === target?.documentId;
+  const svgGroups = svgGroupIds(sheet.layers);
 
   const restyle = (layer: Layer): Layer => {
     const mode = modes.get(layer.id) ?? null;
     const next = applyStyle(layer, style);
 
-    if (sameDocument) return followColorTokens(next, tokens, mode);
+    if (sameDocument) return followColorTokens(next, tokens, mode, undefined, svgGroups);
 
-    return keepColorLinks(next, (color, id, isShader) => {
-      const token = tokens.get(id);
+    return keepColorLinks(
+      next,
+      (color, id, isShader) => {
+        const token = tokens.get(id);
 
-      if (token === undefined) return false;
-      const value = tokenValue(token, mode);
+        if (token === undefined) return false;
+        const value = tokenValue(token, mode);
 
-      return isShader ? showsTokenColor(color, value) : sameTokenColor(color, value);
-    });
+        return isShader ? showsTokenColor(color, value) : sameTokenColor(color, value);
+      },
+      svgGroups,
+    );
   };
 
   const styled = new Set<LayerId>();
 
   for (const layer of editableRoots(sheet.layers, selection)) {
-    if (layer.group === true) continue;
+    if (!canStyleLayer(layer, svgGroups)) continue;
 
     if (!sameLayer(layer, restyle(layer))) styled.add(layer.id);
   }

@@ -6,6 +6,7 @@ import {
   tokenBindingKind,
   typographyOf,
   type Layer,
+  type LayerId,
   type NumberProperty,
   type TokenBindingProperty,
   type Typography,
@@ -53,7 +54,11 @@ const optionalPx = (value: number | null | undefined) =>
   value == null ? undefined : pxString(value);
 
 /** What copied code writes for one property when nothing drives it. */
-function plainValue(layer: Layer, property: LinkedProperty): string | undefined {
+function plainValue(
+  layer: Layer,
+  property: LinkedProperty,
+  svgGroups?: ReadonlySet<LayerId>,
+): string | undefined {
   const type = typographyOf(layer);
 
   switch (property) {
@@ -85,7 +90,7 @@ function plainValue(layer: Layer, property: LinkedProperty): string | undefined 
     case "padding":
     case "gap":
     case "lineGap":
-      return optionalPx(numberValue(layer, property));
+      return optionalPx(numberValue(layer, property, svgGroups));
   }
 
   return property satisfies never;
@@ -95,10 +100,14 @@ function plainValue(layer: Layer, property: LinkedProperty): string | undefined 
  * The CSS variable of the token that drives a property, with the value of the layer for pages
  * without that token. Undefined when no token drives it.
  */
-export function layerVariable(layer: Layer, property: LinkedProperty): string | undefined {
+export function layerVariable(
+  layer: Layer,
+  property: LinkedProperty,
+  svgGroups?: ReadonlySet<LayerId>,
+): string | undefined {
   const typed = property === "height" ? undefined : layer.tokenBindings?.[property];
   const number = isNumberKey(property) ? layer.numberBindings?.[property] : undefined;
-  const fallback = plainValue(layer, property);
+  const fallback = plainValue(layer, property, svgGroups);
 
   if (fallback === undefined) return undefined;
 

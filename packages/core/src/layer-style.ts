@@ -26,6 +26,7 @@ import { edgeVisible, visibleStroke } from "./paints.ts";
 import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
 import type { ShaderFill } from "./shaders.ts";
+import { isFillEnabled, isSvgGroup } from "./svg-group.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
 
@@ -230,6 +231,8 @@ type LayerStyleOptions = {
   readonly canvas?: boolean;
   /** Round relative percentage dimensions to whole pixels, matching the live canvas. */
   readonly roundRelative?: boolean;
+  /** Whether this `group: true` layer is an SVG group whose own fill/border/outline/shadow paint. */
+  readonly svgGroup?: boolean;
 };
 
 const noShift = { x: 0, y: 0 };
@@ -310,8 +313,10 @@ export function layerStyle(
   if (node.path) return placement;
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
-  const stacked = hasStack(node);
-  const fill = stacked || node.fillEnabled === false || node.group === true ? undefined : node.fill;
+  const styled = node.group !== true || options.svgGroup === true;
+  const stacked = styled && hasStack(node);
+
+  const fill = stacked || !isFillEnabled(node) || !styled ? undefined : node.fill;
 
   const gradient =
     fill !== undefined && isGradient(fill) ? gradientCss(fill, node.fillOpacity) : undefined;
@@ -437,9 +442,19 @@ export function savedStyles(
   parent: Layer | undefined,
   children: readonly Layer[] | undefined,
   host: StyleHost,
+  svgGroup?: boolean,
 ): ReadonlyMap<string, string> {
   const hollow = isHollow(node, children);
-  const styles = new Map(cssDeclarations(layerStyle(node, parent, host.shader, { hollow })));
+
+  const styles = new Map(
+    cssDeclarations(
+      layerStyle(node, parent, host.shader, {
+        hollow,
+        svgGroup:
+          svgGroup ?? (children !== undefined && isSvgGroup(node, new Map([[node.id, children]]))),
+      }),
+    ),
+  );
 
   const add = (declarations: Iterable<readonly [string, string]>) => {
     for (const [name, value] of declarations) styles.set(name, value);

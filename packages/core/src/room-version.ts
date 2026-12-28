@@ -22,11 +22,19 @@ export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
  */
 export const colorLinkVersion = RoomVersion.make(7);
 
+// Version 8 is reserved for instances with their own size (`feat/instance-size`).
+
+/**
+ * First version that understands Fill, Border, Outline, Shadow, Corners, and token bindings on
+ * parent SVG groups (`group: true` frames containing only paths and groups of paths).
+ */
+export const svgPanelsVersion = RoomVersion.make(9);
+
 /**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(7);
+export const ROOM_VERSION = RoomVersion.make(9);
 
 /**
  * First version that reads shader colors with a token link and shader values beyond their former

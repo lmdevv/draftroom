@@ -23,8 +23,12 @@ import {
   colorLinkVersion,
   itemStylesVersion,
   shaderLinkVersion,
+  svgPanelsVersion,
   type RoomVersion,
 } from "./room-version.ts";
+import { visibleOutline } from "./outline.ts";
+import { visibleStroke } from "./paints.ts";
+import { svgGroupNumberProperties, svgGroupTokenProperties } from "./svg-group.ts";
 import { fillAt, hasShaderLinks, mapShaderFills, type FillPlace } from "./shader-links.ts";
 import {
   carryShaderLinks,
@@ -340,9 +344,293 @@ export function namesItemStyles(patch: SyncPatch): boolean {
   return patch.ops.some(setsItemStyles);
 }
 
+const emptyLayerIds: ReadonlySet<LayerId> = new Set();
+
+function hasSvgNumberBindings(bindings: Layer["numberBindings"], replica?: Replica): boolean {
+  if (bindings === undefined) return false;
+
+  for (const prop of Struct.keys(bindings)) {
+    const id = bindings[prop];
+
+    if (id === undefined || !svgGroupNumberProperties.has(prop)) continue;
+
+    if (replica === undefined || replica.numberVariables[id]?.alive === true) return true;
+  }
+
+  return false;
+}
+
+function hasSvgTokenBindings(bindings: Layer["tokenBindings"], replica?: Replica): boolean {
+  if (bindings === undefined) return false;
+
+  for (const prop of Struct.keys(bindings)) {
+    const id = bindings[prop];
+
+    if (id === undefined || prop === "opacity" || !svgGroupTokenProperties.has(prop)) continue;
+
+    if (replica === undefined || replica.themeTokens?.[id]?.alive === true) return true;
+  }
+
+  return false;
+}
+
+/** O(N) SVG group detection over alive records in a replica. */
+function replicaSvgGroupIds(replica: Replica): ReadonlySet<LayerId> {
+  const byParent = new Map<LayerId, LayerRecord[]>();
+  const groups: LayerRecord[] = [];
+
+  for (const record of Object.values(replica.layers)) {
+    if (!record.alive || replica.pages[record.pageId]?.alive !== true) continue;
+
+    if (record.fields.kind === "Frame" && record.fields.group === true) groups.push(record);
+
+    if (record.parent !== null) {
+      const parent = replica.layers[record.parent];
+
+      if (parent?.alive === true && parent.pageId === record.pageId) {
+        const siblings = byParent.get(record.parent);
+
+        if (siblings === undefined) byParent.set(record.parent, [record]);
+        else siblings.push(record);
+      }
+    }
+  }
+
+  if (groups.length === 0) return emptyLayerIds;
+  const memo = new Map<LayerId, boolean>();
+  const visiting = new Set<LayerId>();
+
+  const check = (id: LayerId): boolean => {
+    const cached = memo.get(id);
+
+    if (cached !== undefined) return cached;
+
+    if (visiting.has(id)) return false;
+    visiting.add(id);
+    const children = byParent.get(id);
+
+    const ok =
+      children !== undefined &&
+      children.length > 0 &&
+      children.every(
+        (child) =>
+          child.fields.kind === "Path" ||
+          (child.fields.kind === "Frame" && child.fields.group === true && check(child.id)),
+      );
+
+    visiting.delete(id);
+    memo.set(id, ok);
+
+    return ok;
+  };
+
+  const result = new Set<LayerId>();
+
+  for (const group of groups) {
+    if (check(group.id)) result.add(group.id);
+  }
+
+  return result;
+}
+
+function hasGroupSurfaceStyles(
+  fields: LayerRecord["fields"],
+  fills?: LayerRecord["fills"],
+  replica?: Replica,
+): boolean {
+  if (fields.group !== true) return false;
+
+  if (
+    fields.fillEnabled === true ||
+    !Predicate.isString(fields.fill) ||
+    fields.fillToken !== undefined ||
+    fields.fillBlendMode !== undefined ||
+    fields.fillStack !== undefined ||
+    (fields.shadows !== undefined && fields.shadows.length > 0) ||
+    fields.shadowType !== undefined ||
+    !Predicate.isNumber(fields.radius) ||
+    visibleStroke(fields.border) !== undefined ||
+    visibleOutline(fields.outline) !== undefined ||
+    hasSvgNumberBindings(fields.numberBindings, replica) ||
+    hasSvgTokenBindings(fields.tokenBindings, replica)
+  )
+    return true;
+
+  return fills !== undefined && (fills.above.length > 0 || fills.below.length > 0);
+}
+
+function hasGroupSlotOverrideStyles(override: SlotOverrides, replica?: Replica): boolean {
+  return (
+    override.fill !== undefined ||
+    (override.border !== undefined &&
+      (override.border === null || visibleStroke(override.border) !== undefined)) ||
+    (override.outline !== undefined &&
+      (override.outline === null || visibleOutline(override.outline) !== undefined)) ||
+    (override.shadows !== undefined &&
+      (override.shadows.shadows.length > 0 || override.shadows.shadowType !== undefined)) ||
+    (override.radius !== undefined && !Predicate.isNumber(override.radius)) ||
+    hasSvgNumberBindings(override.numberBindings, replica) ||
+    hasSvgTokenBindings(override.tokenBindings, replica)
+  );
+}
+
+/** Whether any alive SVG group or instance override of one in `replica` uses SVG group styles. */
+export function hasSvgGroupStylesInReplica(replica: Replica): boolean {
+  const svgGroups = replicaSvgGroupIds(replica);
+
+  if (svgGroups.size === 0) return false;
+
+  for (const record of Object.values(replica.layers)) {
+    if (!record.alive || replica.pages[record.pageId]?.alive !== true) continue;
+
+    if (svgGroups.has(record.id) && hasGroupSurfaceStyles(record.fields, record.fills, replica))
+      return true;
+
+    if (record.fields.overrides !== undefined) {
+      for (const slot of Struct.keys(record.fields.overrides)) {
+        const value = record.fields.overrides[slot];
+
+        if (value === undefined || !hasGroupSlotOverrideStyles(value, replica)) continue;
+        const target = slotRecord(replica, record.id, slot);
+
+        if (target !== undefined && svgGroups.has(target.id)) return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+const svgGroupPatchFields = new Set<string>([
+  "fill",
+  "fillEnabled",
+  "fillToken",
+  "fillBlendMode",
+  "fillStack",
+  "border",
+  "outline",
+  "shadows",
+  "shadowType",
+  "radius",
+  "numberBindings",
+  "tokenBindings",
+]);
+
+/** Whether a patch writes SVG group styles that apps before {@link svgPanelsVersion} would drop. */
+export function namesSvgGroupStyles(
+  patch: Pick<SyncPatch, "ops">,
+  roomWithPatch: () => Replica | null,
+): boolean {
+  let cached: Replica | null | undefined;
+  let cachedGroups: ReadonlySet<LayerId> | undefined;
+  const room = () => (cached === undefined ? (cached = roomWithPatch()) : cached);
+
+  const svgGroups = () => {
+    if (cachedGroups !== undefined) return cachedGroups;
+    const current = room();
+
+    return (cachedGroups = current === null ? emptyLayerIds : replicaSvgGroupIds(current));
+  };
+
+  for (const op of patch.ops) {
+    if (op.op === "layer.create") {
+      const current = room();
+
+      if (current === null) {
+        if (hasGroupSurfaceStyles(op.fields)) return true;
+        continue;
+      }
+
+      if (svgGroups().has(op.id) && hasGroupSurfaceStyles(op.fields, undefined, current))
+        return true;
+
+      if (op.fields.overrides !== undefined) {
+        for (const slot of Struct.keys(op.fields.overrides)) {
+          const value = op.fields.overrides[slot];
+
+          if (value === undefined || !hasGroupSlotOverrideStyles(value, current)) continue;
+          const target = slotRecord(current, op.id, slot);
+
+          if (target !== undefined && svgGroups().has(target.id)) return true;
+        }
+      }
+
+      continue;
+    }
+
+    if (
+      op.op === "layer.fill.add" ||
+      op.op === "layer.fill.set" ||
+      op.op === "layer.fill.order" ||
+      op.op === "layer.fill.remove" ||
+      op.op === "layer.fill.restore" ||
+      op.op === "layer.fill.replace" ||
+      op.op === "layer.link"
+    ) {
+      const current = room();
+      const rec = current?.layers[op.id];
+
+      if (
+        current !== null &&
+        rec?.alive === true &&
+        svgGroups().has(rec.id) &&
+        hasGroupSurfaceStyles(rec.fields, rec.fills, current)
+      )
+        return true;
+      continue;
+    }
+
+    if (op.op === "layer.set") {
+      if (op.set.field === "overrides") {
+        const current = room();
+
+        if (current !== null) {
+          for (const slot of Struct.keys(op.set.value)) {
+            const value = op.set.value[slot];
+
+            if (value === undefined || !hasGroupSlotOverrideStyles(value, current)) continue;
+            const target = slotRecord(current, op.id, slot);
+
+            if (target !== undefined && svgGroups().has(target.id)) return true;
+          }
+        }
+
+        continue;
+      }
+
+      if (!svgGroupPatchFields.has(op.set.field)) continue;
+      const current = room();
+      const rec = current?.layers[op.id];
+
+      if (
+        current !== null &&
+        rec?.alive === true &&
+        svgGroups().has(rec.id) &&
+        hasGroupSurfaceStyles(rec.fields, rec.fills, current)
+      )
+        return true;
+      continue;
+    }
+
+    if (op.op === "layer.override.set") {
+      const current = room();
+
+      if (current === null) continue;
+      const target = slotRecord(current, op.id, op.slot);
+
+      if (target === undefined || !svgGroups().has(target.id)) continue;
+      const override = current.layers[op.id]?.fields.overrides?.[op.slot];
+
+      if (override !== undefined && hasGroupSlotOverrideStyles(override, current)) return true;
+    }
+  }
+
+  return false;
+}
+
 /**
- * Whether a side with this version can read every shader, style, content slot and color token
- * link in the patch.
+ * Whether a side with this version can read every shader, style, content slot, color token
+ * link and SVG group style in the patch.
  *
  * @param roomWithPatch - The room once it has the patch.
  */
@@ -352,6 +640,7 @@ export function canReadPatch(
   roomWithPatch: () => Replica | null,
 ): boolean {
   return (
+    (version >= svgPanelsVersion || !namesSvgGroupStyles(patch, roomWithPatch)) &&
     (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= itemStylesVersion || !namesItemStyles(patch)) &&

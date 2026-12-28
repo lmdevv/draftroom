@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { newLayer, type Layer, type LayerId, type Point } from "@draftroom/core";
-import { clipBox, localPaint, readGradient } from "./svg-definitions.ts";
+import { clipBox, localPaint, readFilter, readGradient } from "./svg-definitions.ts";
 import { enclosingBox } from "./hierarchy.ts";
 import { importColor } from "./import-paint.ts";
 import { drawPath } from "./pen-motion.ts";
@@ -195,6 +195,9 @@ const tags = new Set([
   "svg",
   "defs",
   "clipPath",
+  "filter",
+  "feDropShadow",
+  "feGaussianBlur",
   "linearGradient",
   "radialGradient",
   "stop",
@@ -217,7 +220,7 @@ function supported(element: Element) {
     return false;
 
   if (
-    !["svg", "g", "defs", "clipPath", "linearGradient", "radialGradient"].includes(
+    !["svg", "g", "defs", "clipPath", "filter", "linearGradient", "radialGradient"].includes(
       element.localName,
     )
   ) {
@@ -227,7 +230,9 @@ function supported(element: Element) {
   for (const attr of element.attributes) {
     if (
       (attr.localName === "fill" ||
-        (element.localName === "g" && attr.localName === "clip-path")) &&
+        (element.localName === "g" && attr.localName === "clip-path") ||
+        ((element.localName === "g" || element.localName === "path") &&
+          attr.localName === "filter")) &&
       localPaint(attr.value)
     )
       continue;
@@ -312,7 +317,12 @@ function parse(
       const midpoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       const projected = rigid ? transform.transformPoint(midpoint) : midpoint;
 
-      const group = {
+      const filterRef = element.getAttribute("filter");
+      const effect = filterRef === null ? undefined : readFilter(element, filterRef);
+
+      if (filterRef !== null && effect === undefined) return undefined;
+
+      const group: Layer = {
         ...newLayer(id, "Frame", box, parent),
         x: projected.x - box.width / 2,
         y: projected.y - box.height / 2,
@@ -323,10 +333,31 @@ function parse(
         opacity,
         hidden,
         name: label(element, "Group"),
-      } as const;
+        ...(effect?.kind === "drop" && {
+          shadows: effect.shadows,
+          shadowType: "drop" as const,
+        }),
+        ...(effect?.kind === "blur" &&
+          effect.radius > 0 && {
+            filters: [
+              {
+                kind: "blur" as const,
+                target: "layer" as const,
+                visible: true,
+                value: effect.radius,
+                unit: "px" as const,
+              },
+            ],
+          }),
+      };
 
       return [group, ...childrenOf(branches, box)];
     }
+
+    const filterRef = element.getAttribute("filter");
+    const effect = filterRef === null ? undefined : readFilter(element, filterRef);
+
+    if (filterRef !== null && effect === undefined) return undefined;
 
     const commands = elementCommands(element);
     const parsed = commands === undefined ? undefined : parseContours(commands);
@@ -355,6 +386,22 @@ function parse(
         name: label(element, "Path"),
         opacity,
         hidden,
+        ...(effect?.kind === "drop" && {
+          shadows: effect.shadows,
+          shadowType: "drop" as const,
+        }),
+        ...(effect?.kind === "blur" &&
+          effect.radius > 0 && {
+            filters: [
+              {
+                kind: "blur" as const,
+                target: "layer" as const,
+                visible: true,
+                value: effect.radius,
+                unit: "px" as const,
+              },
+            ],
+          }),
       },
     ];
   }
@@ -390,6 +437,7 @@ function parse(
     {
       ...frame,
       group: true,
+      fillEnabled: false,
       overflow: "hidden",
       name: label(root, name),
       opacity: initial.opacity,

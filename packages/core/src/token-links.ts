@@ -38,6 +38,7 @@ import {
 import { showsTokenColor } from "./shader-links.ts";
 import type { DesignFile } from "./pages.ts";
 import { sizingLimits, updateLayers, type WrittenLayers } from "./resize.ts";
+import { canStyleLayer, svgGroupIds } from "./svg-group.ts";
 import { typographyOf } from "./typography.ts";
 
 type Page = DesignFile["pages"][number];
@@ -45,7 +46,7 @@ type Page = DesignFile["pages"][number];
 /** Revise layers in tree order, giving each one the theme mode it resolves tokens in. */
 export function mapPages(
   file: DesignFile,
-  update: (layer: Layer, mode: ThemeModeId | null) => Layer,
+  update: (layer: Layer, mode: ThemeModeId | null, svgGroups: ReadonlySet<LayerId>) => Layer,
   skip?: (page: Page, index: number) => boolean,
   edit?: WrittenLayers,
 ): DesignFile["pages"] {
@@ -55,10 +56,11 @@ export function mapPages(
   const revised = Arr.map(pages, (page, index) => {
     if (skip?.(page, index) === true) return page;
     const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
+    const svgGroups = svgGroupIds(page.layers);
 
     const layers = updateLayers(
       page.layers,
-      (layer) => update(layer, modes?.get(layer.id) ?? null),
+      (layer) => update(layer, modes?.get(layer.id) ?? null, svgGroups),
       edit,
     );
 
@@ -213,6 +215,7 @@ function assignThemeTokenProperty(
   layer: Layer,
   property: TokenBindingProperty,
   value: ThemeToken["value"],
+  svgGroups?: ReadonlySet<LayerId>,
 ): Layer | undefined {
   switch (property) {
     case "opacity":
@@ -220,7 +223,7 @@ function assignThemeTokenProperty(
         ? { ...layer, opacity: opacityFromPercent(value) }
         : undefined;
     case "fillOpacity":
-      return layer.group !== true && Predicate.isNumber(value)
+      return canStyleLayer(layer, svgGroups) && Predicate.isNumber(value)
         ? { ...layer, fillOpacity: opacityFromPercent(value) }
         : undefined;
     case "radius":
@@ -283,7 +286,11 @@ function assignThemeTokenProperty(
 }
 
 /** Write every value in one step, or return undefined when one of them does not fit the layer. */
-export function assignTokenValues(layer: Layer, values: TokenValues): Layer | undefined {
+export function assignTokenValues(
+  layer: Layer,
+  values: TokenValues,
+  svgGroups?: ReadonlySet<LayerId>,
+): Layer | undefined {
   const minWidth = values.get("minWidth");
   const maxWidth = values.get("maxWidth");
 
@@ -299,7 +306,7 @@ export function assignTokenValues(layer: Layer, values: TokenValues): Layer | un
     if (next === undefined) return undefined;
 
     if (property !== "minWidth" && property !== "maxWidth")
-      next = assignThemeTokenProperty(next, property, value);
+      next = assignThemeTokenProperty(next, property, value, svgGroups);
   }
 
   return next;
@@ -315,6 +322,7 @@ export function followThemeTokens(
   layer: Layer,
   tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ): Layer {
   let next = layer;
   const limits = new Map<TokenBindingProperty, ThemeToken["value"]>();
@@ -328,23 +336,24 @@ export function followThemeTokens(
     if (
       token?.kind !== tokenBindingKind[property] ||
       hasOlderLink(layer, property) ||
-      !canBindTokenProperty(layer, property)
+      !canBindTokenProperty(layer, property, svgGroups)
     ) {
       next = detachTokenBinding(next, property);
       continue;
     }
 
-    if (validTokenBinding(layer, property, tokens, mode)) continue;
+    if (validTokenBinding(layer, property, tokens, mode, svgGroups)) continue;
     const value = themeTokenValue(token, mode);
 
     if (property === "minWidth" || property === "maxWidth") limits.set(property, value);
     else
       next =
-        assignTokenValues(next, new Map([[property, value]])) ?? detachTokenBinding(next, property);
+        assignTokenValues(next, new Map([[property, value]]), svgGroups) ??
+        detachTokenBinding(next, property);
   }
 
   while (limits.size > 0) {
-    const applied = assignTokenValues(next, limits);
+    const applied = assignTokenValues(next, limits, svgGroups);
 
     if (applied !== undefined) return applied;
     const property = limits.has("minWidth") ? "minWidth" : "maxWidth";
@@ -390,7 +399,7 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
 
   const pages = mapPages(
     file,
-    (layer, mode) => {
+    (layer, mode, svgGroups) => {
       const old = prior.get(layer.id);
       const source = old === undefined ? mode : old;
 
@@ -407,18 +416,22 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
       if (layer.themeMode != null && !themes.has(layer.themeMode))
         result = Struct.omit(result, ["themeMode"]);
 
-      result = keepColorLinks(result, (color, id, isShader) => {
-        const token = colors.get(id);
+      result = keepColorLinks(
+        result,
+        (color, id, isShader) => {
+          const token = colors.get(id);
 
-        if (token === undefined) return false;
+          if (token === undefined) return false;
 
-        return matches((candidate) => {
-          const resolved = tokenValue(token, candidate);
+          return matches((candidate) => {
+            const resolved = tokenValue(token, candidate);
 
-          return isShader ? showsTokenColor(color, resolved) : sameTokenColor(color, resolved);
-        });
-      });
-      result = followColorTokens(result, colors, mode);
+            return isShader ? showsTokenColor(color, resolved) : sameTokenColor(color, resolved);
+          });
+        },
+        svgGroups,
+      );
+      result = followColorTokens(result, colors, mode, undefined, svgGroups);
 
       if (layer.typographyToken !== undefined) {
         const token = types.get(layer.typographyToken);
@@ -436,20 +449,23 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
           if (id === undefined) continue;
           const token = numbers.get(id);
 
-          if (!token || !matches((candidate) => validNumberBinding(layer, key, numbers, candidate)))
+          if (
+            !token ||
+            !matches((candidate) => validNumberBinding(layer, key, numbers, candidate, svgGroups))
+          )
             result = detachNumber(result, key);
-          else if (!validNumberBinding(layer, key, numbers, mode))
+          else if (!validNumberBinding(layer, key, numbers, mode, svgGroups))
             result = assignNumber(result, key, tokenValue(token, mode));
         }
       }
 
       if (layer.tokenBindings) {
         for (const key of tokenBindingProperties) {
-          if (!matches((candidate) => validTokenBinding(layer, key, typed, candidate)))
+          if (!matches((candidate) => validTokenBinding(layer, key, typed, candidate, svgGroups)))
             result = detachTokenBinding(result, key);
         }
 
-        result = followThemeTokens(result, typed, mode);
+        result = followThemeTokens(result, typed, mode, svgGroups);
       }
 
       return result;
@@ -489,9 +505,9 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
   const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
   const typed = new Map((file.themeTokens ?? []).map((token) => [token.id, token]));
 
-  const pages = mapPages(file, (layer, mode) => {
+  const pages = mapPages(file, (layer, mode, svgGroups) => {
     if (!selects(layer)) return layer;
-    let result = followColorTokens(layer, colors, mode);
+    let result = followColorTokens(layer, colors, mode, undefined, svgGroups);
 
     const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
 
@@ -504,14 +520,16 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
 
       if (
         variable !== undefined &&
-        numberValue(result, key) !== undefined &&
+        numberValue(result, key, svgGroups) !== undefined &&
         (canSize(variable) || (key !== "width" && key !== "height")) &&
-        !validNumberBinding(result, key, numbers, mode)
+        !validNumberBinding(result, key, numbers, mode, svgGroups)
       )
         result = assignNumber(result, key, tokenValue(variable, mode));
     }
 
-    return result.tokenBindings === undefined ? result : followThemeTokens(result, typed, mode);
+    return result.tokenBindings === undefined
+      ? result
+      : followThemeTokens(result, typed, mode, svgGroups);
   });
 
   return pages === file.pages ? file : { ...file, pages };

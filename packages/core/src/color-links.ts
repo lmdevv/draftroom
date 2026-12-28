@@ -11,6 +11,7 @@ import {
   type FillPaint,
   type GradientStop,
   type Layer,
+  type LayerId,
   type SlotOverrides,
   type ThemeModeId,
 } from "./model.ts";
@@ -27,6 +28,7 @@ import {
   showsTokenColor,
   withoutShaderLinks,
 } from "./shader-links.ts";
+import { canStyleLayer } from "./svg-group.ts";
 import {
   setShaderColorSlot,
   shaderColorSlotValue,
@@ -577,10 +579,11 @@ export function validColorLinks(
   layer: Layer,
   tokens: ColorTokens,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ): boolean {
   if (!hasColorLinks(layer)) return true;
 
-  if (layer.group === true) return false;
+  if (!canStyleLayer(layer, svgGroups)) return false;
 
   if (layer.fillToken !== undefined) {
     if (!Predicate.isString(layer.fill)) return false;
@@ -778,10 +781,12 @@ export function followColorLinkFields(
   tokens: ColorTokens,
   mode: ThemeModeId | null,
   lost?: ColorTokens,
+  allowGroup?: boolean,
 ): ColorLinkFields {
   if (!hasColorLinks(layer)) return layer;
 
-  if (layer.group === true) return withoutShaderLinks(stripColorLinkFields(layer, false));
+  if (layer.group === true && allowGroup !== true)
+    return withoutShaderLinks(stripColorLinkFields(layer, false));
   const next = reviseColorLinkFields(layer, follower(tokens, mode, lost));
 
   return hasShaderLinks(next) ? followShaderTokens(next, tokens, mode, lost) : next;
@@ -797,8 +802,12 @@ export function followColorTokens(
   tokens: ColorTokens,
   mode: ThemeModeId | null,
   lost?: ColorTokens,
+  svgGroups?: ReadonlySet<LayerId>,
 ): Layer {
-  return mergeColorLinkFields(layer, followColorLinkFields(layer, tokens, mode, lost));
+  return mergeColorLinkFields(
+    layer,
+    followColorLinkFields(layer, tokens, mode, lost, canStyleLayer(layer, svgGroups)),
+  );
 }
 
 /** Give a page fill the value its color token has in the document's active theme mode. */
@@ -902,10 +911,11 @@ export function followOverrideColorTokens(
 export function keepColorLinks(
   layer: Layer,
   keeps: (color: string, token: ColorTokenId, isShader: boolean) => boolean,
+  svgGroups?: ReadonlySet<LayerId>,
 ): Layer {
   if (!hasColorLinks(layer)) return layer;
 
-  if (layer.group === true) return withoutColorLinks(layer);
+  if (!canStyleLayer(layer, svgGroups)) return withoutColorLinks(layer);
 
   const next = reviseColorLinkFields(layer, (color, id, isShader) => ({
     color,

@@ -10,6 +10,7 @@ import {
   namesContentSlots,
   namesItemStyles,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   normalizeReplica,
   OperationSeq,
   PageId,
@@ -979,7 +980,9 @@ export class CollabClient {
             ? "margins and other placement styles"
             : namesNewColorLinks(patch, this.roomWithEdits)
               ? "color token links"
-              : "linked shader colors and new shader values",
+              : namesSvgGroupStyles(patch, this.roomWithEdits)
+                ? "SVG styles"
+                : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

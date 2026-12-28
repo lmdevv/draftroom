@@ -14,9 +14,11 @@ import {
 } from "./model.ts";
 
 import { applyTextEdit } from "./rich-text.ts";
+import { hasColorLinks, withoutColorLinks } from "./color-links.ts";
 import { settleFlowStyles } from "./flow-styles.ts";
 import { axis, flowAxis } from "./layer-style.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
+import { svgGroupIds } from "./svg-group.ts";
 
 export { randomFileName } from "./file-names.ts";
 
@@ -776,8 +778,18 @@ export {
   RoomVersion,
   itemStylesVersion,
   shaderLinkVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  canStyleLayer,
+  isFillEnabled,
+  isSvgGroup,
+  svgGroupIds,
+  svgGroupNumberProperties,
+  svgGroupTokenProperties,
+} from "./svg-group.ts";
 
 export {
   changeShaderColor,
@@ -788,7 +800,9 @@ export {
 
 export {
   canReadPatch,
+  hasSvgGroupStylesInReplica,
   namesItemStyles,
+  namesSvgGroupStyles,
   patchForOlderApp,
   patchFromOlderApp,
   replicaForOlderApp,
@@ -1600,7 +1614,78 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
     ? settleFlowStyles(doc.layers, placed, { ...wrote, kind: command.kind })
     : placed;
 
-  return { ...next, layers: dropRootSlots(settleFitted(styled, doc.layers, shown)) };
+  const settled = dropRootSlots(settleFitted(styled, doc.layers, shown));
+
+  return {
+    ...next,
+    layers:
+      command.kind === "remove" ||
+      command.kind === "reparent" ||
+      command.kind === "add" ||
+      command.kind === "duplicate" ||
+      command.kind === "shape"
+        ? sanitizeOrdinaryGroups(doc.layers, settled)
+        : settled,
+  };
+}
+
+const ordinaryGroupDisallowedKeys = [
+  "fillToken",
+  "fillBlendMode",
+  "fillStack",
+  "shadows",
+  "shadowType",
+] as const;
+
+/** Strip SVG-only surface styles from a group that lost its last path or gained a non-path child. */
+function sanitizeOrdinaryGroups(
+  before: readonly Layer[],
+  layers: readonly Layer[],
+): readonly Layer[] {
+  const beforeSvgGroups = svgGroupIds(before);
+
+  if (beforeSvgGroups.size === 0) return layers;
+  const svgGroups = svgGroupIds(layers);
+
+  const next = layers.map((layer) => {
+    if (layer.group !== true || !beforeSvgGroups.has(layer.id) || svgGroups.has(layer.id))
+      return layer;
+
+    const needsStrip =
+      !Predicate.isString(layer.fill) ||
+      !Predicate.isNumber(layer.radius) ||
+      layer.fillToken !== undefined ||
+      layer.fillBlendMode !== undefined ||
+      layer.fillStack !== undefined ||
+      (layer.shadows !== undefined && layer.shadows.length > 0) ||
+      layer.shadowType !== undefined ||
+      hasColorLinks(layer) ||
+      (layer.numberBindings !== undefined && Object.keys(layer.numberBindings).length > 0) ||
+      (layer.tokenBindings !== undefined &&
+        Object.keys(layer.tokenBindings).some((prop) => prop !== "opacity"));
+
+    if (!needsStrip) return layer;
+    let cleaned: Layer = Struct.omit(withoutColorLinks(layer), ordinaryGroupDisallowedKeys);
+
+    if (!Predicate.isString(cleaned.fill)) cleaned = { ...cleaned, fill: "#000000" };
+
+    if (!Predicate.isNumber(cleaned.radius)) cleaned = { ...cleaned, radius: 0 };
+
+    if (cleaned.numberBindings !== undefined) cleaned = Struct.omit(cleaned, ["numberBindings"]);
+
+    if (cleaned.tokenBindings !== undefined) {
+      const opacityBinding = cleaned.tokenBindings.opacity;
+
+      cleaned =
+        opacityBinding === undefined
+          ? Struct.omit(cleaned, ["tokenBindings"])
+          : { ...cleaned, tokenBindings: { opacity: opacityBinding } };
+    }
+
+    return cleaned;
+  });
+
+  return next.every((layer, index) => layer === layers[index]) ? layers : next;
 }
 
 /** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */

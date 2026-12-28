@@ -6,17 +6,20 @@ import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, useContext, useMemo, type ReactNode } from "react";
 import { usePreviewedLayer } from "./color-preview.ts";
 import {
+  canStyleLayer,
   dropShadows,
+  isFillEnabled,
   isHollow,
   hasSizingOtherStyle,
   isShaderFill,
+  orderedFills,
   typographyOf,
   visibleStroke,
   type Command,
   type Layer,
   type LayerId,
 } from "@draftroom/core";
-import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
+import { axis, flowAxis, isDrawing, paddingBox, type Scene } from "./geometry.ts";
 import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { drawnPlace } from "./flow-insertion.ts";
 import { StillPixelRatio } from "./still-pictures.ts";
@@ -122,15 +125,15 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
 }
 
 function isTransparentVectorGroup(scene: Scene, node: Layer): boolean {
-  if (node.group !== true || node.fillEnabled !== false || visibleStroke(node.border) !== undefined)
+  if (
+    !isDrawing(node, scene.byId) ||
+    !scene.svgGroups.has(node.id) ||
+    visibleStroke(node.border) !== undefined ||
+    orderedFills(node).some((row) => row.fillEnabled && row.fillOpacity !== 0)
+  )
     return false;
-  const children = scene.children.get(node.id);
 
-  return (
-    children !== undefined &&
-    children.length > 0 &&
-    children.every((child) => child.path !== undefined)
-  );
+  return true;
 }
 
 const LayerBranch = memo(function LayerBranch({
@@ -162,8 +165,8 @@ const LayerBranch = memo(function LayerBranch({
     !node.path &&
     !text &&
     !hasStack(node) &&
-    node.fillEnabled !== false &&
-    node.group !== true &&
+    isFillEnabled(node) &&
+    canStyleLayer(node, scene.svgGroups) &&
     isShaderFill(node.fill)
       ? node.fill
       : undefined;
@@ -172,6 +175,7 @@ const LayerBranch = memo(function LayerBranch({
     liveShader: liveShader !== undefined,
     canvas: true,
     hollow: isHollow(node, scene.children.get(node.id)),
+    svgGroup: scene.svgGroups.has(node.id),
     ...(still !== undefined && { pixelRatio: still }),
   });
 
@@ -194,7 +198,7 @@ const LayerBranch = memo(function LayerBranch({
           ? true
           : undefined
       }
-      data-transparent={node.fillEnabled === false ? true : undefined}
+      data-transparent={!isFillEnabled(node) ? true : undefined}
       data-group={node.group}
       data-drop-target={dropTarget ? true : undefined}
       data-insertion={insertion}

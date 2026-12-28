@@ -4,6 +4,7 @@ import {
   numberValue,
   NumberVariableId,
   type Layer,
+  type LayerId,
   type NumberVariable,
   type NumberProperty,
 } from "@draftroom/core";
@@ -33,9 +34,11 @@ function propertyNames(layer: Layer): Record<NumberProperty, string> {
 export function NumberVariables({
   layer,
   variables,
+  svgGroups,
 }: {
   layer: Layer;
   variables: readonly NumberVariable[];
+  svgGroups?: ReadonlySet<LayerId>;
 }) {
   const [selected, select] = useState<NumberProperty | undefined>(() =>
     numberProperties.find((key) => layer.numberBindings?.[key] !== undefined),
@@ -44,7 +47,7 @@ export function NumberVariables({
   const names = propertyNames(layer);
 
   const options = numberProperties.flatMap((key) => {
-    const value = numberValue(layer, key);
+    const value = numberValue(layer, key, svgGroups);
 
     if (value === undefined) return [];
     const linked = layer.numberBindings?.[key] !== undefined;

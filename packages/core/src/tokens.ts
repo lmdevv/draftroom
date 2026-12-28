@@ -47,6 +47,7 @@ import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens, settleDeletedTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 import { followColorTokens, followPageColorToken } from "./color-links.ts";
+import { canStyleLayer, svgGroupIds } from "./svg-group.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
   InvalidNumberVariable,
@@ -157,8 +158,8 @@ export function removeOverride<Value, Item extends ModeValue<Value>>(
 }
 
 type TokenTarget<Id extends string, Value> = {
-  readonly accepts: (layer: Layer) => boolean;
-  readonly read: (layer: Layer) => Value | undefined;
+  readonly accepts: (layer: Layer, svgGroups?: ReadonlySet<LayerId>) => boolean;
+  readonly read: (layer: Layer, svgGroups?: ReadonlySet<LayerId>) => Value | undefined;
   readonly bound: (layer: Layer) => Id | undefined;
   readonly apply: (layer: Layer, token: Token<Id, Value>) => Layer;
   readonly detach: (layer: Layer) => Layer;
@@ -175,6 +176,7 @@ type TokenFamily<Id extends string, Value> = {
     layer: Layer,
     tokens: ReadonlyMap<Id, Token<Id, Value>>,
     mode: ThemeModeId | null,
+    svgGroups?: ReadonlySet<LayerId>,
   ) => Layer;
   /** Bring along page-level links (such as a page background fill). */
   readonly followPage?: (
@@ -210,7 +212,7 @@ function saveFamily<Id extends string, Value>(
   const before = new Map(family.items.map((item) => [item.id, item]));
   const after = new Map(resolved.map((item) => [item.id, item]));
 
-  const updatedPages = mapPages(file, (layer, mode) => {
+  const updatedPages = mapPages(file, (layer, mode, svgGroups) => {
     let updated = layer;
 
     for (const target of family.targets) {
@@ -225,7 +227,7 @@ function saveFamily<Id extends string, Value>(
         updated = target.apply(updated, { ...token, value: tokenValue(token, mode) });
     }
 
-    return family.follow?.(updated, after, mode) ?? updated;
+    return family.follow?.(updated, after, mode, svgGroups) ?? updated;
   });
 
   const { followPage } = family;
@@ -302,12 +304,15 @@ function updateToken<Id extends string, Value>(
     }
 
     if ("layerId" in command) {
-      const [layer] = editableRoots(activePage(file).layers, new Set([command.layerId]));
+      const pageLayers = activePage(file).layers;
+      const svgGroups = svgGroupIds(pageLayers);
+      const [layer] = editableRoots(pageLayers, new Set([command.layerId]));
 
       if (!layer) return yield* Effect.fail("Select a visible, unlocked layer on the active page.");
       const [target] = family.targets;
 
-      if (!target || !target.accepts(layer)) return yield* Effect.fail(family.targetError);
+      if (!target || !target.accepts(layer, svgGroups))
+        return yield* Effect.fail(family.targetError);
       const current = target.bound(layer);
 
       let result = file;
@@ -320,7 +325,7 @@ function updateToken<Id extends string, Value>(
         if (items.some((item) => item.id === command.id))
           return yield* Effect.fail("Token ID already exists.");
 
-        const value = target.read(layer);
+        const value = target.read(layer, svgGroups);
 
         if (value === undefined) return yield* Effect.fail(family.targetError);
         const token = { id: command.id, name: command.name.trim(), value };
@@ -422,7 +427,7 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     items: file.colorTokens ?? [],
     targets: [
       {
-        accepts: (layer) => layer.group !== true,
+        accepts: (layer, svgGroups) => canStyleLayer(layer, svgGroups),
         read: (layer) => (Predicate.isString(layer.fill) ? layer.fill.toLowerCase() : undefined),
         bound: (layer) => layer.fillToken,
         apply: (layer, token) => ({ ...layer, fill: token.value, fillToken: token.id }),
@@ -433,7 +438,8 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     valid: Schema.is(ColorToken.fields.value),
     save: (colorTokens) =>
       colorTokens.length > 0 ? { ...file, colorTokens } : Struct.omit(file, ["colorTokens"]),
-    follow: followColorTokens,
+    follow: (layer, tokens, mode, svgGroups) =>
+      followColorTokens(layer, tokens, mode, undefined, svgGroups),
     followPage: followPageColorToken,
     targetError: "Select a layer with a solid fill.",
   };
@@ -488,8 +494,8 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
 
 function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, number> {
   return {
-    accepts: (layer) => numberValue(layer, property) !== undefined,
-    read: (layer) => numberValue(layer, property),
+    accepts: (layer, svgGroups) => numberValue(layer, property, svgGroups) !== undefined,
+    read: (layer, svgGroups) => numberValue(layer, property, svgGroups),
     bound: (layer) => layer.numberBindings?.[property],
     apply: (layer, variable) => {
       const cleaned = property === "height" ? layer : detachTokenBinding(layer, property);
@@ -755,7 +761,9 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
   }
 
   if ("layerId" in command) {
-    const [layer] = editableRoots(activePage(file).layers, new Set([command.layerId]));
+    const pageLayers = activePage(file).layers;
+    const svgGroups = svgGroupIds(pageLayers);
+    const [layer] = editableRoots(pageLayers, new Set([command.layerId]));
 
     if (!layer) return yield* fail("Select a visible, unlocked layer on the active page.");
     const { property } = command;
@@ -763,7 +771,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
     const target =
       command.kind === "bind" && property === "width" ? endRelativeWidth(layer) : layer;
 
-    if (!canBindTokenProperty(target, property))
+    if (!canBindTokenProperty(target, property, svgGroups))
       return yield* fail("This layer does not support that token binding.");
 
     const current = layer.tokenBindings?.[property];
@@ -787,7 +795,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       )
         return yield* fail("A token with that name already exists.");
 
-      const raw = tokenBindingValue(layer, property);
+      const raw = tokenBindingValue(layer, property, svgGroups);
 
       if (raw === undefined) return yield* fail("This property has no concrete value to save.");
 
@@ -801,7 +809,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       );
 
       if (created === undefined) return yield* fail(invalidValueMessage(kind));
-      const applied = assignTokenValues(layer, new Map([[property, created.value]]));
+      const applied = assignTokenValues(layer, new Map([[property, created.value]]), svgGroups);
 
       if (applied === undefined) return yield* fail("Could not bind token to this layer.");
       next = {
@@ -823,6 +831,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       const applied = assignTokenValues(
         target,
         new Map([[property, themeTokenValue(token, mode)]]),
+        svgGroups,
       );
 
       if (applied === undefined) {

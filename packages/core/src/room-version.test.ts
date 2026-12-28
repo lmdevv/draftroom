@@ -8,6 +8,7 @@ import {
   parseRoomVersion,
   ROOM_VERSION,
   RoomVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
 
@@ -15,15 +16,16 @@ describe("room version", () => {
   it("adds its version to a room address and keeps the rest of it", () => {
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/base/ws"),
-      "wss://rooms.example.test/base/ws?roomVersion=7",
+      "wss://rooms.example.test/base/ws?roomVersion=9",
     );
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/ws?region=eu"),
-      "wss://rooms.example.test/ws?region=eu&roomVersion=7",
+      "wss://rooms.example.test/ws?region=eu&roomVersion=9",
     );
-    assert.strictEqual(parseRoomVersion("7"), ROOM_VERSION);
+    assert.strictEqual(parseRoomVersion("9"), ROOM_VERSION);
     assert.strictEqual(CONTENT_SLOTS_ROOM_VERSION, RoomVersion.make(6));
     assert.strictEqual(colorLinkVersion, RoomVersion.make(7));
+    assert.strictEqual(svgPanelsVersion, RoomVersion.make(9));
     assert.strictEqual(parseRoomVersion("99"), RoomVersion.make(99));
   });
 

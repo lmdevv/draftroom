@@ -5,6 +5,7 @@ import { applyLinkedBorderOverlayCss, applyLinkedColorCss } from "./color-token-
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
+  canStyleLayer,
   freePlacement,
   isBreakpointArtboard,
   isShaderFill,
@@ -14,6 +15,7 @@ import {
   textWrapCss,
   typeStyleOf,
   type Layer,
+  type LayerId,
   isHollow,
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
@@ -138,10 +140,15 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
   return blocks;
 }
 
-function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolean): CSSProperties {
+function layerProperties(
+  layer: Layer,
+  parent: Layer | undefined,
+  hollow: boolean,
+  svgGroups?: ReadonlySet<LayerId>,
+): CSSProperties {
   const base: CSSProperties = {
     boxSizing: "border-box",
-    ...layerStyle(layer, parent, { hollow }),
+    ...layerStyle(layer, parent, { hollow, svgGroup: svgGroups?.has(layer.id) === true }),
   };
 
   if (layer.tokenBindings?.opacity !== undefined && base.opacity === undefined) {
@@ -194,7 +201,7 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
       return layer.kind satisfies never;
   }
 
-  return applyLinkedColorCss(layer, resolved, shaderSurface());
+  return applyLinkedColorCss(layer, resolved, shaderSurface(), svgGroups);
 }
 
 function cssVar(prefix: string, id: string | undefined, fallback: string) {
@@ -322,7 +329,13 @@ export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
   const edge = applyLinkedBorderOverlayCss(layer, borderOverlay(layer));
-  const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
+
+  const properties = layerProperties(
+    layer,
+    parent,
+    isHollow(layer, scene.children.get(layer.id)),
+    scene.svgGroups,
+  );
 
   const hasBreakpoints =
     isBreakpointArtboard(layer) && layer.breakpoints !== undefined && layer.breakpoints.length > 0;
@@ -349,14 +362,13 @@ export function layerCss(scene: Scene, layer: Layer): string {
     return "  " + property + ": " + css + ";";
   });
 
-  const shaderComments =
-    layer.group === true
-      ? []
-      : orderedFills(layer).flatMap((row) =>
-          row.fillEnabled && isShaderFill(row.fill)
-            ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
-            : [],
-        );
+  const shaderComments = !canStyleLayer(layer, scene.svgGroups)
+    ? []
+    : orderedFills(layer).flatMap((row) =>
+        row.fillEnabled && isShaderFill(row.fill)
+          ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
+          : [],
+      );
 
   const selector = ".layer-" + selectorSlug(layer);
   const rules = [selector + " {", ...shaderComments, ...lines, "}"];

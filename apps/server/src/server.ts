@@ -14,8 +14,10 @@ import {
   CONTENT_SLOTS_ROOM_VERSION,
   hasContentSlots,
   hasNewColorLinksInReplica,
+  hasSvgGroupStylesInReplica,
   namesContentSlots,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   parseRoomVersion,
   patchForOlderApp,
   replicaForOlderApp,
@@ -25,6 +27,7 @@ import {
   ServerMessage,
   ServerSeq,
   shaderLinkVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
   withoutDeletedSlots,
@@ -262,7 +265,7 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links";
+type UpdateReason = "component slots" | "color token links" | "SVG styles";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -480,6 +483,13 @@ function updateReasonForCommit(
   )
     return "color token links";
 
+  if (
+    version < svgPanelsVersion &&
+    (namesSvgGroupStyles(confirmed.patch, () => change.after) ||
+      hasSvgGroupStylesInReplica(change.after))
+  )
+    return "SVG styles";
+
   return undefined;
 }
 
@@ -488,6 +498,8 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
   if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
 
   if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  if (version < svgPanelsVersion && hasSvgGroupStylesInReplica(replica)) return "SVG styles";
 
   return undefined;
 }
@@ -611,7 +623,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     roomId: RoomId,
     lastSeq: ServerSeq,
   ) {
-    if (version >= colorLinkVersion) return yield* store.loadRoom(roomId, lastSeq);
+    if (version >= svgPanelsVersion) return yield* store.loadRoom(roomId, lastSeq);
     const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
 
     if (loaded.snapshot === null) return loaded;
@@ -1482,25 +1494,30 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          if (client.roomVersion < colorLinkVersion) {
+          if (client.roomVersion < svgPanelsVersion) {
             const currentRep = await Effect.runPromise(
               Effect.option(store.currentReplica(client.roomId)),
             );
+
+            const afterPatch = () =>
+              Option.match(currentRep, {
+                onNone: () => null,
+                onSome: (current) => applyPatch(current, patch),
+              });
 
             const reason: UpdateReason | undefined =
               client.roomVersion < CONTENT_SLOTS_ROOM_VERSION &&
               (namesContentSlots(patch) ||
                 (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
                 ? "component slots"
-                : namesNewColorLinks(patch, () =>
-                      Option.match(currentRep, {
-                        onNone: () => null,
-                        onSome: (current) => applyPatch(current, patch),
-                      }),
-                    ) ||
-                    (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value))
+                : client.roomVersion < colorLinkVersion &&
+                    (namesNewColorLinks(patch, afterPatch) ||
+                      (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value)))
                   ? "color token links"
-                  : undefined;
+                  : namesSvgGroupStyles(patch, afterPatch) ||
+                      (Option.isSome(currentRep) && hasSvgGroupStylesInReplica(currentRep.value))
+                    ? "SVG styles"
+                    : undefined;
 
             if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent

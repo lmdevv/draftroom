@@ -78,12 +78,14 @@ import {
   apply,
   canBeContentSlot,
   canResetContentSlots,
+  canStyleLayer,
   type Command,
   canDeleteCommentThread,
   defaultShaderFill,
   editableRoots,
   enclosingInstanceOf,
   isCommentThreadUnread,
+  isFillEnabled,
   clearAxisItemStyles,
   hasFlexItemSizing,
   layerItemStyles,
@@ -1305,7 +1307,7 @@ function Editor() {
       temporaryNavigation !== null ||
       document.querySelector("dialog[open]:not(.color-popover, .ct-edit), :popover-open") !==
         null ||
-      (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
+      (target !== "clipboard" && !layers.some((layer) => canStyleLayer(layer, tree.svgGroups)))
     )
       return;
     const surface = stage.querySelector(".stage");
@@ -1365,7 +1367,7 @@ function Editor() {
 
   const first = members[0];
 
-  const firstSurface = members.find((item) => item.group !== true);
+  const firstSurface = members.find((item) => canStyleLayer(item, tree.svgGroups));
 
   const fillRecord =
     selection.size === 1 && firstSurface !== undefined
@@ -1410,7 +1412,7 @@ function Editor() {
     selection.size === 1 &&
     activePaint !== undefined &&
     isGradient(activePaint.fill) &&
-    activePaint.fillEnabled !== false;
+    isFillEnabled(activePaint);
 
   const gradientEditing = hasGradient && selection === gradientSelection && tool === "Select";
 
@@ -1482,7 +1484,10 @@ function Editor() {
 
   function swapSelectionPaints() {
     if (hasActiveGesture()) return;
-    const edits = paintEditsAt(members, paintRow(members, fillIndex), swapPaints);
+
+    const edits = paintEditsAt(members, paintRow(members, fillIndex, tree.svgGroups), (targets) =>
+      swapPaints(targets, tree.svgGroups),
+    );
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -1901,14 +1906,14 @@ function Editor() {
     }
 
     if (action === "copyStyles") {
-      if (first !== undefined && selection.size === 1 && first.group !== true)
+      if (first !== undefined && selection.size === 1 && canStyleLayer(first, tree.svgGroups))
         await session.copyStyles(first);
 
       return;
     }
 
     if (action === "pasteStyles") {
-      if (!members.some((item) => item.group !== true)) return;
+      if (!members.some((item) => canStyleLayer(item, tree.svgGroups))) return;
       const text = await session.readStyles();
 
       if (text !== undefined && current()) session.pasteStyles(text, selection);
@@ -2670,7 +2675,7 @@ function Editor() {
   );
 
   const chosen = () => members.length > 0;
-  const styled = () => members.some((layer) => layer.group !== true);
+  const styled = () => members.some((layer) => canStyleLayer(layer, tree.svgGroups));
   const single = () => selection.size === 1 && first !== undefined;
 
   const instance =

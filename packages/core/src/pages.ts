@@ -33,6 +33,7 @@ import {
   validPageColorLink,
   withoutColorLinks,
 } from "./color-links.ts";
+import { svgGroupIds } from "./svg-group.ts";
 import type { Shown } from "./resize.ts";
 
 export { PageId };
@@ -220,6 +221,7 @@ function validDesignInvariants({
     if (!validPageColorLink(item, colors, themeMode ?? null)) return false;
 
     const modes = layerModes(item.layers, themeMode);
+    const svgGroups = svgGroupIds(item.layers);
 
     for (const layer of item.layers) {
       const mode = modes.get(layer.id) ?? null;
@@ -231,20 +233,22 @@ function validDesignInvariants({
 
       if (
         layer.numberBindings &&
-        !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode))
+        !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode, svgGroups))
       )
         return false;
 
       if (
         layer.tokenBindings &&
-        !tokenBindingProperties.every((key) => validTokenBinding(layer, key, typed, mode))
+        !tokenBindingProperties.every((key) =>
+          validTokenBinding(layer, key, typed, mode, svgGroups),
+        )
       )
         return false;
 
       if (
-        !validFillToken(layer, colors, mode) ||
-        !validShaderColorTokens(layer, colors, mode) ||
-        !validColorLinks(layer, colors, mode) ||
+        !validFillToken(layer, colors, mode, svgGroups) ||
+        !validShaderColorTokens(layer, colors, mode, svgGroups) ||
+        !validColorLinks(layer, colors, mode, svgGroups) ||
         !validTypographyToken(layer, types, mode)
       )
         return false;

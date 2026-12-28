@@ -7,6 +7,7 @@ import {
   invertOrthogonal,
   layerMatrix,
   mulMatrix,
+  svgGroupIds,
   type Layer,
   type Matrix2D,
   type Sheet,
@@ -32,21 +33,30 @@ export type Scene = {
   readonly children: ReadonlyMap<LayerId | null, readonly Layer[]>;
   readonly byId: ReadonlyMap<LayerId, Layer>;
   readonly scroll: ReadonlyMap<LayerId, Point>;
+  readonly svgGroups: ReadonlySet<LayerId>;
 };
 
 export { axis, flowAxis } from "@draftroom/core";
 
 /**
- * The SVG container that the pen puts around its paths. It fits them and exists only for them. An
- * imported SVG has a view box of its own, so it clips, and a group of layers never turns its fill off.
+ * The SVG container that the pen puts around its paths. It fits them and exists only for them.
+ * An imported SVG has a view box of its own (`overflow: "hidden"`), a nested `<g>` lives inside
+ * another group, and an ordinary group omits `fillEnabled`. A drawing stays a drawing even after
+ * receiving a fill (`fillEnabled: true`).
  */
-export function isDrawing(layer: Layer | undefined): boolean {
-  return (
-    layer?.kind === "Frame" &&
-    layer.group === true &&
-    layer.fillEnabled === false &&
-    layer.overflow === "visible"
-  );
+export function isDrawing(layer: Layer | undefined, byId?: ReadonlyMap<LayerId, Layer>): boolean {
+  if (
+    layer?.kind !== "Frame" ||
+    layer.group !== true ||
+    layer.fillEnabled === undefined ||
+    layer.overflow !== "visible"
+  )
+    return false;
+
+  if (byId !== undefined && layer.parent !== null && byId.get(layer.parent)?.group === true)
+    return false;
+
+  return true;
 }
 
 /** Layout guides and CSS gradients both span the area inside the visible border. */
@@ -82,7 +92,7 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
 
   const scroll = new Map<LayerId, Point>();
 
-  const scene = { children, byId, scroll };
+  const scene: Scene = { children, byId, scroll, svgGroups: svgGroupIds(doc.layers) };
 
   if (stage !== undefined) {
     const camera = stage.querySelector(".camera");

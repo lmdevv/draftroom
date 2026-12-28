@@ -8,6 +8,7 @@ import type { Scene } from "./geometry.ts";
 import { isJsxComponentSource } from "./import-jsx.ts";
 import { layerCss } from "./layer-css.ts";
 import { collectVisibleSubtree, type LinkedComponentTarget } from "./export-html.ts";
+import { exportSvg } from "./export-svg.ts";
 import { encodeImage } from "./raster.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 
@@ -120,7 +121,7 @@ export const readPaste = Effect.fn("layer.readClipboard")(function* () {
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
   | { readonly format: "react" | "tailwind"; readonly liveShaders?: boolean }
-  | { readonly format: "clone" | "css" }
+  | { readonly format: "clone" | "css" | "svg" }
   | { readonly format: "png"; readonly scale: ExportSize };
 
 /** Optional document metadata supplied when copying idiomatic React/Tailwind code. */
@@ -142,6 +143,15 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
       yield* writeClipboardText(layerCss(scene, node));
 
       return "Copied CSS";
+    }
+
+    case "svg": {
+      const { svg, missingFonts } = yield* exportSvg(scene, node);
+      yield* writeClipboardText(svg);
+
+      return missingFonts.length > 0
+        ? "Copied SVG (missing fonts: " + missingFonts.join(", ") + ")"
+        : "Copied SVG";
     }
 
     case "clone": {

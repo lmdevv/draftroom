@@ -1,4 +1,4 @@
-import { ColorTokenId, type Layer } from "@draftroom/core";
+import { canStyleLayer, ColorTokenId, type Layer, type LayerId } from "@draftroom/core";
 import { useState, type ReactElement } from "react";
 import { paintPatch } from "./fill-stack.ts";
 import { session } from "./session.ts";
@@ -51,10 +51,12 @@ export function ImageColors({
   colors,
   layer,
   index,
+  svgGroups,
 }: {
   readonly colors: readonly string[];
   readonly layer: Layer | undefined;
   readonly index: number;
+  readonly svgGroups?: ReadonlySet<LayerId>;
 }): ReactElement {
   const [color, setColor] = useState(colors[0] ?? "");
   const [message, setMessage] = useState("");
@@ -101,7 +103,7 @@ export function ImageColors({
       </div>
       <div className="art-row">
         <code>{color}</code>
-        <button type="button" onClick={apply} disabled={!layer || layer.group === true}>
+        <button type="button" onClick={apply} disabled={!layer || !canStyleLayer(layer, svgGroups)}>
           Apply to fill
         </button>
         <button type="button" onClick={save}>

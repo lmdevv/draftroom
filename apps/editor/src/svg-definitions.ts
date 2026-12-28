@@ -1,4 +1,4 @@
-import type { Box } from "@draftroom/core";
+import type { Box, Shadow } from "@draftroom/core";
 import { gradientTrack } from "./gradient-motion.ts";
 import type { ColorStop, Gradient } from "./gradients.ts";
 import { importColor } from "./import-paint.ts";
@@ -56,6 +56,64 @@ export function clipBox(owner: Element, ref: string) {
     return undefined;
 
   return { x, y, width, height, radius };
+}
+
+/** Local SVG filter primitives that map directly to Draftroom drop shadows or Gaussian blur. */
+export type ImportedSvgFilter =
+  | { readonly kind: "drop"; readonly shadows: readonly Shadow[] }
+  | { readonly kind: "blur"; readonly radius: number };
+
+/** Recover drop shadow or Gaussian blur definitions from a local SVG `<filter>`. */
+export function readFilter(owner: Element, ref: string): ImportedSvgFilter | undefined {
+  const node = definition(owner, ref);
+
+  if (node?.localName !== "filter" || node.childElementCount === 0) return undefined;
+  const children = Array.from(node.children);
+
+  if (children.every((child) => child.localName === "feDropShadow")) {
+    const shadows: Shadow[] = [];
+
+    for (const child of children) {
+      const dx = svgLength(child.getAttribute("dx"), 0);
+      const dy = svgLength(child.getAttribute("dy"), 0);
+      const blur = svgLength(child.getAttribute("stdDeviation"), 0);
+      const color = importColor(child.getAttribute("flood-color") ?? "black");
+      const floodOpacity = svgAlpha(child.getAttribute("flood-opacity") ?? "1");
+
+      if (
+        dx === undefined ||
+        dy === undefined ||
+        blur === undefined ||
+        blur < 0 ||
+        color === undefined ||
+        floodOpacity === undefined
+      )
+        return undefined;
+
+      shadows.push({
+        x: dx,
+        y: dy,
+        blur,
+        spread: 0,
+        inset: false,
+        visible: true,
+        color: color.color,
+        opacity: color.opacity * floodOpacity,
+      });
+    }
+
+    return shadows.length > 0 ? { kind: "drop", shadows } : undefined;
+  }
+
+  if (children.length === 1 && children[0]?.localName === "feGaussianBlur") {
+    const radius = svgLength(children[0].getAttribute("stdDeviation"), 0);
+
+    if (radius === undefined || radius < 0) return undefined;
+
+    return { kind: "blur", radius };
+  }
+
+  return undefined;
 }
 
 function stopsOf(gradient: Element) {

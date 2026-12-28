@@ -116,7 +116,7 @@ function drawnSelection(
   { scene, parent, previous }: Extract<Mode, { kind: "draw" }>,
   [first]: readonly [Layer, ...Layer[]],
 ): LayerId {
-  if (parent === null || first.parent !== parent || !isDrawing(scene.byId.get(parent)))
+  if (parent === null || first.parent !== parent || !isDrawing(scene.byId.get(parent), scene.byId))
     return first.id;
 
   const opened = [...previous].some((id) =>

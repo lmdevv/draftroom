@@ -305,8 +305,9 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
 
   const keptColors = new Map(nextColors.map((token) => [token.id, token]));
 
-  const mappedPages = mapPages(file, (layer, mode) => {
-    let updated = colorIds.size > 0 ? followColorTokens(layer, keptColors, mode) : layer;
+  const mappedPages = mapPages(file, (layer, mode, svgGroups) => {
+    let updated =
+      colorIds.size > 0 ? followColorTokens(layer, keptColors, mode, undefined, svgGroups) : layer;
 
     if (updated.fillToken !== undefined && colorIds.has(updated.fillToken)) {
       updated = Struct.omit(updated, ["fillToken"]);

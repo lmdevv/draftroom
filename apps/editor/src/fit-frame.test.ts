@@ -31,7 +31,7 @@ function measuredScene(
     if (existing !== undefined) byId.set(id, { ...existing, ...patch });
   }
 
-  return { children: base.children, byId, scroll };
+  return { children: base.children, byId, scroll, svgGroups: base.svgGroups };
 }
 
 function applyFit(doc: Sheet, scene: Scene, frame: Layer) {

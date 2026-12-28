@@ -5,6 +5,7 @@ import {
   flattenGradientStops,
   formatFilterCss,
   gradientMixOf,
+  isFillEnabled,
   isGradient,
   layerFilterCss,
   toSrgbHex,
@@ -231,7 +232,7 @@ function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
 }
 
 function hasEmbeddedImage(layer: Layer): boolean {
-  if (layer.fillEnabled !== false && isImageFill(layer.fill)) return true;
+  if (isFillEnabled(layer) && isImageFill(layer.fill)) return true;
 
   if (layer.fillStack === undefined) return false;
 
@@ -250,7 +251,7 @@ async function downsampleLayerImages(
   if (!hasEmbeddedImage(layer)) return layer;
 
   const primary =
-    layer.fillEnabled !== false && isImageFill(layer.fill)
+    isFillEnabled(layer) && isImageFill(layer.fill)
       ? await downsampleImageFill(layer.fill, pageWidth, quality, cache)
       : layer.fill;
 
@@ -290,7 +291,7 @@ function replaceLayersInScene(scene: Scene, root: Layer, updates: ReadonlyMap<La
     );
   }
 
-  const nextScene: Scene = { byId, children, scroll: scene.scroll };
+  const nextScene: Scene = { byId, children, scroll: scene.scroll, svgGroups: scene.svgGroups };
 
   return { scene: nextScene, root: updates.get(root.id) ?? root };
 }
@@ -557,7 +558,7 @@ function buildSceneBehindLayer(
   }
 
   return {
-    scene: { byId, children, scroll: scene.scroll },
+    scene: { byId, children, scroll: scene.scroll, svgGroups: scene.svgGroups },
     root: byId.get(root.id) ?? root,
   };
 }

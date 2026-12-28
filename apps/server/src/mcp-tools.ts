@@ -61,6 +61,7 @@ import {
   shaderPrimaryColors,
   shaderRegistry,
   stylePatch,
+  svgGroupIds,
   ThemeTokenId,
   themeTokenValue,
   tokenBindingProperties,
@@ -1062,6 +1063,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
       for (const page of targetPages) {
         const byId = new Map(page.layers.map((item) => [item.id, item]));
         const children = Map.groupBy(page.layers, (item) => item.parent);
+        const svgGroups = svgGroupIds(page.layers);
         const branch = new Set<LayerId>();
 
         for (const item of page.layers) {
@@ -1143,6 +1145,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
               item.parent === null ? undefined : byId.get(item.parent),
               children.get(item.id),
               savedStyleHost,
+              svgGroups.has(item.id),
             );
 
             const found = new Map<string, string>();
@@ -1385,6 +1388,7 @@ function serverStylePatch(
   parent?: Layer,
   file?: DesignFile,
   mode: ThemeModeId | null = file?.themeMode ?? null,
+  svgGroup = false,
 ) {
   const byId = new Map<string, ColorToken>(
     (file?.colorTokens ?? []).map((token) => [token.id, token]),
@@ -1406,7 +1410,7 @@ function serverStylePatch(
     return parseCssColor(value);
   };
 
-  return stylePatch(layer, styles, parseColor, parent).pipe(
+  return stylePatch(layer, styles, parseColor, parent, svgGroup).pipe(
     Effect.mapError(({ property }) => {
       const value = styles[property];
 
@@ -1755,8 +1759,9 @@ const planServerShaderFill = Effect.fn("mcp.server.planShaderFill")(function* (
 
   if (args.nodeId !== undefined) {
     const layer = yield* lookup(args.nodeId);
+    const svgGroups = svgGroupIds(sheet.layers);
 
-    if (layer.kind === "Frame" && layer.group === true) {
+    if (layer.kind === "Frame" && layer.group === true && !svgGroups.has(layer.id)) {
       return yield* reject("Groups cannot have shader fills");
     }
 
@@ -2872,6 +2877,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       const { updates } = call.arguments;
       const byId = new Map(sheet.layers.map((item) => [item.id, item]));
       const modes = layerModes(sheet.layers, file.themeMode);
+      const svgGroups = svgGroupIds(sheet.layers);
 
       for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
         const layer = yield* lookup(id);
@@ -2890,6 +2896,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           outer,
           file,
           modes.get(id) ?? file.themeMode ?? null,
+          svgGroups.has(id),
         );
 
         edits.set(id, { ...currentEdit, ...patch });

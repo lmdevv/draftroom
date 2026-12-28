@@ -3,6 +3,7 @@ import {
   LayerId,
   pageList,
   savedStyles,
+  svgGroupIds,
   tokenValue,
   type ComponentId,
   type DesignFile,
@@ -110,11 +111,18 @@ function matchingStyles(
   node: Layer,
   parent: Layer | undefined,
   children: readonly Layer[] | undefined,
+  svgGroup: boolean,
 ) {
-  const candidates = savedStyles(node, parent, children, {
-    shader: shaderSurface(),
-    fontFamily: cssFontFamily,
-  });
+  const candidates = savedStyles(
+    node,
+    parent,
+    children,
+    {
+      shader: shaderSurface(),
+      fontFamily: cssFontFamily,
+    },
+    svgGroup,
+  );
 
   const found = new Map<string, string>();
 
@@ -153,6 +161,7 @@ function searchPage(
 ) {
   const byId = new Map(page.layers.map((item) => [item.id, item]));
   const children = Map.groupBy(page.layers, (item) => item.parent);
+  const svgGroups = svgGroupIds(page.layers);
   const branch = new Set<LayerId>();
   const results: Schema.JsonObject[] = [];
 
@@ -225,7 +234,13 @@ function searchPage(
     const styles =
       query.filters === undefined
         ? []
-        : matchingStyles(query.filters, item, parent, children.get(item.id));
+        : matchingStyles(
+            query.filters,
+            item,
+            parent,
+            children.get(item.id),
+            svgGroups.has(item.id),
+          );
 
     if (styles === undefined) continue;
     const location: string[] = [];

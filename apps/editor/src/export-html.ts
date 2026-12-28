@@ -13,10 +13,12 @@ import {
 } from "./color-token-css.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  canStyleLayer,
   cssDeclarations,
   freePlacement,
   googleFamilyName,
   isBreakpointArtboard,
+  isFillEnabled,
   isGoogleFamily,
   isInstanceContentSlot,
   isOwnContentSlot,
@@ -386,8 +388,15 @@ function applyTsxTokenVars(
   styles: CSSProperties,
   pixelRatio = 1,
   time?: number,
+  svgGroups?: ReadonlySet<LayerId>,
 ): CSSProperties {
-  const next: CSSProperties = applyLinkedColorCss(node, styles, shaderSurface(pixelRatio, time));
+  const next: CSSProperties = applyLinkedColorCss(
+    node,
+    styles,
+    shaderSurface(pixelRatio, time),
+    svgGroups,
+  );
+
   const tokens = node.tokenBindings;
   const numbers = node.numberBindings;
 
@@ -609,10 +618,16 @@ function render(
   }
 
   function styleForTarget(node: Layer, properties: CSSProperties): CSSProperties {
-    if (target === "tsx") return applyTsxTokenVars(node, properties, pixelRatio, time);
+    if (target === "tsx")
+      return applyTsxTokenVars(node, properties, pixelRatio, time, activeScene.svgGroups);
 
     if (target === "html")
-      return applyLinkedColorCss(node, properties, shaderSurface(pixelRatio, time));
+      return applyLinkedColorCss(
+        node,
+        properties,
+        shaderSurface(pixelRatio, time),
+        activeScene.svgGroups,
+      );
 
     return properties;
   }
@@ -669,19 +684,15 @@ function render(
       element.setAttribute("data-draftroom-kind", node.kind);
 
       if (hasStack(node)) element.setAttribute("data-draftroom-fills", stackMetadata(node));
-      else if (
-        node.fillEnabled !== false &&
-        !Predicate.isString(node.fill) &&
-        node.fill.kind === "image"
-      )
+      else if (isFillEnabled(node) && !Predicate.isString(node.fill) && node.fill.kind === "image")
         element.setAttribute("data-draftroom-image", imageMetadata(node.fill, node.fillOpacity));
     }
 
     if (
       (target === "html" || target === "jsx" || target === "tsx") &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
+      canStyleLayer(node, activeScene.svgGroups) &&
       isShaderFill(node.fill)
     )
       element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
@@ -704,8 +715,8 @@ function render(
       !node.path &&
       !text &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
+      canStyleLayer(node, activeScene.svgGroups) &&
       isShaderFill(node.fill);
 
     if (emitLiveShader && isShaderFill(node.fill))
@@ -719,6 +730,7 @@ function render(
       pixelRatio,
       liveShader: emitLiveShader,
       hollow: isHollow(node, activeScene.children.get(node.id)),
+      svgGroup: activeScene.svgGroups.has(node.id),
       roundRelative: target === "image",
       ...(time !== undefined && { time }),
     });

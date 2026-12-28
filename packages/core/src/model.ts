@@ -12,6 +12,12 @@ import { ColorTokenId, tokenId } from "./token-ids.ts";
 import { isShaderKind, shaderColorSlotValue, ShaderFill } from "./shaders.ts";
 import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
+import {
+  canStyleLayer,
+  svgGroupIds,
+  svgGroupNumberProperties,
+  svgGroupTokenProperties,
+} from "./svg-group.ts";
 
 export { ColorTokenId };
 
@@ -1267,12 +1273,13 @@ export function validFillToken(
   layer: Layer,
   tokens: ReadonlyMap<ColorTokenId, ColorToken>,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ) {
   if (layer.fillToken === undefined) return true;
   const token = tokens.get(layer.fillToken);
 
   return (
-    layer.group !== true &&
+    canStyleLayer(layer, svgGroups) &&
     Predicate.isString(layer.fill) &&
     token !== undefined &&
     tokenValue(token, mode).toLowerCase() === layer.fill.toLowerCase()
@@ -1304,8 +1311,9 @@ export function validShaderColorTokens(
   layer: Layer,
   tokens: ReadonlyMap<ColorTokenId, ColorToken>,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ): boolean {
-  if (layer.group === true) return true;
+  if (!canStyleLayer(layer, svgGroups)) return true;
 
   if (!validShaderTokensOnFill(layer.fill, tokens, mode)) return false;
 
@@ -1319,8 +1327,16 @@ export function validShaderColorTokens(
 }
 
 /** A variable owns only an active property with a concrete pixel value. */
-export function numberValue(layer: Layer, property: NumberProperty): number | undefined {
-  if (layer.group === true) return undefined;
+export function numberValue(
+  layer: Layer,
+  property: NumberProperty,
+  svgGroups?: ReadonlySet<LayerId>,
+): number | undefined {
+  if (
+    layer.group === true &&
+    (svgGroups?.has(layer.id) !== true || !svgGroupNumberProperties.has(property))
+  )
+    return undefined;
   const flow = layer.layout?.direction === "free" ? undefined : layer.layout;
 
   switch (property) {
@@ -1344,7 +1360,9 @@ export function numberValue(layer: Layer, property: NumberProperty): number | un
     case "topRight":
     case "bottomLeft":
     case "bottomRight":
-      return Predicate.isNumber(layer.radius) ? undefined : layer.radius[property];
+      return canStyleLayer(layer, svgGroups) && !Predicate.isNumber(layer.radius)
+        ? layer.radius[property]
+        : undefined;
     case "radius":
       return (layer.kind === "Frame" || layer.kind === "Rectangle") &&
         Predicate.isNumber(layer.radius)
@@ -1360,6 +1378,7 @@ export function validNumberBinding(
   property: NumberProperty,
   variables: ReadonlyMap<NumberVariableId, NumberVariable>,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ) {
   const id = layer.numberBindings?.[property];
 
@@ -1370,7 +1389,7 @@ export function validNumberBinding(
 
   if ((property === "width" || property === "height") && !canSize(variable)) return false;
 
-  return numberValue(layer, property) === tokenValue(variable, mode);
+  return numberValue(layer, property, svgGroups) === tokenValue(variable, mode);
 }
 
 export function canSize(variable: NumberVariable) {
@@ -1381,12 +1400,15 @@ export function canSize(variable: NumberVariable) {
 export function tokenBindingValue(
   layer: Layer,
   property: TokenBindingProperty,
+  svgGroups?: ReadonlySet<LayerId>,
 ): ThemeToken["value"] | undefined {
   switch (property) {
     case "opacity":
       return percentFromOpacity(layer.opacity);
     case "fillOpacity":
-      return layer.group === true ? undefined : percentFromOpacity(layer.fillOpacity ?? 1);
+      return canStyleLayer(layer, svgGroups)
+        ? percentFromOpacity(layer.fillOpacity ?? 1)
+        : undefined;
     case "radius":
     case "topLeft":
     case "topRight":
@@ -1396,7 +1418,7 @@ export function tokenBindingValue(
     case "gap":
     case "lineGap":
     case "width":
-      return numberValue(layer, property);
+      return numberValue(layer, property, svgGroups);
     case "minWidth":
       return layer.group === true ? undefined : (layer.widthSizing?.min ?? undefined);
     case "maxWidth":
@@ -1417,10 +1439,14 @@ export function tokenBindingValue(
 }
 
 /** Whether a layer can bind or detach a typed token on `property` (min/max width may start null). */
-export function canBindTokenProperty(layer: Layer, property: TokenBindingProperty): boolean {
+export function canBindTokenProperty(
+  layer: Layer,
+  property: TokenBindingProperty,
+  svgGroups?: ReadonlySet<LayerId>,
+): boolean {
   if (property === "minWidth" || property === "maxWidth") return layer.group !== true;
 
-  return tokenBindingValue(layer, property) !== undefined;
+  return tokenBindingValue(layer, property, svgGroups) !== undefined;
 }
 
 /** A number variable or a type style on the same property wins over a typed token. */
@@ -1438,6 +1464,7 @@ export function validTokenBinding(
   property: TokenBindingProperty,
   tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
   mode: ThemeModeId | null,
+  svgGroups?: ReadonlySet<LayerId>,
 ): boolean {
   const id = layer.tokenBindings?.[property];
 
@@ -1448,7 +1475,7 @@ export function validTokenBinding(
 
   if (hasOlderLink(layer, property)) return false;
 
-  const current = tokenBindingValue(layer, property);
+  const current = tokenBindingValue(layer, property, svgGroups);
   const expected = themeTokenValue(token, mode);
 
   if (property === "opacity" || property === "fillOpacity") {
@@ -1533,6 +1560,7 @@ export function validLayerBreakpoints(layer: Layer): boolean {
 export function validTree(doc: Pick<Sheet, "layers">) {
   const frames = new Set<LayerId>();
   const ids = new Set<LayerId>();
+  const svgGroups = svgGroupIds(doc.layers);
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
@@ -1589,8 +1617,10 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     )
       return false;
 
+    const plainGroup = layer.group === true && !svgGroups.has(layer.id);
+
     if (
-      layer.group === true &&
+      plainGroup &&
       (!Predicate.isString(layer.fill) ||
         layer.fillToken !== undefined ||
         layer.fillBlendMode !== undefined ||
@@ -1603,13 +1633,22 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
     if (
       layer.group === true &&
+      svgGroups.has(layer.id) &&
+      tokenBindingProperties.some(
+        (prop) => !svgGroupTokenProperties.has(prop) && layer.tokenBindings?.[prop] !== undefined,
+      )
+    )
+      return false;
+
+    if (
+      plainGroup &&
       ((layer.shadows !== undefined && layer.shadows.length > 0) || layer.shadowType !== undefined)
     )
       return false;
 
     if (
       !Predicate.isNumber(layer.radius) &&
-      (layer.group === true || (layer.kind !== "Frame" && layer.kind !== "Rectangle"))
+      (plainGroup || (layer.kind !== "Frame" && layer.kind !== "Rectangle"))
     )
       return false;
     ids.add(layer.id);

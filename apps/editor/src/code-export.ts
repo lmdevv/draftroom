@@ -1,10 +1,12 @@
 import type { CSSProperties } from "react";
 import { Effect, Predicate } from "effect";
 import {
+  canStyleLayer,
   defaultContentSlot,
   flowAxis,
   googleFamilyName,
   hasStack,
+  isFillEnabled,
   isGoogleFamily,
   isInstanceContentSlot,
   isOwnContentSlot,
@@ -773,8 +775,8 @@ function serializeBranch(
       node.path === undefined &&
       node.kind !== "Text" &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
+      canStyleLayer(node, scene.svgGroups) &&
       isShaderFill(node.fill);
 
     const presentation = buildLayerPresentation(
@@ -801,8 +803,8 @@ function serializeBranch(
     if (
       !emitLiveShader &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
+      canStyleLayer(node, scene.svgGroups) &&
       isShaderFill(node.fill)
     )
       outerAttrs.push(

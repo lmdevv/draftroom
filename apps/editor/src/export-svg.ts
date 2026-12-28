@@ -1,16 +1,21 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
   activeOtherStyles,
+  canStyleLayer,
   cropStops,
+  dropShadows,
   flattenGradientStops,
   hasVisibleFilters,
+  isFillEnabled,
   isShaderFill,
   isSizedRadial,
   itemStyleProperties,
   layerSvgTransform,
+  orderedFills,
   paintOrder,
   visibleOutline,
   visibleStroke,
+  type Fill,
   type Layer,
 } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
@@ -20,7 +25,6 @@ import { gradientTrack } from "./gradient-motion.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { pathElement } from "./path-art.tsx";
 import { surfaceSvg } from "./raster.ts";
-import { hasStack } from "./stack-style.ts";
 import { svgOutline } from "./svg-shape.ts";
 
 class VectorFailure extends Schema.TaggedError<VectorFailure, { readonly brand: unique symbol }>()(
@@ -44,10 +48,7 @@ function reference(defs: Element, node: Element) {
   return "url(#" + id + ")";
 }
 
-function paint(defs: Element, layer: Layer) {
-  if (layer.fillEnabled === false || layer.group === true) return "none";
-  const fill = layer.fill;
-
+function paintFill(defs: Element, layer: Layer, fill: Fill): string | undefined {
   if (Predicate.isString(fill)) return fill;
 
   if (fill.kind === "image" || fill.kind === "conic" || isShaderFill(fill)) return undefined;
@@ -117,6 +118,14 @@ function changesLook(layer: Layer): boolean {
   );
 }
 
+function isOpaqueSolidFill(
+  rows: readonly { readonly fill: Fill; readonly fillOpacity: number }[],
+): boolean {
+  return rows.some(
+    (row) => Predicate.isString(row.fill) && row.fillOpacity >= 1 && row.fill.length <= 7,
+  );
+}
+
 function nativeSvg(scene: Scene, source: Layer) {
   const bounds = exportBounds({ ...source, x: 0, y: 0 }, scene);
 
@@ -132,17 +141,19 @@ function nativeSvg(scene: Scene, source: Layer) {
   function branch(layer: Layer, x: number, y: number): Element | undefined {
     if (
       layer.kind === "Text" ||
-      hasStack(layer) ||
       hasVisibleFilters(layer.filters) ||
       changesLook(layer) ||
-      visibleOutline(layer.outline) !== undefined ||
-      layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")
     )
       return undefined;
-    const fill = paint(defs, layer);
 
-    if (fill === undefined) return undefined;
+    const visibleShadows = (layer.shadows ?? []).filter((shadow) => shadow.visible);
+
+    if (visibleShadows.some((shadow) => shadow.inset)) return undefined;
+
+    const outline = visibleOutline(layer.outline);
+
+    if (outline !== undefined && outline.style !== "solid") return undefined;
 
     const group = element("g", {
       "aria-label": layer.name,
@@ -150,13 +161,70 @@ function nativeSvg(scene: Scene, source: Layer) {
       transform: layerSvgTransform(layer, x, y),
     });
 
+    if (layer.shadowType === "drop" && visibleShadows.length > 0) {
+      const drops = dropShadows(layer);
+
+      const filter = element("filter", {
+        x: "-200%",
+        y: "-200%",
+        width: "500%",
+        height: "500%",
+        "color-interpolation-filters": "sRGB",
+      });
+
+      for (const shadow of drops) {
+        filter.append(
+          element("feDropShadow", {
+            dx: shadow.x,
+            dy: shadow.y,
+            stdDeviation: shadow.blur,
+            "flood-color": shadow.color,
+            "flood-opacity": shadow.opacity,
+          }),
+        );
+      }
+
+      group.setAttribute("filter", reference(defs, filter));
+    }
+
     if (layer.path) {
+      if (
+        layer.fillStack !== undefined &&
+        (layer.fillStack.above.length > 0 || layer.fillStack.below.length > 0)
+      )
+        return undefined;
+
+      const fill = !isFillEnabled(layer) ? "none" : paintFill(defs, layer, layer.fill);
+
+      if (fill === undefined) return undefined;
       const path = pathElement(document, { ...layer, fill }, layer.path).querySelector("path");
 
       if (!path) return undefined;
       group.append(path);
 
       return group;
+    }
+
+    const stylable = canStyleLayer(layer, scene.svgGroups);
+
+    const visibleFills = stylable
+      ? orderedFills(layer)
+          .toReversed()
+          .filter((row) => row.fillEnabled)
+      : [];
+
+    if (
+      visibleFills.some((row) => row.fillBlendMode !== undefined && row.fillBlendMode !== "normal")
+    )
+      return undefined;
+
+    const paintedFills: { readonly paint: string; readonly opacity: number }[] = [];
+
+    for (const row of visibleFills) {
+      const resolved = paintFill(defs, layer, row.fill);
+
+      if (resolved === undefined) return undefined;
+      paintedFills.push({ paint: resolved, opacity: row.fillOpacity });
     }
 
     const stroke = visibleStroke(layer.border);
@@ -166,26 +234,119 @@ function nativeSvg(scene: Scene, source: Layer) {
 
     if (d === undefined) return undefined;
 
-    if (fill !== "none")
-      group.append(element("path", { d, fill, "fill-opacity": layer.fillOpacity ?? 1 }));
+    // Outer box shadows paint behind the fill.
+    if (layer.shadowType !== "drop" && visibleShadows.length > 0) {
+      const opaque = isOpaqueSolidFill(visibleFills);
+      let cutoutRef: string | undefined;
 
-    if (stroke) {
+      if (!opaque) {
+        const pad = visibleShadows.reduce(
+          (max, shadow) =>
+            Math.max(
+              max,
+              Math.abs(shadow.x) +
+                Math.abs(shadow.y) +
+                Math.ceil(shadow.blur * 3) +
+                Math.max(0, shadow.spread) +
+                16,
+            ),
+          16,
+        );
+
+        const outer = [
+          "M",
+          -pad,
+          -pad,
+          "H",
+          layer.width + pad,
+          "V",
+          layer.height + pad,
+          "H",
+          -pad,
+          "Z",
+        ].join(" ");
+
+        const clip = element("clipPath");
+        clip.append(element("path", { d: outer + " " + d, "clip-rule": "evenodd" }));
+        cutoutRef = reference(defs, clip);
+      }
+
+      for (const shadow of visibleShadows.toReversed()) {
+        const sd = svgOutline(layer, -shadow.spread);
+
+        if (sd === undefined) return undefined;
+
+        const transform =
+          shadow.x !== 0 || shadow.y !== 0
+            ? "translate(" + String(shadow.x) + " " + String(shadow.y) + ")"
+            : undefined;
+
+        let blurRef: string | undefined;
+
+        if (shadow.blur > 0) {
+          const pad = Math.ceil(shadow.blur * 3) + Math.max(0, shadow.spread) + 4;
+
+          const blurFilter = element("filter", {
+            filterUnits: "userSpaceOnUse",
+            x: -pad,
+            y: -pad,
+            width: layer.width + pad * 2,
+            height: layer.height + pad * 2,
+            "color-interpolation-filters": "sRGB",
+          });
+
+          blurFilter.append(element("feGaussianBlur", { stdDeviation: shadow.blur / 2 }));
+          blurRef = reference(defs, blurFilter);
+        }
+
+        const shadowPath = element("path", {
+          d: sd,
+          fill: shadow.color,
+          "fill-opacity": shadow.opacity,
+          ...(transform !== undefined && { transform }),
+          ...(blurRef !== undefined && { filter: blurRef }),
+        });
+
+        if (cutoutRef !== undefined) {
+          const masked = element("g", { "clip-path": cutoutRef });
+          masked.append(shadowPath);
+          group.append(masked);
+        } else {
+          group.append(shadowPath);
+        }
+      }
+    }
+
+    for (const row of paintedFills) {
+      group.append(element("path", { d, fill: row.paint, "fill-opacity": row.opacity }));
+    }
+
+    const appendBorder = () => {
+      if (!stroke) return true;
+
       const inset =
         { inside: 0.5, center: 0, outside: -0.5 }[stroke.placement ?? "inside"] * stroke.width;
 
-      const outline = svgOutline(layer, inset);
+      const borderPath = svgOutline(layer, inset);
 
-      if (outline === undefined) return undefined;
+      if (borderPath === undefined) return false;
       group.append(
         element("path", {
-          d: outline,
+          d: borderPath,
           fill: "none",
           stroke: stroke.color,
           "stroke-opacity": stroke.opacity ?? 1,
           "stroke-width": stroke.width,
         }),
       );
-    }
+
+      return true;
+    };
+
+    const borderAboveChildren =
+      stroke !== undefined && (stroke.placement === "outside" || stroke.placement === "center");
+
+    if (!borderAboveChildren && !appendBorder()) return undefined;
 
     const children = paintOrder(
       layer,
@@ -197,19 +358,34 @@ function nativeSvg(scene: Scene, source: Layer) {
       const content = element("g");
 
       if (layer.overflow !== "visible") {
-        if (!Predicate.isNumber(layer.radius)) return undefined;
         const inset = borderInsets(layer.border);
-        const clip = element("clipPath");
-        clip.append(
-          element("rect", {
-            x: inset.left,
-            y: inset.top,
-            width: layer.width - inset.left - inset.right,
-            height: layer.height - inset.top - inset.bottom,
-            rx: Math.max(0, layer.radius - inset.left),
-          }),
-        );
-        content.setAttribute("clip-path", reference(defs, clip));
+
+        if (Predicate.isNumber(layer.radius)) {
+          const clip = element("clipPath");
+          clip.append(
+            element("rect", {
+              x: inset.left,
+              y: inset.top,
+              width: Math.max(0, layer.width - inset.left - inset.right),
+              height: Math.max(0, layer.height - inset.top - inset.bottom),
+              rx: Math.max(0, layer.radius - inset.left),
+            }),
+          );
+          content.setAttribute("clip-path", reference(defs, clip));
+        } else if (
+          inset.left === inset.right &&
+          inset.top === inset.bottom &&
+          inset.left === inset.top
+        ) {
+          const clipPathD = svgOutline(layer, inset.left);
+
+          if (clipPathD === undefined) return undefined;
+          const clip = element("clipPath");
+          clip.append(element("path", { d: clipPathD }));
+          content.setAttribute("clip-path", reference(defs, clip));
+        } else {
+          return undefined;
+        }
       }
 
       for (const entry of children) {
@@ -221,6 +397,23 @@ function nativeSvg(scene: Scene, source: Layer) {
       }
 
       group.append(content);
+    }
+
+    if (borderAboveChildren && !appendBorder()) return undefined;
+
+    if (outline !== undefined) {
+      const outlinePath = svgOutline(layer, -((outline.offset ?? 0) + outline.width / 2));
+
+      if (outlinePath === undefined) return undefined;
+      group.append(
+        element("path", {
+          d: outlinePath,
+          fill: "none",
+          stroke: outline.color,
+          "stroke-opacity": outline.opacity ?? 1,
+          "stroke-width": outline.width,
+        }),
+      );
     }
 
     if (!group.childElementCount) group.append(element("path", { d, fill: "none" }));

@@ -31,6 +31,7 @@ import {
   type SlotOverrides,
 } from "./model.ts";
 import { styleShift } from "./flow-styles.ts";
+import { canStyleLayer, isFillEnabled, svgGroupIds } from "./svg-group.ts";
 import { visibleOutline } from "./outline.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import type { DesignFile } from "./pages.ts";
@@ -820,7 +821,13 @@ const defaultFreeLayout: FrameLayout = {
 };
 
 /** Check that a new override applies to its slot now. Stored overrides may wait for a fitting slot. */
-function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
+function validSlotOverride(
+  target: Layer,
+  value: SlotOverrides,
+  svgGroups?: ReadonlySet<LayerId>,
+): boolean {
+  const plainGroup = !canStyleLayer(target, svgGroups);
+
   if (
     target.kind !== "Text" &&
     (value.text !== undefined || value.typography !== undefined || value.textStroke !== undefined)
@@ -833,12 +840,12 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
   if (
     value.radius !== undefined &&
     !Predicate.isNumber(value.radius) &&
-    (target.group === true || (target.kind !== "Frame" && target.kind !== "Rectangle"))
+    (plainGroup || (target.kind !== "Frame" && target.kind !== "Rectangle"))
   )
     return false;
 
   if (
-    target.group === true &&
+    plainGroup &&
     (value.fill !== undefined ||
       value.border !== undefined ||
       value.outline !== undefined ||
@@ -891,7 +898,7 @@ function normalizedStack(stack: Layer["fillStack"]) {
 function sameFill(a: Layer, b: Layer): boolean {
   return (
     Equal.equals(a.fill, b.fill) &&
-    (a.fillEnabled ?? true) === (b.fillEnabled ?? true) &&
+    isFillEnabled(a) === isFillEnabled(b) &&
     (a.fillOpacity ?? 1) === (b.fillOpacity ?? 1) &&
     (a.fillBlendMode ?? "normal") === (b.fillBlendMode ?? "normal") &&
     a.fillToken === b.fillToken &&
@@ -1451,7 +1458,9 @@ function capture(
   node: Layer,
   source: Layer | undefined,
   existing: SlotOverrides,
+  svgGroups?: ReadonlySet<LayerId>,
 ): SlotOverrides {
+  const stylable = canStyleLayer(node, svgGroups);
   let result = existing;
   const current = alignTokens(node, before);
   const own = source === undefined ? node : alignTokens(node, source);
@@ -1488,7 +1497,7 @@ function capture(
   const fill = Struct.pick(node, paints);
 
   if (
-    node.group !== true &&
+    stylable &&
     (!Equal.equals(Struct.pick(before, paints), Struct.pick(current, paints)) ||
       !sameLinks(before, node, ["fillOpacity"]))
   ) {
@@ -1528,7 +1537,7 @@ function capture(
         : { ...result, exports: node.exports ?? [] };
   }
 
-  if (node.group !== true && !Equal.equals(before.border, current.border)) {
+  if (stylable && !Equal.equals(before.border, current.border)) {
     result =
       source !== undefined && sameBorder(own.border, source.border)
         ? Struct.omit(result, ["border"])
@@ -1558,7 +1567,7 @@ function capture(
     );
   }
 
-  if (node.group !== true && !Equal.equals(before.outline, current.outline)) {
+  if (stylable && !Equal.equals(before.outline, current.outline)) {
     result =
       source !== undefined && sameOutline(own.outline, source.outline)
         ? Struct.omit(result, ["outline"])
@@ -1566,7 +1575,7 @@ function capture(
   }
 
   if (
-    node.group !== true &&
+    stylable &&
     (!Equal.equals(before.shadows ?? [], current.shadows ?? []) ||
       (before.shadowType ?? "box") !== (node.shadowType ?? "box"))
   ) {
@@ -1582,14 +1591,14 @@ function capture(
           };
   }
 
-  if (node.group !== true && !Equal.equals(before.filters ?? [], node.filters ?? [])) {
+  if (stylable && !Equal.equals(before.filters ?? [], node.filters ?? [])) {
     result =
       source !== undefined && Equal.equals(node.filters ?? [], source.filters ?? [])
         ? Struct.omit(result, ["filters"])
         : { ...result, filters: node.filters ?? [] };
   }
 
-  if (node.group !== true && !sameOtherStyles(before, node)) {
+  if (stylable && !sameOtherStyles(before, node)) {
     if (source !== undefined && sameOtherStyles(node, source)) {
       result = Struct.omit(result, ["otherStyles"]);
     } else {
@@ -1671,6 +1680,7 @@ export function overridesForEdits(
   stored: SlotOverrides,
   root: boolean,
   container?: Layer,
+  svgGroups?: ReadonlySet<LayerId>,
 ): SlotOverrides | undefined {
   // An instance moves a layer along with its own margins and translations.
   const shift = root
@@ -1681,7 +1691,7 @@ export function overridesForEdits(
   const current = alignTokens({ ...now, x: now.x - shift.x, y: now.y - shift.y }, shown);
 
   const own = [
-    ...(now.group === true ? heldGroupFields : heldFields),
+    ...(canStyleLayer(now, svgGroups) ? heldFields : heldGroupFields),
     ...(root ? placedFields : []),
     // A text layer that nobody renamed takes its name from its words.
     ...(now.kind === "Text" && now.name === nameFromText(now.text) ? (["name"] as const) : []),
@@ -1696,11 +1706,16 @@ export function overridesForEdits(
   )
     return undefined;
 
-  return capture(shown, now, undefined, stored);
+  return capture(shown, now, undefined, stored, svgGroups);
 }
 
-function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
+function resolve(
+  node: Layer,
+  override: SlotOverrides | undefined,
+  svgGroups?: ReadonlySet<LayerId>,
+): Layer {
   if (!override) return node;
+  const stylable = canStyleLayer(node, svgGroups);
 
   const {
     fill,
@@ -1730,7 +1745,7 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   }
 
   // The opacity link belongs to the overridden fill. Without one it would drive the main fill.
-  if (fill && node.group !== true)
+  if (fill && stylable)
     result = overrideLinks({ ...Struct.omit(result, paints), ...fill }, override, ["fillOpacity"]);
 
   if (typography && node.kind === "Text")
@@ -1751,7 +1766,7 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (exports !== undefined) result = { ...result, exports };
 
-  if (border !== undefined && result.group !== true) {
+  if (border !== undefined && stylable) {
     result = border === null ? Struct.omit(result, ["border"]) : { ...result, border };
   }
 
@@ -1759,18 +1774,18 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = textStroke === null ? Struct.omit(result, ["textStroke"]) : { ...result, textStroke };
   }
 
-  const fits = result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle");
+  const fits = stylable && (result.kind === "Frame" || result.kind === "Rectangle");
 
   if (radius !== undefined && (fits || Predicate.isNumber(radius))) result = { ...result, radius };
 
   if (radius !== undefined || radiusLinks.some((key) => hasLink(override, key)))
     result = overrideLinks(result, override, radiusLinks);
 
-  if (outline !== undefined && result.group !== true) {
+  if (outline !== undefined && stylable) {
     result = outline === null ? Struct.omit(result, ["outline"]) : { ...result, outline };
   }
 
-  if (shadows !== undefined && result.group !== true) {
+  if (shadows !== undefined && stylable) {
     const withoutShadows = Struct.omit(result, ["shadows", "shadowType"]);
 
     result =
@@ -1779,11 +1794,11 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
         : { ...withoutShadows, shadows: shadows.shadows, shadowType: shadows.shadowType };
   }
 
-  if (filters !== undefined && result.group !== true) {
+  if (filters !== undefined && stylable) {
     result = { ...result, filters };
   }
 
-  if (otherStyles !== undefined && result.group !== true) {
+  if (otherStyles !== undefined && stylable) {
     const withoutExtra = Struct.omit(result, ["otherStyles", "otherStylesDisabled"]);
 
     if (Object.keys(otherStyles.otherStyles).length === 0) {
@@ -1835,13 +1850,14 @@ function collectOverrides(
   }
 
   const next: Record<LayerId, SlotOverrides> = { ...branch[0]?.overrides };
+  const svgGroups = svgGroupIds(branch);
 
   for (const node of instanceStructure(branch)) {
     const prior = before.get(node.id);
 
     if (!prior) continue;
     const slot = node.sourceNodeId ?? main.id;
-    const value = capture(prior, node, sourceBySlot.get(slot), next[slot] ?? {});
+    const value = capture(prior, node, sourceBySlot.get(slot), next[slot] ?? {}, svgGroups);
 
     if (Object.keys(value).length === 0) delete next[slot];
     else next[slot] = value;
@@ -2378,6 +2394,7 @@ function cloneInstance(
   const kept = new Set<OldContentSlot>();
   const ids = new Map<LayerId, LayerId>();
   const skipSourceDescendants = new Set<LayerId>();
+  const sourceSvgGroups = svgGroupIds(source);
   const result: Layer[] = [];
   const hasOverrides = Object.keys(overrides).length > 0;
 
@@ -2432,7 +2449,8 @@ function cloneInstance(
     };
 
     const child = old?.slotId ? { ...baseChild, slotId: old.slotId } : baseChild;
-    const own = resolve(child, overrides[slot]);
+    const childSvgGroups = sourceSvgGroups.has(layer.id) ? new Set([child.id]) : undefined;
+    const own = resolve(child, overrides[slot], childSvgGroups);
 
     if (overrides[slot]?.otherStyles === undefined) result.push(own);
     else {
@@ -2979,19 +2997,24 @@ function withShownValue(
   return property satisfies never;
 }
 
-function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverrides {
+function withoutLostColorLinks(
+  value: SlotOverrides,
+  layer: Layer,
+  svgGroups?: ReadonlySet<LayerId>,
+): SlotOverrides {
   const { fill, border, outline, textStroke, shadows, typography, runs } = value;
+  const stylable = canStyleLayer(layer, svgGroups);
   let next = value;
 
-  if (fill !== undefined && layer.group !== true && lostFillColorLinks(fill, layer))
+  if (fill !== undefined && stylable && lostFillColorLinks(fill, layer))
     next = { ...next, fill: Struct.pick(layer, paints) };
 
-  if (border != null && layer.group !== true && lostBorderColorLinks(border, layer.border))
+  if (border != null && stylable && lostBorderColorLinks(border, layer.border))
     next = { ...next, border: layer.border ?? null };
 
   if (
     outline?.colorToken !== undefined &&
-    layer.group !== true &&
+    stylable &&
     layer.outline?.colorToken !== outline.colorToken
   )
     next = { ...next, outline: layer.outline ?? null };
@@ -3003,11 +3026,7 @@ function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverride
   )
     next = { ...next, textStroke: layer.textStroke ?? null };
 
-  if (
-    shadows !== undefined &&
-    layer.group !== true &&
-    lostShadowColorLinks(shadows.shadows, layer.shadows)
-  )
+  if (shadows !== undefined && stylable && lostShadowColorLinks(shadows.shadows, layer.shadows))
     next = {
       ...next,
       shadows: {
@@ -3030,9 +3049,13 @@ function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverride
 }
 
 /** The layer already shows the last value of a token it lost, so the override takes that value. */
-function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
+function withoutLostToken(
+  value: SlotOverrides,
+  layer: Layer,
+  svgGroups?: ReadonlySet<LayerId>,
+): SlotOverrides {
   const { typography, numberBindings, tokenBindings } = value;
-  let next = withoutLostColorLinks(value, layer);
+  let next = withoutLostColorLinks(value, layer, svgGroups);
 
   if (
     typography?.typographyToken !== undefined &&
@@ -3047,13 +3070,13 @@ function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
       (key) =>
         numberBindings?.[key] !== undefined &&
         layer.numberBindings?.[key] === undefined &&
-        numberValue(layer, key) !== undefined,
+        numberValue(layer, key, svgGroups) !== undefined,
     ),
     ...slotLinks.filter(
       (key) =>
         tokenBindings?.[key] !== undefined &&
         layer.tokenBindings?.[key] === undefined &&
-        canBindTokenProperty(layer, key),
+        canBindTokenProperty(layer, key, svgGroups),
     ),
   ];
 
@@ -3108,7 +3131,7 @@ export function dropLostOverrideShaderLinks(file: DesignFile): DesignFile {
 function repairOverrides(
   file: DesignFile,
   concerns: (value: SlotOverrides) => boolean,
-  repair: (value: SlotOverrides, layer: Layer) => SlotOverrides,
+  repair: (value: SlotOverrides, layer: Layer, svgGroups: ReadonlySet<LayerId>) => SlotOverrides,
 ): DesignFile {
   const roots = file.pages.flatMap((page) =>
     page.layers.filter((layer) => Object.values(layer.overrides ?? {}).some(concerns)),
@@ -3125,6 +3148,7 @@ function repairOverrides(
 
   for (const root of roots) {
     const branch = branchOf(root.id);
+    const svgGroups = branch === undefined ? new Set<LayerId>() : svgGroupIds(branch);
 
     const slots = new Map(
       (branch === undefined ? [] : instanceStructure(branch)).map((layer) => [
@@ -3141,7 +3165,7 @@ function repairOverrides(
     for (const [key, value] of Object.entries(root.overrides ?? {})) {
       const slot = LayerId.make(key);
       const layer = slots.get(slot);
-      const kept = layer === undefined ? value : repair(value, layer);
+      const kept = layer === undefined ? value : repair(value, layer, svgGroups);
       next[slot] = kept;
       changed ||= kept !== value;
     }
@@ -3700,8 +3724,10 @@ function edit(
             ? undefined
             : instanceStructure(branch).find((child) => child.sourceNodeId === slot);
 
-      if (!target || !validSlotOverride(target, value)) return undefined;
-      const next = resolve(target, value);
+      const branchSvgGroups = branch === undefined ? undefined : svgGroupIds(branch);
+
+      if (!target || !validSlotOverride(target, value, branchSvgGroups)) return undefined;
+      const next = resolve(target, value, branchSvgGroups);
       const variables = new Set(file.numberVariables?.map((variable) => variable.id));
       const tokens = new Map(file.themeTokens?.map((token) => [token.id, token.kind]));
 

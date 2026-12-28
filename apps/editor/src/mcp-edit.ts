@@ -24,6 +24,7 @@ import {
   lostEditReason,
   parentsFirst,
   settleEdit,
+  svgGroupIds,
   newLayer,
   updatedIds,
   type Command,
@@ -575,6 +576,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const { updates } = call.arguments;
       const byId = new Map(sheet.layers.map((item) => [item.id, item]));
       const modes = layerModes(sheet.layers, file.themeMode);
+      const svgGroups = svgGroupIds(sheet.layers);
 
       for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
         const layer = yield* lookup(id);
@@ -587,6 +589,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
           outer,
           file,
           modes.get(id) ?? file.themeMode ?? null,
+          svgGroups.has(id),
         );
 
         edits.set(id, { ...edits.get(id), ...patch });

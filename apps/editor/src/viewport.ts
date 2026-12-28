@@ -2,7 +2,6 @@ import { Struct } from "effect";
 import {
   applyMatrix,
   clampZoom,
-  dropShadows,
   layerMatrix,
   totalLayerBlur,
   type Box,
@@ -169,42 +168,20 @@ function paintedLayerBounds(layer: Layer): Box {
 function uprightBounds(layer: Layer): Box {
   const base = exportBounds(layer);
   const blurPad = totalLayerBlur(layer.filters) * 3;
-
-  // Filters run in order, so each drop shadow also follows the shadows before it.
-  if (layer.shadowType === "drop") {
-    let painted = base;
-
-    for (const shadow of dropShadows(layer)) {
-      const reach = shadow.blur * 3;
-
-      painted = mergeBounds(painted, {
-        x: painted.x + shadow.x - reach,
-        y: painted.y + shadow.y - reach,
-        width: painted.width + reach * 2,
-        height: painted.height + reach * 2,
-      });
-    }
-
-    return {
-      x: painted.x - blurPad,
-      y: painted.y - blurPad,
-      width: painted.width + blurPad * 2,
-      height: painted.height + blurPad * 2,
-    };
-  }
-
   let left = base.x - blurPad;
   let top = base.y - blurPad;
   let right = base.x + base.width + blurPad;
   let bottom = base.y + base.height + blurPad;
 
-  for (const shadow of layer.shadows ?? []) {
-    if (!shadow.visible || shadow.inset) continue;
-    const reach = shadow.blur * 3 + Math.max(0, shadow.spread);
-    left = Math.min(left, base.x + shadow.x - reach);
-    top = Math.min(top, base.y + shadow.y - reach);
-    right = Math.max(right, base.x + base.width + shadow.x + reach);
-    bottom = Math.max(bottom, base.y + base.height + shadow.y + reach);
+  if (layer.shadowType !== "drop") {
+    for (const shadow of layer.shadows ?? []) {
+      if (!shadow.visible || shadow.inset) continue;
+      const reach = shadow.blur * 3 + Math.max(0, shadow.spread);
+      left = Math.min(left, layer.x + shadow.x - reach - blurPad);
+      top = Math.min(top, layer.y + shadow.y - reach - blurPad);
+      right = Math.max(right, layer.x + layer.width + shadow.x + reach + blurPad);
+      bottom = Math.max(bottom, layer.y + layer.height + shadow.y + reach + blurPad);
+    }
   }
 
   return { x: left, y: top, width: right - left, height: bottom - top };
