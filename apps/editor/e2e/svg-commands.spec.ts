@@ -1,13 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { Effect, Struct } from "effect";
-import { randomFrom } from "../../../packages/core/src/random-layers.ts";
+import { randomFrom, type Random } from "../../../packages/core/src/random-layers.ts";
 import { commands, type CommandId } from "../src/commands.ts";
 import { selectLayer } from "./color-picker-page.ts";
 import { inTurn } from "./in-turn.ts";
 import { savedText } from "./menu.ts";
-
-test.use({ viewport: { width: 1484, height: 1066 } });
 
 /** Commands that change the selection. Both pages follow the same way through the layers. */
 const ways = [
@@ -43,6 +41,7 @@ const groupLook = [
   "fill",
   "fillEnabled",
   "fillOpacity",
+  "fillStack",
   "border",
   "outline",
   "shadows",
@@ -50,10 +49,19 @@ const groupLook = [
   "drawing",
 ] as const;
 
+/** Styles that an ordinary group could not even store in the first version of SVG styles. */
 const styles: Partial<Layer> = {
   fillEnabled: true,
-  fill: "#ffeecc",
-  radius: 12,
+  fill: {
+    kind: "linear",
+    angle: 90,
+    stops: [
+      { color: "#ffeecc", position: 0, opacity: 1 },
+      { color: "#0f766e", position: 100, opacity: 1 },
+    ],
+  },
+  fillStack: { above: [{ fill: "#6346ed", fillEnabled: true, fillOpacity: 0.3 }], below: [] },
+  radius: { topLeft: 20, topRight: 20, bottomRight: 0, bottomLeft: 0 },
   border: { width: 4, color: "#cc3300", placement: "outside", enabled: true },
   outline: { width: 2, color: "#0000ff", offset: 3, enabled: true },
   shadows: [
@@ -153,6 +161,19 @@ function structure(layers: readonly Layer[]) {
 
 const keys = [...edits.map(({ keys: all }) => chord(all)), ...nudges];
 
+/** Names of one to three layers in the same parent, since most commands need that. */
+function siblings(random: Random, layers: readonly Layer[]): ReadonlySet<string> {
+  const inside = layers.filter(({ parent }) => parent !== null);
+  const first = random.pick(random.chance(0.8) && inside.length > 0 ? inside : layers);
+
+  const names = layers.flatMap(({ name, parent }) => (parent === first?.parent ? [name] : []));
+
+  return new Set([
+    first?.name ?? "Icon",
+    ...Array.from({ length: random.below(3) }, () => random.pick(names) ?? "Icon"),
+  ]);
+}
+
 /** What has to come first for a command to have something to act on. */
 const leads = {
   undo: ["ArrowLeft"],
@@ -172,9 +193,20 @@ const parts = 8;
 for (let part = 0; part < parts; part += 1) {
   test(
     "every command does the same in a styled SVG as in a plain one, part " + String(part + 1),
-    async ({ page, context }) => {
-      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-      const plain = await context.newPage();
+    async ({ browser }) => {
+      // Pages of one context would save their files in the same place.
+      const contexts = await Promise.all(
+        ["styled", "plain"].map(() =>
+          browser.newContext({
+            viewport: { width: 1484, height: 1066 },
+            permissions: ["clipboard-read", "clipboard-write"],
+          }),
+        ),
+      );
+
+      const [page, plain] = await Promise.all(contexts.map((context) => context.newPage()));
+
+      if (page === undefined || plain === undefined) throw new Error("Expected two pages");
       const pages = [page, plain];
       const random = randomFrom((part + 1) * 7919);
 
@@ -203,12 +235,7 @@ for (let part = 0; part < parts; part += 1) {
         }
 
         const before = await saved(page);
-        const names = [...new Set(before.map(({ name }) => name))];
-
-        const chosen = new Set(
-          Array.from({ length: random.below(3) + 1 }, () => random.pick(names) ?? "Icon"),
-        );
-
+        const chosen = siblings(random, before);
         const lead = leadOf.get(key) ?? [];
         const way = random.chance(0.3) ? [keyOf(random.pick(ways) ?? "select-all")] : [];
         const pressed = [...way, ...lead, key];
@@ -231,12 +258,14 @@ for (let part = 0; part < parts; part += 1) {
 
         const now = structure(await saved(page));
         expect(now, done.join(", ")).toEqual(structure(await saved(plain)));
+        await expect(page.locator("output.status")).not.toHaveText("Invalid edit");
 
         if (JSON.stringify(now) !== JSON.stringify(structure(before))) changing.push(key);
       });
 
       // Not every command acts on every selection, but many do.
       expect(changing.length).toBeGreaterThan(own.length / 6);
+      await Promise.all(contexts.map((context) => context.close()));
     },
   );
 }
