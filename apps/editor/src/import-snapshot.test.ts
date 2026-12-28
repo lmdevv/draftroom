@@ -1215,6 +1215,41 @@ describe("convertSnapshotDocument", () => {
     expect(imported.omissions).toContain("pictures from other sites");
   });
 
+  it("converts thousands of texts in one line without a pause", async () => {
+    const encoded = Effect.runSync(
+      encodeWebSnapshot({
+        version: webSnapshotClipboardVersion,
+        mode: "element",
+        title: "One line",
+        viewportWidth: 1_440,
+        contentHeight: 40,
+        htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+        htmlBackgroundImage: "none",
+        omissions: [],
+        body: {
+          kind: "element",
+          tagName: "P",
+          rect: { x: 0, y: 0, width: 1_440, height: 40 },
+          style: makeStyle(),
+          children: Array.from({ length: 4_000 }, (_, index) => ({
+            kind: "text" as const,
+            text: `Word ${String(index)} `,
+            rect: { x: 0, y: 0, width: 1_440, height: 24 },
+            style: makeStyle(),
+          })),
+        },
+      }),
+    );
+
+    const from = performance.now();
+    const { layers } = await Effect.runPromise(importClipboardSnapshot(encoded, freshIds()));
+
+    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(layers.some((layer) => layer.kind === "Text" && layer.text.includes("Word 3999"))).toBe(
+      true,
+    );
+  });
+
   it("cleans hostile clipboard snapshots and rejects malformed payloads", async () => {
     const hostileDoc: WebSnapshotDocument = {
       version: webSnapshotClipboardVersion,
