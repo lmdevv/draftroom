@@ -115,6 +115,7 @@ export function isImportTag(tag: string) {
 export const reactAttributes: ReadonlyMap<string, string> = new Map([
   ["defaultValue", "value"],
   ["defaultChecked", "checked"],
+  ["autoComplete", "autocomplete"],
   ["htmlFor", "for"],
   ["colSpan", "colspan"],
   ["rowSpan", "rowspan"],

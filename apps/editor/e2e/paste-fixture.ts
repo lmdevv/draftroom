@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { differentShare } from "./compare-pixels.ts";
 import { savedText } from "./menu.ts";
 
 /** Draw markup with nothing but Chromium, on a page without margins of its own. */
@@ -163,4 +164,57 @@ export function wordDifferences(want: Words, got: Words, tolerance = 4): readonl
     found.push(`height: want ${want.height.toFixed(1)}, got ${got.height.toFixed(1)}`);
 
   return found;
+}
+
+/** The layer that a paste into an empty document adds. */
+export const canvasRoot = ".camera [data-id]";
+
+/** Text styles that both sides have, so that only the layout is compared. */
+export const font = "font:16px/24px Arial,sans-serif;color:#111827";
+
+/** A white box of a given width around the markup of a case. */
+export const sheet = (inner: string) =>
+  `<div style="width:420px;padding:20px;background:#ffffff;${font}">${inner}</div>`;
+
+/** The editor, and a page beside it for Chromium. */
+export async function twoPages(page: Page) {
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.goto("/");
+  const chromium = await page.context().newPage();
+  await chromium.setViewportSize({ width: 1484, height: 1066 });
+  await page.bringToFront();
+
+  return chromium;
+}
+
+/** What a reader notices, and the outer size to half a pixel. */
+export async function compared(chromium: Page, page: Page) {
+  const want = await readWords(chromium, "#case > *");
+  const got = await readWords(page, canvasRoot);
+  const found = [...wordDifferences(want, got, 1)];
+
+  if (Math.abs(want.width - got.width) > 0.5)
+    found.push(`width: want ${String(want.width)}, got ${String(got.width)}`);
+
+  if (Math.abs(want.height - got.height) > 0.5)
+    found.push(`height: want ${String(want.height)}, got ${String(got.height)}`);
+
+  return found;
+}
+
+/** Share of the pixels that the canvas draws in another way than Chromium. */
+export async function pictureShare(chromium: Page, page: Page) {
+  await page.keyboard.press("Shift+Escape");
+  await page.mouse.move(1400, 1000);
+  const want = await chromium.locator("#case > *").boundingBox();
+  const got = await page.locator(canvasRoot).first().boundingBox();
+
+  if (want === null || got === null) return 1;
+  const size = { width: Math.round(want.width), height: Math.round(want.height) };
+
+  return differentShare(
+    page,
+    await chromium.screenshot({ clip: { x: want.x, y: want.y, ...size } }),
+    await page.screenshot({ clip: { x: got.x, y: got.y, ...size } }),
+  );
 }

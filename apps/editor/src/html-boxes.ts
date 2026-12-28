@@ -39,7 +39,7 @@ export function hasPageBox(element: Element): boolean {
   return (
     element.matches(spaced) ||
     style.includes("min-height") ||
-    (sizedStyle.test(style) && paddedStyle.test(style))
+    (sizedStyle.test(style) && (paddedStyle.test(style) || element.matches("input,textarea")))
   );
 }
 
@@ -115,6 +115,38 @@ function settleMargins({ style }: HTMLElement, css: CSSStyleDeclaration) {
     )
       style.setProperty(side, drawn);
   }
+}
+
+/**
+ * Chromium draws the border of a field set through the middle of its legend. The border of a layer
+ * is at its edge, so the upper half of the legend becomes room above it.
+ */
+export function settleFieldset(fieldset: HTMLElement, drawing: Drawing): void {
+  const legend = Array.from(fieldset.children).find(({ tagName }) => tagName === "LEGEND");
+  const css = drawing.css(fieldset);
+  const box = drawing.box(fieldset);
+  const high = legend === undefined ? undefined : drawing.box(legend)?.height;
+
+  if (css === undefined || box === undefined || high === undefined) return;
+  const above = Math.max(0, (high - pixelsOf(css.borderTopWidth)) / 2);
+
+  if (legend === undefined || css.display !== "block" || above === 0) return;
+  const before = fieldset.previousElementSibling;
+  const upper = before === null ? undefined : drawing.box(before);
+  const margin = upper === undefined ? pixelsOf(css.marginTop) : box.top - upper.bottom;
+  fieldset.style.marginTop = px(Math.max(0, margin) + above);
+
+  if (pixelLength.test(fieldset.style.height)) fieldset.style.height = px(box.height - above);
+
+  // The browser draws a groove of two pixels, which becomes a line of one.
+  const line = pixelsOf(css.borderTopWidth);
+  const thinner = /border[\w-]*\s*:/i.test(fieldset.getAttribute("style") ?? "") ? 0 : line - 1;
+  const paddings = [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft];
+  fieldset.style.padding = paddings.map((side) => px(pixelsOf(side) + thinner)).join(" ");
+  fieldset.style.rowGap = css.paddingTop;
+
+  if (legend instanceof HTMLElement)
+    legend.style.marginTop = px(-pixelsOf(css.paddingTop) - (line + high) / 2);
 }
 
 /**

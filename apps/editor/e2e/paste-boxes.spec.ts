@@ -1,65 +1,20 @@
-import { expect, test, type Page } from "@playwright/test";
-import { differentShare } from "./compare-pixels.ts";
+import { expect, test } from "@playwright/test";
 import { inOrder } from "./mcp-client.ts";
 import {
+  canvasRoot,
+  compared,
   drawInChromium,
+  font,
   pasteAlone,
-  readWords,
+  pictureShare,
+  sheet,
   statusOf,
-  wordDifferences,
+  twoPages,
 } from "./paste-fixture.ts";
 import { diceOf } from "./placement-cases.ts";
 import { compileTailwind4 } from "./tailwind-helper.ts";
 
-const canvasRoot = ".camera [data-id]";
-
-const font = "font:16px/24px Arial,sans-serif;color:#111827";
-
-const sheet = (inner: string) =>
-  `<div style="width:420px;padding:20px;background:#ffffff;${font}">${inner}</div>`;
-
 test.describe.configure({ mode: "parallel" });
-
-async function twoPages(page: Page) {
-  await page.setViewportSize({ width: 1484, height: 1066 });
-  await page.goto("/");
-  const chromium = await page.context().newPage();
-  await chromium.setViewportSize({ width: 1484, height: 1066 });
-  await page.bringToFront();
-
-  return chromium;
-}
-
-/** What a reader notices, and the outer size to half a pixel. */
-async function compared(chromium: Page, page: Page) {
-  const want = await readWords(chromium, "#case > *");
-  const got = await readWords(page, canvasRoot);
-  const found = [...wordDifferences(want, got, 1)];
-
-  if (Math.abs(want.width - got.width) > 0.5)
-    found.push(`width: want ${String(want.width)}, got ${String(got.width)}`);
-
-  if (Math.abs(want.height - got.height) > 0.5)
-    found.push(`height: want ${String(want.height)}, got ${String(got.height)}`);
-
-  return found;
-}
-
-async function pictureShare(chromium: Page, page: Page) {
-  await page.keyboard.press("Shift+Escape");
-  await page.mouse.move(1400, 1000);
-  const want = await chromium.locator("#case > *").boundingBox();
-  const got = await page.locator(canvasRoot).first().boundingBox();
-
-  if (want === null || got === null) return 1;
-  const size = { width: Math.round(want.width), height: Math.round(want.height) };
-
-  return differentShare(
-    page,
-    await chromium.screenshot({ clip: { x: want.x, y: want.y, ...size } }),
-    await page.screenshot({ clip: { x: got.x, y: got.y, ...size } }),
-  );
-}
 
 const cases = [
   { name: "padding outside of a width", html: sheet("<div>one1</div>") },

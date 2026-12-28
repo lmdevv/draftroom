@@ -23,6 +23,9 @@ const unsupportedTags = new Set([
   "VIDEO",
 ]);
 
+/** Whether an element stays out of the document together with everything in it. */
+export const isLeftOut = (tag: string): boolean => silentTags.has(tag) || unsupportedTags.has(tag);
+
 const replaced = new Set(["BUTTON", "IMG", "INPUT", "METER", "PROGRESS", "SELECT", "TEXTAREA"]);
 
 /** Old elements that only stand for a style. */
@@ -32,6 +35,8 @@ const oldTags: ReadonlyMap<string, readonly (readonly [string, string])[]> = new
   ["STRIKE", [["text-decoration-line", "line-through"]]],
   ["TT", [["font-family", "monospace"]]],
 ]);
+
+const blockTags = new Set(["CENTER", "DIALOG", "HGROUP", "SEARCH"]);
 
 const oldSizes = ["10px", "13px", "16px", "18px", "24px", "32px", "48px"] as const;
 
@@ -55,12 +60,37 @@ export function isLifted({ style }: HTMLElement | SVGElement): boolean {
   return style.position === "absolute" || style.position === "fixed";
 }
 
+/** Whether an element draws nothing, so that the text around it does not notice it. */
+export const isUnseen = (element: Element): boolean =>
+  element.hasAttribute("hidden") ||
+  (element instanceof HTMLElement && element.style.display === "none");
+
+/** Whether a node stands in the lines of its parent or draws nothing between them. */
+export const flowsInLines = (node: Node): boolean =>
+  node instanceof Text || (node instanceof Element && (isInlineLevel(node) || isUnseen(node)));
+
+const secretName =
+  /passw|passcode|passphrase|\bpwd\b|secret|one-time-code|\botp\b|\bcvc\b|\bcvv\b|cc-csc/i;
+
+/** Whether a field holds a secret, also while a button of the page shows it as plain text. */
+function isSecret(field: HTMLInputElement): boolean {
+  const type = (field.getAttribute("type") ?? "").toLowerCase();
+
+  if (type === "password") return true;
+
+  return (
+    ["", "number", "tel", "text"].includes(type) &&
+    ["autocomplete", "name", "id"].some((name) => secretName.test(field.getAttribute(name) ?? ""))
+  );
+}
+
 /**
  * Show a password field without its password. The number of dots never follows its length. A field
  * with a hint shows the hint, and an empty field stays empty.
  */
 export function maskPasswords(root: ParentNode): void {
-  for (const field of root.querySelectorAll<HTMLInputElement>('input[type="password" i]')) {
+  for (const field of root.querySelectorAll("input")) {
+    if (!isSecret(field)) continue;
     field.setAttribute("type", "text");
 
     const empty = (field.getAttribute("value") ?? "") === "";
@@ -85,6 +115,13 @@ function applyValues(root: ParentNode): void {
 
     chosen?.setAttribute("selected", "");
   }
+}
+
+/** A page shows these after a click. Until then they are there, but nobody sees them. */
+function hideClosed(root: DocumentFragment): void {
+  for (const element of root.querySelectorAll("dialog:not([open]),[popover]"))
+    if (element.parentNode !== root || root.childElementCount > 1)
+      element.toggleAttribute("hidden", true);
 }
 
 function rename(element: HTMLElement, tag: "div" | "span"): HTMLElement {
@@ -125,7 +162,9 @@ const isReference = (tag: string) => isCloneTag(tag) || isInstanceTag(tag) || is
 export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
   let skipped = false;
   maskPasswords(root);
-  applyValues(root);
+  hideClosed(root);
+
+  if (code) applyValues(root);
 
   for (const element of Array.from(root.querySelectorAll("*"))) {
     if (!root.contains(element) || element instanceof SVGElement) continue;
@@ -133,6 +172,9 @@ export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
 
     // A browser never draws a hidden field, so its value stays out without a message.
     const hiddenField = element instanceof HTMLInputElement && element.type === "hidden";
+
+    // The browser draws a shadow root, but parsed markup only has its template.
+    if (tag === "TEMPLATE" && element.matches("[shadowrootmode],[shadowroot]")) skipped = true;
 
     if (hiddenField || silentTags.has(tag)) {
       element.remove();
@@ -154,7 +196,7 @@ export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
       continue;
     }
 
-    rename(element, tag === "CENTER" || tag === "HGROUP" || tag === "SEARCH" ? "div" : "span");
+    rename(element, blockTags.has(tag) ? "div" : "span");
   }
 
   const comments = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
@@ -165,10 +207,8 @@ export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
   for (const comment of found) comment.parentNode?.removeChild(comment);
   root.normalize();
 
-  if (code) return skipped;
-
   // The importer reads these from the element itself. An outer element comes before an inner one.
-  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+  for (const element of root.querySelectorAll<HTMLElement>(code ? '[dir="rtl"]' : "*")) {
     if (!(element instanceof HTMLElement)) continue;
     const { parentElement: parent, style } = element;
     const direction = style.direction || (element.getAttribute("dir") ?? "").toLowerCase();
@@ -179,12 +219,15 @@ export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
       if (["", "start"].includes(style.textAlign)) style.textAlign = "right";
     }
 
+    if (code) continue;
     const written = parent?.style.whiteSpace ?? "";
     const kept = written === "" && parent?.tagName === "PRE" ? "pre" : written;
 
     if (kept.startsWith("pre") && style.whiteSpace === "" && !isInlineLevel(element))
       style.whiteSpace = kept;
   }
+
+  if (code) return skipped;
 
   // From the inside out, so a block makes blocks of all the inline elements around it.
   for (const element of Array.from(root.querySelectorAll<HTMLElement>("*")).toReversed()) {

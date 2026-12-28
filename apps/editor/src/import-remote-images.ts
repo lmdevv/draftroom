@@ -2,7 +2,7 @@ import { Effect, Option, Result, Schema } from "effect";
 import { ImageFill } from "@draftroom/core";
 import { decodeHeicBytes, isHeicDataUrl, parseHeicDataUrl } from "./heic.ts";
 import { splitCssList } from "./import-code-fills.ts";
-import { isImportTag } from "./html-tags.ts";
+import { isLeftOut } from "./html-clean.ts";
 import { readImage } from "./import-image.ts";
 
 const hostFetchPath = "/api/fetch-image";
@@ -313,7 +313,7 @@ function extractHtmlImageUrls(source: string): readonly string[] {
         continue;
       }
 
-      if (!(child instanceof HTMLElement) || !isImportTag(child.tagName)) continue;
+      if (!(child instanceof HTMLElement) || isLeftOut(child.tagName)) continue;
 
       if (child.tagName === "IMG") {
         const src = normalizeImageUrl(child.getAttribute("src") ?? "");

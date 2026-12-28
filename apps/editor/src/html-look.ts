@@ -6,9 +6,11 @@ import {
   type ListNumbers,
 } from "@draftroom/page-snapshot";
 import { controlLook, flatLine, shadedLine } from "./control-look.ts";
-import { isInlineLevel, isLifted } from "./html-clean.ts";
+import { flowsInLines, isInlineLevel, isLifted, isUnseen } from "./html-clean.ts";
+import { settleFieldset } from "./html-boxes.ts";
 import type { Drawing } from "./html-drawing.ts";
 import { fillUp, type RowNotes } from "./html-rows.ts";
+import { inline } from "./html-tags.ts";
 import { parseTableStructure } from "./import-inline-flow.ts";
 import {
   layTable,
@@ -156,30 +158,49 @@ function bakeControl(
   if (hint !== undefined) notes.hints.set(element, hint);
 }
 
-/** Put inline content of a flexible frame into blocks, where its words stay together. */
-function wrapInline(element: HTMLElement, notes: RowNotes) {
-  let block: HTMLElement | undefined;
+/** Whether a node has words that stand in the lines of its parent, not in a control or a picture. */
+export const hasWords = (node: Node): boolean =>
+  node.textContent?.trim() !== "" &&
+  (node instanceof Text ||
+    (node instanceof HTMLElement &&
+      inline.has(node.tagName) &&
+      isInlineLevel(node) &&
+      !isUnseen(node)));
+
+/**
+ * Put inline content of a flexible frame into blocks, where its words stay together.
+ *
+ * @param wordsOnly - Leave pictures and controls that have no words beside them where they are.
+ */
+export function wrapInline(
+  element: HTMLElement,
+  notes: Pick<RowNotes, "fills">,
+  wordsOnly = false,
+): void {
+  const runs: ChildNode[][] = [[]];
 
   for (const child of Array.from(element.childNodes)) {
-    const flows = child instanceof Text || (child instanceof Element && isInlineLevel(child));
-
-    if (!flows || (child instanceof HTMLElement && isLifted(child))) {
-      block = undefined;
+    if (!flowsInLines(child) || (child instanceof HTMLElement && isLifted(child))) {
+      runs.push([]);
       continue;
     }
 
-    if (block === undefined) {
-      if (child.textContent.trim() === "" && !(child instanceof Element)) {
-        child.remove();
-        continue;
-      }
+    if (runs.at(-1)?.length === 0 && child instanceof Text && child.data.trim() === "")
+      child.remove();
+    else runs.at(-1)?.push(child);
+  }
 
-      block = element.ownerDocument.createElement("div");
-      child.before(block);
-      notes.fills.add(block);
-    }
+  for (const run of runs) {
+    const [first] = run;
 
-    block.append(child);
+    if (first === undefined || run.every((node) => node instanceof Element && isUnseen(node)))
+      continue;
+
+    if (wordsOnly && !run.some(hasWords)) continue;
+    const block = element.ownerDocument.createElement("div");
+    first.before(block);
+    block.append(...run);
+    notes.fills.add(block);
   }
 }
 
@@ -211,6 +232,56 @@ function linesOf(css: CSSStyleDeclaration | undefined): TablePart {
   };
 }
 
+/** A document holds grids with up to this many rows. */
+const mostRows = 1000;
+
+/** Cut a long table into grids that a document can hold, where no cell reaches over the cut. */
+function rowParts(
+  cells: readonly { readonly rowStart: number; readonly rowSpan: number }[],
+  count: number,
+): readonly { readonly from: number; readonly to: number }[] {
+  if (count <= mostRows) return [{ from: 0, to: count }];
+  const crossed = new Set<number>();
+
+  for (const { rowStart, rowSpan } of cells)
+    for (let row = rowStart; row < rowStart + rowSpan - 1; row += 1) crossed.add(row);
+  const parts: { readonly from: number; readonly to: number }[] = [];
+
+  for (let from = 0; from < count; from = parts.at(-1)?.to ?? count) {
+    let to = Math.min(count, from + mostRows);
+
+    while (to > from + 1 && crossed.has(to)) to -= 1;
+    parts.push({ from, to });
+  }
+
+  return parts;
+}
+
+/** Whether a table is as wide as the room that the page gives it, so that its words wrap there. */
+function fillsRoom(table: HTMLElement, drawing: Drawing): boolean {
+  const { parentElement: parent } = table;
+  const css = parent === null ? undefined : drawing.css(parent);
+  const box = drawing.box(table);
+  const outer = parent === null ? undefined : drawing.box(parent);
+
+  if (css === undefined || box === undefined || outer === undefined) return false;
+
+  const edges = ["padding-left", "padding-right", "border-left-width", "border-right-width"];
+
+  const inner = edges.reduce(
+    (room, name) => room - pixelsOf(css.getPropertyValue(name)),
+    outer.width,
+  );
+
+  if (box.width < inner - 1) return false;
+
+  // Without a width around it the table made the room, and nothing in it had to wrap.
+  for (let around = parent; around !== null; around = around.parentElement)
+    if ([around.style.width, around.style.maxWidth].some((value) => /\d/.test(value))) return true;
+
+  return drawing.bounded;
+}
+
 /** Turn a table into a grid with the tracks, lines and alignment that Chromium gave it. */
 function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
   const css = drawing.css(table);
@@ -223,11 +294,11 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
   const [spaceX = 0, spaceY = spaceX] = css.borderSpacing.split(" ").map(pixelsOf);
   const gapX = collapsed ? 0 : spaceX;
   const gapY = collapsed ? 0 : spaceY;
-  const parts = new Map<Element, TablePart>();
+  const drawnParts = new Map<Element, TablePart>();
 
   const partOf = (element: Element) => {
-    const known = parts.get(element) ?? linesOf(drawing.css(element));
-    parts.set(element, known);
+    const known = drawnParts.get(element) ?? linesOf(drawing.css(element));
+    drawnParts.set(element, known);
 
     return known;
   };
@@ -264,7 +335,10 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
 
   if (table.style.width === "" && /^\d+(?:\.\d+)?%?$/.test(attribute))
     table.style.width = attribute.endsWith("%") ? attribute : attribute + "px";
-  const sized = table.style.width !== "" && table.style.width !== "auto";
+  const full = fillsRoom(table, drawing);
+
+  if (full && ["", "auto"].includes(table.style.width)) notes.fills.add(table);
+  const sized = full || !["", "auto"].includes(table.style.width);
 
   const tall = places.some(
     ({ element, rowElement, rowSpan }) =>
@@ -323,7 +397,6 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
     style.height = "";
     style.minWidth = "";
     style.gridColumn = `${String(place.colStart)} / span ${String(place.colSpan)}`;
-    style.gridRow = `${String(place.rowStart)} / span ${String(place.rowSpan)}`;
 
     for (const name of ["width", "height"]) cell.removeAttribute(name);
   }
@@ -335,23 +408,51 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
   if (table.style.backgroundColor === "" && !isClear(css.backgroundColor))
     table.style.backgroundColor = css.backgroundColor;
   const grid = caption === undefined ? table : doc.createElement("div");
-  grid.style.display = "grid";
-  grid.style.alignItems = "stretch";
+  const parts = rowParts(places, rows.length);
 
-  grid.style.gridTemplateColumns = tableTracks(columns, sized);
+  const blocks = parts.map(({ from, to }, index) => {
+    const block = parts.length === 1 ? grid : doc.createElement("div");
+    block.style.display = "grid";
+    block.style.alignItems = "stretch";
+    block.style.gridTemplateColumns = tableTracks(columns, sized);
 
-  if (tall) grid.style.gridTemplateRows = tableTracks(rows, false);
-  grid.style.columnGap = px(gapX);
-  grid.style.rowGap = px(gapY);
+    if (tall) block.style.gridTemplateRows = tableTracks(rows.slice(from, to), false);
+    block.style.columnGap = px(gapX);
+    block.style.rowGap = px(gapY);
 
-  grid.style.padding = sides
-    .map((side) => {
-      const space = side === "top" || side === "bottom" ? gapY : gapX;
+    block.style.padding = sides
+      .map((side) => {
+        // The space between two parts stands below the first one.
+        if (side === "top" && index > 0) return "0px";
 
-      return px(space + (collapsed ? 0 : pixelsOf(css.getPropertyValue(`padding-${side}`))));
-    })
-    .join(" ");
-  grid.replaceChildren(...places.map(({ element }) => element));
+        if (side === "bottom" && index < parts.length - 1) return px(gapY);
+        const space = side === "top" || side === "bottom" ? gapY : gapX;
+
+        return px(space + (collapsed ? 0 : pixelsOf(css.getPropertyValue(`padding-${side}`))));
+      })
+      .join(" ");
+
+    const own = places.filter(({ rowStart }) => rowStart > from && rowStart <= to);
+
+    for (const { element: cell, rowStart, rowSpan } of own)
+      cell.style.gridRow = `${String(rowStart - from)} / span ${String(rowSpan)}`;
+    block.replaceChildren(...own.map(({ element }) => element));
+
+    return block;
+  });
+
+  if (blocks.length > 1) {
+    grid.style.display = "flex";
+    grid.style.flexDirection = "column";
+    grid.style.padding = "0px";
+
+    for (const [index, block] of blocks.entries()) {
+      block.setAttribute("layer-name", "Rows " + String(index + 1));
+      notes.fills.add(block);
+    }
+
+    grid.replaceChildren(...blocks);
+  }
 
   if (caption === undefined) return;
   grid.setAttribute("layer-name", "Table body");
@@ -375,6 +476,41 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
 const isBlock = (element: HTMLElement) => !isInlineLevel(element) && element.tagName !== "TABLE";
 
 const bulletLetters = { disc: "•", circle: "◦", square: "▪" } as const;
+
+/**
+ * Take away the margins of the first or the last block in an element that reach out of it, because
+ * they meet the margins of the element there. Returns the largest of them.
+ */
+function takeMargins(element: HTMLElement, side: "top" | "bottom", drawing: Drawing): number {
+  const outer = drawing.box(element)?.[side];
+  let most = 0;
+
+  for (let inner = element; ;) {
+    const flow = Array.from(inner.childNodes).filter(
+      (node) =>
+        (node instanceof Text && node.data.trim() !== "") ||
+        (node instanceof Element &&
+          !isUnseen(node) &&
+          !(node instanceof HTMLElement && isLifted(node))),
+    );
+
+    const next = side === "top" ? flow[0] : flow.at(-1);
+
+    if (!(next instanceof HTMLElement) || isInlineLevel(next)) return most;
+    const edge = drawing.box(next)?.[side];
+    const css = drawing.css(next);
+
+    if (edge === undefined || outer === undefined || css === undefined) return most;
+
+    if (Math.abs(edge - outer) > 0.01) return most;
+    const taken = next.style.getPropertyValue(`margin-${side}`) === "0px";
+    const margin = taken ? 0 : pixelsOf(css.getPropertyValue(`margin-${side}`));
+    most = Math.max(most, margin);
+
+    if (margin !== 0) next.style.setProperty(`margin-${side}`, "0px");
+    inner = next;
+  }
+}
 
 /** Give a list the indent and the markers that Chromium draws, as layers next to each item. */
 function bakeList(
@@ -466,6 +602,43 @@ function bakeList(
   list.style.flexDirection = "column";
   list.style.alignItems = "stretch";
 
+  for (const side of ["top", "bottom"] as const) {
+    const most = takeMargins(list, side, drawing);
+
+    if (most > pixelsOf(css.getPropertyValue(`margin-${side}`)))
+      list.style.setProperty(`margin-${side}`, px(most));
+  }
+
+  // Margins of items and of the blocks in them meet, so the distances are the ones that were drawn.
+  const listTop =
+    (drawing.box(list)?.top ?? 0) + pixelsOf(css.borderTopWidth) + pixelsOf(css.paddingTop);
+
+  const tops = new Map<Element, number>();
+  let above = listTop;
+
+  for (const child of list.children) {
+    const box = drawing.box(child);
+
+    if (box === undefined || (box.width === 0 && box.height === 0)) continue;
+    tops.set(child, box.top - above);
+    above = box.bottom;
+  }
+
+  const lowest = items.at(-1)?.item;
+
+  const inner =
+    (drawing.box(list)?.bottom ?? 0) -
+    pixelsOf(css.borderBottomWidth) -
+    pixelsOf(css.paddingBottom);
+
+  const below =
+    lowest?.nextElementSibling === null && ["", "auto"].includes(list.style.height)
+      ? Math.max(0, inner - (drawing.box(lowest)?.bottom ?? inner))
+      : 0;
+
+  for (const { item } of items)
+    for (const side of ["top", "bottom"] as const) takeMargins(item, side, drawing);
+
   for (const { item, marker, own } of items) {
     const row = doc.createElement("div");
     row.setAttribute("layer-name", item.getAttribute("layer-name") ?? "List item");
@@ -474,11 +647,12 @@ function bakeList(
 
     if (Math.abs(taken - own) > 0.2) marker.style.marginLeft = px(taken - own);
 
-    for (const side of ["top", "bottom"]) {
-      const margin = item.style.getPropertyValue("margin-" + side);
-      row.style.setProperty("margin-" + side, margin);
-      item.style.removeProperty("margin-" + side);
-    }
+    row.style.marginTop = px(tops.get(item) ?? 0);
+
+    // The last one can stand above the padding of the list.
+    if (item === lowest) row.style.marginBottom = px(below);
+    item.style.marginTop = "";
+    item.style.marginBottom = "";
 
     item.before(row);
     item.style.flex = "1 1 0%";
@@ -497,7 +671,8 @@ export function bakeLooks(
 
   // Reading comes before writing, and the copy never changes, so one layout answers everything.
   for (const element of elements) {
-    if (controlTags.has(element.tagName)) bakeControl(element, drawing, notes, fonts);
+    if (element.tagName === "FIELDSET") settleFieldset(element, drawing);
+    else if (controlTags.has(element.tagName)) bakeControl(element, drawing, notes, fonts);
     else if (element.tagName === "UL" || element.tagName === "OL")
       bakeList(element, drawing, notes, fonts, numbers);
   }

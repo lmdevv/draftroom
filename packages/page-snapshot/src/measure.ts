@@ -65,6 +65,7 @@ import {
 } from "./pictures.ts";
 import { readAuthored, readStyle, type StyleCache } from "./style.ts";
 import { leadingSpace, textLines, trailingSpace } from "./text-lines.ts";
+import { isRendered, shownChildren } from "./visibility.ts";
 
 type ElementNode = {
   -readonly [Name in keyof WebSnapshotElementNode]: WebSnapshotElementNode[Name];
@@ -943,6 +944,8 @@ function captureElement(
 
   if (display === "none" || display.startsWith("table-column")) return [];
 
+  if (display !== "contents" && !isRendered(element, capture.source === "live")) return [];
+
   if (capture.source === "live" && css.opacity === "0") return [];
   const html = isHtml(element);
   const drawing = isSvg(element);
@@ -1127,7 +1130,13 @@ function captureElement(
 
   const beforeCount = capture.nodes;
   push(capture, 0);
-  const children = captureChildren(drawnChildren(element), next, capture);
+
+  const children = captureChildren(
+    shownChildren(element, { css, children: drawnChildren(element) }),
+    next,
+    capture,
+  );
+
   const host = { css, content, place: next };
   const before = capturePseudo(element, "before", host, children, capture);
   const after = capturePseudo(element, "after", host, children, capture);

@@ -52,11 +52,13 @@ const passthroughAttrs = new Set([
   "data-draftroom-shader",
   "data-draftroom-gap",
   "data-final-line",
+  "dir",
   "href",
   "rel",
   "src",
   "alt",
   "type",
+  "autocomplete",
   "name",
   "value",
   "placeholder",
@@ -555,6 +557,9 @@ class JsxReader {
       if (name === undefined) return undefined;
       const mapped = attrAliases.get(name) ?? name;
 
+      // HTML has other names for these, and a browser would not read them.
+      if (reactAttributes.has(name)) this.jsxOnly = true;
+
       if (!this.next("=")) {
         if (passthroughAttrs.has(mapped)) attrs.set(mapped, "");
         continue;
@@ -569,12 +574,16 @@ class JsxReader {
         continue;
       }
 
+      const from = this.pos;
       const read = this.readAttributeValue();
 
       if (read === undefined) return undefined;
 
       if (read.value === undefined) {
-        ignored.push(name);
+        // A button that shows the password chooses between two types. The field keeps its secret.
+        if (name === "type" && /(["'`])password\1/.test(this.input.slice(from, this.pos)))
+          attrs.set(name, "password");
+        else ignored.push(name);
         continue;
       }
 

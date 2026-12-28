@@ -34,6 +34,8 @@ export function applyUaInlineDefaults(element: HTMLElement, code: boolean): void
 
   if (tagName === "SMALL" && style.fontSize === "") style.fontSize = "smaller";
 
+  if (tagName === "ADDRESS" && style.fontStyle === "") style.fontStyle = "italic";
+
   if (tagName === "DEL" && style.textDecorationLine === "" && style.textDecoration === "")
     style.textDecorationLine = "line-through";
 

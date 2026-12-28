@@ -1,5 +1,5 @@
 import { round, textLines, textRange, upright } from "@draftroom/page-snapshot";
-import { isInlineLevel, isLifted } from "./html-clean.ts";
+import { flowsInLines, isLifted, isUnseen } from "./html-clean.ts";
 import type { Drawing } from "./html-drawing.ts";
 import { hasOwnBoxLook } from "./import-inline-flow.ts";
 import { startsLine } from "./snapshot-lines.ts";
@@ -257,7 +257,9 @@ function readRows(nodes: readonly Node[], drawing: Drawing, mirrored: boolean) {
 
       if (!(node instanceof HTMLElement || node instanceof SVGSVGElement)) continue;
 
-      if (isLifted(node)) {
+      // Layers of their own, which no line knows about.
+      if (isLifted(node) || isUnseen(node)) {
+        boxed ||= isUnseen(node);
         lifted.push(node);
         continue;
       }
@@ -336,6 +338,33 @@ const inherited = [
   "text-transform",
 ] as const;
 
+/** Write down what an element gets from the inline elements that it leaves. */
+function keepInherited(
+  { style }: HTMLElement | SVGSVGElement,
+  source: HTMLElement | SVGSVGElement,
+  { drawing, element: paragraph }: Pick<Paragraph, "drawing" | "element">,
+) {
+  const css = drawing.css(source);
+
+  if (css === undefined || atomTags.has(source.tagName)) return;
+
+  if (source instanceof SVGSVGElement) {
+    if (style.color === "") style.color = css.color;
+
+    return;
+  }
+
+  for (const property of inherited)
+    if (style.getPropertyValue(property) === "")
+      style.setProperty(property, css.getPropertyValue(property));
+
+  const family =
+    source.parentElement?.closest<HTMLElement>('[style*="font"]')?.style.fontFamily ?? "";
+
+  if (style.fontFamily === "" && family !== "" && paragraph.contains(source))
+    style.fontFamily = family;
+}
+
 /** Set the distances between things on a line, as one gap where they are all the same. */
 function spread(
   line: HTMLElement,
@@ -377,12 +406,6 @@ function boxAround(leaf: Leaf, within: Element, drawing: Drawing): HTMLElement |
   return found;
 }
 
-const linkAround = (node: Node, within: Element): Element | undefined => {
-  const link = (node instanceof Element ? node : node.parentElement)?.closest("a[href]");
-
-  return link != null && within.contains(link) ? link : undefined;
-};
-
 type Paragraph = {
   readonly element: HTMLElement;
   readonly drawing: Drawing;
@@ -390,9 +413,10 @@ type Paragraph = {
   readonly rtl: boolean;
   /** Texts that stand alone, because the words beside them are elsewhere in the text. */
   readonly apart: ReadonlySet<Leaf>;
+  readonly wraps: WeakSet<Element>;
 };
 
-function textItem(leaves: readonly Leaf[], within: Element, { element, drawing, rtl }: Paragraph) {
+function textItem(leaves: readonly Leaf[], within: Element, { drawing, rtl }: Paragraph) {
   const [first] = leaves;
   const last = leaves.at(-1);
 
@@ -407,16 +431,6 @@ function textItem(leaves: readonly Leaf[], within: Element, { element, drawing, 
   const item = doc.createElement("span");
 
   if (rtl) item.style.direction = "rtl";
-  const link = linkAround(first.node, element);
-
-  // A link outside a box still belongs to the words in the box.
-  if (link !== undefined && link.contains(within) && within !== element) {
-    const inner = doc.createElement("a");
-    inner.setAttribute("href", link.getAttribute("href") ?? "");
-    inner.style.color = "inherit";
-    inner.append(...line.childNodes);
-    line.append(inner);
-  }
 
   item.append(line);
 
@@ -435,7 +449,7 @@ function boxItem(
   paragraph: Paragraph,
   room: number | undefined,
 ): Item | undefined {
-  const { drawing, boxed, rtl, element } = paragraph;
+  const { drawing, boxed, rtl } = paragraph;
   const css = drawing.css(box);
   const [first] = leaves;
 
@@ -495,22 +509,41 @@ function boxItem(
     Math.max(0, rect.right - Math.max(...items.map((item) => item.right)) - edge("Right")),
   );
 
-  if (box.parentElement !== within) {
-    for (const property of inherited)
-      if (style.getPropertyValue(property) === "")
-        style.setProperty(property, css.getPropertyValue(property));
-
-    const family =
-      box.parentElement?.closest<HTMLElement>('[style*="font"]')?.style.fontFamily ?? "";
-
-    if (style.fontFamily === "" && family !== "" && element.contains(box))
-      style.fontFamily = family;
-  }
+  if (box.parentElement !== within) keepInherited(node, box, paragraph);
 
   if (items.length === 1 && head.node.localName === "span") style.display = "inline-block";
   spread(node, items, undefined, rtl);
 
   return { node, left: rect.left, right: rect.right };
+}
+
+/** Let a box that stands in a line look the same when it stands in a row. */
+function settleBox(box: HTMLElement | SVGSVGElement, within: Element, paragraph: Paragraph) {
+  if (box.parentElement !== within) keepInherited(box, box, paragraph);
+
+  if (!(box instanceof HTMLElement) || atomTags.has(box.tagName)) return;
+  const { drawing, wraps } = paragraph;
+  const css = drawing.css(box);
+  const width = drawing.box(box)?.width;
+
+  if (css === undefined || width === undefined || keepsLines(css)) return;
+
+  if (isContainer(css.display)) {
+    const { rows } = readRows(Array.from(box.childNodes), drawing, css.direction === "rtl");
+
+    if (rows.length <= box.querySelectorAll("br").length + 1) return;
+    wraps.add(box);
+  } else {
+    if (!/^inline-(?:flex|grid)$/.test(css.display) || !wrapsWords(box, drawing)) return;
+
+    // Words directly in such a box are one item, which shrinks with it.
+    if (box.childElementCount === 0) wraps.add(box);
+  }
+
+  // A row lets words run on. In the paragraph they wrapped at the edge of the line.
+  if (!["", "auto"].includes(box.style.width)) return;
+  box.style.width = px(width);
+  box.style.flexShrink = "0";
 }
 
 /**
@@ -552,6 +585,7 @@ function itemsOf(
 
     if (first?.kind === "box") {
       const { element, rect } = first;
+      settleBox(element, within, paragraph);
       element.style.marginLeft = "0px";
       element.style.marginRight = "0px";
 
@@ -639,7 +673,23 @@ const ownLayoutTags = new Set(["LEGEND", "LI", "SUMMARY", "TD", "TH"]);
 export type RowNotes = {
   /** Blocks that are as wide as the element around them. */
   readonly fills: WeakSet<Element>;
+  /** Boxes in a line whose words need more than one line. */
+  readonly wraps: WeakSet<Element>;
   readonly split: () => void;
+};
+
+/** Whether a flexible box in a line has words that need more than one line. */
+const wrapsWords = (box: HTMLElement, drawing: Drawing): boolean => {
+  const words = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+
+  while (words.nextNode() !== null) {
+    const { currentNode: node } = words;
+    const copy = node instanceof Text ? drawing.text(node) : undefined;
+
+    if (copy !== undefined && textLines(copy, copy.data.length, upright).length > 1) return true;
+  }
+
+  return false;
 };
 
 const isContainer = (display: string | undefined) =>
@@ -667,6 +717,24 @@ export function fillUp(element: HTMLElement, drawing: Drawing, notes: RowNotes):
 }
 
 /**
+ * Whether plain icons are the only things beside the words. Such a paragraph stays one text that a
+ * person can edit (`arrangeDrawings`), so only other boxes make rows.
+ */
+function hasOnlyIcons(rows: readonly Row[], within: Element, drawing: Drawing): boolean {
+  const leaves = rows.flatMap((row) => row.leaves);
+
+  return (
+    leaves.some(({ kind }) => kind === "text") &&
+    leaves.some(({ kind }) => kind === "box") &&
+    leaves.every(
+      (leaf) =>
+        (leaf.kind === "text" || leaf.element instanceof SVGSVGElement) &&
+        boxAround(leaf, within, drawing) === undefined,
+    )
+  );
+}
+
+/**
  * Turn inline content with boxes in it into rows. Lines without a box stay one text that wraps.
  * Every other line becomes a row of texts and boxes at the distances that Chromium drew.
  */
@@ -683,7 +751,7 @@ function splitRun(
   const rtl = css.direction === "rtl";
   const { rows, lifted, boxed } = readRows(nodes, drawing, rtl);
 
-  if (!boxed || rows.length === 0) return;
+  if (!boxed || rows.length === 0 || hasOnlyIcons(rows, element, drawing)) return;
   fillUp(element, drawing, notes);
   const doc = element.ownerDocument;
   const justify = justifyOf(css.textAlign, rtl);
@@ -705,6 +773,7 @@ function splitRun(
     drawing,
     boxed: ends,
     rtl,
+    wraps: notes.wraps,
     apart: new Set(rows.flatMap(({ leaves, apart: mixed }) => (mixed === true ? leaves : []))),
   };
 
@@ -770,6 +839,17 @@ function splitRun(
     line.style.alignItems = "baseline";
     line.style.justifyContent = justify;
 
+    // Several lines in a box stand on the last one, as in the text around it.
+    if (
+      row.leaves.some(
+        (leaf) =>
+          leaf.kind === "box" &&
+          notes.wraps.has(leaf.element) &&
+          isContainer(drawing.css(leaf.element)?.display),
+      )
+    )
+      line.style.alignItems = "last baseline";
+
     if (rtl) line.style.direction = "rtl";
 
     const indent =
@@ -795,6 +875,9 @@ function splitRun(
   const [start] = nodes;
   const anchor = doc.createTextNode("");
   start?.before(anchor);
+
+  // The words on both sides of these are one text.
+  for (const node of lifted) if (node.parentNode !== null) node.parentNode.removeChild(node);
 
   // Boxes already stand in their rows, so only the old text and its elements are left here.
   const place = (blocksAndMore: readonly Node[]) => {
@@ -831,6 +914,7 @@ function splitRun(
     if (row.leaves.length === 1 && alone?.kind === "box" && justify === "flex-start" && !whole) {
       const { element: box, rect } = alone;
       const { style } = box;
+      settleBox(box, element, paragraph);
       const { top, bottom } = edges.get(row) ?? rect;
       const before = rtl ? inner.right - rect.right : rect.left - inner.left;
       style.margin = "0px";
@@ -896,7 +980,16 @@ function splitRun(
 
   place([...blocks, ...lifted]);
 
-  if (whole) {
+  // The arrow of a summary stands beside all of its lines.
+  if (whole && element.tagName === "SUMMARY") {
+    const words = doc.createElement("div");
+    words.style.display = "flex";
+    words.style.flexDirection = "column";
+    words.style.alignItems = "stretch";
+    words.append(...element.childNodes);
+    notes.fills.add(words);
+    element.append(words);
+  } else if (whole) {
     element.style.display = element.style.display.startsWith("inline") ? "inline-flex" : "flex";
     element.style.flexDirection = "column";
     element.style.alignItems = "stretch";
@@ -913,15 +1006,16 @@ export function splitParagraphs(
 ): void {
   for (const element of elements) {
     if (atomTags.has(element.tagName) && element.tagName !== "BUTTON") continue;
+
+    // A shape that Draftroom wrote. Its drawing already has its place.
+    if (element.hasAttribute("data-draftroom-kind")) continue;
     const css = drawing.css(element);
 
     if (css === undefined || !isContainer(css.display) || element.childElementCount === 0) continue;
     const runs: ChildNode[][] = [[]];
 
     for (const child of element.childNodes) {
-      const flows = child instanceof Text || (child instanceof Element && isInlineLevel(child));
-
-      if (flows) runs.at(-1)?.push(child);
+      if (flowsInLines(child)) runs.at(-1)?.push(child);
       else runs.push([]);
     }
 

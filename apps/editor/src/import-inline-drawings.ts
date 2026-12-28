@@ -1,4 +1,5 @@
 import { pixels } from "@draftroom/core";
+import { isInlineLevel } from "./html-clean.ts";
 import { inline, referenceSelector } from "./html-tags.ts";
 
 type Piece =
@@ -19,7 +20,7 @@ function piecesOf(element: HTMLElement): readonly Piece[] | undefined {
         if (
           !inline.has(child.tagName) ||
           child.matches(referenceSelector) ||
-          child.style.display === "none" ||
+          !isInlineLevel(child) ||
           child.matches("[hidden], [data-paper-locked], [data-draftroom-locked]")
         )
           return false;

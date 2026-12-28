@@ -149,6 +149,16 @@ function isBlockLevel(element: HTMLElement | SVGSVGElement): boolean {
 
 const replacedTags = new Set(["BUTTON", "IMG", "INPUT", "METER", "PROGRESS", "SELECT", "TEXTAREA"]);
 
+/** Height of one line in pixels. */
+function lineHeightOf({ typography: { lineHeight }, fontSize }: ImportedType): number {
+  if (lineHeight === "auto") return automaticLineHeight(fontSize);
+  const size = Number.parseFloat(lineHeight);
+
+  if (lineHeight.endsWith("px")) return size;
+
+  return (lineHeight.endsWith("%") ? size / 100 : size) * fontSize;
+}
+
 type Sizing = NonNullable<Layer["widthSizing"]>;
 
 const cssPercentPattern =
@@ -1015,7 +1025,6 @@ function parse(
               : parentContentBox(around, true).width,
           reset: source.includes(resetMarker),
           page: !code && options?.page === true,
-          blocks: !code || source.includes(resetMarker),
           pictureSize: (picture) => {
             const url = normalizeImageUrl(picture.getAttribute("src") ?? "");
             const loaded = url === undefined ? undefined : images?.get(url);
@@ -1490,14 +1499,7 @@ function parse(
 
     const shadows = importShadows(style, current);
 
-    const lineHeightPx =
-      type.typography.lineHeight === "auto"
-        ? automaticLineHeight(type.fontSize)
-        : type.typography.lineHeight.endsWith("px")
-          ? Number.parseFloat(type.typography.lineHeight)
-          : type.typography.lineHeight.endsWith("%")
-            ? (Number.parseFloat(type.typography.lineHeight) / 100) * type.fontSize
-            : Number.parseFloat(type.typography.lineHeight) * type.fontSize;
+    const lineHeightPx = lineHeightOf(type);
 
     const lengthCtx: CssLengthContext = {
       fontSize: type.fontSize,
@@ -1825,13 +1827,14 @@ function parse(
         }),
       };
     } else if (isDetails && !automatic) {
-      layout = { ...layout, gap: layout.gap === 0 ? 4 : layout.gap };
+      layout = { ...layout, gap: layout.gap === 0 && options?.page !== true ? 4 : layout.gap };
     } else if (isSummary && !automatic) {
       layout = {
         direction: "row",
-        align: "center",
+        align: "start",
         justify: "start",
-        gap: 6,
+        // The arrow of Chromium ends about half an em before the words.
+        gap: Math.round(type.fontSize * 0.55),
         ...parsePaddingSides(style, lengthCtx),
       };
     } else if (isButton && !automatic && flatten) {
@@ -1916,8 +1919,12 @@ function parse(
       w = givenW ?? 160;
       h = givenH ?? 120;
     } else {
-      w = givenW ?? (plain ? 160 : 100);
-      h = givenH ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
+      // An empty box takes no room on a page, but a box alone would be gone.
+      const usual =
+        frame && empty && !code && paint === undefined && parent !== undefined ? 1 : 100;
+
+      w = givenW ?? (plain ? 160 : usual);
+      h = givenH ?? (plain ? Math.ceil(type.fontSize * 1.2) : usual);
     }
 
     const controlAppearance =
@@ -2455,7 +2462,15 @@ function parse(
 
       if (summaryLayer !== undefined && summaryLayer.kind === "Frame") {
         const triangle = buildDetailsTriangle(summaryLayer.id, isOpen, type.fill, fresh);
-        layers.splice(summaryAt + 1, 0, triangle);
+        const line = lineHeightOf(importedType(summaryNode.style, type));
+        const down = Math.round((line - triangle.height) / 2);
+
+        // It stands on the first line, also where the words need more of them.
+        layers.splice(summaryAt + 1, 0, {
+          ...triangle,
+          ...(summaryLayer.layout?.align === "start" &&
+            down > 0 && { otherStyles: { "margin-top": String(down) + "px" } }),
+        });
       }
 
       const bodyType: ImportedType = {
@@ -2480,6 +2495,7 @@ function parse(
       label.append(...element.childNodes);
 
       if (label.textContent.trim() !== "" || label.children.length > 0) {
+        prepared?.fills.add(label);
         const error = yield visit(label, node, textType);
 
         if (error !== undefined) return error;
@@ -2568,7 +2584,7 @@ function parse(
               ...newLayer(
                 legendFrameId,
                 "Frame",
-                { x: 0, y: 0, width: added.width + 8, height: added.height },
+                { x: 0, y: 0, width: added.width + 4, height: added.height },
                 node.id,
               ),
               name: added.name === "Text" ? "Legend" : added.name,
@@ -2580,7 +2596,7 @@ function parse(
                 justify: "start",
                 gap: 0,
                 padding: 0,
-                paddingSides: { right: 4, bottom: 0, left: 4 },
+                paddingSides: { right: 2, bottom: 0, left: 2 },
               },
               overflow: "visible",
               widthSizing: { mode: "hug", min: null, max: null },

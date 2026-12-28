@@ -78,6 +78,8 @@ type DrawingOptions = {
 
 /** Pasted markup as Chromium draws it. */
 export type Drawing = {
+  /** Whether something of a given width is around the markup. */
+  readonly bounded: boolean;
   readonly css: (element: Element) => CSSStyleDeclaration | undefined;
   readonly pseudo: (element: Element, name: "::placeholder" | "::marker") => string | undefined;
   readonly box: (element: Element) => DOMRect | undefined;
@@ -209,6 +211,7 @@ export function withDrawing<A>(
 
   try {
     return read({
+      bounded: options.width !== undefined,
       css: (from) => {
         const copy = element(from);
 
