@@ -820,3 +820,165 @@ describe("linked shader colors with an older app in the room", () => {
     });
   }
 });
+
+describe("SVG group styles and room version 9", () => {
+  const svgId = LayerId.make("svg-icon");
+  const pathId = LayerId.make("svg-glyph");
+  const plainId = LayerId.make("plain-group");
+  const rectId = LayerId.make("plain-rect");
+  const box = { x: 0, y: 0, width: 100, height: 80 };
+
+  function legacyFixture(): DesignFile {
+    // Matches eb63f17 / 2c4352ae: placeholder fill "#ffffff", omitted fillEnabled, numeric radius.
+    const layers: readonly Layer[] = [
+      {
+        ...newLayer(svgId, "Frame", box),
+        name: "Icon",
+        group: true,
+        radius: 6,
+        overflow: "hidden",
+      },
+      {
+        ...newLayer(pathId, "Path", { x: 10, y: 10, width: 40, height: 40 }, svgId),
+        name: "Glyph",
+        fill: "#224466",
+        path: {
+          width: 40,
+          height: 40,
+          closed: true,
+          nodes: [
+            { x: 0, y: 0 },
+            { x: 40, y: 0 },
+            { x: 20, y: 40 },
+          ],
+        },
+      },
+      {
+        ...newLayer(plainId, "Frame", { ...box, x: 140 }),
+        name: "Plain Group",
+        group: true,
+        radius: 4,
+      },
+      newLayer(rectId, "Rectangle", { x: 0, y: 0, width: 40, height: 40 }, plainId),
+    ];
+
+    return fromSheet({ version: 1, name: "Legacy SVG Room", layers });
+  }
+
+  let server: CollabServer;
+  let room: RoomAccess;
+  let cleanUp: () => Promise<void>;
+
+  beforeEach(async () => {
+    const tmp = await createTempDb();
+    server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+    cleanUp = async () => {
+      await server.close();
+      await tmp.remove();
+    };
+
+    const created = await server.createRoom({
+      roomId: RoomId.make("svg-panels-room"),
+      design: legacyFixture(),
+    });
+
+    room = { roomId: created.roomId, token: created.editorToken };
+  });
+
+  afterEach(() => cleanUp());
+
+  it("lets older apps join legacy SVG rooms, asks them to update on SVG styles, preserves values, and unblocks when cleared", async () => {
+    // Legacy SVG group with placeholder fill & numeric radius does NOT block v7 or v8 clients.
+    const current = await join(server, room, "current", currentVersion);
+    const v8 = await join(server, room, "v8-client", "?roomVersion=8");
+    expect(v8.count("Welcome")).toBe(1);
+    expect(v8.count("ServerError")).toBe(0);
+
+    // Current app styles the SVG group (fill + border).
+    current.edit(
+      { op: "layer.set", id: svgId, set: { field: "fillEnabled", value: true } },
+      { op: "layer.set", id: svgId, set: { field: "fill", value: "#ff5500" } },
+      {
+        op: "layer.set",
+        id: svgId,
+        set: {
+          field: "border",
+          value: { width: 3, color: "#112233", placement: "outside", enabled: true },
+        },
+      },
+    );
+
+    await current.until(() => current.count("PatchAccepted") === 1);
+    await v8.until(() => v8.count("ServerError") === 1);
+
+    const err = v8.received.find((entry) => Predicate.isTagged(entry.message, "ServerError"));
+    expect(err).toBeDefined();
+
+    if (err !== undefined && Predicate.isTagged(err.message, "ServerError")) {
+      expect(err.message.message).toContain("SVG styles");
+    }
+
+    // A fresh v8 client joining while SVG styles are present also sees ServerError and never wipes values.
+    const lateV8 = new WebSocket(server.wsUrl + "?roomVersion=8", {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    });
+
+    const lateMessages: string[] = [];
+    lateV8.on("message", (data) => {
+      if (Buffer.isBuffer(data)) lateMessages.push(data.toString("utf8"));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      lateV8.once("open", () => resolve());
+      lateV8.once("error", reject);
+    });
+
+    lateV8.send(
+      encodeClient(
+        ClientMessage.cases.Join.make({
+          roomId: room.roomId,
+          clientId: ClientId.make("late-v8"),
+          token: Redacted.value(room.token),
+          lastSeq: ServerSeq.make(0),
+          presence: {
+            name: "late-v8",
+            color: "#6346ed",
+            kind: "user",
+            pageId: PageId.make("canvas"),
+            cursor: null,
+            selection: [],
+          },
+        }),
+      ),
+    );
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out waiting for ServerError")), 5_000);
+      lateV8.on("message", () => {
+        if (lateMessages.some((raw) => raw.includes("SVG styles"))) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    lateV8.close();
+
+    // Current client still has all SVG group styles intact.
+    const styled = normalizeReplica(current.room()).pages[0].layers.find((l) => l.id === svgId);
+    expect(styled?.fillEnabled).toBe(true);
+    expect(styled?.fill).toBe("#ff5500");
+    expect(styled?.border?.width).toBe(3);
+
+    // Clearing SVG group styles allows v8 clients to join again cleanly.
+    current.edit(
+      { op: "layer.set", id: svgId, set: { field: "fillEnabled", value: false } },
+      { op: "layer.unset", id: svgId, field: "border" },
+    );
+    await current.until(() => current.count("PatchAccepted") === 2);
+
+    const returnedV8 = await join(server, room, "returned-v8", "?roomVersion=8");
+    expect(returnedV8.count("Welcome")).toBe(1);
+    expect(returnedV8.count("ServerError")).toBe(0);
+  });
+});

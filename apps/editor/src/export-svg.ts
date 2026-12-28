@@ -153,7 +153,8 @@ function nativeSvg(scene: Scene, source: Layer) {
 
     const outline = visibleOutline(layer.outline);
 
-    if (outline !== undefined && outline.style !== "solid") return undefined;
+    if (outline !== undefined && outline.style !== undefined && outline.style !== "solid")
+      return undefined;
 
     const group = element("g", {
       "aria-label": layer.name,

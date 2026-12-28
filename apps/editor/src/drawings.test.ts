@@ -9,7 +9,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { staysInDrawing, tidyDrawings, visibleContainerAt } from "./drawings.ts";
-import { indexScene } from "./geometry.ts";
+import { indexScene, isDrawing } from "./geometry.ts";
 import { exportBounds, worldPose } from "./hierarchy.ts";
 
 const svgId = LayerId.make("svg");
@@ -181,5 +181,99 @@ describe("exportBounds", () => {
     const scene = indexScene(sheetOf(drawing, line));
 
     expect(exportBounds(drawing, scene)).toMatchObject({ x: 95, y: 45, width: 90, height: 50 });
+  });
+
+  it("includes outside borders, outlines, box shadows, drop shadows, and path strokes with inside borders", () => {
+    const line: Layer = {
+      ...path(lineId, 0, 0, 80, 40),
+      border: { color: "#000000", width: 8, placement: "center" },
+    };
+
+    const styled: Layer = {
+      ...drawing,
+      fillEnabled: true,
+      fill: "#224466",
+      border: { color: "#ff5500", width: 6, placement: "outside", enabled: true },
+      outline: { color: "#0099ff", width: 4, offset: 6, enabled: true },
+      shadows: [
+        {
+          x: 10,
+          y: 12,
+          blur: 8,
+          spread: 2,
+          color: "#000000",
+          opacity: 0.4,
+          inset: false,
+          visible: true,
+        },
+      ],
+    };
+
+    const scene = indexScene(sheetOf(styled, line));
+    const bounds = exportBounds(styled, scene);
+
+    // Outline reaches 10px left/top (offset 6 + width 4); shadow reaches 10+12+2=24px right and 12+12+2=26px bottom.
+    expect(bounds.x).toBeLessThanOrEqual(90);
+    expect(bounds.y).toBeLessThanOrEqual(40);
+    expect(bounds.x + bounds.width).toBeGreaterThanOrEqual(204);
+    expect(bounds.y + bounds.height).toBeGreaterThanOrEqual(116);
+
+    const dropped: Layer = { ...styled, shadowType: "drop" };
+    const dropBounds = exportBounds(dropped, indexScene(sheetOf(dropped, line)));
+    expect(dropBounds.x).toBeLessThanOrEqual(76);
+    expect(dropBounds.y).toBeLessThanOrEqual(28);
+  });
+});
+
+describe("filled and bordered pen drawings", () => {
+  it("keeps a drawing as a drawing when a fill is enabled, refits, and removes with last path", () => {
+    const filled: Layer = { ...drawing, fillEnabled: true, fill: "#e0f2fe" };
+    const sheet = sheetOf(filled, path(lineId, 0, 0, 80, 40));
+    const scene = indexScene(sheet);
+
+    expect(isDrawing(filled, scene.byId)).toBe(true);
+
+    // Refits when its path grows.
+    const grown = edited(sheet, change(lineId, { x: -10, width: 100 }));
+    expect(find(grown, svgId)).toMatchObject({ x: 90, y: 50, width: 100, height: 40 });
+
+    // Removes with its last path.
+    const emptied = edited(sheet, { kind: "remove", ids: new Set([lineId]) });
+    expect(emptied.layers).toEqual([]);
+
+    // A locked filled drawing above another drawing covers it in hit testing.
+    const underId = LayerId.make("under");
+    const underLine = LayerId.make("under-line");
+
+    const under: Layer = {
+      ...drawing,
+      id: underId,
+      name: "Under",
+    };
+
+    const stacked = indexScene(
+      sheetOf(
+        under,
+        { ...path(underLine, 0, 0, 80, 40), parent: underId },
+        { ...filled, locked: true },
+        path(lineId, 0, 0, 80, 40),
+      ),
+    );
+
+    expect(visibleContainerAt(stacked, { x: 110, y: 60 }, undefined)).toBeUndefined();
+  });
+
+  it("does not jump the drawing box when inside, center, or outside borders are added", () => {
+    const base = sheetOf(drawing, path(lineId, 0, 0, 80, 40));
+
+    for (const placement of ["inside", "center", "outside"] as const) {
+      const next = edited(
+        base,
+        change(svgId, { border: { color: "#111111", width: 6, placement, enabled: true } }),
+      );
+
+      expect(find(next, svgId)).toMatchObject(box);
+      expect(find(next, lineId)).toMatchObject({ x: 0, y: 0, width: 80, height: 40 });
+    }
   });
 });

@@ -333,6 +333,7 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
   const baseStyle = layerStyle(node, parent, {
     hollow: isHollow(node, scene.children.get(node.id)),
     roundRelative: true,
+    svgGroup: scene.svgGroups.has(node.id),
   });
 
   const edge = borderOverlay(node);

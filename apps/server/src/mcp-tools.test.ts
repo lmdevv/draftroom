@@ -8,6 +8,7 @@ import {
   designToReplica,
   diffReplica,
   EditCall,
+  isShaderFill,
   LayerExports,
   LayerId,
   newLayer,
@@ -1181,5 +1182,112 @@ describe("remote edits of a component instance", () => {
     const basicJson = JSON.stringify(result.basic);
     assert.isTrue(basicJson.includes('"fillBinding":{'));
     assert.isTrue(basicJson.includes('"colorToken":"brand"'));
+  });
+
+  it("reads and writes Fill, Border, Outline, Shadow, Corners, and Shaders on SVG groups while rejecting ordinary groups", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+        const svgId = id("icon-svg");
+        const glyphId = id("icon-glyph");
+        const plainGroupId = id("plain-group");
+        const plainRectId = id("plain-rect");
+
+        const withSvg: DesignFile = {
+          ...base,
+          pages: [
+            {
+              ...base.pages[0],
+              layers: [
+                ...base.pages[0].layers,
+                {
+                  ...newLayer(svgId, "Frame", { x: 800, y: 0, width: 80, height: 80 }),
+                  name: "Icon SVG",
+                  group: true,
+                  fillEnabled: false,
+                  overflow: "hidden",
+                },
+                {
+                  ...newLayer(glyphId, "Path", { x: 10, y: 10, width: 60, height: 60 }, svgId),
+                  name: "Glyph",
+                  fill: "#112233",
+                  path: {
+                    width: 60,
+                    height: 60,
+                    closed: true,
+                    nodes: [
+                      { x: 0, y: 0 },
+                      { x: 60, y: 0 },
+                      { x: 30, y: 60 },
+                    ],
+                  },
+                },
+                {
+                  ...newLayer(plainGroupId, "Frame", { x: 920, y: 0, width: 80, height: 80 }),
+                  name: "Plain Group",
+                  group: true,
+                },
+                newLayer(
+                  plainRectId,
+                  "Rectangle",
+                  { x: 0, y: 0, width: 40, height: 40 },
+                  plainGroupId,
+                ),
+              ],
+            },
+          ],
+        };
+
+        const styled = yield* edit(withSvg, "update_styles", {
+          updates: [
+            {
+              nodeIds: ["icon-svg"],
+              styles: {
+                backgroundColor: "#224466",
+                border: "2px solid #cc3300",
+                outline: "2px solid #00aa88",
+                borderRadius: "10px 6px 4px 2px",
+                boxShadow: "0px 4px 10px 0px rgba(0, 0, 0, 0.3)",
+              },
+            },
+          ],
+        });
+
+        const found = yield* readFrom(styled, "find_nodes", {
+          filters: [{ styleName: "backgroundColor", styleValue: "#224466" }],
+        });
+
+        const withShader = yield* edit(styled, "set_shader_fill", {
+          nodeId: "icon-svg",
+          kind: "mesh-gradient",
+        });
+
+        const rejectedPlain = yield* Effect.isFailure(
+          edit(withSvg, "update_styles", {
+            updates: [{ nodeIds: ["plain-group"], styles: { backgroundColor: "#224466" } }],
+          }),
+        );
+
+        return { styled, found: found.data, withShader, rejectedPlain };
+      }),
+    );
+
+    const styledSvg = layerIn(result.styled, "icon-svg");
+    assert.strictEqual(styledSvg.fillEnabled, true);
+    assert.strictEqual(styledSvg.fill, "#224466");
+    assert.strictEqual(styledSvg.border?.width, 2);
+    assert.strictEqual(styledSvg.outline?.width, 2);
+    assert.strictEqual(styledSvg.shadows?.length, 1);
+    assert.deepStrictEqual(styledSvg.radius, {
+      topLeft: 10,
+      topRight: 6,
+      bottomRight: 4,
+      bottomLeft: 2,
+    });
+    assert.isTrue(JSON.stringify(result.found).includes("icon-svg"));
+
+    const shaderSvg = layerIn(result.withShader, "icon-svg");
+    assert.isTrue(isShaderFill(shaderSvg.fill));
+    assert.isTrue(result.rejectedPlain);
   });
 });
