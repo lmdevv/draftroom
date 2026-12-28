@@ -205,7 +205,9 @@ for (const [name, data] of Object.entries(slow))
       .poll(
         async () =>
           (await tab.locator(".camera [data-id]").count()) > 0 ||
-          (await tab.locator("output.status").textContent()) !== before,
+          ![before, "Pasting a large page…"].includes(
+            (await tab.locator("output.status").textContent()) ?? "",
+          ),
         { timeout: 15_000 },
       )
       .toBe(true);
