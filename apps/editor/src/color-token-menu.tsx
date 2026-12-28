@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -170,6 +171,8 @@ export function ColorTokenMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** The trigger got the focus from a click elsewhere, so nobody sees that it has it. */
+  const focusedByMouse = useRef(false);
   useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(
     givenTriggerRef,
     () => triggerRef.current,
@@ -241,7 +244,14 @@ export function ColorTokenMenu({
     onDetach();
   }
 
+  /** A click has a count, and a key press on a button has none. */
+  function noteMouse(event: MouseEvent) {
+    focusedByMouse.current = event.detail > 0;
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    // After a choice with the mouse, holding Space moves the canvas like it does everywhere else.
+    if (event.key === " " && focusedByMouse.current) return;
     ignoreHeldEnter(event);
     stopActivationKeys(event);
 
@@ -340,6 +350,10 @@ export function ColorTokenMenu({
           data-ct-popover="true"
           style={{ left: pos.left, top: pos.top }}
           onPointerDown={(event) => event.stopPropagation()}
+          onClickCapture={noteMouse}
+          onKeyDownCapture={() => {
+            focusedByMouse.current = false;
+          }}
         >
           {menuView === "search" ? (
             <>
@@ -505,6 +519,9 @@ export function ColorTokenMenu({
                 : label
           }
           onKeyDown={handleKeyDown}
+          onBlur={() => {
+            focusedByMouse.current = false;
+          }}
           onClick={toggleMenu}
         >
           <FourCirclesIcon />
@@ -532,7 +549,10 @@ export function ColorTokenMenu({
             title={"Detach " + bound.name}
             aria-label={"Detach " + actionLabel}
             onKeyDown={handleKeyDown}
-            onClick={detach}
+            onClick={(event) => {
+              detach();
+              noteMouse(event);
+            }}
           >
             <Unlink2 aria-hidden="true" />
           </button>
