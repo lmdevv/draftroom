@@ -1502,6 +1502,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
     return {
       layers: yield* decodeLayers(input.text),
       omissions: noOmissions,
+      notes: noOmissions,
       missingImages: noMissingImages,
       fileKey: noFileKey,
     };
@@ -1514,7 +1515,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
         reason: "Cannot paste protected Figma layers here.",
       });
 
-    return imported;
+    return { ...imported, notes: noOmissions };
   }
 
   if (input.format === "snapshot") {
@@ -1529,6 +1530,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
     return {
       layers: imported.layers,
       omissions: imported.omissions,
+      notes: noOmissions,
       ...(imported.copied !== undefined && { copied: imported.copied }),
       missingImages: noMissingImages,
       fileKey: noFileKey,
@@ -1553,6 +1555,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   return {
     layers: imported.layers,
     omissions: noOmissions,
+    notes: imported.notes,
     missingImages: noMissingImages,
     fileKey: noFileKey,
   };
@@ -1601,12 +1604,14 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
 
       const outcome: PasteOutcome = { roots: result.roots, pendingImages };
 
-      return [
-        outcome,
+      const told =
         input.format === "snapshot"
           ? withSnapshotOmissions(next, imported)
-          : withOmissions(next, imported.omissions),
-      ] as const;
+          : withOmissions(next, imported.omissions);
+
+      const notes = Array.from(new Set(imported.notes), (note) => " · " + note).join("");
+
+      return [outcome, { ...told, message: told.message + notes }] as const;
     }),
   );
 });

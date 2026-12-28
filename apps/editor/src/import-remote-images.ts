@@ -154,7 +154,10 @@ function joinClauses(clauses: readonly string[]): string {
 function localServerAdvice(localCount: number): string {
   const noun = localCount === 1 ? "image file" : "image files";
 
-  return "; send an Access-Control-Allow-Origin header from that server or upload the " + noun;
+  return (
+    "; start the server and let it send an Access-Control-Allow-Origin header, or upload the " +
+    noun
+  );
 }
 
 /**
@@ -185,7 +188,10 @@ export function failedImagesText(failures: readonly FailedImage[]): string {
       case "local-blocked":
         return (
           heading +
-          " because a server on this computer forbids cross-origin access" +
+          (count === 1 ? " because its local server" : " because their local servers") +
+          " did not answer or" +
+          (count === 1 ? " does" : " do") +
+          " not allow access" +
           localServerAdvice(count) +
           "."
         );
@@ -242,7 +248,11 @@ export function failedImagesText(failures: readonly FailedImage[]): string {
 
     switch (kind) {
       case "local-blocked":
-        clauses.push(String(n) + " " + verb + " blocked by a server on this computer");
+        clauses.push(
+          String(n) +
+            (n === 1 ? " is" : " are") +
+            " on a local server that did not answer or does not allow access",
+        );
         break;
       case "site-blocked":
         clauses.push(String(n) + " " + verb + " forbidden by the site");

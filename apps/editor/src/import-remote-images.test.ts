@@ -18,7 +18,7 @@ describe("failedImagesText", () => {
   it("names count, reason, and local server guidance in one sentence", () => {
     const localSingle = failedImagesText([{ name: "Private", kind: "local-blocked" }]);
     expect(localSingle).toBe(
-      "Could not load 1 image (Private) because a server on this computer forbids cross-origin access; send an Access-Control-Allow-Origin header from that server or upload the image file.",
+      "Could not load 1 image (Private) because its local server did not answer or does not allow access; start the server and let it send an Access-Control-Allow-Origin header, or upload the image file.",
     );
 
     const sitePlural = failedImagesText([
@@ -36,7 +36,7 @@ describe("failedImagesText", () => {
     ]);
 
     expect(mixed).toBe(
-      "Could not load 2 images (Broken, Private) because 1 was blocked by a server on this computer and 1 was not found; send an Access-Control-Allow-Origin header from that server or upload the image file.",
+      "Could not load 2 images (Broken, Private) because 1 is on a local server that did not answer or does not allow access and 1 was not found; start the server and let it send an Access-Control-Allow-Origin header, or upload the image file.",
     );
   });
 });

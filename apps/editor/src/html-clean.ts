@@ -131,14 +131,15 @@ export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
     if (!root.contains(element) || element instanceof SVGElement) continue;
     const tag = element.tagName;
 
-    if (silentTags.has(tag)) {
+    // A browser never draws a hidden field, so its value stays out without a message.
+    const hiddenField = element instanceof HTMLInputElement && element.type === "hidden";
+
+    if (hiddenField || silentTags.has(tag)) {
       element.remove();
       continue;
     }
 
-    const hiddenField = element instanceof HTMLInputElement && element.type === "hidden";
-
-    if (hiddenField || unsupportedTags.has(tag) || !(element instanceof HTMLElement)) {
+    if (unsupportedTags.has(tag) || !(element instanceof HTMLElement)) {
       skipped = true;
       element.remove();
       continue;

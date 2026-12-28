@@ -470,8 +470,16 @@ test("paste to replace loads images and leaves the target alone when one cannot 
 
   await replaceWith('<img layer-name="Absent" src="http://127.0.0.1:9/absent.png">');
   await expect(status(page)).toHaveText(
-    "Could not load 1 image (Absent) because a server on this computer forbids cross-origin access; send an Access-Control-Allow-Origin header from that server or upload the image file.",
+    "Could not load 1 image (Absent) because its local server did not answer or does not allow access; start the server and let it send an Access-Control-Allow-Origin header, or upload the image file.",
   );
+  expect(await saved(page)).toBe(before);
+
+  const badge = '<span style="padding:2px 6px;background:#dbeafe">New</span>';
+  await replaceWith(`<p style="width:120px;margin:0">Some words ${badge} that go on and on</p>`);
+  await expect(status(page)).toContainText(
+    "Wrapped text around inline boxes was split into editable lines",
+  );
+  await page.keyboard.press("Control+z");
   expect(await saved(page)).toBe(before);
 
   await replaceWith(

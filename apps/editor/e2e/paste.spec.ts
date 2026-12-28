@@ -742,7 +742,9 @@ test("HTML paste fetches CORS images, leaves sized placeholders for failures, an
     await expect(page.locator("output.status")).toContainText("Could not load 2 images");
     await expect(page.locator("output.status")).toContainText("Broken");
     await expect(page.locator("output.status")).toContainText("Private");
-    await expect(page.locator("output.status")).toContainText("server on this computer");
+    await expect(page.locator("output.status")).toContainText(
+      "1 is on a local server that did not answer or does not allow access",
+    );
     await expect(page.locator("output.status")).toContainText("Access-Control-Allow-Origin");
 
     // Direct CORS fetch sent no Referer

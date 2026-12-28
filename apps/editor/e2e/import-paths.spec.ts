@@ -34,6 +34,14 @@ lines</textarea>`,
     name: "list box",
     html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option>One</option><option>Two</option></select>`,
   },
+  {
+    name: "second choice",
+    html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option value="a">One</option><option value="b" selected>Two</option></select>`,
+  },
+  {
+    name: "form with a hidden field",
+    html: `<form><input type="hidden" name="token" value="kept-out"><button style="padding:8px 16px;border:0;border-radius:8px;background:#2563eb;color:#ffffff">Send</button></form>`,
+  },
   { name: "checkbox", html: `<input type="checkbox" checked>` },
   { name: "empty checkbox", html: `<input type="checkbox">` },
   { name: "radio", html: `<input type="radio" checked>` },
@@ -94,8 +102,17 @@ lines</textarea>`,
   },
 ] as const;
 
-/** Fields whose typed text a copy of a live page replaces with an example. */
-const typed: ReadonlySet<string> = new Set(["text field", "plain field", "text area", "color"]);
+/** Fields whose text or choice a copy of a live page replaces with an example. */
+const typed: ReadonlySet<string> = new Set([
+  "text field",
+  "plain field",
+  "text area",
+  "color",
+  "second choice",
+]);
+
+/** A copy of a live page may leave out the mark in these, because it tells what was chosen. */
+const marked: ReadonlySet<string> = new Set(["checkbox", "radio"]);
 
 const markup = `<div id="Cases" style="display:flex;flex-direction:column;box-sizing:border-box;width:360px">${snippets
   .map(
@@ -207,9 +224,10 @@ function differences(
   examples: boolean,
 ): readonly string[] {
   return snippets.flatMap(({ name }) => {
-    const first = want.get(name) ?? [];
-    const second = got.get(name) ?? [];
-    const replaced = examples && typed.has(name);
+    const boxOnly = examples && marked.has(name);
+    const first = (want.get(name) ?? []).slice(0, boxOnly ? 1 : undefined);
+    const second = (got.get(name) ?? []).slice(0, boxOnly ? 1 : undefined);
+    const replaced = examples && (typed.has(name) || boxOnly);
 
     const same =
       first.length > 0 &&
@@ -260,6 +278,9 @@ function asJsx(page: Page, html: string): Promise<string> {
 
         if (name === "checked") return key;
 
+        // React names the choice of a list on the list itself.
+        if (name === "selected") return "";
+
         if (name !== "style") return key + "=" + JSON.stringify(value);
 
         const styles = value
@@ -278,6 +299,11 @@ function asJsx(page: Page, html: string): Promise<string> {
 
         return "style={{ " + styles.join(", ") + " }}";
       });
+
+      const chosen = node.querySelector("option[selected]")?.getAttribute("value");
+
+      if (tag === "select" && chosen != null)
+        attributes.push("defaultValue=" + JSON.stringify(chosen));
 
       if (tag === "textarea")
         attributes.push("defaultValue={" + JSON.stringify(node.textContent) + "}");
