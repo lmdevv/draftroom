@@ -143,10 +143,11 @@ export function settleFieldset(fieldset: HTMLElement, drawing: Drawing): void {
   const thinner = /border[\w-]*\s*:/i.test(fieldset.getAttribute("style") ?? "") ? 0 : line - 1;
   const paddings = [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft];
   fieldset.style.padding = paddings.map((side) => px(pixelsOf(side) + thinner)).join(" ");
-  fieldset.style.rowGap = css.paddingTop;
+  fieldset.style.rowGap = "0px";
 
-  if (legend instanceof HTMLElement)
-    legend.style.marginTop = px(-pixelsOf(css.paddingTop) - (line + high) / 2);
+  if (!(legend instanceof HTMLElement)) return;
+  legend.style.marginTop = px(-pixelsOf(css.paddingTop) - (line + high) / 2);
+  legend.style.marginBottom = css.paddingTop;
 }
 
 /**

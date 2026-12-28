@@ -672,6 +672,8 @@ export function bakeLooks(
   // Reading comes before writing, and the copy never changes, so one layout answers everything.
   for (const element of elements) {
     if (element.tagName === "DETAILS") {
+      // While it is closed, only its summary meets what stands below.
+      if (!element.hasAttribute("open")) continue;
       const below = takeMargins(element, "bottom", drawing);
       const own = pixelsOf(drawing.css(element)?.marginBottom ?? "");
 

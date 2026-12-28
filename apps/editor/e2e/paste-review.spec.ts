@@ -64,7 +64,8 @@ const cases = {
     "paragraphs in a list": `<p>before1</p><ol><li><p>${long}</p><p>second6</p></li><li>third7</li><li><p>last8</p></li></ol><p>after9</p>`,
     "lists in a list": `<ul><li>one1<ul><li>two2</li><li><p>three3</p></li></ul></li><li style="margin-bottom:20px">four4</li><li>five5</li></ul><p>after6</p>`,
     "words that open": `<details open><summary>title1</summary>body2<p>last3</p></details><p>after4</p>`,
-    "a field set": `<p>before1</p><fieldset><legend>legend2</legend><p style="margin:0">inside3</p></fieldset><p>after4</p>`,
+    "a field set": `<p>before1</p><fieldset><legend>legend2</legend><p>inside3</p><p>second4</p></fieldset><p>after5</p>`,
+    "closed questions": `<details><summary>first1</summary><p>x</p></details><details><summary>second2</summary><p>x</p></details><p>after3</p>`,
   },
   "a part that a page hides is no break": {
     "beside a box": `<p>a1 <span style="display:none">gone</span> b2 <span style="${chip}">chip3</span></p>`,
@@ -276,6 +277,24 @@ test("what a page shows only after a click is a hidden layer", async ({ page }) 
     ),
   );
   expect(await statusOf(page)).toContain("Some HTML omitted");
+});
+
+const avatar = (size: string) =>
+  `<span style="display:inline-flex;align-items:center;justify-content:center;${size};border-radius:50%;background:#4f46e5;color:#fff">A</span>`;
+
+test("a percentage rounds the corners of a box", async ({ page }) => {
+  await page.goto("/");
+
+  await pasteAlone(
+    page,
+    sheet(`<div style="display:flex">${avatar("width:32px;height:32px")}</div>`),
+  );
+  expect(await statusOf(page)).not.toContain("omitted");
+  const round = page.locator(".camera [data-id]").filter({ hasText: /^A$/ });
+  await expect(round.nth(-2)).toHaveCSS("border-radius", "16px");
+  expect(await savedText(page)).toContain('"radius":16');
+  await pasteAlone(page, sheet(`<div style="display:flex">${avatar("padding:4px 20px")}</div>`));
+  expect(await savedText(page)).toContain('"radius":9999');
 });
 
 test("words of closed details stay beside their boxes as hidden layers", async ({ page }) => {

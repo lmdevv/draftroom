@@ -159,6 +159,11 @@ function lineHeightOf({ typography: { lineHeight }, fontSize }: ImportedType): n
   return (lineHeight.endsWith("%") ? size / 100 : size) * fontSize;
 }
 
+/** A radius that is larger than any layer. */
+const fullyRound = 9999;
+
+const px = (value: number) => String(value) + "px";
+
 type Sizing = NonNullable<Layer["widthSizing"]>;
 
 const cssPercentPattern =
@@ -1820,7 +1825,7 @@ function parse(
     if (isFieldset && !automatic) {
       layout = {
         ...layout,
-        gap: layout.gap === 0 ? 6 : layout.gap,
+        gap: layout.gap === 0 && content.style.rowGap === "" ? 6 : layout.gap,
         ...(!hasPadding(style, lengthCtx) && {
           padding: 10,
           paddingSides: { right: 12, bottom: 12, left: 12 },
@@ -2208,10 +2213,19 @@ function parse(
       style.borderBottomLeftRadius || "0",
     ];
 
-    const resolvedCorners = cornerStrings.map((raw) => {
-      const px = resolveCssPixels(raw, lengthCtx);
+    // A layer has round corners only, so a percentage counts for the shorter side.
+    const shorter =
+      width === undefined || height === undefined ? undefined : Math.min(width, height);
 
-      return px === undefined ? raw : String(px) + "px";
+    const resolvedCorners = cornerStrings.map((raw) => {
+      const share = percentage(raw);
+
+      // From half of the side on, the whole end is round at any size.
+      if (share !== undefined && (shorter !== undefined || share >= 50))
+        return px(shorter === undefined ? fullyRound : (shorter * Math.min(share, 50)) / 100);
+      const size = resolveCssPixels(raw, lengthCtx);
+
+      return size === undefined ? raw : px(size);
     });
 
     const radius =
