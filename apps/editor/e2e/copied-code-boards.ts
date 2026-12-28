@@ -676,13 +676,18 @@ const reef = ColorTokenId.make("reef");
 
 const tall = NumberVariableId.make("tall");
 
+const lap = NumberVariableId.make("lap");
+
 // Tailwind has sizes such as "md" of its own, which win on a page without the theme of the file.
 const tokens = {
   colorTokens: [
     { id: sea, name: "Sea", value: "#22646f" },
     { id: reef, name: "Reef", value: "color(display-p3 0.95 0.3 0.15)" },
   ],
-  numberVariables: [{ id: tall, name: "Tall", value: 70 }],
+  numberVariables: [
+    { id: tall, name: "Tall", value: 70 },
+    { id: lap, name: "Lap", value: -14 },
+  ],
   themeTokens: [
     { id: token("half"), name: "Half", kind: "opacity", value: 50 },
     { id: token("dim"), name: "Dim", kind: "opacity", value: 35 },
@@ -913,6 +918,81 @@ const parts: readonly Panel[] = [
   ]),
 ];
 
+const ring = { border: { width: 3, color: "#ffffff" } } as const;
+
+const colors = ["#3366cc", "#228844", "#cc5533", "#8844aa", "#22646f"] as const;
+
+/** Some boxes that lie over each other wherever the gap is below zero. */
+const several = (count: number, parent: string, box: Partial<Box>, paint: Paint = ring) =>
+  colors
+    .slice(0, count)
+    .map((fill, index) => rect(`${parent}-${String(index)}`, parent, box, { fill, ...paint }));
+
+const styled = (layers: readonly Layer[], index: number, styles: Paint): readonly Layer[] =>
+  layers.map((item, place) => (place === index ? { ...item, ...styles } : item));
+
+/** Stacks with a gap below zero, which CSS draws with margins. */
+const overlapping: readonly Panel[] = [
+  panel(
+    "faces",
+    { layout: row({ gap: -12, padding: 10, align: "center" }) },
+    several(5, "faces", { width: 44, height: 44 }),
+  ),
+  panel(
+    "ownmargins",
+    { layout: { ...column, gap: -10, padding: 8 } },
+    styled(several(4, "ownmargins", { width: 90, height: 34 }), 2, {
+      otherStyles: { "margin-top": "6px", "margin-left": "20px" },
+    }),
+  ),
+  panel(
+    "lines",
+    {
+      layout: row({
+        gap: -8,
+        padding: 12,
+        wrap: { enabled: true, gap: -6, align: "start" },
+      }),
+    },
+    styled(several(5, "lines", { width: 62, height: 40 }), 3, {
+      widthSizing: { mode: "relative", percent: 50, min: null, max: null },
+    }),
+  ),
+  panel(
+    "linkedgap",
+    { layout: row({ gap: -14, padding: 14 }), numberBindings: { gap: lap } },
+    several(4, "linkedgap", { width: 50, height: 60 }),
+  ),
+  panel("apart", { layout: { ...row({ gap: -20, padding: 6 }), justify: "space-between" } }, [
+    ...several(2, "apart", { width: 60, height: 50 }),
+    rect("apart-c", "apart", { height: 70 }, { ...ring, widthSizing: size("fill") }),
+  ]),
+  panel("alone", { layout: row({ gap: -14, padding: 14 }) }, [
+    rect("alone-a", "alone", { width: 70, height: 50 }, green),
+  ]),
+  panel(
+    "reordered",
+    { layout: row({ gap: -16, padding: 10 }) },
+    styled(several(3, "reordered", { width: 60, height: 60 }), 0, { otherStyles: { order: "2" } }),
+  ),
+  panel("nested", { layout: { ...column, gap: -18, padding: 8 } }, [
+    frame("nested-a", "nested", {}, { ...hug, layout: row({ gap: -9, padding: 5 }) }),
+    ...several(3, "nested-a", { width: 36, height: 36 }),
+    frame("nested-b", "nested", {}, { ...hug, ...green, layout: row({ gap: -9, padding: 5 }) }),
+    ...several(4, "nested-b", { width: 30, height: 30 }),
+  ]),
+  panel("outlined", { layout: row({ gap: -10, padding: 16 }) }, [
+    rect("outlined-a", "outlined", { width: 60, height: 60 }, { border: line }),
+    rect("outlined-b", "outlined", at(120, 80, 40, 30), { ...green, ...pinned }),
+    rect(
+      "outlined-c",
+      "outlined",
+      { width: 60, height: 60 },
+      { ...green, border: { ...line, placement: "outside" } },
+    ),
+  ]),
+];
+
 const codeBoards = {
   FlowPanels: flow,
   BorderPanels: borders,
@@ -921,7 +1001,14 @@ const codeBoards = {
   LinkPanels: linked,
   PartPanels: parts,
   GradientPanels: gradients,
+  OverlapPanels: overlapping,
 } as const;
+
+const linkedBoards: ReadonlySet<string> = new Set([
+  "LinkPanels",
+  "GradientPanels",
+  "OverlapPanels",
+]);
 
 /** The name of a board. */
 export type CodeBoard = keyof typeof codeBoards;
@@ -944,7 +1031,7 @@ export function codeBoardFile(name: CodeBoard): DesignFile {
   };
 
   return {
-    ...((name === "LinkPanels" || name === "GradientPanels") && tokens),
+    ...(linkedBoards.has(name) && tokens),
     version: 2,
     name,
     activePageId: PageId.make("page-1"),

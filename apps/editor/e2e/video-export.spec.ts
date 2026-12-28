@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { defaultShaderFill, LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { encodeGif } from "../src/gif-encoder.ts";
+import { packed, stackItems, stackLayer } from "./overlap-fixture.ts";
 
 const format = (page: Page) => page.getByLabel("Export format");
 
@@ -474,6 +475,51 @@ test("exports odd-sized and tall frames cleanly without distortion", async ({ pa
   expect(tallVideo.samples[0]?.pixels[1]?.[0] ?? 0).toBeGreaterThan(200);
   expect(tallVideo.samples[0]?.pixels[1]?.[1] ?? 0).toBeGreaterThan(130);
   expect(tallVideo.samples[0]?.pixels[2]?.[1] ?? 0).toBeGreaterThan(150);
+});
+
+test("a video draws the overlap of a gap below zero", async ({ page }) => {
+  const fixed = { mode: "fixed", min: null, max: null } as const;
+
+  const people = stackLayer(
+    "People",
+    { x: 0, y: 0 },
+    { ...packed, direction: "row", gap: -20 },
+    { width: 200, height: 100, widthSizing: fixed, heightSizing: fixed },
+  );
+
+  const boxes = stackItems("People", 3, { width: 60, height: 80 });
+  await openAndSelect(page, { version: 1, name: "People", layers: [people, ...boxes] }, "People");
+  await format(page).selectOption("mp4");
+  await scale(page).selectOption("1");
+  await durationField(page).fill("0.5");
+  await durationField(page).press("Enter");
+  await fpsField(page).selectOption("24");
+  const path = await downloadMp4(page, "People.mp4");
+
+  // The boxes start at 10, 50 and 90. Each covers the last 20 pixels of the one before it.
+  const { samples } = await inspectVideoFile(
+    page,
+    path,
+    [0],
+    [30, 64, 80, 104, 130, 170].map((x) => ({ x, y: 50 })),
+  );
+
+  const [blue, green, red, back] = [
+    [51, 102, 204],
+    [34, 136, 68],
+    [204, 85, 51],
+    [238, 242, 255],
+  ] as const;
+
+  const far = [blue, green, green, red, red, back].map((color, index) =>
+    Math.max(
+      ...color.map((channel, at) =>
+        Math.abs(channel - (samples[0]?.pixels[index]?.[at] ?? Number.NaN)),
+      ),
+    ),
+  );
+
+  expect(Math.max(...far)).toBeLessThan(24);
 });
 
 test("shows progress and cancels an active video export cleanly", async ({ page }) => {

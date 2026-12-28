@@ -770,6 +770,7 @@ const boardNames: readonly CodeBoard[] = [
   "LinkPanels",
   "PartPanels",
   "GradientPanels",
+  "OverlapPanels",
 ];
 
 for (const name of boardNames) {
@@ -986,80 +987,84 @@ for (const name of boardNames) {
   });
 }
 
-test("linked gradients look the same in a downloaded HTML file and in copied CSS", async ({
-  page,
-  context,
-  browser,
-}, info) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  const file = codeBoardFile("GradientPanels");
-  await openDesign(page, file);
-  await page.getByRole("button", { name: "GradientPanels", exact: true }).click();
-  await page.getByLabel("Export format").selectOption("html");
-  const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download HTML", exact: true }).click();
-  const path = info.outputPath("gradients.html");
-  await (await pending).saveAs(path);
+for (const [title, name] of [
+  ["linked gradients", "GradientPanels"],
+  ["stacks with a gap below zero", "OverlapPanels"],
+] as const)
+  test(
+    title + " look the same in a downloaded HTML file and in copied CSS",
+    async ({ page, context, browser }, info) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.goto("/");
+      const file = codeBoardFile(name);
+      await openDesign(page, file);
+      await page.getByRole("button", { name, exact: true }).click();
+      await page.getByLabel("Export format").selectOption("html");
+      const pending = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download HTML", exact: true }).click();
+      const path = info.outputPath("board.html");
+      await (await pending).saveAs(path);
 
-  await page.getByRole("button", { name: "Inspect CSS", exact: true }).click();
-  const rules: string[] = [];
+      await page.getByRole("button", { name: "Inspect CSS", exact: true }).click();
+      const rules: string[] = [];
 
-  await inTurn(file.pages[0].layers, async ({ name }) => {
-    await page.getByRole("button", { name, exact: true }).click();
-    const rule = page.getByLabel("Layer CSS", { exact: true });
-    await expect(rule).toHaveValue(new RegExp("^\\.layer-" + name.toLowerCase() + " "));
-    rules.push(await rule.inputValue());
-  });
+      await inTurn(file.pages[0].layers, async ({ name: layer }) => {
+        await page.getByRole("button", { name: layer, exact: true }).click();
+        const rule = page.getByLabel("Layer CSS", { exact: true });
+        await expect(rule).toHaveValue(new RegExp("^\\.layer-" + layer.toLowerCase() + " "));
+        rules.push(await rule.inputValue());
+      });
 
-  await page.keyboard.press("Shift+Escape");
-  await page.getByRole("button", { name: "GradientPanels", exact: true }).click();
-  await page.keyboard.press("Shift+Digit2");
-  await page.keyboard.press("Shift+Digit0");
-  await page.keyboard.press("Escape");
-  const board = page.locator('[data-id="board"]');
-  const canvas = await board.screenshot({ path: info.outputPath("canvas.png") });
-  const { layers } = file.pages[0];
+      await page.keyboard.press("Shift+Escape");
+      await page.getByRole("button", { name, exact: true }).click();
+      await page.keyboard.press("Shift+Digit2");
+      await page.keyboard.press("Shift+Digit0");
+      await page.keyboard.press("Escape");
+      const board = page.locator('[data-id="board"]');
+      const canvas = await board.screenshot({ path: info.outputPath("canvas.png") });
+      const { layers } = file.pages[0];
 
-  const markup = (parent: LayerId | null): string =>
-    layers
-      .filter((layer) => layer.parent === parent)
-      .map(
-        ({ id, name }) => '<div class="layer-' + name.toLowerCase() + '">' + markup(id) + "</div>",
-      )
-      .join("");
+      const markup = (parent: LayerId | null): string =>
+        layers
+          .filter((layer) => layer.parent === parent)
+          .map(
+            ({ id, name: part }) =>
+              '<div class="layer-' + part.toLowerCase() + '">' + markup(id) + "</div>",
+          )
+          .join("");
 
-  const rendered = async (name: string, load: (offline: Page) => Promise<void>) => {
-    const offline = await browser.newPage({
-      offline: true,
-      viewport: { width: 1440, height: 900 },
-    });
+      const rendered = async (kind: string, load: (offline: Page) => Promise<void>) => {
+        const offline = await browser.newPage({
+          offline: true,
+          viewport: { width: 1440, height: 900 },
+        });
 
-    try {
-      await load(offline);
-      await offline.addStyleTag({ content: "body { margin: 0; background: #ffffff; }" });
+        try {
+          await load(offline);
+          await offline.addStyleTag({ content: "body { margin: 0; background: #ffffff; }" });
 
-      return await offline
-        .locator("body > *")
-        .first()
-        .screenshot({ path: info.outputPath(name + ".png") });
-    } finally {
-      await offline.close();
-    }
-  };
+          return await offline
+            .locator("body > *")
+            .first()
+            .screenshot({ path: info.outputPath(kind + ".png") });
+        } finally {
+          await offline.close();
+        }
+      };
 
-  const fromHtml = await rendered("html", async (offline) => {
-    await offline.goto(pathToFileURL(path).href);
-  });
+      const fromHtml = await rendered("html", async (offline) => {
+        await offline.goto(pathToFileURL(path).href);
+      });
 
-  const fromCss = await rendered("css", async (offline) => {
-    await offline.setContent(markup(null));
-    await offline.addStyleTag({ content: rules.join("\n") });
-  });
+      const fromCss = await rendered("css", async (offline) => {
+        await offline.setContent(markup(null));
+        await offline.addStyleTag({ content: rules.join("\n") });
+      });
 
-  expectPixelParity(fromHtml, canvas, "HTML");
-  expectPixelParity(fromCss, canvas, "copied CSS");
-});
+      expectPixelParity(fromHtml, canvas, "HTML");
+      expectPixelParity(fromCss, canvas, "copied CSS");
+    },
+  );
 
 test("a downloaded HTML file opens with the same shaders under their borders", async ({
   page,

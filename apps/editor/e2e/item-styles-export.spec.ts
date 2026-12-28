@@ -1,10 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { fromSheet, type Layer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { comparePixels, differentShare } from "./compare-pixels.ts";
+import { codeBoardFile } from "./copied-code-boards.ts";
 import { copyBoard, expectCanvasParity } from "./copied-code-render.ts";
+import { packed, stackItems, stackLayer } from "./overlap-fixture.ts";
 import { renderPdfPagePng } from "./pdf-verify.ts";
 import { openHtml } from "./placement-fixture.ts";
+import { openDesign } from "./theme-tab-fixture.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -95,19 +99,56 @@ async function save(page: Page, action: string, path: string) {
   return path;
 }
 
-for (const [name, rows] of [
-  ["overlaps", overlaps],
-  ["sizes", sizes],
+const openRows = (rows: readonly string[]) => (page: Page) =>
+  openHtml(page, boardOf(rows), "Board");
+
+const openStacks = (page: Page) => openDesign(page, codeBoardFile("OverlapPanels"));
+
+const fixed = { mode: "fixed", min: null, max: null } as const;
+
+const avatars = stackLayer(
+  "board",
+  { x: 40, y: 40 },
+  { ...packed, direction: "row", gap: -14, align: "center" },
+  { name: "Avatars", width: 238, height: 68, widthSizing: fixed, heightSizing: fixed },
+);
+
+const faces = stackItems("board", 6, { width: 48, height: 48 }).map(
+  ({ border: _border, ...item }): Layer => Object.assign(item, { kind: "Ellipse" as const }),
+);
+
+const openAvatars = (page: Page) =>
+  openDesign(
+    page,
+    fromSheet({
+      version: 1,
+      name: "Avatars",
+      layers: [avatars, ...faces],
+    }),
+  );
+
+type Compare = typeof comparePixels;
+
+/** Chromium smooths a circle a little differently in every surface, also where nothing overlaps. */
+const compareRound: Compare = async (page, expected, actual) => {
+  expect(await differentShare(page, expected, actual)).toBeLessThan(0.0005);
+};
+
+for (const [title, name, open, compare] of [
+  ["overlaps", "Board", openRows(overlaps), comparePixels],
+  ["sizes", "Board", openRows(sizes), comparePixels],
+  ["stacks with a gap below zero", "OverlapPanels", openStacks, comparePixels],
+  ["overlapping avatars", "Avatars", openAvatars, compareRound],
 ] as const)
-  test(`every export of ${name} looks like the canvas`, async ({
+  test(`every export of ${title} looks like the canvas`, async ({
     page,
     browser,
     context,
   }, info) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.goto("/");
-    await openHtml(page, boardOf(rows), "Board");
-    const board = page.locator('.camera [data-name="Board"]');
+    await open(page);
+    const board = page.locator(`.camera [data-name="${name}"]`);
     const id = await board.getAttribute("data-id");
 
     if (id === null) throw new Error("Missing board");
@@ -118,7 +159,7 @@ for (const [name, rows] of [
     const width = canvas.readUInt32BE(16);
     const height = canvas.readUInt32BE(20);
 
-    await button(page, "Board").click();
+    await button(page, name).click();
     const format = field(page, "Export format");
     await format.selectOption("png");
     await field(page, "Export scale").selectOption("1");
@@ -130,7 +171,7 @@ for (const [name, rows] of [
     const pdf = await save(page, "Download PDF", info.outputPath("board.pdf"));
 
     await test.step("PNG", async () => {
-      await comparePixels(page, canvas, await readFile(png), width, height);
+      await compare(page, canvas, await readFile(png), width, height);
     });
 
     const offline = await browser.newPage({
@@ -143,13 +184,13 @@ for (const [name, rows] of [
       await test.step("SVG", async () => {
         await offline.goto(pathToFileURL(svg).href);
         const shot = await offline.locator("svg").first().screenshot();
-        await comparePixels(page, canvas, shot, width, height);
+        await compare(page, canvas, shot, width, height);
       });
 
       await test.step("HTML", async () => {
         await offline.goto(pathToFileURL(html).href);
-        const shot = await offline.locator('[layer-name="Board"]').screenshot();
-        await comparePixels(page, canvas, shot, width, height);
+        const shot = await offline.locator(`[layer-name="${name}"]`).screenshot();
+        await compare(page, canvas, shot, width, height);
       });
     } finally {
       await offline.close();
@@ -161,8 +202,8 @@ for (const [name, rows] of [
     });
 
     await test.step("React and Tailwind", async () => {
-      const copied = await copyBoard(page, "Board");
-      await expectCanvasParity({ page, browser, info }, { id, name: "Board" }, copied);
+      const copied = await copyBoard(page, name);
+      await expectCanvasParity({ page, browser, info }, { id, name }, copied);
     });
   });
 
