@@ -2,7 +2,12 @@ import { figmaJson, figmaMarkup } from "./import-figma.ts";
 import { svgMarkup } from "./import-svg.ts";
 import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
-import { layerClipboardMarker, type ComponentId, type Layer } from "@draftroom/core";
+import {
+  layerClipboardMarker,
+  webSnapshotClipboardMarker,
+  type ComponentId,
+  type Layer,
+} from "@draftroom/core";
 import { formatCopiedCode } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
 import { isJsxComponentSource } from "./import-jsx.ts";
@@ -31,7 +36,7 @@ export function writeClipboardText(text: string) {
 
 /** Rich clipboard content selected before placement. */
 export type LayerSource = {
-  readonly format: "native" | "figma" | "svg" | "html" | "unsupported";
+  readonly format: "native" | "figma" | "snapshot" | "svg" | "html" | "unsupported";
   readonly text: string;
 };
 
@@ -43,6 +48,8 @@ export const readClipboardText = Effect.tryPromise({
 /** Prefer native branch snapshots or literal markup over a competing HTML rendition. */
 export function layerSource(plain: string, html = "", svg = ""): LayerSource {
   if (plain.startsWith(layerClipboardMarker)) return { format: "native", text: plain };
+
+  if (plain.startsWith(webSnapshotClipboardMarker)) return { format: "snapshot", text: plain };
 
   if (figmaMarkup(html)) return { format: "figma", text: html };
 

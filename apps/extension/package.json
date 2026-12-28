@@ -1,0 +1,20 @@
+{
+  "name": "@draftroom/extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Draftroom Snapshot Chromium extension for capturing web page elements into Draftroom",
+  "type": "module",
+  "scripts": {
+    "build": "node src/build.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@draftroom/core": "workspace:*",
+    "@draftroom/page-snapshot": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "vite": "8.2.2",
+    "vitest": "5.0.3"
+  }
+}

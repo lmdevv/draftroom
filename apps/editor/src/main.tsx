@@ -215,6 +215,7 @@ import {
 } from "./export-video.ts";
 import { collectVisibleSubtree } from "./export-html.ts";
 import { prepareAnimatedGifs } from "./gif-frames.ts";
+import { calmDirections, slowDirections } from "./direction-work.ts";
 import { pastedText, pastedWords } from "./pasted-text.ts";
 import { drawnLayer } from "./drawn-layer.ts";
 import { textDefaults } from "./text-defaults.ts";
@@ -2260,14 +2261,17 @@ function Editor() {
     const words = pastedWords(plain, source);
 
     if (words !== undefined) {
-      void addWords(words, stage);
+      const calm = calmDirections(words);
+
+      if (calm === undefined) session.reportNotice(slowDirections);
+      else void addWords(calm, stage);
 
       return true;
     }
 
     if (source.format === "unsupported") return false;
 
-    if (source.format === "native" || source.format === "figma") {
+    if (source.format === "native" || source.format === "figma" || source.format === "snapshot") {
       if (selection.size > 0 && members.length === 0) return true;
       const { x, y } = toWorld(camera, { x: 0, y: 0 });
       const end = toWorld(camera, { x: stage.clientWidth, y: stage.clientHeight });

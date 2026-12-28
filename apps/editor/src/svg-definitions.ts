@@ -219,8 +219,13 @@ export function readFilter(owner: Element, ref: string): ImportedSvgFilter | und
   return shadows.length === 0 ? undefined : { effect: { kind: "drop", shadows }, linear, region };
 }
 
+/** Every shape with a gradient gets a copy of its stops, so a long list is drawn as a picture. */
+const mostStops = 256;
+
 function stopsOf(gradient: Element) {
   const stops: ColorStop[] = [];
+
+  if (gradient.childElementCount > mostStops) return undefined;
 
   for (const stop of gradient.children) {
     if (stop.localName !== "stop" || stop.hasAttribute("style")) return undefined;

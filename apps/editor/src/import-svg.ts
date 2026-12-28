@@ -9,6 +9,7 @@ import {
 } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { indexScene } from "./geometry.ts";
+import { maxImportedLayers, readsSlowly, slowStyles, tooManyLayers } from "./import-limits.ts";
 import { boxAttribute, readOwnLayer, type OwnSvgLayer } from "./svg-box.ts";
 import {
   clipBox,
@@ -385,6 +386,8 @@ const tags = new Set([
   ...metadata,
 ]);
 
+const layerTags = "svg, g, path, rect, ellipse, circle, line, polygon, polyline";
+
 // Imported nodes never enter the live DOM. Only numbers and parsed paint values reach the renderer.
 function supported(element: Element) {
   if (!tags.has(element.localName)) return false;
@@ -432,8 +435,11 @@ function parse(
   center: Point,
   fresh: () => LayerId,
   name: string,
-): Branch | undefined {
+  mostLayers: number,
+): Branch | SvgImportError | undefined {
   if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) return undefined;
+
+  if (readsSlowly(source)) return new SvgImportError({ reason: slowStyles });
   const doc = new DOMParser().parseFromString(source.trim(), "image/svg+xml");
   const root = doc.documentElement;
 
@@ -443,6 +449,10 @@ function parse(
     !Array.from(doc.querySelectorAll("*")).every(supported)
   )
     return undefined;
+
+  // Every shape and every group becomes one layer.
+  if (doc.querySelectorAll(layerTags).length > mostLayers)
+    return new SvgImportError({ reason: tooManyLayers });
   const viewport = svgViewport(root);
 
   if (!viewport) return undefined;
@@ -647,19 +657,26 @@ function parse(
   ];
 }
 
-/** Atomic, editable SVG import. An unsupported descendant rejects the complete branch. */
+/**
+ * Atomic, editable SVG import. An unsupported descendant rejects the complete branch.
+ *
+ * @param mostLayers - Most layers that the drawing may become.
+ */
 export const importSvg = Effect.fn("svg.import")(function* (
   source: string,
   center: Point,
   fresh: () => LayerId,
   name: string = "SVG",
+  mostLayers: number = maxImportedLayers,
 ) {
   const layers = yield* Effect.try({
-    try: () => parse(source, center, fresh, name),
+    try: () => parse(source, center, fresh, name, mostLayers),
     catch: invalid,
   });
 
-  if (!layers) return yield* invalid();
+  if (layers === undefined) return yield* invalid();
+
+  if (layers instanceof SvgImportError) return yield* layers;
 
   return { layers, root: layers[0].id, skipped: false };
 });

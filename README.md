@@ -129,6 +129,12 @@ Paste a sentence, a link or several lines to add a text layer in the middle of t
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides, masks, basic clip shapes and flex or grid layout. HTML import reads inline `-webkit-text-stroke`, `paint-order` (strokes without `paint-order` import above the fill) and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
+To copy part of a web page, build the browser extension with `pnpm --filter @draftroom/extension build`, open `chrome://extensions`, turn on developer mode and load `apps/extension/dist/unpacked`. Press Alt+Shift+D or the toolbar button, click an element and paste it in Draftroom. The arrow keys change the element, and Escape cancels. You can also copy the visible area or the full page.
+
+Draftroom does not copy what is inside fields and editors, but the copy can show how long it is. If the page shows your text anywhere else, such as in a preview, a greeting, a chat or a list, it may be copied. Check a copy of a private page before you share it.
+
+A copy holds up to 5,000 elements and texts, and a message says what is missing. One import adds up to 10,000 layers, if the browser has room to save them. The extension can read a page only after you start it there, and it sends nothing to a server.
+
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
