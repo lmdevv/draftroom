@@ -17,9 +17,11 @@ import {
   type PageId,
   type SlotOverrides,
 } from "./model.ts";
+import { itemStyleProperties, type OtherStyles } from "./other-styles.ts";
 import {
   CONTENT_SLOTS_ROOM_VERSION,
   colorLinkVersion,
+  itemStylesVersion,
   shaderLinkVersion,
   type RoomVersion,
 } from "./room-version.ts";
@@ -306,9 +308,41 @@ function mapOps(patch: SyncPatch, revise: (op: PatchOp) => PatchOp): SyncPatch {
   return ops.every((op, index) => op === patch.ops[index]) ? patch : { ...patch, ops };
 }
 
+function hasItemStyles(styles: OtherStyles | undefined): boolean {
+  return Object.keys(styles ?? {}).some((property) => itemStyleProperties.has(property));
+}
+
+function overridesItemStyles(overrides: Layer["overrides"]): boolean {
+  return Object.values(overrides ?? {}).some(({ otherStyles }) =>
+    hasItemStyles(otherStyles?.otherStyles),
+  );
+}
+
+function setsItemStyles(op: PatchOp): boolean {
+  if (op.op === "layer.create")
+    return hasItemStyles(op.fields.otherStyles) || overridesItemStyles(op.fields.overrides);
+
+  if (op.op === "layer.style.set" || op.op === "layer.style.off")
+    return itemStyleProperties.has(op.property);
+
+  if (op.op === "layer.override.set")
+    return op.set.field === "otherStyles" && hasItemStyles(op.set.value.otherStyles);
+
+  if (op.op !== "layer.set") return false;
+
+  if (op.set.field === "otherStyles") return hasItemStyles(op.set.value);
+
+  return op.set.field === "overrides" && overridesItemStyles(op.set.value);
+}
+
+/** Whether a patch names a placement style, which apps before {@link itemStylesVersion} refuse. */
+export function namesItemStyles(patch: SyncPatch): boolean {
+  return patch.ops.some(setsItemStyles);
+}
+
 /**
- * Whether a side with this version can read every shader, content slot, and color token link in the
- * patch.
+ * Whether a side with this version can read every shader, style, content slot and color token
+ * link in the patch.
  *
  * @param roomWithPatch - The room once it has the patch.
  */
@@ -320,6 +354,7 @@ export function canReadPatch(
   return (
     (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
+    (version >= itemStylesVersion || !namesItemStyles(patch)) &&
     (version >= shaderLinkVersion ||
       patch.ops.every((op) => mapShaders(op, (fill) => plainShader(fill)) === op))
   );

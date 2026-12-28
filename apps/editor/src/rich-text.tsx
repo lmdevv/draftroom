@@ -19,7 +19,6 @@ import {
   type Patch,
   type Point,
   type TextStylePatch,
-  type Typography,
 } from "@draftroom/core";
 import { Equal, Option, Predicate, Schema } from "effect";
 import {
@@ -42,11 +41,12 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelChange, ColorPanelTokenTarget } from "./color-panel-target.ts";
 import { ColorTokenControl } from "./color-token-control.tsx";
 import { historyStep } from "./history-keys.ts";
 import { session } from "./session.ts";
+import { RichText } from "./text-runs.tsx";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
 import {
@@ -58,41 +58,6 @@ import {
 } from "./text-history.ts";
 import { boldWeight, copyStyle, isBold, runStyle, typeStyle } from "./typography.ts";
 import "./rich-text.css";
-
-/** Canvas links preview their styling without navigating away from the document. */
-export function RichText({
-  text,
-  runs,
-  type,
-}: {
-  text: string;
-  runs: Layer["runs"];
-  type: Typography;
-}): ReactNode {
-  if (!runs || runs.length === 0) return text;
-
-  return segmentText(text, runs).map((run) => {
-    const style = runStyle(run, type);
-
-    return run.href === undefined ? (
-      <span key={run.start} style={style}>
-        {run.text}
-      </span>
-    ) : (
-      <a
-        key={run.start}
-        style={style}
-        href={run.href}
-        rel="noopener noreferrer"
-        tabIndex={-1}
-        draggable={false}
-        onClick={(event) => event.preventDefault()}
-      >
-        {run.text}
-      </a>
-    );
-  });
-}
 
 const clipboardType = "application/x-draftroom-text";
 

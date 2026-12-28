@@ -11,7 +11,7 @@ import { ArrowDown, ArrowUp, Droplet, Eye, EyeOff, Minus } from "lucide-react";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { blendModeLabel, fillBlendModeChoices } from "./blend-modes.ts";
 import { ChoiceMenu } from "./choice-menu.tsx";
-import { useOpenColor } from "./color-panel.tsx";
+import { useOpenColor } from "./color-swatch.tsx";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { shaderSurface } from "./shader-render.ts";
 import { editLayers } from "./inspector-selection.ts";

@@ -14,7 +14,7 @@ import {
   type LayerId,
   type SelectionColorEntry,
 } from "@draftroom/core";
-import { ColorSwatchButton, useOpenColor } from "./color-panel.tsx";
+import { ColorSwatchButton, useOpenColor } from "./color-swatch.tsx";
 import type { ColorPanelTarget, ColorPanelTokenTarget, SavedPaint } from "./color-panel-target.ts";
 import { colorPreview } from "./color-preview.ts";
 import { ColorTokenControl } from "./color-token-control.tsx";

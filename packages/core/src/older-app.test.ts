@@ -18,11 +18,13 @@ import {
   patchFromOlderApp,
   replicaForOlderApp,
   RoomVersion,
+  itemStylesVersion,
   settleEdit,
   shaderLinkVersion,
   withShaderColorToken,
   type DesignFile,
   type Layer,
+  type PatchOp,
   type Replica,
   type ShaderFill,
   type SyncPatch,
@@ -266,5 +268,46 @@ describe("a room with linked shader colors and an older app", () => {
     assert.isFalse(canReadPatch(older, link, () => room));
     assert.isTrue(canReadPatch(shaderLinkVersion, link, () => room));
     assert.isTrue(canReadPatch(older, recolor(room, "#ff0000"), () => room));
+  });
+
+  it("knows which placement styles an app before version 5 refuses", () => {
+    const before = RoomVersion.make(itemStylesVersion - 1);
+
+    const ops: readonly PatchOp[] = [
+      { op: "layer.style.set", id: card, property: "margin-left", value: "4px" },
+      { op: "layer.style.set", id: card, property: "flex-grow", value: null },
+      { op: "layer.style.off", id: card, property: "z-index", value: true },
+      { op: "layer.set", id: card, set: { field: "otherStyles", value: { order: "1" } } },
+      {
+        op: "layer.override.set",
+        id: card,
+        slot: stacked,
+        set: { field: "otherStyles", value: { otherStyles: { translate: "1px 2px" } } },
+      },
+    ];
+
+    for (const op of ops) {
+      const patch: SyncPatch = { opId: opId(1), ops: [op] };
+      assert.isFalse(
+        canReadPatch(before, patch, () => null),
+        op.op,
+      );
+      assert.isTrue(
+        canReadPatch(itemStylesVersion, patch, () => null),
+        op.op,
+      );
+    }
+
+    // Properties from before keep reaching everyone.
+    assert.isTrue(
+      canReadPatch(
+        before,
+        {
+          opId: opId(1),
+          ops: [{ op: "layer.style.set", id: card, property: "cursor", value: "pointer" }],
+        },
+        () => null,
+      ),
+    );
   });
 });

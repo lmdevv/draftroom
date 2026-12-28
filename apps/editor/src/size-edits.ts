@@ -1,4 +1,5 @@
 import {
+  clearAxisItemStyles,
   fixedSizing,
   parentContentBox,
   relativeSizing,
@@ -11,6 +12,7 @@ import {
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import type { SizeFieldValue } from "./number-entry.ts";
+import { sizedByHand } from "./sizing.ts";
 import { resizeFromCorner } from "./turned-corner.ts";
 
 type Side = "width" | "height";
@@ -52,16 +54,20 @@ export function sizeEdits(
 
     if (layer === undefined) continue;
     const rule = layer[sizing];
+    const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
     const stretches = layer.pins?.[side === "width" ? "horizontal" : "vertical"] === "scale";
 
     if (next.kind === "fixed") {
       const relative = rule?.mode === "relative";
 
       if (relative || next.value !== layer[side])
-        edits.set(id, {
-          ...resizeFromCorner(layer, side, next.value),
-          ...(relative && { [sizing]: fixedSizing(rule) }),
-        });
+        edits.set(
+          id,
+          sizedByHand(layer, parent, {
+            ...resizeFromCorner(layer, side, next.value),
+            ...(relative && { [sizing]: fixedSizing(rule) }),
+          }),
+        );
     } else if (stretches) {
       const patch = stretchTo(scene, layer, side, next.percent);
 
@@ -70,7 +76,15 @@ export function sizeEdits(
       layer.parent !== null &&
       !(rule?.mode === "relative" && rule.percent === next.percent)
     )
-      edits.set(id, { [sizing]: relativeSizing(next.percent, rule) });
+      edits.set(id, {
+        ...clearAxisItemStyles(
+          layer,
+          layer.pins == null ? parent?.layout?.direction : undefined,
+          side,
+          "relative",
+        ),
+        [sizing]: relativeSizing(next.percent, rule),
+      });
   }
 
   return edits;

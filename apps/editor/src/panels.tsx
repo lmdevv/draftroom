@@ -78,6 +78,7 @@ import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
+import { shownSizing, type ShownSizing } from "./sizing.ts";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
@@ -1040,6 +1041,14 @@ function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<Sizin
   );
 }
 
+/** The menu names flex sizing while a layer has it, but nobody can choose it there. */
+function withFlex(
+  options: readonly Choice<SizingMode>[],
+  shown: ShownSizing | undefined,
+): readonly Choice<ShownSizing>[] {
+  return shown === "flex" ? [...options, { value: "flex", label: "Flex" }] : options;
+}
+
 /** Stored hug/fill/relative modes fall back to fixed whenever the layer cannot use them. */
 function effectiveSizingMode(
   sizing: LayerSizing | undefined,
@@ -1985,6 +1994,20 @@ export function Inspector({
 
   const widthMode = shared(layers, (layer) => modeFor(layer, "widthSizing"));
   const heightMode = shared(layers, (layer) => modeFor(layer, "heightSizing"));
+  const drawn = new Map(rendered.map((layer) => [layer.id, layer]));
+
+  const shownMode = (layer: Layer, field: "widthSizing" | "heightSizing") => {
+    const side = field === "widthSizing" ? "width" : "height";
+
+    return shownSizing(modeFor(layer, field), layer, {
+      parent: parentOf(layer),
+      side,
+      drawn: (drawn.get(layer.id) ?? layer)[side],
+    });
+  };
+
+  const shownWidth = shared(layers, (layer) => shownMode(layer, "widthSizing"));
+  const shownHeight = shared(layers, (layer) => shownMode(layer, "heightSizing"));
 
   const size = (field: "widthSizing" | "heightSizing", mode: SizingMode) =>
     setSizing(
@@ -1992,7 +2015,7 @@ export function Inspector({
         (layer) =>
           (mode !== "hug" || canHug(layer)) &&
           ((mode !== "fill" && mode !== "relative") || canFill(layer)) &&
-          modeFor(layer, field) !== mode,
+          shownMode(layer, field) !== mode,
       ),
       field,
       mode,
@@ -2164,15 +2187,19 @@ export function Inspector({
             />
             <SelectField
               label="Width sizing"
-              value={widthMode}
-              options={sizingChoices}
-              onChange={(mode) => size("widthSizing", mode)}
+              value={shownWidth}
+              options={withFlex(sizingChoices, shownWidth)}
+              onChange={(mode) => {
+                if (mode !== "flex") size("widthSizing", mode);
+              }}
             />
             <SelectField
               label="Height sizing"
-              value={heightMode}
-              options={sizingChoices}
-              onChange={(mode) => size("heightSizing", mode)}
+              value={shownHeight}
+              options={withFlex(sizingChoices, shownHeight)}
+              onChange={(mode) => {
+                if (mode !== "flex") size("heightSizing", mode);
+              }}
             />
             <SizeLimits layers={layers} />
             <MetricInput label="°" field="rotation" layers={layers} />

@@ -1,4 +1,4 @@
-import { RichText } from "./rich-text.tsx";
+import { RichText } from "./text-runs.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
@@ -7,6 +7,7 @@ import { memo, useContext, useMemo, type ReactNode } from "react";
 import { usePreviewedLayer } from "./color-preview.ts";
 import {
   dropShadows,
+  hasSizingOtherStyle,
   isShaderFill,
   typographyOf,
   type Command,
@@ -15,7 +16,8 @@ import {
   isHollow,
 } from "@draftroom/core";
 import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
-import { frameStyle, layerStyle } from "./layer-style.ts";
+import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
+import { drawnPlace } from "./flow-insertion.ts";
 import { StillPixelRatio } from "./still-pictures.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -174,7 +176,8 @@ const LayerBranch = memo(function LayerBranch({
         node.widthSizing !== undefined ||
         node.heightSizing !== undefined ||
         node.pins?.horizontal === "scale" ||
-        node.pins?.vertical === "scale"
+        node.pins?.vertical === "scale" ||
+        hasSizingOtherStyle(node)
           ? true
           : undefined
       }
@@ -190,8 +193,7 @@ const LayerBranch = memo(function LayerBranch({
         ...paint,
         ...(dropShadows(node).length > 0 && plainArtboard),
         pointerEvents: node.locked || node.path ? "none" : undefined,
-        fontSize: node.fontSize,
-        fontWeight: node.bold ? 800 : 400,
+        ...(text && { fontSize: node.fontSize, fontWeight: node.bold ? 800 : 400 }),
       }}
     >
       {liveShader ? (
@@ -226,6 +228,7 @@ const LayerBranch = memo(function LayerBranch({
             minHeight: direction === undefined ? undefined : innerMinHeight(node),
             borderRadius: innerRadius(node),
             ...frameStyle(node),
+            ...contentPerspective(node),
           }}
         >
           {children}
@@ -260,10 +263,7 @@ function renderChildren(
   const reparentBefore =
     pending?.kind === "reparent" && pending.parent === parent ? pending.before : undefined;
 
-  const lastFlowId =
-    reparentBefore === null
-      ? siblings.findLast((item) => !item.hidden && item.pins == null)?.id
-      : undefined;
+  const place = reparentBefore === undefined ? undefined : drawnPlace(siblings, reparentBefore);
 
   const items: ReactNode[] = [];
 
@@ -281,13 +281,9 @@ function renderChildren(
 
     if (pending?.kind === "insert" && pending.id === node.id) {
       insertion = flowAxis(container, node);
-    } else if (reparentBefore !== undefined) {
-      if (reparentBefore !== null && reparentBefore === node.id) {
-        insertion = flowAxis(container, node);
-      } else if (reparentBefore === null && lastFlowId === node.id) {
-        const flow = flowAxis(container, node);
-        insertion = flow === undefined ? undefined : endInsertion[flow];
-      }
+    } else if (place?.id === node.id) {
+      const flow = flowAxis(container, node);
+      insertion = flow !== undefined && place.side === "after" ? endInsertion[flow] : flow;
     }
 
     const subtreePending = ancestors.pending.has(node.id) ? pending : null;

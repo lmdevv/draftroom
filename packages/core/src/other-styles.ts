@@ -1,5 +1,6 @@
 import { Predicate, Schema } from "effect";
 import { parseCssColor } from "./color-input.ts";
+import { isCssMath, parseCssMath } from "./css-math.ts";
 import { isRasterDataUrl } from "./raster-data.ts";
 
 /** Maximum number of extra CSS declarations allowed on a single layer. */
@@ -75,6 +76,44 @@ const keywordSets: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["text-orientation", new Set(["mixed", "upright", "sideways"])],
   ["direction", new Set(["ltr", "rtl"])],
   ["isolation", new Set(["auto", "isolate"])],
+  [
+    "align-self",
+    new Set([
+      "auto",
+      "normal",
+      "stretch",
+      "center",
+      "start",
+      "end",
+      "self-start",
+      "self-end",
+      "flex-start",
+      "flex-end",
+      "baseline",
+      "first baseline",
+      "last baseline",
+    ]),
+  ],
+  [
+    "justify-self",
+    new Set([
+      "auto",
+      "normal",
+      "stretch",
+      "center",
+      "start",
+      "end",
+      "self-start",
+      "self-end",
+      "flex-start",
+      "flex-end",
+      "left",
+      "right",
+      "baseline",
+      "first baseline",
+      "last baseline",
+    ]),
+  ],
   ["box-decoration-break", new Set(["slice", "clone"])],
   ["break-inside", new Set(["auto", "avoid", "avoid-page", "avoid-column", "avoid-region"])],
   ["clear", new Set(["none", "left", "right", "both", "inline-start", "inline-end"])],
@@ -168,6 +207,50 @@ const structuredProperties = new Set([
   "orphans",
   "scroll-snap-type",
   "text-emphasis-style",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block-start",
+  "margin-block-end",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "order",
+  "z-index",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+  "translate",
+  "transform",
+]);
+
+/** Properties that place a layer in its parent. Apps before room version 5 refuse them. */
+export const itemStyleProperties: ReadonlySet<string> = new Set([
+  "align-self",
+  "justify-self",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block-start",
+  "margin-block-end",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "order",
+  "z-index",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+  "translate",
+  "transform",
 ]);
 
 /** Canonical kebab-case CSS properties allowed in `Layer.otherStyles`. */
@@ -204,11 +287,167 @@ const webkitMaskCompositeMap: ReadonlyMap<string, string> = new Map([
 const forbiddenSyntax =
   /[;{}<>\\"'`]|\/\*|\*\/|!important|@|(?:\b(?:url|image-set|cross-fade|element|src|expression|var|env|attr)\s*\()|(?:\b(?:javascript|vbscript|data)\s*:)/i;
 
-const safeValueChars = /^[A-Za-z0-9\s.,%#()/+_-]+$/;
+const safeValueChars = /^[A-Za-z0-9\s.,%#()/+_*-]+$/;
 
-const signedLengthPattern = /^(?:0|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|ch))$/i;
+const lengthUnitSource = "px|em|rem|%|ch|ex|vw|vh|vmin|vmax|svw|svh|dvw|dvh|lvw|lvh|lh|rlh";
 
-const nonNegativeLengthPattern = /^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|ch))$/i;
+const lengthUnitNoPercentSource = "px|em|rem|ch|ex|vw|vh|vmin|vmax|svw|svh|dvw|dvh|lvw|lvh|lh|rlh";
+
+const signedLengthPattern = new RegExp(
+  `^(?:0|[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:${lengthUnitSource}))$`,
+  "i",
+);
+
+const nonNegativeLengthPattern = new RegExp(
+  `^(?:0|(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:${lengthUnitSource}))$`,
+  "i",
+);
+
+const signedLengthNoPercentPattern = new RegExp(
+  `^(?:0|[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:${lengthUnitNoPercentSource}))$`,
+  "i",
+);
+
+const nonNegativeLengthNoPercentPattern = new RegExp(
+  `^(?:0|(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:${lengthUnitNoPercentSource}))$`,
+  "i",
+);
+
+const maxIntegerBound = 10_000;
+
+const maxFlexFactor = 10_000;
+
+const intrinsicSizeKeywords = new Set(["min-content", "max-content", "fit-content"]);
+
+const flexBasisKeywords = new Set(["auto", "content", ...intrinsicSizeKeywords]);
+
+const lengthUnits: ReadonlySet<string> = new Set(lengthUnitSource.split("|"));
+
+/** Whether a calculation gives a length. Its size does not matter here. */
+function isValidCssMathFunction(value: string, allowPercent: boolean): boolean {
+  const result = parseCssMath(value, (amount, unit) =>
+    lengthUnits.has(unit) && (allowPercent || unit !== "%") ? amount : undefined,
+  );
+
+  return result?.kind === "length";
+}
+
+function isCssLength(
+  token: string,
+  options: { readonly allowNegative: boolean; readonly allowPercent: boolean },
+): boolean {
+  const { allowNegative, allowPercent } = options;
+
+  if (isCssMath(token)) return isValidCssMathFunction(token, allowPercent);
+
+  if (allowNegative) {
+    return allowPercent
+      ? signedLengthPattern.test(token)
+      : signedLengthNoPercentPattern.test(token);
+  }
+
+  return allowPercent
+    ? nonNegativeLengthPattern.test(token)
+    : nonNegativeLengthNoPercentPattern.test(token);
+}
+
+/** Validate a CSS translation-only `transform` declaration (`translate`, `translateX`, `translateY`, `translate3d`, `translateZ`). */
+export function isValidTranslationTransform(value: string): boolean {
+  const tokens = splitTopLevel(value.trim(), " ");
+
+  if (tokens === undefined || tokens.length === 0 || tokens.length > 4) return false;
+
+  for (const token of tokens) {
+    const open = token.indexOf("(");
+
+    if (open < 1 || !token.endsWith(")")) return false;
+    const fn = token.slice(0, open).toLowerCase();
+    const args = splitTopLevel(token.slice(open + 1, -1).trim(), ",");
+
+    if (args === undefined || args.length === 0) return false;
+
+    if (fn === "translate") {
+      if (args.length !== 1 && args.length !== 2) return false;
+
+      if (!args.every((arg) => isCssLength(arg, { allowNegative: true, allowPercent: true })))
+        return false;
+    } else if (fn === "translatex" || fn === "translatey") {
+      if (args.length !== 1) return false;
+
+      if (!isCssLength(args[0] ?? "", { allowNegative: true, allowPercent: true })) return false;
+    } else if (fn === "translatez") {
+      if (args.length !== 1) return false;
+
+      if (!isCssLength(args[0] ?? "", { allowNegative: true, allowPercent: false })) return false;
+    } else if (fn === "translate3d") {
+      if (args.length !== 3) return false;
+
+      if (
+        !isCssLength(args[0] ?? "", { allowNegative: true, allowPercent: true }) ||
+        !isCssLength(args[1] ?? "", { allowNegative: true, allowPercent: true }) ||
+        !isCssLength(args[2] ?? "", { allowNegative: true, allowPercent: false })
+      )
+        return false;
+    } else {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isValidTranslateValue(value: string): boolean {
+  if (value.toLowerCase() === "none") return true;
+  const tokens = splitTopLevel(value.trim(), " ");
+
+  if (tokens === undefined || tokens.length === 0 || tokens.length > 3) return false;
+
+  if (!isCssLength(tokens[0] ?? "", { allowNegative: true, allowPercent: true })) return false;
+
+  if (
+    tokens[1] !== undefined &&
+    !isCssLength(tokens[1], { allowNegative: true, allowPercent: true })
+  )
+    return false;
+
+  if (
+    tokens[2] !== undefined &&
+    !isCssLength(tokens[2], { allowNegative: true, allowPercent: false })
+  )
+    return false;
+
+  return true;
+}
+
+function isValidBoundedInt(value: string): boolean {
+  if (!/^[+-]?\d+$/.test(value)) return false;
+  const parsed = Number.parseInt(value, 10);
+
+  return Number.isSafeInteger(parsed) && Math.abs(parsed) <= maxIntegerBound;
+}
+
+function isValidFlexFactor(value: string): boolean {
+  if (!positiveNumberPattern.test(value)) return false;
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= maxFlexFactor;
+}
+
+function isValidAspectRatio(value: string): boolean {
+  const lower = value.toLowerCase();
+
+  if (lower === "auto") return true;
+  let rest = value.trim();
+
+  if (/^auto\s+/i.test(rest)) rest = rest.replace(/^auto\s+/i, "");
+  else if (/\s+auto$/i.test(rest)) rest = rest.replace(/\s+auto$/i, "");
+
+  const parts = rest.split("/").map((part) => part.trim());
+
+  if (parts.length !== 1 && parts.length !== 2) return false;
+
+  return parts.every((part) => positiveNumberPattern.test(part) && Number(part) > 0);
+}
 
 const signedAnglePattern = /^(?:0|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn))$/i;
 
@@ -316,7 +555,7 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-function balancedParens(value: string, maxDepth = 2): boolean {
+function balancedParens(value: string, maxDepth = 4): boolean {
   let depth = 0;
 
   for (const char of value) {
@@ -378,7 +617,10 @@ export function splitTopLevel(input: string, delimiter: "," | " "): readonly str
 }
 
 function isPositionToken(token: string): boolean {
-  return positionKeywords.has(token.toLowerCase()) || signedLengthPattern.test(token);
+  return (
+    positionKeywords.has(token.toLowerCase()) ||
+    isCssLength(token, { allowNegative: true, allowPercent: true })
+  );
 }
 
 function isPositionList(tokens: readonly string[]): boolean {
@@ -390,7 +632,10 @@ function isValidBorderRadiusList(tokens: readonly string[]): boolean {
   const slashIndex = tokens.indexOf("/");
 
   if (slashIndex === -1) {
-    return tokens.length <= 4 && tokens.every((token) => nonNegativeLengthPattern.test(token));
+    return (
+      tokens.length <= 4 &&
+      tokens.every((token) => isCssLength(token, { allowNegative: false, allowPercent: true }))
+    );
   }
 
   const left = tokens.slice(0, slashIndex);
@@ -402,8 +647,8 @@ function isValidBorderRadiusList(tokens: readonly string[]): boolean {
     right.length >= 1 &&
     right.length <= 4 &&
     !right.includes("/") &&
-    left.every((token) => nonNegativeLengthPattern.test(token)) &&
-    right.every((token) => nonNegativeLengthPattern.test(token))
+    left.every((token) => isCssLength(token, { allowNegative: false, allowPercent: true })) &&
+    right.every((token) => isCssLength(token, { allowNegative: false, allowPercent: true }))
   );
 }
 
@@ -758,29 +1003,36 @@ function isValidInsetOrRectBox(fn: "inset" | "rect" | "xywh", body: string): boo
     return (
       coords.length >= 1 &&
       coords.length <= 4 &&
-      coords.every((token) => signedLengthPattern.test(token))
+      coords.every((token) => isCssLength(token, { allowNegative: true, allowPercent: true }))
     );
   }
 
   if (fn === "rect") {
     return (
       coords.length === 4 &&
-      coords.every((token) => token.toLowerCase() === "auto" || signedLengthPattern.test(token))
+      coords.every(
+        (token) =>
+          token.toLowerCase() === "auto" ||
+          isCssLength(token, { allowNegative: true, allowPercent: true }),
+      )
     );
   }
 
   // xywh
   return (
     coords.length === 4 &&
-    signedLengthPattern.test(coords[0] ?? "") &&
-    signedLengthPattern.test(coords[1] ?? "") &&
-    nonNegativeLengthPattern.test(coords[2] ?? "") &&
-    nonNegativeLengthPattern.test(coords[3] ?? "")
+    isCssLength(coords[0] ?? "", { allowNegative: true, allowPercent: true }) &&
+    isCssLength(coords[1] ?? "", { allowNegative: true, allowPercent: true }) &&
+    isCssLength(coords[2] ?? "", { allowNegative: false, allowPercent: true }) &&
+    isCssLength(coords[3] ?? "", { allowNegative: false, allowPercent: true })
   );
 }
 
 function isClipRadiusToken(token: string): boolean {
-  return clipRadiusKeywords.has(token.toLowerCase()) || nonNegativeLengthPattern.test(token);
+  return (
+    clipRadiusKeywords.has(token.toLowerCase()) ||
+    isCssLength(token, { allowNegative: false, allowPercent: true })
+  );
 }
 
 function isValidCircleOrEllipse(fn: "circle" | "ellipse", body: string): boolean {
@@ -809,12 +1061,13 @@ function isValidPolygon(body: string): boolean {
   if (points.length < 3 || points.length > 64) return false;
 
   for (const point of points) {
-    const coords = point.split(/\s+/);
+    const coords = splitTopLevel(point, " ");
 
     if (
+      coords === undefined ||
       coords.length !== 2 ||
-      !signedLengthPattern.test(coords[0] ?? "") ||
-      !signedLengthPattern.test(coords[1] ?? "")
+      !isCssLength(coords[0] ?? "", { allowNegative: true, allowPercent: true }) ||
+      !isCssLength(coords[1] ?? "", { allowNegative: true, allowPercent: true })
     )
       return false;
   }
@@ -867,7 +1120,7 @@ function isValidBasicGeometry(token: string, allowPath: boolean): boolean {
     return allowPath && extractClipPathSvgPath(body) !== undefined;
   }
 
-  if (forbiddenSyntax.test(token) || !safeValueChars.test(token) || !balancedParens(token, 1))
+  if (forbiddenSyntax.test(token) || !safeValueChars.test(token) || !balancedParens(token, 4))
     return false;
 
   switch (fn) {
@@ -1055,14 +1308,8 @@ function isValidStructuredValue(property: string, value: string): boolean {
       return Number.isFinite(n) && n >= 0 && n <= 32;
     }
 
-    case "aspect-ratio": {
-      if (lower === "auto") return true;
-      const parts = value.split("/").map((part) => part.trim());
-
-      if (parts.length !== 1 && parts.length !== 2) return false;
-
-      return parts.every((part) => positiveNumberPattern.test(part) && Number(part) > 0);
-    }
+    case "aspect-ratio":
+      return isValidAspectRatio(value);
 
     case "column-count": {
       if (lower === "auto") return true;
@@ -1088,7 +1335,10 @@ function isValidStructuredValue(property: string, value: string): boolean {
     case "object-position":
       return isPositionList(value.split(/\s+/));
     case "perspective":
-      return lower === "none" || (nonNegativeLengthPattern.test(value) && value !== "0");
+      return (
+        lower === "none" ||
+        (isCssLength(value, { allowNegative: false, allowPercent: false }) && value !== "0")
+      );
     case "vertical-align":
       return verticalAlignKeywords.has(lower) || signedLengthPattern.test(value);
     case "font-stretch": {
@@ -1133,6 +1383,45 @@ function isValidStructuredValue(property: string, value: string): boolean {
       return isValidScrollSnapType(value);
     case "text-emphasis-style":
       return isValidTextEmphasisStyle(value);
+    case "margin-top":
+    case "margin-right":
+    case "margin-bottom":
+    case "margin-left":
+    case "margin-inline-start":
+    case "margin-inline-end":
+    case "margin-block-start":
+    case "margin-block-end":
+      return lower === "auto" || isCssLength(value, { allowNegative: true, allowPercent: true });
+    case "flex-grow":
+    case "flex-shrink":
+      return isValidFlexFactor(value);
+    case "flex-basis":
+      return (
+        flexBasisKeywords.has(lower) ||
+        isCssLength(value, { allowNegative: false, allowPercent: true })
+      );
+    case "order":
+      return isValidBoundedInt(value);
+    case "z-index":
+      return lower === "auto" || isValidBoundedInt(value);
+    case "min-width":
+    case "min-height":
+      return (
+        lower === "auto" ||
+        intrinsicSizeKeywords.has(lower) ||
+        isCssLength(value, { allowNegative: false, allowPercent: true })
+      );
+    case "max-width":
+    case "max-height":
+      return (
+        lower === "none" ||
+        intrinsicSizeKeywords.has(lower) ||
+        isCssLength(value, { allowNegative: false, allowPercent: true })
+      );
+    case "translate":
+      return isValidTranslateValue(value);
+    case "transform":
+      return isValidTranslationTransform(value);
     default:
       return false;
   }

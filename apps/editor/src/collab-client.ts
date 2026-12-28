@@ -8,6 +8,7 @@ import {
   ClientId,
   ClientMessage,
   namesContentSlots,
+  namesItemStyles,
   namesNewColorLinks,
   normalizeReplica,
   OperationSeq,
@@ -973,9 +974,11 @@ export class CollabClient {
       warning: cannotShare(
         namesContentSlots(patch)
           ? "component slots"
-          : namesNewColorLinks(patch, this.roomWithEdits)
-            ? "color token links"
-            : "linked shader colors and new shader values",
+          : namesItemStyles(patch)
+            ? "margins and other placement styles"
+            : namesNewColorLinks(patch, this.roomWithEdits)
+              ? "color token links"
+              : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

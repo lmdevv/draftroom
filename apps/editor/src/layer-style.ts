@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { layerStyle as layerCss, type Layer } from "@draftroom/core";
 import { shaderSurface } from "./shader-render.ts";
 
-export { frameStyle } from "@draftroom/core";
+export { contentPerspective, frameStyle } from "@draftroom/core";
 
 type LayerStyleOptions = {
   readonly liveShader?: boolean;

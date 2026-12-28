@@ -8,7 +8,7 @@ import {
   type DesignFile,
 } from "@draftroom/core";
 import { NumberInput } from "./number-input.tsx";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelTarget, ColorPanelTokenTarget } from "./color-panel-target.ts";
 import { ColorTokenControl } from "./color-token-control.tsx";
 import { session } from "./session.ts";

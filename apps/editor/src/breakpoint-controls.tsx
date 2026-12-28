@@ -1,4 +1,4 @@
-import { RichText } from "./rich-text.tsx";
+import { RichText } from "./text-runs.tsx";
 import "./breakpoint-controls.css";
 import { useRef, useState, type ReactElement, type ReactNode, type SubmitEvent } from "react";
 import { Check, Columns3, Minus, Plus } from "lucide-react";
@@ -356,8 +356,10 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
       data-preview-name={node.name}
       style={{
         ...rootStyle,
-        fontSize: node.fontSize,
-        fontWeight: node.bold ? 800 : 400,
+        ...(node.kind === "Text" && {
+          fontSize: node.fontSize,
+          fontWeight: node.bold ? 800 : 400,
+        }),
       }}
     >
       {node.path ? <PathArt path={node.path} layer={node} /> : null}

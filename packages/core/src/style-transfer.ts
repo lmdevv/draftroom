@@ -17,6 +17,7 @@ import {
   type Sheet,
 } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
+import { itemStyleProperties } from "./other-styles.ts";
 import { updateLayers } from "./resize.ts";
 import { showsTokenColor } from "./shader-links.ts";
 import { prefixedClipboard } from "./transfer.ts";
@@ -33,10 +34,10 @@ const paintFields = [
   "shadows",
   "shadowType",
   "filters",
-  "otherStyles",
-  "otherStylesDisabled",
   "blendMode",
 ] as const;
+
+const lookFields = [...paintFields, "otherStyles", "otherStylesDisabled"] as const;
 
 const textFields = [
   "fontSize",
@@ -49,7 +50,7 @@ const textFields = [
 ] as const;
 
 const paint = {
-  ...Struct.pick(Layer.fields, paintFields),
+  ...Struct.pick(Layer.fields, lookFields),
   stroke: Layer.fields.border,
   /** The document that the color tokens in here belong to. */
   documentId: Schema.optionalKey(Schema.String),
@@ -127,11 +128,38 @@ const decodeSheet = Schema.decodeEffect(documentSchema);
 
 const sameLayer = Schema.toEquivalence(Layer);
 
+type ExtraStyles = Pick<Layer, "otherStyles" | "otherStylesDisabled">;
+
+/** Where a layer stands and how much room it takes is not a part of its look. */
+const isPlacement = (property: string): boolean =>
+  itemStyleProperties.has(property) || property === "aspect-ratio";
+
+/** The placement of one layer with the look of another. */
+function mergeExtraStyles(place: ExtraStyles, look: ExtraStyles): ExtraStyles {
+  const styles = [
+    ...Object.entries(place.otherStyles ?? {}).filter(([name]) => isPlacement(name)),
+    ...Object.entries(look.otherStyles ?? {}).filter(([name]) => !isPlacement(name)),
+  ];
+
+  if (styles.length === 0) return {};
+
+  const disabled = [
+    ...(place.otherStylesDisabled ?? []).filter(isPlacement),
+    ...(look.otherStylesDisabled ?? []).filter((name) => !isPlacement(name)),
+  ].toSorted((left, right) => left.localeCompare(right));
+
+  return {
+    otherStyles: Object.fromEntries(styles),
+    ...(disabled.length > 0 && { otherStylesDisabled: disabled }),
+  };
+}
+
 function styleFromLayer(source: Layer, documentId: string | undefined): LayerStyle {
   const layer = documentId === undefined ? withoutColorLinks(source) : source;
 
   const base = {
     ...Struct.pick(layer, paintFields),
+    ...mergeExtraStyles({}, layer),
     ...(documentId !== undefined && hasColorLinks(layer) && { documentId }),
   };
 
@@ -154,8 +182,9 @@ function styleFromLayer(source: Layer, documentId: string | undefined): LayerSty
 
 function applyStyle(layer: Layer, style: LayerStyle): Layer {
   const base = {
-    ...Struct.omit(layer, paintFields),
+    ...Struct.omit(layer, lookFields),
     ...Struct.pick(style, paintFields),
+    ...mergeExtraStyles(layer, style),
   };
 
   if (layer.kind === "Text") {

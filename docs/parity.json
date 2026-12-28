@@ -2549,9 +2549,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/other-styles.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
+      "notes": "Documented at https://paper.design/build-log. Partly compared with Paper on 2026-12-27. Margins, flex sizing, align-self, order, z-index, size limits, aspect ratio, translate and perspective are drawn where Chromium draws the same CSS, checked with random layouts in item-styles-random.spec.ts. Commands on random trees change only their own layers (item-styles-commands.spec.ts). Editing and exports are in item-styles-editing.spec.ts and item-styles-export.spec.ts. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
     },
     {
       "id": "mcp.stdio-relay",
