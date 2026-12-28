@@ -266,6 +266,8 @@ export type RoomWrites = {
 export function trackWrites(): RoomWrites {
   const writers = new Map<string, string>();
   const ended = new Map<string, Ended>();
+  // Ended links of values that are gone. Someone who did not see that can write the value again.
+  const removed = new Map<string, Ended>();
   // Links that a value had at some time. An undo can go back to one whose token is deleted.
   const followed = new Set<string>();
   const undone = new Set<string>();
@@ -336,6 +338,12 @@ export function trackWrites(): RoomWrites {
 
       const token = colorTokenOf(value);
       const writer = writers.get(name);
+      const earlier = former === undefined ? removed.get(name) : undefined;
+
+      if (earlier?.left === value && step.own && writtenValues(step.own.before).get(name) === value)
+        ended.set(name, earlier);
+
+      removed.delete(name);
       const [lost, link] = [colorTokenOf(former), ended.get(name)];
       const comesBack = token !== undefined && returned.has(token) && link?.token === token;
 
@@ -386,11 +394,19 @@ export function trackWrites(): RoomWrites {
         // An instance drops an override that only had the link. Someone can add one there again.
         if (token !== undefined && !alive.has(token) && shown !== undefined)
           ended.set(name, { token, left: shown, by: writers.get(name) });
-        else ended.delete(name);
+        else {
+          const link = ended.get(name);
+
+          if (link !== undefined) removed.set(name, link);
+
+          ended.delete(name);
+        }
+
         writers.delete(name);
       }
 
-    for (const [name, { token }] of ended) if (alive.has(token)) ended.delete(name);
+    for (const former of [ended, removed])
+      for (const [name, { token }] of former) if (alive.has(token)) former.delete(name);
 
     for (const token of alive) spelled.delete(token);
 

@@ -380,8 +380,11 @@ const linkedPlaces = ({ places, unlinked = [] }: Lost) =>
  * @param later - Links of the same value that ended after this one, or together with it.
  */
 export function withoutRelinked<Link extends Lost>(link: Link, later: readonly Lost[]): Link {
+  // A place with another color does not get this link anyway.
+  const rivals = later.filter(({ color }) => sameTokenColor(color, link.color));
+
   const isRelinked = (key: string) =>
-    later.some((other) => {
+    rivals.some((other) => {
       const own = countOf(linkedPlaces(other), key);
       const both = own + countOf(linkedPlaces(link), key);
 
@@ -389,7 +392,7 @@ export function withoutRelinked<Link extends Lost>(link: Link, later: readonly L
       return own > 0 && countOf(link.places, key) < both && countOf(other.places, key) < both;
     });
 
-  if (later.length === 0 || !link.places.some(isRelinked)) return link;
+  if (rivals.length === 0 || !link.places.some(isRelinked)) return link;
   const { unlinked = [] } = link;
 
   const left = link.places.flatMap((key, index) =>

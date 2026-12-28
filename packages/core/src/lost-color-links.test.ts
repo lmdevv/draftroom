@@ -722,6 +722,12 @@ const linkedBlurs = (before: readonly Shadow[], since: readonly Shadow[]) =>
     ({ blur, colorToken }) => (colorToken === undefined ? [] : [blur]),
   );
 
+/** A part of the instance `one`, whose fills are an override in the room. */
+const solidInOne = (room: Replica) =>
+  normalizeReplica(room).pages[0].layers.find(
+    (layer) => layer.parent === LayerId.make("one") && layer.sourceNodeId === "solid",
+  );
+
 describe("the place of a link that comes back", () => {
   it("follows a shadow that moved, and skips one that is gone or never had a link", () => {
     const [one, two, three] = [shadow(1, red), shadow(20, { ...red, y: 9, x: 3 }), shadow(3, red)];
@@ -819,16 +825,8 @@ describe("the place of a link that comes back", () => {
   });
 
   it("tells a fill above the main one from an equal one below in an override", () => {
-    const part = LayerId.make("solid");
-    const one = LayerId.make("one");
-
-    const inOne = (room: Replica) =>
-      normalizeReplica(room).pages[0].layers.find(
-        (layer) => layer.parent === one && layer.sourceNodeId === part,
-      );
-
     const base = designToReplica(startColorRoom(true));
-    const target = inOne(base)?.id;
+    const target = solidInOne(base)?.id;
     assert.isDefined(target);
     const linked = extra({ fill: "#112233", fillToken: ink });
     const free = extra({ fill: "#112233" });
@@ -848,9 +846,42 @@ describe("the place of a link that comes back", () => {
       change(target, { fillStack: { above: [sea], below: [free] } }),
     );
 
-    const back = inOne(undoOf(since.room, deleted.undo).room);
+    const back = solidInOne(undoOf(since.room, deleted.undo).room);
 
     assert.deepStrictEqual(back?.fillStack, { above: [sea], below: [linked] });
+  });
+
+  it("finds both of two equal extra fills in an override whose tokens went together", () => {
+    const sea = ColorTokenId.make("sea");
+    const base = designToReplica(startColorRoom(true));
+    const target = solidInOne(base)?.id;
+    assert.isDefined(target);
+
+    const below = [
+      extra({ fill: "#112233", fillToken: ink }),
+      extra({ fill: "#008899", fillToken: sea }),
+    ];
+
+    const { room: start } = edit(base, change(target, { fillStack: { above: [], below } }));
+
+    const deleted = edit(start, (file) =>
+      deleteTokens(file, [
+        { family: "color", id: ink },
+        { family: "color", id: sea },
+      ]),
+    );
+
+    // Ben did not see that Ann changed the list after the deletion, and writes it as it was.
+    const emptied = edit(deleted.room, change(target, { fillStack: { above: [], below: [] } }));
+
+    const unseen = diffReplica(
+      deleted.room,
+      change(target, { fill: "#00ff00" })(normalizeReplica(deleted.room)),
+      opId("ben"),
+    );
+
+    for (const room of [deleted.room, applyPatch(emptied.room, unseen)])
+      assert.deepStrictEqual(solidInOne(undoOf(room, deleted.undo).room)?.fillStack?.below, below);
   });
 });
 
