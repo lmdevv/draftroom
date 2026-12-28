@@ -21,9 +21,14 @@ const declarations = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
 );
 
+const undeclared: Declared = new Map();
+
 /** Declarations that still name their variables, as the import saved them on an element. */
 export function declaredVariables(element: Element): Declared {
-  const saved = Schema.decodeOption(declarations)(element.getAttribute(variablesAttribute) ?? "");
+  const text = element.getAttribute(variablesAttribute);
+
+  if (text === null) return undeclared;
+  const saved = Schema.decodeOption(declarations)(text);
 
   return new Map(Option.getOrElse(saved, () => []));
 }

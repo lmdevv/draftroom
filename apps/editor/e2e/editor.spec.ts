@@ -1,6 +1,7 @@
 import { sample } from "../src/sample.ts";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -205,7 +206,7 @@ test("a broken local document survives an editing session", async ({ page }) => 
   await page.reload();
   await expect(page.getByRole("status")).toContainText("Autosave paused");
   await button(page, "New document").click();
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe("invalid");
+  expect(await savedText(page)).toBe("invalid");
 });
 
 test("inline text entry stays aligned and commits once on exit", async ({
@@ -322,7 +323,7 @@ for (const [title, layers] of [
 ] as const) {
   test("rejects " + title + " without replacing the document", async ({ page }) => {
     await button(page, "New document").click();
-    const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const before = await savedText(page);
     await page.getByLabel("Open file").setInputFiles({
       name: "invalid.json",
       mimeType: "application/json",
@@ -330,7 +331,7 @@ for (const [title, layers] of [
     });
     await expect(page.getByRole("status")).toHaveText("Invalid Draftroom file");
     await expect(page.locator("[data-id]")).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+    expect(await savedText(page)).toBe(before);
   });
 }
 
@@ -353,7 +354,7 @@ test("fit selection frames nested rotated siblings without changing the file or 
   expect(pageBounds.height).toBeLessThanOrEqual(canvas.height - 99.99);
   expect(pageBounds.y).toBeGreaterThan(canvas.y);
   expect(pageBounds.y + pageBounds.height).toBeLessThan(canvas.y + canvas.height);
-  const data = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const data = () => savedText(page);
   const saved = await data();
   const left = page.locator('[data-name="09—12 OCT"]');
   const right = page.locator('[data-name="PORTO, PT"]');

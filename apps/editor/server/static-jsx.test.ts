@@ -359,7 +359,7 @@ it.each([
 });
 
 it("passes on the names of classes it cannot use", () => {
-  expect(Effect.runSync(staticJsx('<div className="w-20 mt-4" />'))).toBe(
-    '<div data-draftroom-ignored="mt-4" style="width:80px"></div>',
+  expect(Effect.runSync(staticJsx('<div className="w-20 animate-pulse" />'))).toBe(
+    '<div data-draftroom-ignored="animate-pulse" style="width:80px"></div>',
   );
 });

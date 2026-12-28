@@ -39,7 +39,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelChange } from "./color-panel-target.ts";
 import { historyStep } from "./history-keys.ts";
 import { holdOpenEdit } from "./open-edit.ts";

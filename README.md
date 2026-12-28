@@ -143,7 +143,7 @@ In **Underline**, set thickness, offset, color, opacity and line style. Hide or 
 
 Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
 
-**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Margins, flex sizing, `order`, `z-index` and size limits from pasted HTML or an agent are here too, and the canvas follows them. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 
@@ -252,7 +252,9 @@ In the desktop app, each file has its own place on disk. A new file or a copy as
 
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
-All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. You can edit different files in several tabs, and each tab saves its own. If the same file changes in two tabs, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+
+When you leave a room you joined, its content becomes a new file in **My files**. A file you shared yourself stays the same file, unless you changed or archived it in the meantime.
 
 ## Connect a browser agent with WebMCP
 

@@ -2,6 +2,7 @@ import { LayerId, newLayer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const ticket = `<article layer-name="Ticket" style={{
   display: "flex", flexDirection: "column", width: 360, height: 220,
@@ -30,7 +31,7 @@ const changes = Schema.decodeUnknownSync(
 );
 
 function saved(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return savedText(page);
 }
 
 async function openParcel(page: Page) {

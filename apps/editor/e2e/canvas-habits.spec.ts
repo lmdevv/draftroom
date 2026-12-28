@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -63,7 +64,7 @@ test.describe("text editing across window blur and recovery", () => {
     await expect(field).toHaveCount(1);
     await expect
       .poll(async () => {
-        const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+        const raw = await savedText(page);
 
         return raw !== null && raw.includes("Harbor lighthouse");
       })
@@ -112,7 +113,7 @@ test.describe("text editing across window blur and recovery", () => {
     // Wait for the crash-safety checkpoint while the editor stays open (no blur/close event).
     await expect
       .poll(async () => {
-        const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+        const raw = await savedText(page);
 
         return raw !== null && raw.includes("Saved before crash");
       })
@@ -142,7 +143,7 @@ test.describe("text editing across window blur and recovery", () => {
 
     await expect
       .poll(async () => {
-        const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+        const raw = await savedText(page);
 
         return raw !== null && raw.includes("Fresh caption");
       })

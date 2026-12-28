@@ -846,7 +846,7 @@ From 100 rows on, the layer list mounts only the rows near the visible part, and
 
 In a browser, the address follows the open file or room, its page and a single selected layer, so a reload returns to the same place. A pasted link to another shared file stays in the address until a reload opens it. [The decision](decisions/0008-links-and-offline-edits.md) has the rules.
 
-Known gaps: with several tabs, a reload can open the file that another tab opened last. The list was not tried in Safari or with VoiceOver.
+Known gaps: the list was not tried in Safari or with VoiceOver.
 
 Tests: [long lists](../apps/editor/e2e/layer-list-large.spec.ts), [two people](../apps/editor/e2e/layer-list-room.spec.ts), [icons and address](../apps/editor/e2e/layer-list-and-address.spec.ts) and [reloads](../apps/editor/e2e/address-reload.spec.ts).
 
@@ -861,6 +861,26 @@ Several selected frames export as one PDF in canvas order or as separate files. 
 Known gaps: Command+L was not tried on a Mac, and a comparison with Paper is pending.
 
 Tests: [panel sizes](../apps/editor/e2e/panel-resize.spec.ts), [the dashboard](../apps/editor/e2e/dashboard-recents-folders.spec.ts), [themes](../apps/editor/e2e/theme-copy.spec.ts), [links](../apps/editor/e2e/desktop-copy-link.spec.ts), [combined PDF](../apps/editor/e2e/combined-pdf.spec.ts), [artwork](../apps/editor/e2e/live-artwork.spec.ts), [shaders](../apps/editor/e2e/shader-panels.spec.ts) and [sizes](../apps/editor/e2e/selection-size.spec.ts).
+
+## Placement styles
+
+Margins, flex sizing, order, z-index, size limits, aspect ratio and translations from HTML and agents are kept as extra CSS and listed under **Other styles**. The position of a free layer includes its margins and translation. These styles leave with a layer that is dragged out of a stack, and move to a frame that is wrapped around it. The sizing menu shows Fill or Flex when flex sizing decides the size. In a shared room they need room version 5.
+
+Older files with em or rem in `clip-path` or `mask-size` now look the same on the canvas as in their exports, and a layer with an aspect ratio and Fit follows its ratio. The saved data does not change.
+
+Known gaps: Fill can go below its content, and `align-items: stretch` is not passed on to imported children without a size. A shrinking stack with padding can be a few pixels off. A frame around a turned layer takes more room than the layer did.
+
+Tests: [layout](../apps/editor/e2e/item-styles-random.spec.ts), [commands](../apps/editor/e2e/item-styles-commands.spec.ts), [editing](../apps/editor/e2e/item-styles-editing.spec.ts) and [exports](../apps/editor/e2e/item-styles-export.spec.ts).
+
+## Local files in several tabs
+
+Every browser tab saves the file it shows, and a reload opens that file again. Names, folders and the archive are shared by all tabs. If two tabs change the same file, both versions stay. Leaving a shared room makes a new file or updates the file that was shared, and undo in a room stops at joining it.
+
+Data from earlier versions opens unchanged. After the first change, an earlier version shows only one file and does not save. See the decisions on [storage](decisions/0009-one-place-per-file.md) and [leaving a room](decisions/0008-links-and-offline-edits.md).
+
+Known gaps: two tabs that change one file's entry in the list within milliseconds can lose one change. Comment images that exist only on a room's server are not copied when leaving.
+
+Tests: [several tabs](../apps/editor/e2e/tab-files.spec.ts), [random orders](../apps/editor/e2e/tab-files-random.spec.ts), [rooms](../apps/editor/e2e/leave-room.spec.ts) and [storage](../apps/editor/src/local-files.test.ts).
 
 ## Next
 

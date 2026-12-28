@@ -5,6 +5,7 @@ import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
 import {
   layerFlipCss,
   layerTransformCss,
+  stackLevel,
   type Layer,
   type LayerId,
   type Point,
@@ -165,7 +166,7 @@ function renderBranch(
           top: node.y - offsetY,
           width: node.width,
           height: node.height,
-          zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
+          zIndex: stackLevel(node, container),
           transform: layerTransformCss(node),
           ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,

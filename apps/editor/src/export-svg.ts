@@ -6,7 +6,9 @@ import {
   hasVisibleFilters,
   isShaderFill,
   isSizedRadial,
+  itemStyleProperties,
   layerSvgTransform,
+  paintOrder,
   visibleOutline,
   visibleStroke,
   type Layer,
@@ -135,6 +137,15 @@ function nativeSvgBounds(scene: Scene, source: Layer) {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** Whether an extra style does more than place the layer. The scene has the place and size already. */
+function changesLook(layer: Layer): boolean {
+  const styles = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {};
+
+  return Object.keys(styles).some(
+    (name) => !itemStyleProperties.has(name) && name !== "aspect-ratio" && name !== "isolation",
+  );
+}
+
 function nativeSvg(scene: Scene, source: Layer) {
   const bounds = nativeSvgBounds(scene, source);
 
@@ -152,7 +163,7 @@ function nativeSvg(scene: Scene, source: Layer) {
       layer.kind === "Text" ||
       hasStack(layer) ||
       hasVisibleFilters(layer.filters) ||
-      activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) !== undefined ||
+      changesLook(layer) ||
       visibleOutline(layer.outline) !== undefined ||
       layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")
@@ -205,7 +216,10 @@ function nativeSvg(scene: Scene, source: Layer) {
       );
     }
 
-    const children = (scene.children.get(layer.id) ?? []).filter((child) => !child.hidden);
+    const children = paintOrder(
+      layer,
+      (scene.children.get(layer.id) ?? []).filter((child) => !child.hidden),
+    );
 
     if (children.length > 0) {
       const offset = contentOffset(scene, layer);

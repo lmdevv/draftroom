@@ -9,6 +9,7 @@ import { Effect, Predicate, Schema } from "effect";
 import {
   colorSpaceOf,
   cssDeclarations,
+  freePlacement,
   googleFamilyName,
   isBreakpointArtboard,
   isGoogleFamily,
@@ -39,7 +40,7 @@ import {
   type GoogleExportFace,
 } from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
-import { frameStyle, layerStyle } from "./layer-style.ts";
+import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
 
 import { collectBundledLayerFonts, type FaceLoader } from "./export-fonts.ts";
@@ -174,6 +175,14 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
     }
   }
 
+  // The styles in the page hold one margin and translation for every width.
+  const leftOf = (layer: Layer, id: LayerId) => {
+    const base = baseById.get(id) ?? layer;
+    const parent = base.parent === null ? undefined : baseById.get(base.parent);
+
+    return "left: " + formatPx(layer.x - freePlacement(base, parent, "code").shift.x) + ";";
+  };
+
   const lines: string[] = [
     ".draftroom-artboard {",
     "  width: " + formatPx(baseWidth) + ";",
@@ -187,7 +196,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
     if (base === undefined) continue;
     const decls: string[] = [];
 
-    if (target.varyX) decls.push("  left: " + formatPx(base.x) + ";");
+    if (target.varyX) decls.push("  " + leftOf(base, id));
 
     if (target.varyWidth) decls.push("  width: " + formatPx(base.width) + ";");
     lines.push('[data-bp-target="' + target.token + '"] {', ...decls, "}");
@@ -209,7 +218,7 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
       if (next === undefined) continue;
       const decls: string[] = [];
 
-      if (target.varyX) decls.push("    left: " + formatPx(next.x) + ";");
+      if (target.varyX) decls.push("    " + leftOf(next, id));
 
       if (target.varyWidth) decls.push("    width: " + formatPx(next.width) + ";");
 
@@ -728,12 +737,13 @@ function render(
       if (bpTarget.varyWidth) baseLayerStyle.width = undefined;
     }
 
-    style(
-      element,
-      target === "tsx"
-        ? applyTsxTokenVars(node, { boxSizing: "border-box", ...baseLayerStyle })
-        : { boxSizing: "border-box", ...baseLayerStyle },
-    );
+    const baseStyle: CSSProperties = {
+      ...(text && { margin: 0 }),
+      boxSizing: "border-box",
+      ...baseLayerStyle,
+    };
+
+    style(element, target === "tsx" ? applyTsxTokenVars(node, baseStyle) : baseStyle);
 
     const edge = borderOverlay(node);
 
@@ -749,6 +759,7 @@ function render(
           borderRadius: innerRadius(node),
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
           minHeight: innerMinHeight(node),
+          ...contentPerspective(node),
         });
         element.append(content);
       }
@@ -775,8 +786,33 @@ function render(
         if (visible) bindings.set(item, { prop: visible, hidden: child.hidden });
 
         // A detached image has no interactive scrollport. Shift the painted children after flex layout.
-        if (scroll !== undefined)
-          item.style.translate = String(-scroll.x) + "px " + String(-scroll.y) + "px";
+        if (scroll !== undefined) {
+          const dx = String(-scroll.x) + "px";
+          const dy = String(-scroll.y) + "px";
+          const current = item.style.translate.trim();
+
+          if (current === "" || current.toLowerCase() === "none") {
+            item.style.translate = dx + " " + dy;
+          } else {
+            const parts = current.split(/\s+/);
+            const curX = parts[0] ?? "0px";
+            const curY = parts[1] ?? "0px";
+            const curZ = parts[2];
+
+            item.style.translate =
+              "calc(" +
+              curX +
+              " + " +
+              dx +
+              ") calc(" +
+              curY +
+              " + " +
+              dy +
+              ")" +
+              (curZ !== undefined ? " " + curZ : "");
+          }
+        }
+
         content.append(item);
       }
     } else if (text) {
@@ -796,7 +832,6 @@ function render(
       }
 
       const textStyles: CSSProperties = {
-        margin: 0,
         fontSize: node.fontSize,
         ...typeStyle(type, node.runs),
       };

@@ -2,7 +2,8 @@
   position: absolute;
   overflow: visible;
   pointer-events: none;
-  z-index: 6;
+  /* Above every layer, whose own z-index ends at 10000. */
+  z-index: 20000;
   transform-origin: 0 0;
   stroke: var(--accent);
   fill: none;

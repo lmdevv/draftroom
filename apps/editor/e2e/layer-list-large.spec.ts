@@ -10,6 +10,7 @@ import {
 import { expect, test, type Page } from "@playwright/test";
 import { inTurn } from "./in-turn.ts";
 import { layerPanel, scrollToRow } from "./layer-rows.ts";
+import { savedText } from "./menu.ts";
 
 const id = (name: string) => LayerId.make(name);
 
@@ -52,7 +53,7 @@ async function open(page: Page, layers: readonly Layer[]) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

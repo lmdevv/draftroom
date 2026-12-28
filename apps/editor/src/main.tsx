@@ -75,6 +75,9 @@ import {
   editableRoots,
   enclosingInstanceOf,
   isCommentThreadUnread,
+  clearAxisItemStyles,
+  hasFlexItemSizing,
+  layerItemStyles,
   isInstanceContentSlot,
   newLayer,
   nextContentSlotName,
@@ -647,6 +650,9 @@ function Editor() {
 
   useEffect(() => {
     const handlers = {
+      onJoin: () => {
+        session.joinRoom();
+      },
       onRemoteReplica: (
         replica: Parameters<typeof session.applyRemoteReplica>[0],
         notice?: string,
@@ -1456,10 +1462,10 @@ function Editor() {
 
     for (const layer of layers) {
       const measured = scene.byId.get(layer.id) ?? layer;
+      const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+      const cleared = clearAxisItemStyles(layer, container?.layout?.direction, side, mode);
 
       if (mode === "relative") {
-        const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
-
         if (container === undefined) continue;
 
         const percent = relativePercent(
@@ -1469,14 +1475,18 @@ function Editor() {
           flowAxis(container, layer) !== undefined,
         );
 
-        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
-      } else if (mode === "fixed" && layer[field]?.mode === "relative") {
+        edits.set(layer.id, { ...cleared, [field]: relativeSizing(percent, layer[field]) });
+      } else if (
+        mode === "fixed" &&
+        (layer[field]?.mode === "relative" || hasFlexItemSizing(layerItemStyles(layer)))
+      ) {
         edits.set(layer.id, {
+          ...cleared,
           [side]: Math.max(1, measured[side]),
           [field]: sizingWithMode(layer[field], "fixed"),
         });
       } else {
-        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
+        edits.set(layer.id, { ...cleared, [field]: sizingWithMode(layer[field], mode) });
       }
     }
 
@@ -2460,8 +2470,7 @@ function Editor() {
       return;
     }
 
-    collab.leaveRoom();
-    session.leaveRoom();
+    session.closeRoom();
 
     if (desktopKey === undefined) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -2633,7 +2642,10 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
+        session.manageFiles(directory, {
+          ...directory,
+          current: { ...directory.current, cover: first.id },
+        });
       }),
       // Only My files has thumbnails.
       shown: () =>

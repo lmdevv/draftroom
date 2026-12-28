@@ -714,7 +714,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred. A Recents view lists files by last use. Folders have a menu and accept dropped files and folders. New files get a random two-word name. See dashboard-recents-folders.spec.ts."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred. A Recents view lists files by last use. Folders have a menu and accept dropped files and folders. New files get a random two-word name. See dashboard-recents-folders.spec.ts. Changes to names, folders and the archive show in other open tabs."
     },
     {
       "id": "documents.safari-viewing",
@@ -809,13 +809,15 @@
       "acceptanceCriteria": [
         "After making edits and reloading the tab, the latest committed state is restored automatically.",
         "When storage throws a quota or unavailability error, in-memory editing continues and the user is warned to download a copy.",
-        "A corrupted stored payload does not get silently overwritten before the user chooses recovery."
+        "A corrupted stored payload does not get silently overwritten before the user chooses recovery.",
+        "Tabs with different files all save. The same file changed in two tabs keeps both versions.",
+        "Leaving a shared room never changes a local file that the room did not start from."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/pages.spec.ts",
         "parityComparison": null
       },
-      "notes": "The Chromium test simulates a quota error for document writes, continues editing, checks the previous local file and restores the new pages from a download. It also checks reload and corrupt storage. Direct comparison pending."
+      "notes": "The Chromium test simulates a quota error for document writes, continues editing, checks the previous local file and restores the new pages from a download. It also checks reload and corrupt storage. tab-files.spec.ts, tab-files-random.spec.ts and leave-room.spec.ts cover several tabs, reloads and rooms. local-files.test.ts covers full storage, a stop after every write and data from earlier versions. Direct comparison pending."
     },
     {
       "id": "documents.cover-and-icons",
@@ -2549,9 +2551,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/other-styles.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
+      "notes": "Documented at https://paper.design/build-log. Partly compared with Paper on 2026-12-27. Margins, flex sizing, align-self, order, z-index, size limits, aspect ratio, translate and perspective are drawn where Chromium draws the same CSS, checked with random layouts in item-styles-random.spec.ts. Commands on random trees change only their own layers (item-styles-commands.spec.ts). Editing and exports are in item-styles-editing.spec.ts and item-styles-export.spec.ts. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
     },
     {
       "id": "mcp.stdio-relay",
