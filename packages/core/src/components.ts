@@ -1,7 +1,7 @@
 import { applyTextEdit } from "./rich-text.ts";
 import { Array as Arr, Effect, Equal, Predicate, Result, Schema, Struct } from "effect";
 import { borderInsets } from "./borders.ts";
-import { indexBranches } from "./copy.ts";
+import { branchReader, indexBranches } from "./copy.ts";
 import { flowAxis } from "./layer-style.ts";
 import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
@@ -3619,21 +3619,26 @@ function settleComponents(
           themeModes: next.themeModes,
         };
 
-  const indexFile = (current: DesignFile) => ({
-    pages: current.pages,
-    lookup: indexBranches(current),
-    pageById: new Map(
-      current.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer] as const)),
-    ),
-    modeByLayer:
+  const indexFile = (current: DesignFile) => {
+    // A room settles a file against itself, and its layers are in these maps already.
+    const isPrevious = sameItems(current.pages, previous.pages);
+
+    const modes =
       resolveLinks === undefined
         ? undefined
+        : current.pages.map((page) => layerModes(page.layers, current.themeMode, validModes));
+
+    return {
+      pages: current.pages,
+      lookup: isPrevious ? branchReader(before, previousChildren) : indexBranches(current),
+      pageById: isPrevious
+        ? before
         : new Map(
-            current.pages.flatMap((page) =>
-              Array.from(layerModes(page.layers, current.themeMode, validModes).entries()),
-            ),
+            current.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer] as const)),
           ),
-  });
+      modeOf: (id: LayerId) => modes?.findLast((page) => page.has(id))?.get(id) ?? null,
+    };
+  };
 
   /** Whether the edit left every layer of this branch alone, and took none out of it. */
   const isUntouched = (branch: readonly Layer[]) => {
@@ -3656,7 +3661,7 @@ function settleComponents(
     if (!main || !group) continue;
 
     if (indexed === undefined || !sameItems(indexed.pages, next.pages)) indexed = indexFile(next);
-    const { lookup, pageById, modeByLayer } = indexed;
+    const { lookup, pageById, modeOf } = indexed;
 
     const replacements = new Map<LayerId, readonly Layer[]>();
     const rescuedAfter = new Map<LayerId, Layer[]>();
@@ -3679,11 +3684,11 @@ function settleComponents(
       const container = instance.parent === null ? undefined : pageById.get(instance.parent);
 
       const parentMode =
-        modeByLayer === undefined
+        resolveLinks === undefined
           ? null
           : instance.parent === null
             ? (next.themeMode ?? null)
-            : (modeByLayer.get(instance.parent) ?? null);
+            : modeOf(instance.parent);
 
       const inputs: InstanceInputs | undefined =
         resetContentSlotIds === undefined && isUntouched(old)
