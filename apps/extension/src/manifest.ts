@@ -5,7 +5,7 @@ export type ExtensionManifest = {
   readonly short_name: string;
   readonly version: string;
   readonly description: string;
-  readonly permissions: readonly ["activeTab", "scripting", "clipboardWrite"];
+  readonly permissions: readonly ["activeTab", "scripting", "clipboardWrite", "offscreen"];
   readonly action: {
     readonly default_title: string;
     readonly default_icon: {
@@ -19,7 +19,6 @@ export type ExtensionManifest = {
     readonly _execute_action: {
       readonly suggested_key: {
         readonly default: string;
-        readonly mac: string;
       };
       readonly description: string;
     };
@@ -55,16 +54,15 @@ export function buildManifest(): ExtensionManifest {
     version: "0.1.0",
     description:
       "Capture any web element, visible viewport, or full page and paste it into Draftroom as editable layers.",
-    permissions: ["activeTab", "scripting", "clipboardWrite"],
+    permissions: ["activeTab", "scripting", "clipboardWrite", "offscreen"],
     action: {
-      default_title: "Draftroom Snapshot (Shift+Cmd+P)",
+      default_title: "Draftroom Snapshot",
       default_icon: iconPaths,
     },
     commands: {
       _execute_action: {
         suggested_key: {
-          default: "Ctrl+Shift+P",
-          mac: "Command+Shift+P",
+          default: "Alt+Shift+D",
         },
         description: "Start or stop Draftroom Snapshot element capture",
       },

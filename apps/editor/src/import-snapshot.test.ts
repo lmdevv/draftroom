@@ -1,6 +1,7 @@
 import {
   commit,
   encodeWebSnapshot,
+  initialWebSnapshotStyle,
   LayerId,
   orderedFills,
   SafeUrl,
@@ -8,21 +9,14 @@ import {
   webSnapshotClipboardVersion,
   type Sheet,
   type WebSnapshotDocument,
+  type WebSnapshotNode,
+  type WebSnapshotStyle,
 } from "@draftroom/core";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  convertSnapshotDocument,
-  importClipboardSnapshot,
-  importWebSnapshot,
-  isWebSnapshotMarkup,
-  prepareSnapshotDocument,
-  sanitizeSnapshotStylesheet,
-  sanitizeSnapshotSvg,
-  type SnapshotDocument,
-  type SnapshotNode,
-  type SnapshotStyle,
-} from "./import-snapshot.ts";
+import { importClipboardSnapshot, importWebSnapshot } from "./import-snapshot.ts";
+import { convertSnapshotDocument } from "./snapshot-convert.ts";
+import { isWebSnapshotMarkup } from "./snapshot-sandbox.ts";
 
 const fixturePng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOwqj7yHwAE5QJ5Vx2pCwAAAABJRU5ErkJggg==";
@@ -33,91 +27,24 @@ function freshIds() {
   return () => LayerId.make("snap-" + String(++next));
 }
 
-function makeStyle(overrides: Partial<SnapshotStyle> = {}): SnapshotStyle {
+function makeStyle(overrides: Partial<WebSnapshotStyle> = {}): WebSnapshotStyle {
   return {
-    display: "block",
-    position: "static",
-    visibility: "visible",
-    opacity: "1",
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    flexGrow: "0",
-    alignItems: "normal",
-    alignSelf: "auto",
-    alignContent: "normal",
-    justifyContent: "normal",
-    rowGap: "normal",
-    columnGap: "normal",
-    gridTemplateColumns: "none",
-    gridTemplateRows: "none",
-    gridAutoFlow: "row",
-    gridAutoColumns: "auto",
-    gridAutoRows: "auto",
-    gridColumnStart: "auto",
-    gridColumnEnd: "auto",
-    gridRowStart: "auto",
-    gridRowEnd: "auto",
-    paddingTop: "0px",
-    paddingRight: "0px",
-    paddingBottom: "0px",
-    paddingLeft: "0px",
-    minWidth: "0px",
-    maxWidth: "none",
-    minHeight: "0px",
-    maxHeight: "none",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    backgroundImage: "none",
-    backgroundSize: "auto",
-    backgroundPosition: "0% 0%",
-    backgroundRepeat: "repeat",
-    backgroundClip: "border-box",
-    borderTopWidth: "0px",
-    borderTopStyle: "none",
-    borderTopColor: "rgb(0, 0, 0)",
-    borderRightWidth: "0px",
-    borderRightStyle: "none",
-    borderRightColor: "rgb(0, 0, 0)",
-    borderBottomWidth: "0px",
-    borderBottomStyle: "none",
-    borderBottomColor: "rgb(0, 0, 0)",
-    borderLeftWidth: "0px",
-    borderLeftStyle: "none",
-    borderLeftColor: "rgb(0, 0, 0)",
-    borderTopLeftRadius: "0px",
-    borderTopRightRadius: "0px",
-    borderBottomRightRadius: "0px",
-    borderBottomLeftRadius: "0px",
-    boxShadow: "none",
-    filter: "none",
-    backdropFilter: "none",
-    mixBlendMode: "normal",
-    transform: "none",
-    overflow: "visible",
-    overflowX: "visible",
-    overflowY: "visible",
+    ...initialWebSnapshotStyle,
     color: "rgb(15, 23, 42)",
     fontFamily: '"Inter", sans-serif',
-    fontSize: "16px",
-    fontWeight: "400",
-    fontStyle: "normal",
     lineHeight: "24px",
     letterSpacing: "0px",
     textAlign: "left",
-    textTransform: "none",
-    textDecorationLine: "none",
-    textOverflow: "clip",
-    whiteSpace: "normal",
     lineClamp: "",
     webkitTextFillColor: "rgb(15, 23, 42)",
-    webkitTextStrokeWidth: "0px",
     webkitTextStrokeColor: "rgb(15, 23, 42)",
     objectFit: "cover",
     ...overrides,
   };
 }
 
-function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotStyle> = {}) {
-  const card: SnapshotNode = {
+function convertCard(style: Partial<WebSnapshotStyle>, bodyStyle: Partial<WebSnapshotStyle> = {}) {
+  const card: WebSnapshotNode = {
     kind: "element",
     tagName: "DIV",
     name: "Card",
@@ -127,7 +54,9 @@ function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotS
     backgroundAsset: { src: "data:image/png;base64,iVBORw0KGgo=", width: 160, height: 90 },
   };
 
-  const snapshot: SnapshotDocument = {
+  const snapshot: WebSnapshotDocument = {
+    version: webSnapshotClipboardVersion,
+    mode: "page",
     title: "Backgrounds",
     viewportWidth: 320,
     contentHeight: 200,
@@ -137,7 +66,6 @@ function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotS
     body: {
       kind: "element",
       tagName: "BODY",
-      name: undefined,
       rect: { x: 0, y: 0, width: 320, height: 200 },
       style: makeStyle(bodyStyle),
       children: [card],
@@ -145,7 +73,7 @@ function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotS
   };
 
   const result = Effect.runSync(
-    convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+    convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
   );
 
   const layer = result.layers.find((item) => item.name === "Card");
@@ -157,10 +85,10 @@ function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotS
 
 const box = (
   name: string,
-  rect: SnapshotNode["rect"],
-  style: Partial<SnapshotStyle>,
-  children: readonly SnapshotNode[] = [],
-): SnapshotNode => ({
+  rect: WebSnapshotNode["rect"],
+  style: Partial<WebSnapshotStyle>,
+  children: readonly WebSnapshotNode[] = [],
+): WebSnapshotNode => ({
   kind: "element",
   tagName: "DIV",
   name,
@@ -169,8 +97,10 @@ const box = (
   children,
 });
 
-const convert = (child: SnapshotNode) => {
-  const snapshot: SnapshotDocument = {
+const convert = (child: WebSnapshotNode) => {
+  const snapshot: WebSnapshotDocument = {
+    version: webSnapshotClipboardVersion,
+    mode: "page",
     title: "Percent",
     viewportWidth: 400,
     contentHeight: 200,
@@ -180,7 +110,6 @@ const convert = (child: SnapshotNode) => {
     body: {
       kind: "element",
       tagName: "BODY",
-      name: undefined,
       rect: { x: 0, y: 0, width: 400, height: 200 },
       style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
       children: [child],
@@ -188,7 +117,7 @@ const convert = (child: SnapshotNode) => {
   };
 
   const { layers } = Effect.runSync(
-    convertSnapshotDocument(snapshot, { viewportWidth: 400, origin: { x: 0, y: 0 } }, freshIds()),
+    convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
   );
 
   return new Map(layers.map((layer) => [layer.name, layer]));
@@ -220,98 +149,38 @@ describe("isWebSnapshotMarkup", () => {
   });
 });
 
-describe("sanitizeSnapshotStylesheet and prepareSnapshotDocument", () => {
-  it("blocks @import and external CSS url() references while preserving gradients and valid data URIs", () => {
-    const css = [
-      '@import url("https://example.invalid/base.css");',
-      ".hero { background-image: linear-gradient(180deg, #111827, #1e293b); }",
-      '.photo { background-image: url("' + fixturePng + '"); }',
-      '.leak { background-image: url("https://example.invalid/tracker.png"); }',
-      '.script { background-image: url("javascript:alert(1)"); }',
-    ].join("\n");
-
-    const result = sanitizeSnapshotStylesheet(css);
-    expect(result.css).not.toContain("@import");
-    expect(result.css).not.toContain("example.invalid");
-    expect(result.css).not.toContain("javascript:");
-    expect(result.css).toContain("linear-gradient(180deg, #111827, #1e293b)");
-    expect(result.css).toContain(fixturePng);
-    expect(result.omissions).toEqual(["external stylesheets", "external assets", "scripts"]);
-  });
-
-  it("strips scripts, event handlers, iframes, media, external links, and external images while injecting strict CSP", () => {
-    const hostile = [
-      "<!doctype html>",
-      "<html><head>",
-      "<title>Studio Landing</title>",
-      '<link rel="stylesheet" href="https://example.invalid/site.css">',
-      "<style>.card { padding: 24px; background: #ffffff; }</style>",
-      "<script>window.alert('boom')</script>",
-      "</head><body>",
-      '<div class="card" onclick="evil()">',
-      '<a href="javascript:evil()">Link</a>',
-      '<img src="https://example.invalid/banner.jpg" srcset="https://example.invalid/2x.jpg 2x">',
-      '<img src="' + fixturePng + '" alt="Thumb">',
-      '<iframe src="https://example.invalid/embed"></iframe>',
-      "<video src='https://example.invalid/clip.mp4'></video>",
-      "</div></body></html>",
-    ].join("");
-
-    const prepared = prepareSnapshotDocument(hostile);
-    expect(prepared.title).toBe("Studio Landing");
-    expect(prepared.srcdoc).toContain("Content-Security-Policy");
-    expect(prepared.srcdoc).toContain(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;",
-    );
-    expect(prepared.srcdoc).not.toContain("<script");
-    expect(prepared.srcdoc).not.toContain("onclick");
-    expect(prepared.srcdoc).not.toContain("javascript:");
-    expect(prepared.srcdoc).not.toContain("<iframe");
-    expect(prepared.srcdoc).not.toContain("<video");
-    expect(prepared.srcdoc).not.toContain("example.invalid");
-    expect(prepared.srcdoc).toContain(fixturePng);
-    expect(prepared.omissions).toEqual(
-      expect.arrayContaining([
-        "scripts",
-        "embedded frames",
-        "unsupported media",
-        "external stylesheets",
-        "external images",
-      ]),
-    );
-  });
-});
-
 describe("convertSnapshotDocument", () => {
   it("converts flex, grid, typography, borders, shadows, radii, images, and rotations into schema-valid Draftroom layers", () => {
-    const heroHeading: SnapshotNode = {
+    const headingStyle = makeStyle({
+      fontFamily: '"Source Serif 4", serif',
+      fontSize: "44px",
+      fontWeight: "700",
+      fontStyle: "italic",
+      lineHeight: "52px",
+      letterSpacing: "-0.8px",
+      color: "rgb(15, 23, 42)",
+      webkitTextFillColor: "rgb(15, 23, 42)",
+      textAlign: "left",
+      textDecorationLine: "underline",
+    });
+
+    const heroHeading: WebSnapshotNode = {
       kind: "element",
       tagName: "H1",
       name: "hero-title",
       rect: { x: 40, y: 40, width: 640, height: 56 },
-      style: makeStyle({
-        fontFamily: '"Source Serif 4", serif',
-        fontSize: "44px",
-        fontWeight: "700",
-        fontStyle: "italic",
-        lineHeight: "52px",
-        letterSpacing: "-0.8px",
-        color: "rgb(15, 23, 42)",
-        webkitTextFillColor: "rgb(15, 23, 42)",
-        textAlign: "left",
-        textDecorationLine: "underline",
-      }),
+      style: headingStyle,
       children: [
         {
           kind: "text",
           text: "Design at web speed",
           rect: { x: 40, y: 40, width: 640, height: 56 },
-          style: makeStyle(),
+          style: headingStyle,
         },
       ],
     };
 
-    const avatarDot: SnapshotNode = {
+    const avatarDot: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "avatar-dot",
@@ -326,11 +195,11 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const previewImage: SnapshotNode = {
+    const previewImage: WebSnapshotNode = {
       kind: "element",
       tagName: "IMG",
       name: "hero-preview",
-      rect: { x: 108, y: 120, width: 200, height: 120 },
+      rect: { x: 40, y: 192, width: 200, height: 64 },
       style: makeStyle({
         objectFit: "contain",
         borderTopLeftRadius: "12px",
@@ -342,12 +211,12 @@ describe("convertSnapshotDocument", () => {
       image: { src: fixturePng, width: 1, height: 1 },
     };
 
-    const pinnedRibbon: SnapshotNode = {
+    const pinnedRibbon: WebSnapshotNode = {
       kind: "element",
       tagName: "SPAN",
       name: "ribbon",
       rect: { x: 1120, y: 52, width: 100, height: 28 },
-      unrotatedSize: { width: 100, height: 28 },
+      rotation: 30,
       style: makeStyle({
         position: "absolute",
         backgroundColor: "rgba(99, 70, 237, 0.9)",
@@ -361,7 +230,6 @@ describe("convertSnapshotDocument", () => {
         borderTopRightRadius: "999px",
         borderBottomRightRadius: "999px",
         borderBottomLeftRadius: "999px",
-        transform: "matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)",
       }),
       children: [
         {
@@ -373,7 +241,7 @@ describe("convertSnapshotDocument", () => {
       ],
     };
 
-    const cardA: SnapshotNode = {
+    const cardA: WebSnapshotNode = {
       kind: "element",
       tagName: "ARTICLE",
       name: "feature-card",
@@ -432,7 +300,7 @@ describe("convertSnapshotDocument", () => {
       ],
     };
 
-    const gridSection: SnapshotNode = {
+    const gridSection: WebSnapshotNode = {
       kind: "element",
       tagName: "SECTION",
       name: "features-grid",
@@ -448,7 +316,9 @@ describe("convertSnapshotDocument", () => {
       children: [cardA],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "Solstice Landing",
       viewportWidth: 1440,
       contentHeight: 520,
@@ -458,7 +328,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 1440, height: 520 },
         style: makeStyle({
           display: "flex",
@@ -475,11 +344,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(
-        snapshot,
-        { viewportWidth: 1440, origin: { x: 80, y: 0 } },
-        freshIds(),
-      ),
+      convertSnapshotDocument(snapshot, { origin: { x: 80, y: 0 } }, freshIds()),
     );
 
     expect(result.omissions).toEqual(["external images"]);
@@ -610,7 +475,7 @@ describe("convertSnapshotDocument", () => {
   });
 
   it("imports ordered layer and backdrop filter chains from snapshots and reports unsupported functions", () => {
-    const filteredNode: SnapshotNode = {
+    const filteredNode: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "Filtered",
@@ -623,7 +488,7 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const partialNode: SnapshotNode = {
+    const partialNode: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "Partial",
@@ -635,7 +500,9 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "Filters",
       viewportWidth: 640,
       contentHeight: 320,
@@ -645,7 +512,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 640, height: 320 },
         style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
         children: [filteredNode, partialNode],
@@ -653,7 +519,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(snapshot, { viewportWidth: 640, origin: { x: 0, y: 0 } }, freshIds()),
+      convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
     );
 
     const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
@@ -671,43 +537,45 @@ describe("convertSnapshotDocument", () => {
   });
 
   it("imports baseline and last baseline on flex rows and grids while columns fall back to start", () => {
-    const child = (name: string, x: number): SnapshotNode => ({
+    const child = (name: string, x: number, y = 0): WebSnapshotNode => ({
       kind: "element",
       tagName: "DIV",
       name,
-      rect: { x, y: 0, width: 60, height: 32 },
+      rect: { x, y, width: 60, height: 32 },
       style: makeStyle({ backgroundColor: "rgb(30, 41, 59)" }),
       children: [],
     });
 
-    const rowFirst: SnapshotNode = {
+    const rowFirst: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "RowFirst",
       rect: { x: 0, y: 0, width: 240, height: 64 },
       style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "baseline" }),
-      children: [child("A", 0), child("B", 70)],
+      children: [child("A", 0), child("B", 60)],
     };
 
-    const rowLast: SnapshotNode = {
+    const rowLast: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "RowLast",
       rect: { x: 0, y: 80, width: 240, height: 64 },
       style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "last baseline" }),
-      children: [child("C", 0), child("D", 70)],
+      children: [child("C", 0, 112), child("D", 60, 112)],
     };
 
-    const colBaseline: SnapshotNode = {
+    const colBaseline: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "ColBaseline",
       rect: { x: 0, y: 160, width: 240, height: 80 },
       style: makeStyle({ display: "flex", flexDirection: "column", alignItems: "last baseline" }),
-      children: [child("E", 0), child("F", 0)],
+      children: [child("E", 0, 160), child("F", 0, 192)],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "Baselines",
       viewportWidth: 320,
       contentHeight: 260,
@@ -717,7 +585,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 320, height: 260 },
         style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
         children: [rowFirst, rowLast, colBaseline],
@@ -725,7 +592,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+      convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
     );
 
     const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
@@ -735,11 +602,11 @@ describe("convertSnapshotDocument", () => {
   });
 
   it("imports authored CSS percentage widths and heights as relative sizing", () => {
-    const pctCard: SnapshotNode = {
+    const pctCard: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "PctCard",
-      rect: { x: 20, y: 20, width: 130, height: 67 },
+      rect: { x: 20, y: 0, width: 130, height: 67 },
       style: makeStyle({
         backgroundColor: "rgb(50, 100, 200)",
         authoredWidth: "50%",
@@ -748,7 +615,7 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const row: SnapshotNode = {
+    const row: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "Row",
@@ -762,7 +629,7 @@ describe("convertSnapshotDocument", () => {
       children: [pctCard],
     };
 
-    const freeChild: SnapshotNode = {
+    const freeChild: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "FreeChild",
@@ -774,7 +641,9 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "Relative",
       viewportWidth: 300,
       contentHeight: 200,
@@ -784,7 +653,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 300, height: 200 },
         style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
         children: [row, freeChild],
@@ -792,7 +660,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(snapshot, { viewportWidth: 300, origin: { x: 0, y: 0 } }, freshIds()),
+      convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
     );
 
     const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
@@ -817,7 +685,7 @@ describe("convertSnapshotDocument", () => {
   });
 
   it("imports percentage left/right and top/bottom insets as proportional scale pins", () => {
-    const stretched: SnapshotNode = {
+    const stretched: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "ScaleCard",
@@ -833,7 +701,9 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "ScalePins",
       viewportWidth: 200,
       contentHeight: 160,
@@ -843,7 +713,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 200, height: 160 },
         style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
         children: [stretched],
@@ -851,7 +720,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(snapshot, { viewportWidth: 200, origin: { x: 0, y: 0 } }, freshIds()),
+      convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
     );
 
     const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
@@ -925,10 +794,10 @@ describe("convertSnapshotDocument", () => {
     });
 
     it("does not give a text the percentage of the element around it", () => {
-      const text: SnapshotNode = {
+      const text: WebSnapshotNode = {
         kind: "text",
         text: "Hello",
-        rect: { x: 0, y: 0, width: 40, height: 18 },
+        rect: { x: 0, y: 3, width: 40, height: 18 },
         style: makeStyle({ ...flex("row"), authoredWidth: "50%" }),
       };
 
@@ -1012,7 +881,7 @@ describe("convertSnapshotDocument", () => {
   });
 
   it("imports multi-layer backgroundImage with backgroundBlendMode into stacked fills", () => {
-    const card: SnapshotNode = {
+    const card: WebSnapshotNode = {
       kind: "element",
       tagName: "DIV",
       name: "Blended",
@@ -1024,7 +893,9 @@ describe("convertSnapshotDocument", () => {
       children: [],
     };
 
-    const snapshot: SnapshotDocument = {
+    const snapshot: WebSnapshotDocument = {
+      version: webSnapshotClipboardVersion,
+      mode: "page",
       title: "Blends",
       viewportWidth: 320,
       contentHeight: 200,
@@ -1034,7 +905,6 @@ describe("convertSnapshotDocument", () => {
       body: {
         kind: "element",
         tagName: "BODY",
-        name: undefined,
         rect: { x: 0, y: 0, width: 320, height: 200 },
         style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
         children: [card],
@@ -1042,7 +912,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const result = Effect.runSync(
-      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+      convertSnapshotDocument(snapshot, { origin: { x: 0, y: 0 } }, freshIds()),
     );
 
     const blended = result.layers.find((layer) => layer.name === "Blended");
@@ -1054,47 +924,61 @@ describe("convertSnapshotDocument", () => {
     });
   });
 
-  it("imports clipboard snapshots in element mode with rich text runs, OpenType features, word breaks, web fonts, forms, tables, and z-index stacking", () => {
+  it("imports clipboard snapshots in element mode with rich text runs, OpenType features, word breaks, web fonts, forms, tables, and z-index stacking", async () => {
+    const copyStyle = makeStyle({
+      fontFamily: '"Playfair Display", Georgia, serif',
+      fontSize: "20px",
+      fontWeight: "400",
+      color: "rgb(15, 23, 42)",
+      webkitTextFillColor: "rgb(15, 23, 42)",
+      textWrap: "balance",
+      wordBreak: "keep-all",
+      fontOpticalSizing: "none",
+      fontVariationSettings: '"opsz" 24',
+      fontFeatureSettings: '"ss01" 1',
+      fontVariantNumeric: "tabular-nums",
+    });
+
+    const strongStyle = {
+      ...copyStyle,
+      display: "inline",
+      fontWeight: "700",
+      color: "rgb(99, 70, 237)",
+      webkitTextFillColor: "rgb(99, 70, 237)",
+    };
+
+    const linkStyle = {
+      ...copyStyle,
+      display: "inline",
+      textDecorationLine: "underline",
+      color: "rgb(37, 99, 235)",
+      webkitTextFillColor: "rgb(37, 99, 235)",
+    };
+
     const richHeading: WebSnapshotDocument["body"]["children"][number] = {
       kind: "element",
       tagName: "P",
       name: "rich-copy",
       rect: { x: 24, y: 24, width: 320, height: 48 },
-      style: makeStyle({
-        fontFamily: '"Playfair Display", Georgia, serif',
-        fontSize: "20px",
-        fontWeight: "400",
-        color: "rgb(15, 23, 42)",
-        webkitTextFillColor: "rgb(15, 23, 42)",
-        textWrap: "balance",
-        wordBreak: "keep-all",
-        fontOpticalSizing: "none",
-        fontVariationSettings: '"opsz" 24',
-        fontFeatureSettings: '"ss01" 1',
-        fontVariantNumeric: "tabular-nums",
-      }),
+      style: copyStyle,
       children: [
         {
           kind: "text",
           text: "Hello ",
           rect: { x: 24, y: 24, width: 50, height: 24 },
-          style: makeStyle(),
+          style: copyStyle,
         },
         {
           kind: "element",
           tagName: "STRONG",
           rect: { x: 74, y: 24, width: 60, height: 24 },
-          style: makeStyle({
-            fontWeight: "700",
-            color: "rgb(99, 70, 237)",
-            webkitTextFillColor: "rgb(99, 70, 237)",
-          }),
+          style: strongStyle,
           children: [
             {
               kind: "text",
               text: "bold",
               rect: { x: 74, y: 24, width: 60, height: 24 },
-              style: makeStyle({ fontWeight: "700" }),
+              style: strongStyle,
             },
           ],
         },
@@ -1102,24 +986,20 @@ describe("convertSnapshotDocument", () => {
           kind: "text",
           text: " and ",
           rect: { x: 134, y: 24, width: 36, height: 24 },
-          style: makeStyle(),
+          style: copyStyle,
         },
         {
           kind: "element",
           tagName: "A",
           rect: { x: 170, y: 24, width: 48, height: 24 },
-          style: makeStyle({
-            textDecorationLine: "underline",
-            color: "rgb(37, 99, 235)",
-            webkitTextFillColor: "rgb(37, 99, 235)",
-          }),
+          style: linkStyle,
           href: SafeUrl.make("https://example.test/docs"),
           children: [
             {
               kind: "text",
               text: "docs",
               rect: { x: 170, y: 24, width: 48, height: 24 },
-              style: makeStyle(),
+              style: linkStyle,
             },
           ],
         },
@@ -1229,7 +1109,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const encoded = Effect.runSync(encodeWebSnapshot(payload));
-    const imported = Effect.runSync(importClipboardSnapshot(encoded, freshIds()));
+    const imported = await Effect.runPromise(importClipboardSnapshot(encoded, freshIds()));
     const emptyDoc: Sheet = { version: 1, name: "Clipboard Snapshot", layers: [] };
     const committed = Effect.runSync(commit(emptyDoc, { kind: "add", layers: imported.layers }));
 
@@ -1311,7 +1191,7 @@ describe("convertSnapshotDocument", () => {
             kind: "element",
             tagName: "DIV",
             name: "second-static",
-            rect: { x: 260, y: 0, width: 24, height: 24 },
+            rect: { x: 276, y: 0, width: 24, height: 24 },
             style: makeStyle({ position: "static", backgroundColor: "rgb(99, 70, 237)" }),
             children: [],
           },
@@ -1319,7 +1199,7 @@ describe("convertSnapshotDocument", () => {
       },
     };
 
-    const flexImported = Effect.runSync(
+    const flexImported = await Effect.runPromise(
       importClipboardSnapshot(Effect.runSync(encodeWebSnapshot(flexOrderDoc)), freshIds()),
     );
 
@@ -1328,29 +1208,14 @@ describe("convertSnapshotDocument", () => {
     expect(firstFlexIdx).toBeGreaterThan(0);
     expect(secondFlexIdx).toBeGreaterThan(firstFlexIdx);
 
-    const placeholder = committed.layers.find((layer) => layer.name === "remote-photo");
+    const placeholder = committed.layers.find((layer) => layer.name.startsWith("remote-photo"));
+
+    expect(placeholder?.name).toContain("https://cdn.example/photo.jpg");
     expect(placeholder).toMatchObject({ kind: "Rectangle", fill: "#e2e8f0", radius: 8 });
-    expect(imported.omissions).toContain("cross-origin images");
+    expect(imported.omissions).toContain("pictures from other sites");
   });
 
-  it("sanitizes hostile clipboard snapshots and rejects malformed payloads safely", () => {
-    const omissions = new Set<string>();
-
-    const cleanedSvg = sanitizeSnapshotSvg(
-      '<svg xmlns="http://www.w3.org/2000/svg" onload="evil()" width="24" height="24"><script>alert(1)</script><foreignObject><div>x</div></foreignObject><a href="javascript:evil()"><circle cx="12" cy="12" r="10" onclick="evil()" fill="#6346ed"/></a></svg>',
-      omissions,
-    );
-
-    expect(cleanedSvg).not.toContain("<script");
-    expect(cleanedSvg).not.toContain("foreignObject");
-    expect(cleanedSvg).not.toContain("onload");
-    expect(cleanedSvg).not.toContain("onclick");
-    expect(cleanedSvg).not.toContain("javascript:");
-    expect(cleanedSvg).toContain("circle");
-    expect(Array.from(omissions)).toEqual(
-      expect.arrayContaining(["scripts", "unsupported SVG elements"]),
-    );
-
+  it("cleans hostile clipboard snapshots and rejects malformed payloads", async () => {
     const hostileDoc: WebSnapshotDocument = {
       version: webSnapshotClipboardVersion,
       mode: "element",
@@ -1374,7 +1239,7 @@ describe("convertSnapshotDocument", () => {
     };
 
     const encoded = Effect.runSync(encodeWebSnapshot(hostileDoc));
-    const imported = Effect.runSync(importClipboardSnapshot(encoded, freshIds()));
+    const imported = await Effect.runPromise(importClipboardSnapshot(encoded, freshIds()));
     expect(imported.omissions).toEqual(expect.arrayContaining(["scripts", "external assets"]));
     expect(imported.layers[0].fill).toBe("#ffffff");
 

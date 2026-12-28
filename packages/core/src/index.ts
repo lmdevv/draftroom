@@ -167,9 +167,11 @@ export { copyLayers, indexBranches } from "./copy.ts";
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
 export {
+  changedWebSnapshotStyle,
   decodeWebSnapshot,
   encodeWebSnapshot,
   forbiddenWebSnapshotTags,
+  initialWebSnapshotStyle,
   maxWebSnapshotBytes,
   maxWebSnapshotDepth,
   maxWebSnapshotImageChars,
@@ -179,24 +181,22 @@ export {
   maxWebSnapshotTextChars,
   maxWebSnapshotTitleChars,
   maxWebSnapshotTotalImageChars,
-  stripTrackingParams,
+  webSnapshotBackgroundUrl,
   webSnapshotClipboardMarker,
   webSnapshotClipboardVersion,
-  webSnapshotImageOmissionReasons,
-  webSnapshotModes,
-  WebSnapshotDocument,
   WebSnapshotError,
   WebSnapshotExternalImage,
   WebSnapshotImage,
   WebSnapshotRect,
-  WebSnapshotSize,
   WebSnapshotStyle,
-  WebSnapshotSvgNode,
-  WebSnapshotTextNode,
+  type WebSnapshotDocument,
   type WebSnapshotElementNode,
   type WebSnapshotImageOmissionReason,
   type WebSnapshotMode,
   type WebSnapshotNode,
+  type WebSnapshotSvgNode,
+  type WebSnapshotTextLine,
+  type WebSnapshotTextNode,
 } from "./web-snapshot.ts";
 
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
@@ -1720,3 +1720,5 @@ export function newLayer(
     border: { color: "#242333", width: 2, placement: "center" },
   };
 }
+
+export { isRasterDataUrl } from "./raster-data.ts";

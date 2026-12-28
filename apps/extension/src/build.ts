@@ -32,6 +32,8 @@ async function bundleScript(entry: string, fileName: string, format: "es" | "iif
         fileName: () => fileName,
       },
       rollupOptions: {
+        // Without this the whole editor model comes along.
+        treeshake: { moduleSideEffects: false },
         output: {
           codeSplitting: false,
         },
@@ -47,6 +49,13 @@ await mkdir(iconsDir, { recursive: true });
 await bundleScript("src/background.ts", "background.js", "es");
 
 await bundleScript("src/content.ts", "content.js", "iife");
+
+await bundleScript("src/offscreen.ts", "offscreen.js", "iife");
+
+const offscreenHtml =
+  '<!doctype html>\n<html lang="en">\n<meta charset="utf-8" />\n<title>Draftroom Snapshot</title>\n<body><script src="offscreen.js"></script></body>\n</html>\n';
+
+await writeFile(resolve(unpackedDir, "offscreen.html"), offscreenHtml, "utf8");
 
 const manifestJson = JSON.stringify(buildManifest(), null, 2) + "\n";
 
@@ -65,8 +74,12 @@ await Promise.all(
 
 const zipEntries: readonly ZipEntry[] = [
   { path: "manifest.json", data: new TextEncoder().encode(manifestJson) },
-  { path: "background.js", data: await readFile(resolve(unpackedDir, "background.js")) },
-  { path: "content.js", data: await readFile(resolve(unpackedDir, "content.js")) },
+  ...(await Promise.all(
+    ["background.js", "content.js", "offscreen.html", "offscreen.js"].map(async (path) => ({
+      path,
+      data: await readFile(resolve(unpackedDir, path)),
+    })),
+  )),
   ...iconEntries,
 ];
 

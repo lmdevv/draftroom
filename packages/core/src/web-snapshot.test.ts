@@ -4,10 +4,10 @@ import { SafeUrl } from "./rich-text.ts";
 import {
   decodeWebSnapshot,
   encodeWebSnapshot,
+  initialWebSnapshotStyle,
   maxWebSnapshotBytes,
   maxWebSnapshotDepth,
   maxWebSnapshotNodes,
-  stripTrackingParams,
   webSnapshotClipboardMarker,
   webSnapshotClipboardVersion,
   type WebSnapshotDocument,
@@ -19,86 +19,7 @@ const samplePng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOwqj7yHwAE5QJ5Vx2pCwAAAABJRU5ErkJggg==";
 
 function sampleStyle(overrides: Partial<WebSnapshotStyle> = {}): WebSnapshotStyle {
-  return {
-    display: "block",
-    position: "static",
-    visibility: "visible",
-    opacity: "1",
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    flexGrow: "0",
-    alignItems: "normal",
-    alignSelf: "auto",
-    alignContent: "normal",
-    justifyContent: "normal",
-    rowGap: "normal",
-    columnGap: "normal",
-    gridTemplateColumns: "none",
-    gridTemplateRows: "none",
-    gridAutoFlow: "row",
-    gridAutoColumns: "auto",
-    gridAutoRows: "auto",
-    gridColumnStart: "auto",
-    gridColumnEnd: "auto",
-    gridRowStart: "auto",
-    gridRowEnd: "auto",
-    paddingTop: "0px",
-    paddingRight: "0px",
-    paddingBottom: "0px",
-    paddingLeft: "0px",
-    minWidth: "0px",
-    maxWidth: "none",
-    minHeight: "0px",
-    maxHeight: "none",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    backgroundImage: "none",
-    backgroundSize: "auto",
-    backgroundPosition: "0% 0%",
-    backgroundRepeat: "repeat",
-    backgroundClip: "border-box",
-    borderTopWidth: "0px",
-    borderTopStyle: "none",
-    borderTopColor: "rgb(0, 0, 0)",
-    borderRightWidth: "0px",
-    borderRightStyle: "none",
-    borderRightColor: "rgb(0, 0, 0)",
-    borderBottomWidth: "0px",
-    borderBottomStyle: "none",
-    borderBottomColor: "rgb(0, 0, 0)",
-    borderLeftWidth: "0px",
-    borderLeftStyle: "none",
-    borderLeftColor: "rgb(0, 0, 0)",
-    borderTopLeftRadius: "0px",
-    borderTopRightRadius: "0px",
-    borderBottomRightRadius: "0px",
-    borderBottomLeftRadius: "0px",
-    boxShadow: "none",
-    filter: "none",
-    backdropFilter: "none",
-    mixBlendMode: "normal",
-    transform: "none",
-    overflow: "visible",
-    overflowX: "visible",
-    overflowY: "visible",
-    color: "rgb(15, 23, 42)",
-    fontFamily: '"Inter", sans-serif',
-    fontSize: "16px",
-    fontWeight: "400",
-    fontStyle: "normal",
-    lineHeight: "24px",
-    letterSpacing: "0px",
-    textAlign: "left",
-    textTransform: "none",
-    textDecorationLine: "none",
-    textOverflow: "clip",
-    whiteSpace: "normal",
-    lineClamp: "",
-    webkitTextFillColor: "rgb(15, 23, 42)",
-    webkitTextStrokeWidth: "0px",
-    webkitTextStrokeColor: "rgb(15, 23, 42)",
-    objectFit: "cover",
-    ...overrides,
-  };
+  return { ...initialWebSnapshotStyle, fontFamily: '"Inter", sans-serif', ...overrides };
 }
 
 function sampleDocument(bodyOverrides: Partial<WebSnapshotElementNode> = {}): WebSnapshotDocument {
@@ -106,7 +27,6 @@ function sampleDocument(bodyOverrides: Partial<WebSnapshotElementNode> = {}): We
     version: webSnapshotClipboardVersion,
     mode: "element",
     title: "Pricing card",
-    sourceUrl: SafeUrl.make("https://example.test/pricing"),
     viewportWidth: 320,
     contentHeight: 200,
     htmlBackgroundColor: "rgba(0, 0, 0, 0)",
@@ -116,6 +36,7 @@ function sampleDocument(bodyOverrides: Partial<WebSnapshotElementNode> = {}): We
       kind: "element",
       tagName: "ARTICLE",
       name: "pricing-card",
+      href: SafeUrl.make("https://example.test/pricing"),
       rect: { x: 0, y: 0, width: 320, height: 200 },
       style: sampleStyle({
         backgroundColor: "rgb(255, 255, 255)",
@@ -136,6 +57,31 @@ function sampleDocument(bodyOverrides: Partial<WebSnapshotElementNode> = {}): We
     },
   };
 }
+
+const wireOf = (length: number, parentOf: (index: number) => number) =>
+  webSnapshotClipboardMarker +
+  "1\n" +
+  JSON.stringify({
+    version: 1,
+    mode: "element",
+    viewportWidth: 10,
+    contentHeight: 10,
+    htmlBackgroundColor: "",
+    htmlBackgroundImage: "none",
+    omissions: [],
+    styles: [{}],
+    images: [],
+    nodes: Array.from({ length }, (_, index) => ({
+      kind: "element",
+      parent: parentOf(index),
+      style: 0,
+      rect: [0, 0, 10, 10],
+      tagName: "DIV",
+    })),
+  });
+
+const accepts = (wire: string) =>
+  Result.isSuccess(Effect.runSync(Effect.result(decodeWebSnapshot(wire))));
 
 describe("web snapshot clipboard codec", () => {
   it("round-trips a versioned snapshot document with CRLF tolerance", () => {
@@ -196,58 +142,63 @@ describe("web snapshot clipboard codec", () => {
     ).toBe(true);
   });
 
-  it("enforces nesting depth and node count limits iteratively without overflowing the stack", () => {
-    let deep: WebSnapshotElementNode = {
-      kind: "element",
-      tagName: "DIV",
-      rect: { x: 0, y: 0, width: 10, height: 10 },
-      style: sampleStyle(),
-      children: [],
-    };
-
-    for (let depth = 0; depth <= maxWebSnapshotDepth; depth += 1) {
-      deep = {
-        kind: "element",
-        tagName: "DIV",
-        rect: { x: 0, y: 0, width: 10, height: 10 },
-        style: sampleStyle(),
-        children: [deep],
-      };
-    }
-
-    const deepJson =
-      webSnapshotClipboardMarker + "1\n" + JSON.stringify(sampleDocument({ children: [deep] }));
-
-    expect(Result.isFailure(Effect.runSync(Effect.result(decodeWebSnapshot(deepJson))))).toBe(true);
-
-    const manyChildren: WebSnapshotElementNode[] = [];
-
-    for (let index = 0; index < maxWebSnapshotNodes; index += 1) {
-      manyChildren.push({
-        kind: "element",
-        tagName: "DIV",
-        rect: { x: 0, y: 0, width: 10, height: 10 },
-        style: sampleStyle(),
-        children: [],
-      });
-    }
-
-    const wideJson =
-      webSnapshotClipboardMarker +
-      "1\n" +
-      JSON.stringify(sampleDocument({ children: manyChildren }));
-
-    expect(Result.isFailure(Effect.runSync(Effect.result(decodeWebSnapshot(wideJson))))).toBe(true);
+  it("enforces nesting depth and node count limits without overflowing the stack", () => {
+    const nested = (length: number) => wireOf(length, (index) => index - 1);
+    const flat = (length: number) => wireOf(length, (index) => (index === 0 ? -1 : 0));
+    expect(accepts(nested(maxWebSnapshotDepth + 1))).toBe(true);
+    expect(accepts(nested(maxWebSnapshotDepth + 2))).toBe(false);
+    expect(accepts(nested(maxWebSnapshotNodes))).toBe(false);
+    expect(accepts(flat(maxWebSnapshotNodes))).toBe(true);
+    expect(accepts(flat(maxWebSnapshotNodes + 1))).toBe(false);
+    // A parent has to come before its children, so nothing can contain itself.
+    expect(accepts(wireOf(3, (index) => (index === 0 ? -1 : 2)))).toBe(false);
   });
 
-  it("strips tracking query parameters while keeping benign parameters intact", () => {
-    expect(
-      stripTrackingParams(
-        "https://shop.example/item?id=42&utm_source=news&utm_medium=email&fbclid=abc#details",
-      ),
-    ).toBe("https://shop.example/item?id=42#details");
-    expect(stripTrackingParams("https://shop.example/item?id=42")).toBe(
-      "https://shop.example/item?id=42",
-    );
+  it("counts a picture for every place that uses it", () => {
+    const picture = {
+      src: "data:image/png;base64,iVBORw0KGgoA" + "A".repeat(900_000),
+      width: 1,
+      height: 1,
+    };
+
+    const withPictures = (amount: number) =>
+      sampleDocument({
+        children: Array.from({ length: amount }, () => ({
+          kind: "element",
+          tagName: "IMG",
+          rect: { x: 0, y: 0, width: 1, height: 1 },
+          style: sampleStyle(),
+          children: [],
+          image: picture,
+        })),
+      });
+
+    const fits = (amount: number) =>
+      Effect.runSync(
+        encodeWebSnapshot(withPictures(amount)).pipe(
+          Effect.flatMap(decodeWebSnapshot),
+          Effect.result,
+          Effect.map(Result.isSuccess),
+        ),
+      );
+
+    expect(fits(3)).toBe(true);
+    expect(fits(4)).toBe(false);
+  });
+
+  it("keeps a thousand similar elements small", () => {
+    const doc = sampleDocument({
+      children: Array.from({ length: 1_000 }, (_, index) => ({
+        kind: "element",
+        tagName: "P",
+        rect: { x: 0, y: index * 20, width: 300, height: 20 },
+        style: sampleStyle({ color: index % 2 === 0 ? "rgb(1, 2, 3)" : "rgb(4, 5, 6)" }),
+        children: [],
+      })),
+    });
+
+    const encoded = Effect.runSync(encodeWebSnapshot(doc));
+    expect(encoded.length).toBeLessThan(120_000);
+    expect(Effect.runSync(decodeWebSnapshot(encoded))).toEqual(doc);
   });
 });

@@ -1,17 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { deflateSync } from "node:zlib";
+import { largePage, snapshotPages } from "./snapshot-pages.ts";
 
 /** Built unpacked Chromium MV3 extension folder produced by `pnpm build`. */
 export const unpackedExtensionDir = resolve(import.meta.dirname, "../../extension/dist/unpacked");
-
-/** Read the built content script bundle that `background.js` injects via `chrome.scripting`. */
-export function readBuiltContentScript(): Promise<string> {
-  return readFile(resolve(unpackedExtensionDir, "content.js"), "utf8");
-}
 
 /** Resolve the Chromium binary path on cloud Linux VMs or NixOS hosts. */
 export function resolveChromiumExecutable(): string | undefined {
@@ -20,19 +14,6 @@ export function resolveChromiumExecutable(): string | undefined {
   }
 
   return undefined;
-}
-
-/** Create a temporary user data directory for a persistent Chromium context loading an extension. */
-export async function createExtensionProfileDir(): Promise<{
-  readonly dir: string;
-  readonly remove: () => Promise<void>;
-}> {
-  const dir = await mkdtemp(join(tmpdir(), "draftroom-ext-profile-"));
-
-  return {
-    dir,
-    remove: () => rm(dir, { recursive: true, force: true }),
-  };
 }
 
 function makeFixtureGradientPng(width: number, height: number): Buffer {
@@ -587,7 +568,25 @@ export async function startSnapshotFixtureServer(): Promise<{
   const server = createHttpServer((req, res) => {
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
 
-    if (pathname === "/fixtures/photo.png") {
+    const [, folder, name] = pathname.split("/");
+    const own = Object.entries(snapshotPages).find(([key]) => folder === "pages" && key === name);
+
+    if (own !== undefined) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(own[1]);
+
+      return;
+    }
+
+    if (folder === "large") {
+      const [elements = 0, rules = 0] = (name ?? "").split("-").map(Number);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(largePage(elements, rules));
+
+      return;
+    }
+
+    if (pathname === "/fixtures/photo.png" || pathname === "/photo.png") {
       res.writeHead(200, { "Content-Type": "image/png" });
       res.end(localPhotoPng);
 

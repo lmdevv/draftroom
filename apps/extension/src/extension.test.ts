@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { activateSnapshotOnTab, isRestrictedTabUrl } from "./background.ts";
-import type { ChromeExtensionApi } from "./chrome-api.ts";
+import { webSnapshotClipboardMarker } from "@draftroom/core";
+import {
+  activateSnapshotOnTab,
+  copySnapshot,
+  isCopyRequest,
+  isRestrictedTabUrl,
+} from "./background.ts";
+import type { ChromeExtensionApi, CopyAnswer, ExtensionMessage } from "./chrome-api.ts";
 import { renderExtensionIconPng } from "./icons.ts";
 import { buildManifest } from "./manifest.ts";
 import { buildZipArchive } from "./zip.ts";
@@ -9,11 +15,10 @@ describe("Draftroom Snapshot extension manifest", () => {
   it("declares Manifest V3 with minimal user-activated permissions and no Paper branding", () => {
     const manifest = buildManifest();
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.permissions).toEqual(["activeTab", "scripting", "clipboardWrite"]);
+    expect(manifest.permissions).toEqual(["activeTab", "scripting", "clipboardWrite", "offscreen"]);
     expect("host_permissions" in manifest).toBe(false);
     expect(manifest.commands["_execute_action"].suggested_key).toEqual({
-      default: "Ctrl+Shift+P",
-      mac: "Command+Shift+P",
+      default: "Alt+Shift+D",
     });
     expect(manifest.background).toEqual({ service_worker: "background.js", type: "module" });
     expect(manifest.content_security_policy.extension_pages).toBe(
@@ -55,11 +60,31 @@ describe("extension icon and ZIP packaging", () => {
   });
 });
 
-function recordingChromeApi(failExecute = false) {
+function recordingChromeApi(failExecute = false, answer?: CopyAnswer) {
   const injected: { readonly tabId: number; readonly files: readonly string[] }[] = [];
   const badges: { readonly tabId: number; readonly text: string }[] = [];
 
+  const messages: ExtensionMessage[] = [];
+  const pages: string[] = [];
+
   const api: ChromeExtensionApi = {
+    runtime: {
+      id: "own",
+      sendMessage: async (message) => {
+        messages.push(message);
+
+        return answer;
+      },
+      onMessage: { addListener: () => undefined },
+    },
+    offscreen: {
+      createDocument: async ({ url }) => {
+        pages.push("open " + url);
+      },
+      closeDocument: async () => {
+        pages.push("close");
+      },
+    },
     action: {
       onClicked: { addListener: () => undefined },
       setBadgeText: async (details) => {
@@ -77,7 +102,7 @@ function recordingChromeApi(failExecute = false) {
     },
   };
 
-  return { api, injected, badges };
+  return { api, injected, badges, messages, pages };
 }
 
 describe("background service worker activation", () => {
@@ -114,5 +139,29 @@ describe("background service worker activation", () => {
       false,
     );
     expect(blocked.badges).toEqual([{ tabId: 9, text: "!" }]);
+  });
+});
+
+describe("copying outside the page", () => {
+  const text = webSnapshotClipboardMarker + "1\n{}";
+
+  it("only copies snapshots that the picker of this extension sends", () => {
+    const tab = { id: 1 };
+    expect(isCopyRequest({ kind: "copy", text }, { id: "own", tab }, "own")).toBe(true);
+    expect(isCopyRequest({ kind: "copy", text }, { id: "other", tab }, "own")).toBe(false);
+    expect(isCopyRequest({ kind: "copy", text }, { id: "own" }, "own")).toBe(false);
+    expect(isCopyRequest({ kind: "copy", text: "rm -rf" }, { id: "own", tab }, "own")).toBe(false);
+    expect(isCopyRequest({ kind: "write", text }, { id: "own", tab }, "own")).toBe(false);
+  });
+
+  it("writes in a page of its own and closes it again", async () => {
+    const works = recordingChromeApi(false, { copied: true });
+    expect(await copySnapshot(works.api, text)).toBe(true);
+    expect(works.messages).toEqual([{ kind: "write", text }]);
+    expect(works.pages).toEqual(["close", "open offscreen.html", "close"]);
+
+    const silent = recordingChromeApi();
+    expect(await copySnapshot(silent.api, text)).toBe(false);
+    expect(silent.pages.at(-1)).toBe("close");
   });
 });

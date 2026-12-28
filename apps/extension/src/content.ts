@@ -1,25 +1,32 @@
+import { getChromeApi } from "./chrome-api.ts";
 import { startPicker, type PickerSession } from "./picker.ts";
 
 declare global {
   var draftroomSnapshotPicker: PickerSession | undefined;
 }
 
-/** Toggle the Draftroom Snapshot element picker on the active page. */
-export function toggleSnapshotPicker(): boolean {
+/** Start the picker on the active page, or end it when it already runs. */
+function toggleSnapshotPicker(): void {
   const existing = globalThis.draftroomSnapshotPicker;
 
   if (existing !== undefined) {
     existing.stop();
-    globalThis.draftroomSnapshotPicker = undefined;
 
-    return false;
+    return;
   }
 
-  globalThis.draftroomSnapshotPicker = startPicker(document, window, () => {
-    globalThis.draftroomSnapshotPicker = undefined;
-  });
+  globalThis.draftroomSnapshotPicker = startPicker(
+    document,
+    window,
+    async (text) => {
+      const answer = await getChromeApi()?.runtime.sendMessage({ kind: "copy", text });
 
-  return true;
+      return answer?.copied === true;
+    },
+    () => {
+      globalThis.draftroomSnapshotPicker = undefined;
+    },
+  );
 }
 
 toggleSnapshotPicker();

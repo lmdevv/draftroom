@@ -109,9 +109,10 @@ import {
   defaultSnapshotViewportWidth,
   importClipboardSnapshot,
   importWebSnapshot,
-  isWebSnapshotMarkup,
   type SnapshotCaptureOptions,
 } from "./import-snapshot.ts";
+import { SnapshotImportError, type SnapshotImportResult } from "./snapshot-convert.ts";
+import { isWebSnapshotMarkup } from "./snapshot-sandbox.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import {
   readClipboardText,
@@ -136,6 +137,7 @@ import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
 import { StorageFailure, loadFiles, saveFiles, type FilesChanged } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { hasStorageRoom } from "./storage-room.ts";
 import { commentStore } from "./comment-store.ts";
 
 const ROOM_FILE_SWITCH_NOTICE =
@@ -950,14 +952,35 @@ const placeImages = Effect.fn("document.images")(function* (
   );
 });
 
-function withSnapshotOmissions(next: State, omissions: readonly string[]): State {
-  if (omissions.length === 0 || next.autosave !== "ready") return next;
+type SnapshotLosses = Pick<SnapshotImportResult, "omissions" | "copied">;
 
-  return {
-    ...next,
-    message: next.message + " · Web snapshot omitted " + omissions.join(", "),
-  };
+function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosses): State {
+  if (next.autosave !== "ready") return next;
+
+  const notes = [
+    ...(copied === undefined
+      ? []
+      : [`Copied the first ${String(copied.elements)} of ${String(copied.total)} elements`]),
+    ...(omissions.length === 0 ? [] : ["Web snapshot omitted " + omissions.join(", ")]),
+  ];
+
+  return { ...next, message: [next.message, ...notes].join(" · ") };
 }
+
+/** A page that cannot be saved would be gone after the next reload. */
+const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
+  const { localFileOpen } = yield* SubscriptionRef.get(state);
+
+  const saves = !localFileOpen || hasStorageRoom(JSON.stringify(layers).length);
+
+  return yield* saves
+    ? Effect.void
+    : new SnapshotImportError({
+        reason:
+          "This browser has no room left to save the snapshot. Nothing pasted. " +
+          "Copy a smaller part or delete files you no longer need.",
+      });
+});
 
 const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   source: string | File,
@@ -967,6 +990,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
   const imported = yield* importWebSnapshot(html, options, fresh);
+  yield* refuseUnsavable(imported.layers);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -977,7 +1001,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
         return yield* new StaleDocument();
       const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-      return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+      return [imported.root, withSnapshotOmissions(next, imported)] as const;
     }),
   );
 });
@@ -1004,6 +1028,7 @@ const paste = Effect.fn("document.paste")(function* (
         : { viewportWidth: defaultSnapshotViewportWidth, origin, name: fileName };
 
     const imported = yield* importWebSnapshot(html, options, fresh);
+    yield* refuseUnsavable(imported.layers);
 
     return yield* SubscriptionRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
@@ -1014,7 +1039,7 @@ const paste = Effect.fn("document.paste")(function* (
           return yield* new StaleDocument();
         const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-        return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+        return [imported.root, withSnapshotOmissions(next, imported)] as const;
       }),
     );
   }
@@ -1176,9 +1201,11 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
     Match.when("figma", () => figmaLayers(input.text, fresh)),
     Match.when("snapshot", () =>
       importClipboardSnapshot(input.text, fresh).pipe(
-        Effect.map(({ layers, omissions }) => ({
+        Effect.tap(({ layers }) => refuseUnsavable(layers)),
+        Effect.map(({ layers, omissions, copied }) => ({
           layers,
           omissions,
+          ...(copied !== undefined && { copied }),
           missingImages: noMissingImages,
           fileKey: noFileKey,
         })),
@@ -1197,7 +1224,18 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   );
 
   const placed = placeBranches(imported.layers, scene, selection, view, fresh);
-  const { layers, roots, before } = placed;
+  const { roots, before } = placed;
+
+  // The lines of a page are one pixel wide, and between two pixels they would blur.
+  const layers =
+    input.format === "snapshot"
+      ? placed.layers.map((layer) =>
+          roots.includes(layer.id)
+            ? { ...layer, x: Math.round(layer.x), y: Math.round(layer.y) }
+            : layer,
+        )
+      : placed.layers;
+
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -1216,7 +1254,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
 
       const updated =
         input.format === "snapshot"
-          ? withSnapshotOmissions(next, imported.omissions)
+          ? withSnapshotOmissions(next, imported)
           : withOmissions(next, imported.omissions);
 
       return [outcome, updated] as const;
@@ -1255,6 +1293,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "snapshot") {
     const imported = yield* importClipboardSnapshot(input.text, fresh);
+    yield* refuseUnsavable(imported.layers);
 
     if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
       return yield* new PasteSourceError({
@@ -1264,6 +1303,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
     return {
       layers: imported.layers,
       omissions: imported.omissions,
+      ...(imported.copied !== undefined && { copied: imported.copied }),
       missingImages: noMissingImages,
       fileKey: noFileKey,
     };
@@ -1338,7 +1378,7 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
       return [
         outcome,
         input.format === "snapshot"
-          ? withSnapshotOmissions(next, imported.omissions)
+          ? withSnapshotOmissions(next, imported)
           : withOmissions(next, imported.omissions),
       ] as const;
     }),

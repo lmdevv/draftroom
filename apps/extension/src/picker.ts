@@ -1,547 +1,341 @@
+import { encodeWebSnapshot, type WebSnapshotDocument, type WebSnapshotMode } from "@draftroom/core";
+import { elementLabel, measurePage } from "@draftroom/page-snapshot";
+import { Effect, Match } from "effect";
+import { pickerStyles } from "./picker-style.ts";
 import {
-  captureElement,
-  captureFullPage,
-  captureViewport,
-  elementLabel,
-  snapshotUiAttribute,
-  type CaptureResult,
-} from "./capture.ts";
+  elementAt,
+  innerElement,
+  isPickable,
+  outerElement,
+  screenBox,
+  siblingOf,
+} from "./targets.ts";
 
 /** Active picker session controller returned by {@link startPicker}. */
 export type PickerSession = {
   readonly stop: () => void;
 };
 
-const pickerStyles = `
-  :host {
-    all: initial;
-    position: fixed;
-    inset: 0;
-    z-index: 2147483647;
-    pointer-events: none;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  }
-  .highlight {
-    position: fixed;
-    box-sizing: border-box;
-    border: 2px solid #4f46e5;
-    background: rgba(79, 70, 229, 0.1);
-    border-radius: 3px;
-    pointer-events: none;
-    transition: left 40ms ease-out, top 40ms ease-out, width 40ms ease-out, height 40ms ease-out;
-  }
-  .badge {
-    position: fixed;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: #0f172a;
-    color: #f8fafc;
-    font-size: 12px;
-    line-height: 16px;
-    font-weight: 500;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
-    pointer-events: none;
-    white-space: nowrap;
-    max-width: 360px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .badge-size {
-    color: #a5b4fc;
-    font-variant-numeric: tabular-nums;
-  }
-  .toolbar {
-    position: fixed;
-    left: 50%;
-    bottom: 18px;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: 12px;
-    background: rgba(15, 23, 42, 0.94);
-    color: #f8fafc;
-    font-size: 12px;
-    line-height: 16px;
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.36);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    pointer-events: auto;
-    user-select: none;
-  }
-  .brand {
-    font-weight: 600;
-    color: #c7d2fe;
-    padding-right: 4px;
-  }
-  .hint {
-    color: #94a3b8;
-    font-size: 11px;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  button {
-    all: unset;
-    cursor: pointer;
-    padding: 5px 9px;
-    border-radius: 7px;
-    background: rgba(255, 255, 255, 0.1);
-    color: #f8fafc;
-    font-size: 12px;
-    font-weight: 500;
-  }
-  button:hover {
-    background: rgba(129, 140, 248, 0.35);
-  }
-  button.primary {
-    background: #4f46e5;
-  }
-  button.primary:hover {
-    background: #6366f1;
-  }
-  .toast {
-    position: fixed;
-    right: 20px;
-    bottom: 20px;
-    max-width: 420px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    background: #0f172a;
-    color: #f8fafc;
-    font-size: 13px;
-    line-height: 18px;
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.36);
-    border: 1px solid rgba(129, 140, 248, 0.35);
-    pointer-events: auto;
-  }
-  .toast-title {
-    font-weight: 600;
-    margin: 0 0 2px;
-  }
-  .toast-note {
-    margin: 4px 0 0;
-    color: #cbd5e1;
-    font-size: 12px;
-  }
-  .toast-error {
-    border-color: rgba(248, 113, 113, 0.5);
-  }
-`;
+/** Puts a snapshot on the clipboard outside the page. */
+export type WriteSnapshot = (text: string) => Promise<boolean>;
 
-function isVisibleElement(el: Element, win: Window): boolean {
-  if (el.hasAttribute(snapshotUiAttribute)) return false;
-  const tag = el.tagName.toUpperCase();
+const htmlNamespace = "http://www.w3.org/1999/xhtml";
 
-  if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "HEAD") return false;
-  const rect = el.getBoundingClientRect();
+/** A page can name an element `createElement`, which hides the method of its document. */
+function create(doc: Document, tag: string, className: string, text = ""): HTMLElement {
+  const element = Document.prototype.createElementNS.call(doc, htmlNamespace, tag);
 
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const style = win.getComputedStyle(el);
+  if (!(element instanceof HTMLElement)) throw new Error("No HTML elements on this page.");
+  element.className = className;
+  element.textContent = text;
 
-  return style.display !== "none" && style.visibility !== "hidden";
+  return element;
 }
 
-function firstVisibleChild(el: Element, win: Window): Element | undefined {
-  for (const child of Array.from(el.children)) {
-    if (isVisibleElement(child, win)) return child;
-  }
+/** Everything outside an open modal dialog ignores the mouse, so the picker has to stand in it. */
+function topElement(doc: Document): Element {
+  const modal = Array.from(Document.prototype.querySelectorAll.call(doc, "dialog:modal")).at(-1);
 
-  return undefined;
+  return modal ?? doc.documentElement;
 }
 
-function adjacentVisibleSibling(el: Element, direction: -1 | 1, win: Window): Element | undefined {
-  let cursor = direction < 0 ? el.previousElementSibling : el.nextElementSibling;
+/** Add an interface that the page can neither read nor restyle. */
+function mount(doc: Document, ...content: readonly HTMLElement[]): HTMLElement {
+  const host = create(doc, "div", "");
+  host.setAttribute("data-draftroom-snapshot", "");
+  host.setAttribute("popover", "manual");
 
-  while (cursor !== null) {
-    if (isVisibleElement(cursor, win)) return cursor;
-    cursor = direction < 0 ? cursor.previousElementSibling : cursor.nextElementSibling;
-  }
+  host.style.cssText =
+    "all: initial !important; position: fixed !important; inset: 0 !important; width: 100% !important; " +
+    "height: 100% !important; background: none !important; pointer-events: none !important; " +
+    "z-index: 2147483647 !important";
+  const shadow = host.attachShadow({ mode: "closed" });
+  shadow.append(create(doc, "style", "", pickerStyles), ...content);
+  topElement(doc).append(host);
+  host.showPopover();
 
-  return undefined;
+  return host;
 }
 
-async function copyTextToClipboard(text: string, doc: Document, win: Window): Promise<boolean> {
-  try {
-    await win.navigator.clipboard.writeText(text);
+const hold = (event: Event) => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
 
-    return true;
-  } catch {
-    // Fall back to execCommand when clipboard API requires a secure context or is denied.
-  }
+const isOver = (button: HTMLElement, { clientX, clientY }: MouseEvent) => {
+  const { left, right, top, bottom } = button.getBoundingClientRect();
 
-  const textarea = doc.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute(snapshotUiAttribute, "true");
-  textarea.setAttribute("readonly", "true");
-  textarea.style.position = "fixed";
-  textarea.style.left = "-9999px";
-  textarea.style.top = "0";
-  doc.body.append(textarea);
-  textarea.select();
+  return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
+};
 
-  try {
-    return doc.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-  }
+let toast: HTMLElement | undefined;
+
+function showToast(doc: Document, title: string, note: string, failed = false): void {
+  toast?.remove();
+  const box = create(doc, "div", failed ? "toast error" : "toast");
+  box.setAttribute("role", "status");
+  box.append(create(doc, "p", "title", title));
+
+  if (note !== "") box.append(create(doc, "p", "note", note));
+  const host = mount(doc, box);
+  toast = host;
+  setTimeout(() => host.remove(), 6000);
 }
 
-function showToast(doc: Document, title: string, note: string | undefined, isError: boolean): void {
-  const existing = doc.querySelector("[" + snapshotUiAttribute + '="toast"]');
-  existing?.remove();
+/** What the person should know about a snapshot before pasting it. */
+function noteFor({ copied, omissions }: WebSnapshotDocument): string {
+  const parts = [
+    ...(copied === undefined
+      ? []
+      : [
+          "Copied the first " +
+            String(copied.elements) +
+            " of " +
+            String(copied.total) +
+            " elements. Pick a smaller part to get the rest.",
+        ]),
+    ...(omissions.length === 0 ? [] : ["Not copied: " + omissions.join(", ") + "."]),
+  ];
 
-  const host = doc.createElement("div");
-  host.setAttribute(snapshotUiAttribute, "toast");
-  const shadow = host.attachShadow({ mode: "open" });
-
-  const styleEl = doc.createElement("style");
-  styleEl.textContent = pickerStyles;
-
-  const toast = doc.createElement("div");
-  toast.className = isError ? "toast toast-error" : "toast";
-  toast.setAttribute("role", "status");
-
-  const heading = doc.createElement("p");
-  heading.className = "toast-title";
-  heading.textContent = title;
-  toast.append(heading);
-
-  if (note !== undefined && note !== "") {
-    const body = doc.createElement("p");
-    body.className = "toast-note";
-    body.textContent = note;
-    toast.append(body);
-  }
-
-  shadow.append(styleEl, toast);
-  doc.documentElement.append(host);
-
-  setTimeout(() => {
-    host.remove();
-  }, 4500);
+  return parts.length === 0 ? "Paste it in Draftroom to get editable layers." : parts.join(" ");
 }
 
 /**
- * Start the interactive on-page Draftroom Snapshot picker inside an isolated Shadow DOM overlay.
- * Hover highlights an element with its name and pixel size, Up/Down walk parent and child,
- * Enter or Click copies the element, Cmd/Ctrl+Enter captures the full page, and Escape exits.
+ * Start picking on a page. Hover highlights an element, the arrow keys move to its parent, child and
+ * neighbors, a click or Enter copies it, and Escape ends without a copy. Only events from the
+ * person count, because a page can send events of its own.
  */
-export function startPicker(doc: Document, win: Window, onFinished?: () => void): PickerSession {
-  const host = doc.createElement("div");
-  host.setAttribute(snapshotUiAttribute, "picker");
-  const shadow = host.attachShadow({ mode: "open" });
-
-  const styleEl = doc.createElement("style");
-  styleEl.textContent = pickerStyles;
-
-  const highlight = doc.createElement("div");
-  highlight.className = "highlight";
-  highlight.style.display = "none";
-
-  const badge = doc.createElement("div");
-  badge.className = "badge";
-  badge.style.display = "none";
-  const badgeName = doc.createElement("span");
-  const badgeSize = doc.createElement("span");
-  badgeSize.className = "badge-size";
+export function startPicker(
+  doc: Document,
+  win: Window,
+  write: WriteSnapshot,
+  onFinished?: () => void,
+): PickerSession {
+  toast?.remove();
+  const cover = create(doc, "div", "cover");
+  cover.tabIndex = -1;
+  const highlight = create(doc, "div", "highlight");
+  const badge = create(doc, "div", "badge");
+  const badgeName = create(doc, "span", "");
+  const badgeSize = create(doc, "span", "size");
   badge.append(badgeName, badgeSize);
+  const toolbar = create(doc, "div", "toolbar");
 
-  const toolbar = doc.createElement("div");
-  toolbar.className = "toolbar";
+  const hint = create(
+    doc,
+    "span",
+    "hint",
+    "Click to copy · Arrow keys change the element · Esc ends",
+  );
 
-  const brand = doc.createElement("span");
-  brand.className = "brand";
-  brand.textContent = "Draftroom Snapshot";
+  const visible = create(doc, "button", "", "Visible area");
+  const page = create(doc, "button", "primary", "Full page");
+  const cancel = create(doc, "button", "", "Cancel");
+  toolbar.append(create(doc, "span", "brand", "Draftroom Snapshot"), hint, visible, page, cancel);
+  const layer = create(doc, "div", "layer");
+  layer.append(cover, highlight, badge, toolbar);
+  const host = mount(doc, layer);
+  const controller = new AbortController();
+  let target: Element | undefined;
+  /** The arrow keys chose the target, so a click keeps it until the mouse moves. */
+  let walked = false;
+  let trail: Element[] = [];
+  let state: "picking" | "copying" | "ended" = "picking";
+  const focused = doc.activeElement;
 
-  const hint = doc.createElement("span");
-  hint.className = "hint";
-  hint.textContent = "Click / Enter capture · ↑↓ parent/child · ⌘↵ full page · Esc cancel";
+  // Keys go to the page inside a frame as long as the frame has the focus.
+  if (focused !== null && focused.localName === "iframe") cover.focus({ preventScroll: true });
 
-  const actions = doc.createElement("div");
-  actions.className = "actions";
+  const draw = () => {
+    const shown = target !== undefined;
+    highlight.style.display = shown ? "block" : "none";
+    badge.style.display = shown ? "flex" : "none";
 
-  const visibleBtn = doc.createElement("button");
-  visibleBtn.type = "button";
-  visibleBtn.textContent = "Visible area";
-
-  const fullPageBtn = doc.createElement("button");
-  fullPageBtn.type = "button";
-  fullPageBtn.className = "primary";
-  fullPageBtn.textContent = "Full page";
-
-  const cancelBtn = doc.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.textContent = "Cancel";
-
-  actions.append(visibleBtn, fullPageBtn, cancelBtn);
-  toolbar.append(brand, hint, actions);
-  shadow.append(styleEl, highlight, badge, toolbar);
-  doc.documentElement.append(host);
-
-  let currentTarget: Element | undefined;
-  let childTrail: Element[] = [];
-  let active = true;
-
-  function updateOverlay(target: Element | undefined): void {
-    currentTarget = target;
-
-    if (target === undefined) {
-      highlight.style.display = "none";
-      badge.style.display = "none";
-
-      return;
-    }
-
-    const rect = target.getBoundingClientRect();
-    highlight.style.display = "block";
-    highlight.style.left = String(rect.left) + "px";
-    highlight.style.top = String(rect.top) + "px";
-    highlight.style.width = String(Math.max(1, rect.width)) + "px";
-    highlight.style.height = String(Math.max(1, rect.height)) + "px";
-
+    if (target === undefined) return;
+    const { left, top, width, height } = screenBox(target);
+    highlight.style.left = String(left) + "px";
+    highlight.style.top = String(top) + "px";
+    highlight.style.width = String(Math.max(1, width)) + "px";
+    highlight.style.height = String(Math.max(1, height)) + "px";
     badgeName.textContent = elementLabel(target);
-    badgeSize.textContent =
-      String(Math.round(rect.width)) + " × " + String(Math.round(rect.height));
-    badge.style.display = "inline-flex";
+    badgeSize.textContent = String(Math.round(width)) + " × " + String(Math.round(height));
+    const above = top >= 34 ? top - 30 : Math.min(win.innerHeight - 76, top + height + 6);
+    badge.style.left = String(Math.max(8, Math.min(win.innerWidth - 220, left))) + "px";
+    badge.style.top = String(Math.max(8, above)) + "px";
+  };
 
-    const badgeTop =
-      rect.top >= 34 ? rect.top - 30 : Math.min(win.innerHeight - 76, rect.bottom + 6);
-
-    const badgeLeft = Math.max(8, Math.min(win.innerWidth - 220, rect.left));
-    badge.style.left = String(badgeLeft) + "px";
-    badge.style.top = String(Math.max(8, badgeTop)) + "px";
-  }
-
-  function isFromPickerUi(event: Event): boolean {
-    const path = event.composedPath();
-
-    return path.includes(host) || path.includes(toolbar);
-  }
-
-  function stop(): void {
-    if (!active) return;
-    active = false;
-    win.removeEventListener("mousemove", handleMouseMove, true);
-    win.removeEventListener("pointerdown", handlePointerBlock, true);
-    win.removeEventListener("mousedown", handlePointerBlock, true);
-    win.removeEventListener("mouseup", handlePointerBlock, true);
-    win.removeEventListener("click", handleClick, true);
-    win.removeEventListener("keydown", handleKeyDown, true);
-    win.removeEventListener("scroll", handleViewportChange, true);
-    win.removeEventListener("resize", handleViewportChange, true);
+  const stop = () => {
+    if (state === "ended") return;
+    state = "ended";
+    controller.abort();
     host.remove();
-    onFinished?.();
-  }
 
-  async function commitCapture(run: () => CaptureResult): Promise<void> {
-    let result: CaptureResult;
+    if (focused instanceof HTMLElement && focused.localName === "iframe")
+      focused.focus({ preventScroll: true });
+    onFinished?.();
+  };
+
+  const copy = async (mode: WebSnapshotMode, element?: Element) => {
+    if (state !== "picking") return;
+    state = "copying";
+    layer.classList.add("busy");
+    hint.textContent = "Copying…";
+
+    // Show the message before the work starts.
+    await new Promise((resolve) => setTimeout(resolve, 30));
 
     try {
-      result = run();
+      const snapshot = await measurePage(doc, win, {
+        source: "live",
+        mode,
+        ignored: host,
+        ...(element !== undefined && { element }),
+      });
+
+      if (snapshot === undefined) throw new Error("Nothing to copy.");
+      const text = await Effect.runPromise(encodeWebSnapshot(snapshot));
+      const copied = await write(text);
+      stop();
+
+      if (!copied) {
+        showToast(doc, "Could not write to the clipboard", "Reload the page and try again.", true);
+
+        return;
+      }
+
+      const name =
+        mode === "page"
+          ? "the page"
+          : mode === "viewport" || element === undefined
+            ? "the visible area"
+            : elementLabel(element);
+
+      showToast(doc, "Copied " + name + " for Draftroom", noteFor(snapshot));
     } catch {
       stop();
-      showToast(
-        doc,
-        "Could not capture snapshot.",
-        "The selected content could not be encoded.",
-        true,
-      );
-
-      return;
+      showToast(doc, "Could not copy this part", "Pick a smaller part of the page.", true);
     }
+  };
 
-    const copied = await copyTextToClipboard(result.encoded, doc, win);
-    stop();
+  const isOurs = (event: Event) => event.composedPath()[0] === host;
 
-    if (!copied) {
-      showToast(
-        doc,
-        "Snapshot captured, but clipboard write was blocked.",
-        "Click the page and try again, or allow clipboard access.",
-        true,
-      );
+  const aim = (event: MouseEvent) => elementAt(doc, event.clientX, event.clientY, host);
 
-      return;
-    }
+  const walk = (next: Element | undefined) => {
+    if (next === undefined) return;
+    target = next;
+    walked = true;
+    draw();
+  };
 
-    const omissionNote =
-      result.omissions.length > 0
-        ? "Could not capture: " + result.omissions.join(", ") + "."
-        : "Press Cmd+V / Ctrl+V in Draftroom to paste editable layers.";
+  const pressKey = (key: string, command: boolean) =>
+    Match.value(key).pipe(
+      Match.when("Escape", () => stop()),
+      Match.when("Enter", () => {
+        if (command) void copy("page");
+        else if (target !== undefined) void copy("element", target);
+      }),
+      Match.when("ArrowUp", () => {
+        const outer = target === undefined ? undefined : outerElement(target);
 
-    showToast(
-      doc,
-      "Copied " +
-        result.label +
-        " (" +
-        String(result.width) +
-        " × " +
-        String(result.height) +
-        ") for Draftroom",
-      omissionNote,
-      false,
+        if (outer !== undefined && target !== undefined) trail.push(target);
+        walk(outer);
+      }),
+      Match.when("ArrowDown", () =>
+        walk(trail.pop() ?? (target === undefined ? undefined : innerElement(target))),
+      ),
+      Match.whenOr("ArrowLeft", "ArrowRight", (arrow) => {
+        const next =
+          target === undefined ? undefined : siblingOf(target, arrow === "ArrowLeft" ? -1 : 1);
+
+        if (next !== undefined) trail = [];
+        walk(next);
+      }),
+      Match.orElse(() => undefined),
     );
-  }
 
-  function handleMouseMove(event: MouseEvent): void {
-    if (!active || isFromPickerUi(event)) return;
+  const keys = new Set(["Escape", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+  const options = { capture: true, signal: controller.signal } as const;
 
-    const hit = doc
-      .elementsFromPoint(event.clientX, event.clientY)
-      .find((el) => isVisibleElement(el, win));
+  const onPage = (names: readonly string[], listener: (event: Event) => void) => {
+    for (const name of names) win.addEventListener(name, listener, options);
+  };
 
-    if (hit !== undefined && hit !== currentTarget) {
-      childTrail = [];
-      updateOverlay(hit);
-    }
-  }
+  // The page gets neither the click nor the parts that come before and after it.
+  onPage(
+    [
+      "pointerdown",
+      "pointerup",
+      "pointercancel",
+      "mousedown",
+      "mouseup",
+      "dblclick",
+      "auxclick",
+      "contextmenu",
+      "touchstart",
+      "touchend",
+      "dragstart",
+    ],
+    (event) => {
+      if (event.isTrusted) hold(event);
+    },
+  );
 
-  function handlePointerBlock(event: Event): void {
-    if (!active || isFromPickerUi(event)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-  }
+  win.addEventListener(
+    "mousemove",
+    (event) => {
+      if (!event.isTrusted || state !== "picking") return;
+      const hit = isOver(toolbar, event) ? undefined : aim(event);
 
-  function handleClick(event: MouseEvent): void {
-    if (!active || isFromPickerUi(event)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
+      if (hit === undefined || hit === target) return;
+      target = hit;
+      walked = false;
+      trail = [];
+      draw();
+    },
+    options,
+  );
 
-    const target =
-      currentTarget ??
-      doc.elementsFromPoint(event.clientX, event.clientY).find((el) => isVisibleElement(el, win));
+  win.addEventListener(
+    "click",
+    (event) => {
+      if (!event.isTrusted) return;
+      const ours = isOurs(event);
+      hold(event);
 
-    if (target !== undefined) void commitCapture(() => captureElement(target));
-  }
+      // Something of the page may lie over the picker, and a click on it says nothing.
+      if (!ours || state !== "picking") return;
 
-  function handleKeyDown(event: KeyboardEvent): void {
-    if (!active) return;
+      if (isOver(visible, event)) void copy("viewport");
+      else if (isOver(page, event)) void copy("page");
+      else if (isOver(cancel, event)) stop();
+      else if (!isOver(toolbar, event)) {
+        const picked = walked && target?.isConnected === true ? target : aim(event);
 
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      stop();
-
-      return;
-    }
-
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      void commitCapture(() => captureFullPage(doc, win));
-
-      return;
-    }
-
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-
-      const target = currentTarget;
-
-      if (target !== undefined) void commitCapture(() => captureElement(target));
-
-      return;
-    }
-
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-
-      if (currentTarget !== undefined && currentTarget.parentElement !== null) {
-        const parent = currentTarget.parentElement;
-
-        if (parent !== doc.documentElement) {
-          childTrail.push(currentTarget);
-          updateOverlay(parent);
-        }
+        if (picked !== undefined && isPickable(picked)) void copy("element", picked);
       }
+    },
+    options,
+  );
 
-      return;
-    }
+  win.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.isTrusted || !keys.has(event.key)) return;
+      hold(event);
 
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
+      if (state === "picking") pressKey(event.key, event.metaKey || event.ctrlKey);
+    },
+    options,
+  );
 
-      if (currentTarget !== undefined) {
-        const nextChild = childTrail.pop() ?? firstVisibleChild(currentTarget, win);
-
-        if (nextChild !== undefined) updateOverlay(nextChild);
-      }
-
-      return;
-    }
-
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-
-      if (currentTarget !== undefined) {
-        const sibling = adjacentVisibleSibling(
-          currentTarget,
-          event.key === "ArrowLeft" ? -1 : 1,
-          win,
-        );
-
-        if (sibling !== undefined) {
-          childTrail = [];
-          updateOverlay(sibling);
-        }
-      }
-    }
-  }
-
-  function handleViewportChange(): void {
-    if (active && currentTarget !== undefined) updateOverlay(currentTarget);
-  }
-
-  visibleBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    void commitCapture(() => captureViewport(doc, win));
+  onPage(["keyup", "keypress"], (event) => {
+    if (event instanceof KeyboardEvent && event.isTrusted && keys.has(event.key)) hold(event);
   });
 
-  fullPageBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    void commitCapture(() => captureFullPage(doc, win));
-  });
-
-  cancelBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    stop();
-  });
-
-  win.addEventListener("mousemove", handleMouseMove, true);
-  win.addEventListener("pointerdown", handlePointerBlock, true);
-  win.addEventListener("mousedown", handlePointerBlock, true);
-  win.addEventListener("mouseup", handlePointerBlock, true);
-  win.addEventListener("click", handleClick, true);
-  win.addEventListener("keydown", handleKeyDown, true);
-  win.addEventListener("scroll", handleViewportChange, true);
-  win.addEventListener("resize", handleViewportChange, true);
-
-  // Highlight a sensible initial target if the user immediately presses Arrow keys or Enter.
-  const initialTarget = firstVisibleChild(doc.body, win) ?? doc.body;
-  updateOverlay(initialTarget);
+  onPage(["scroll", "resize"], draw);
+  target = innerElement(doc.body) ?? doc.body;
+  draw();
 
   return { stop };
 }

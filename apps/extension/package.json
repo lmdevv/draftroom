@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@draftroom/core": "workspace:*",
+    "@draftroom/page-snapshot": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

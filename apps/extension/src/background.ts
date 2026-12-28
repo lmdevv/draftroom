@@ -1,4 +1,11 @@
-import { getChromeApi, type ChromeExtensionApi, type ExtensionTab } from "./chrome-api.ts";
+import { maxWebSnapshotBytes, webSnapshotClipboardMarker } from "@draftroom/core";
+import {
+  getChromeApi,
+  type ChromeExtensionApi,
+  type ExtensionMessage,
+  type ExtensionTab,
+  type MessageSender,
+} from "./chrome-api.ts";
 
 const restrictedPrefixes = [
   "chrome://",
@@ -59,10 +66,58 @@ export async function activateSnapshotOnTab(
   }
 }
 
-const runtime = getChromeApi();
+/** Whether a message is a snapshot that the picker of this extension made. */
+export function isCopyRequest(
+  message: ExtensionMessage,
+  sender: MessageSender,
+  extensionId: string,
+): boolean {
+  return (
+    message.kind === "copy" &&
+    sender.id === extensionId &&
+    sender.tab !== undefined &&
+    message.text.length <= maxWebSnapshotBytes &&
+    message.text.startsWith(webSnapshotClipboardMarker)
+  );
+}
 
-if (runtime !== undefined) {
-  runtime.action.onClicked.addListener((tab) => {
-    void activateSnapshotOnTab(runtime, tab);
+/** Write a snapshot to the clipboard in a page of the extension that only exists for this moment. */
+export async function copySnapshot(api: ChromeExtensionApi, text: string): Promise<boolean> {
+  // A worker that was stopped halfway can leave its page behind.
+  await api.offscreen.closeDocument().catch(() => undefined);
+
+  try {
+    await api.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["CLIPBOARD"],
+      justification: "Copy the picked part of the page without the page seeing it.",
+    });
+    const answer = await api.runtime.sendMessage({ kind: "write", text });
+
+    return answer?.copied === true;
+  } catch {
+    return false;
+  } finally {
+    await api.offscreen.closeDocument().catch(() => undefined);
+  }
+}
+
+const api = getChromeApi();
+
+if (api !== undefined) {
+  let last: Promise<boolean> = Promise.resolve(true);
+
+  api.action.onClicked.addListener((tab) => {
+    void activateSnapshotOnTab(api, tab);
+  });
+
+  api.runtime.onMessage.addListener((message, sender, answer) => {
+    if (!isCopyRequest(message, sender, api.runtime.id)) return false;
+
+    // Two tabs could copy at the same time, but there is only one page to write from.
+    last = last.then(() => copySnapshot(api, message.text));
+    void last.then((copied) => answer({ copied }));
+
+    return true;
   });
 }
