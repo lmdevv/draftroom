@@ -1756,7 +1756,14 @@ export function Inspector({
                   <div>
                     <dt>Size</dt>
                     <dd>
-                      {Math.round(inspected.width)} × {Math.round(inspected.height)}
+                      {inspected.widthSizing !== undefined ||
+                      inspected.heightSizing !== undefined ? (
+                        <RenderedSize key={inspected.id} layer={inspected} stage={stage} />
+                      ) : (
+                        <>
+                          {Math.round(inspected.width)} × {Math.round(inspected.height)}
+                        </>
+                      )}
                     </dd>
                   </div>
                   {inspected.rotation !== 0 ? (
