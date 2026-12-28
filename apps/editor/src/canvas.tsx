@@ -36,6 +36,7 @@ import {
   zoomAt,
   type Camera,
   type Command,
+  type DesignFile,
   type Layer,
   type PageFill,
   type Patch,
@@ -275,6 +276,7 @@ type View = {
   cssHost: HTMLDivElement | null;
   fillIndex: number;
   gradientEditing: boolean;
+  design: DesignFile;
   doc: Sheet;
   tool: Tool;
   camera: Camera;
@@ -525,6 +527,7 @@ export function Canvas({
   cssHost,
   fillIndex,
   gradientEditing,
+  design,
   doc,
   tool,
   camera,
@@ -655,6 +658,7 @@ export function Canvas({
 
               return (
                 <InlineText
+                  design={design}
                   layer={layer}
                   open={editing.open}
                   checkpoint={(patch) => {
@@ -709,7 +713,7 @@ export function Canvas({
               );
             },
           },
-    [editing, setSelection],
+    [design, editing, setSelection],
   );
 
   const held = gesture !== null && "scene" in gesture ? gesture.scene : panelPreview?.scene;
@@ -867,7 +871,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, .shortcut-panel, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, .shortcut-panel, .ct-control, .ct-popover, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
         ) !== null) ||
       document.querySelector(".color-popover, .formatting-panel, .theme-popover, .shader-menu") !==
         null ||

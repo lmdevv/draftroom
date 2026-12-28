@@ -11,6 +11,7 @@ import {
   NumberVariable,
   numberProperties,
   tokenBindingProperties,
+  tokenValue,
   validNumberBinding,
   validTokenBinding,
   storedDocumentSchema,
@@ -26,7 +27,12 @@ import {
   type Sheet,
 } from "./model.ts";
 import { CommentThread } from "./comments.ts";
-import { hasShaderLinks, withoutShaderLinks } from "./shader-links.ts";
+import {
+  hasColorLinks,
+  validColorLinks,
+  validPageColorLink,
+  withoutColorLinks,
+} from "./color-links.ts";
 import type { Shown } from "./resize.ts";
 
 export { PageId };
@@ -151,7 +157,11 @@ function validDesignInvariants({
   themeModes = [],
   themeMode,
 }: {
-  readonly pages: readonly { readonly id: PageId; readonly layers: readonly Layer[] }[];
+  readonly pages: readonly {
+    readonly id: PageId;
+    readonly fill?: PageFill;
+    readonly layers: readonly Layer[];
+  }[];
   readonly activePageId: PageId;
   readonly dividers?: readonly (typeof divider.Type)[];
   readonly colorTokens?: readonly ColorToken[];
@@ -193,9 +203,21 @@ function validDesignInvariants({
     }
   }
 
+  for (const token of typographyTokens) {
+    if (
+      token.value.typography.underline?.colorToken !== undefined ||
+      token.overrides?.some(
+        (entry) => entry.value.typography.underline?.colorToken !== undefined,
+      ) === true
+    )
+      return false;
+  }
+
   for (const item of pages) {
     if (ids.has(item.id)) return false;
     ids.add(item.id);
+
+    if (!validPageColorLink(item, colors, themeMode ?? null)) return false;
 
     const modes = layerModes(item.layers, themeMode);
 
@@ -222,6 +244,7 @@ function validDesignInvariants({
       if (
         !validFillToken(layer, colors, mode) ||
         !validShaderColorTokens(layer, colors, mode) ||
+        !validColorLinks(layer, colors, mode) ||
         !validTypographyToken(layer, types, mode)
       )
         return false;
@@ -303,7 +326,7 @@ function hasBinding(layer: Layer) {
     layer.tokenBindings !== undefined ||
     layer.fillToken !== undefined ||
     layer.typographyToken !== undefined ||
-    hasShaderLinks(layer)
+    hasColorLinks(layer)
   );
 }
 
@@ -314,7 +337,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? withoutShaderLinks(
+          ? withoutColorLinks(
               Struct.omit(layer, [
                 "fillToken",
                 "typographyToken",
@@ -587,10 +610,30 @@ export const updatePages = Effect.fn("pages.update")(function* (
   file: DesignFile,
   updates: readonly (typeof PageUpdate.Type)[],
 ) {
-  const changes = new Map(updates.map((update) => [update.pageId, update]));
+  const colorTokens = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const docMode = file.themeMode ?? null;
+  const changes = new Map<PageId, typeof PageUpdate.Type>();
 
-  if (changes.size !== updates.length)
-    return yield* new InvalidPageEdit({ reason: "Duplicate page update" });
+  for (const update of updates) {
+    if (changes.has(update.pageId))
+      return yield* new InvalidPageEdit({ reason: "Duplicate page update" });
+
+    if (update.fill?.colorToken !== undefined) {
+      const token = colorTokens.get(update.fill.colorToken);
+
+      if (token === undefined)
+        return yield* new InvalidPageEdit({
+          reason: "Unknown color token: " + update.fill.colorToken,
+        });
+
+      changes.set(update.pageId, {
+        ...update,
+        fill: { ...update.fill, color: tokenValue(token, docMode) },
+      });
+    } else {
+      changes.set(update.pageId, update);
+    }
+  }
 
   const pages = Arr.map(file.pages, (item) => {
     const update = changes.get(item.id);

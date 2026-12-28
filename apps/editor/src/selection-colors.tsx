@@ -1,24 +1,28 @@
-import { useState, type ReactElement } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import {
+  bindSelectionColorToken,
   collectSelectionColors,
+  detachSelectionColorToken,
   ownFillUse,
   parseOpaqueCssColor,
   replaceSelectionColor,
   replaceSelectionColorOpacity,
   selectionColorScope,
   type Color,
-  type ColorToken,
+  type DesignFile,
   type Layer,
   type LayerId,
   type Patch,
   type SelectionColorEntry,
 } from "@draftroom/core";
 import { ColorSwatchButton, useOpenColor } from "./color-swatch.tsx";
-import type { ColorPanelTarget, SavedPaint } from "./color-panel-target.ts";
+import type { ColorPanelTarget, ColorPanelTokenTarget, SavedPaint } from "./color-panel-target.ts";
 import { colorPreview } from "./color-preview.ts";
+import { ColorTokenControl } from "./color-token-control.tsx";
 import type { Scene } from "./geometry.ts";
 import { dispatchEdits } from "./inspector-selection.ts";
 import { selectionChrome } from "./selection-chrome.ts";
+import { session } from "./session.ts";
 import "./selection-colors.css";
 
 function parseColorInput(raw: string): Color | undefined {
@@ -47,27 +51,44 @@ type HeldColor = { readonly id: string; readonly uses: ReadonlySet<string> };
 
 /**
  * Inspector panel listing every distinct color across a multi-selection or a container
- * with children, along with opacity editing and a count button that selects the layers
- * using each color.
+ * with children, along with opacity editing, color token linking, and a count button
+ * that selects the layers using each color.
  *
  * Editing a color or opacity updates every matching use inside the selection in one undo step.
- * Token-bound fills in the selection detach from their token via `reconcileTokens` so
- * unselected layers and other pages bound to the same token remain unchanged.
+ * Token-bound paints in the selection detach from their token so unselected layers and other
+ * pages bound to the same token remain unchanged.
  */
 export function SelectionColorsControls({
   scene,
   roots,
-  colorTokens,
+  design,
   onSelectLayers,
 }: {
   readonly scene: Scene;
   readonly roots: readonly Layer[];
-  readonly colorTokens: readonly ColorToken[] | undefined;
+  readonly design: DesignFile;
   readonly onSelectLayers?: (ids: readonly LayerId[]) => void;
 }): ReactElement | null {
   const openId = useOpenColor();
   const [held, setHeld] = useState<HeldColor | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const linkedColor = useRef<string | null>(null);
+
+  // A linked color moves to the row of the token's color, and the focus goes with it.
+  useLayoutEffect(() => {
+    const color = linkedColor.current;
+    linkedColor.current = null;
+
+    if (color === null || document.activeElement !== document.body) return;
+    list.current
+      ?.querySelector<HTMLElement>(
+        '[data-selection-color="' + CSS.escape(color) + '"] [aria-haspopup="menu"]',
+      )
+      ?.focus();
+  });
+
   const hasChildren = roots.some((layer) => (scene.children.get(layer.id)?.length ?? 0) > 0);
+  const colorTokens = design.colorTokens ?? [];
 
   if (roots.length <= 1 && !hasChildren) return null;
 
@@ -93,11 +114,47 @@ export function SelectionColorsControls({
   const recolor = (entry: SelectionColorEntry, to: Color) =>
     replaceSelectionColor(scope, entry.color, to, entry.uses);
 
-  function panelTarget(id: string, entry: SelectionColorEntry, label: string): ColorPanelTarget {
+  function tokenTargetFor(entry: SelectionColorEntry, display: string): ColorPanelTokenTarget {
+    return {
+      label: "Selection color " + display + " token",
+      binding: entry.sharedTokenId,
+      mixed: entry.sharedTokenId === undefined && entry.tokenIds.length > 0,
+      tokens: colorTokens,
+      onSelect: (tokenId, resolved) => {
+        linkedColor.current = resolved.toLowerCase();
+        recolored(bindSelectionColorToken(scope, entry.color, tokenId, resolved, entry.uses));
+      },
+      onDetach: () => {
+        const { edits, detachFillTokens } = detachSelectionColorToken(
+          scope,
+          entry.color,
+          entry.uses,
+        );
+
+        dispatchEdits(edits, undefined, detachFillTokens);
+      },
+      onCreate: (id, name) =>
+        session.createAndLinkColorToken({
+          id,
+          name,
+          value: entry.color,
+          edits: (tokenId) =>
+            bindSelectionColorToken(scope, entry.color, tokenId, entry.color, entry.uses),
+        }),
+    };
+  }
+
+  function panelTarget(
+    id: string,
+    entry: SelectionColorEntry,
+    label: string,
+    token: ColorPanelTokenTarget,
+  ): ColorPanelTarget {
     return {
       id,
       label,
       value: entry.color,
+      token,
       onPreview: ({ color }) => {
         if (color === undefined) return;
         colorPreview.setLayers(recolor(entry, color));
@@ -136,7 +193,7 @@ export function SelectionColorsControls({
   return (
     <section className="selection-colors">
       <h2>Selection colors</h2>
-      <div className="selection-colors-list">
+      <div className="selection-colors-list" ref={list}>
         {rows.map(({ entry, id }) => {
           const display = entry.color.startsWith("#") ? entry.color.toUpperCase() : entry.color;
 
@@ -149,6 +206,7 @@ export function SelectionColorsControls({
             entry.opacity === undefined ? undefined : Math.round(entry.opacity * 100);
 
           const shownOpacity = opacityPercent === undefined ? "" : String(opacityPercent);
+          const tokenTarget = tokenTargetFor(entry, display);
 
           return (
             <div
@@ -158,7 +216,7 @@ export function SelectionColorsControls({
             >
               <ColorSwatchButton
                 ariaLabel={"Selection color swatch " + display}
-                target={panelTarget(id, entry, "Selection color " + display)}
+                target={panelTarget(id, entry, "Selection color " + display, tokenTarget)}
               />
               <div className="selection-color-meta">
                 <input
@@ -188,7 +246,7 @@ export function SelectionColorsControls({
                     }
                   }}
                 />
-                {tokenLabel !== "" ? (
+                {entry.sharedTokenId === undefined && tokenLabel !== "" ? (
                   <span
                     className="selection-color-token"
                     title={
@@ -243,6 +301,7 @@ export function SelectionColorsControls({
               >
                 {entry.layerCount}
               </button>
+              <ColorTokenControl {...tokenTarget} value={entry.color} design={design} compact />
             </div>
           );
         })}

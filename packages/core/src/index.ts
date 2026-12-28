@@ -86,7 +86,10 @@ export {
   parseColorNotation,
   parseCssColor,
   parseOpaqueCssColor,
+  parseTokenColor,
+  readTokenColorReference,
   readColorEdit,
+  type ColorTokenLookup,
   type ParsedCssColor,
 } from "./color-input.ts";
 
@@ -169,7 +172,7 @@ export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
-export { encodeStyles, pasteStyles } from "./style-transfer.ts";
+export { encodeStyles, pasteStyles, type StyleTarget } from "./style-transfer.ts";
 
 export { parentsFirst, updatedIds } from "./style-updates.ts";
 
@@ -190,8 +193,35 @@ export {
   ownFillUse,
   replaceSelectionColor,
   replaceSelectionColorOpacity,
+  bindSelectionColorToken,
+  detachSelectionColorToken,
   type SelectionColorEntry,
 } from "./selection-colors.ts";
+
+export {
+  alignColorTokens,
+  followColorTokens,
+  followOverrideColorTokens,
+  followPageColorToken,
+  hasColorLinks,
+  hasNewColorLinks,
+  hasNewOverrideColorLinks,
+  hasOverrideColorLinks,
+  hasPageColorLink,
+  keepColorLinks,
+  keepPageColorLink,
+  layerColorBindings,
+  sameTokenColor,
+  unusedColorTokens,
+  usedColorTokens,
+  validColorLinks,
+  validPageColorLink,
+  withoutColorLinks,
+  withoutNewColorLinks,
+  withoutNewFillColorLinks,
+  withoutNewOverrideColorLinks,
+  withoutPageColorLink,
+} from "./color-links.ts";
 
 export {
   Outline,
@@ -735,6 +765,7 @@ export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 export {
   addRoomVersion,
   canReadCommentAction,
+  colorLinkVersion,
   CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
@@ -860,7 +891,10 @@ export {
   canonicalDesignJson,
   canonicalJson,
   hasContentSlots,
+  hasNewColorLinksInReplica,
   namesContentSlots,
+  namesNewColorLinks,
+  withoutDeletedColorLinks,
   withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,
@@ -1016,6 +1050,8 @@ export type Command =
       readonly edits: ReadonlyMap<LayerId, Patch>;
       /** Also place these branches after their siblings. */
       readonly raise?: ReadonlySet<LayerId>;
+      /** Detach primary `fillToken` on these layers (keeping resolved color) in the same edit. */
+      readonly detachFillTokens?: ReadonlySet<LayerId>;
     }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
   | { readonly kind: "rename"; readonly name: string }
@@ -1315,13 +1351,15 @@ function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet 
   const listed = new Set(children);
 
   const layers = doc.layers.map((layer) => {
-    if (layer.id === id) return { ...layer, ...patch };
+    if (layer.id === id) return patchLayer(layer, patch);
     const extra = childEdits?.get(layer.id);
 
     if (layer.parent === id && listed.has(layer.id) && !layer.locked)
-      return extra === undefined ? { ...layer, pins: null } : { ...layer, ...extra, pins: null };
+      return extra === undefined
+        ? { ...layer, pins: null }
+        : { ...patchLayer(layer, extra), pins: null };
 
-    return extra === undefined ? layer : { ...layer, ...extra };
+    return extra === undefined ? layer : patchLayer(layer, extra);
   });
 
   // Locked children keep their pins and their place in the order.
@@ -1670,7 +1708,15 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
           (layer) => {
             const edit = command.edits.get(layer.id);
 
-            return edit === undefined ? layer : patchLayer(layer, edit);
+            const detach =
+              command.detachFillTokens?.has(layer.id) === true && layer.fillToken !== undefined;
+
+            if (edit === undefined) return detach ? Struct.omit(layer, ["fillToken"]) : layer;
+            const patched = patchLayer(layer, edit);
+
+            return detach && edit.fillToken === undefined
+              ? Struct.omit(patched, ["fillToken"])
+              : patched;
           },
           { written: command.edits, shown },
         ),

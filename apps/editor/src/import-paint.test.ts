@@ -8,6 +8,11 @@ test("reads the fallback color of a token", () => {
   expect(
     importColor("color-mix(in srgb, var(--color-brand, #ff0000 ) 50%, transparent)"),
   ).toMatchObject({ color: "#ff0000", opacity: 0.5 });
+  expect(
+    importColor(
+      "color-mix(in display-p3, var(--color-brand, color(display-p3 1 0 0)) 50%, transparent)",
+    ),
+  ).toMatchObject({ color: "color(display-p3 1 0 0)", opacity: 0.5 });
 });
 
 // Each doubling of the spaces used to take eight times as long, so this would never finish.

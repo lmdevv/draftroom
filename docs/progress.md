@@ -468,7 +468,7 @@ Kite is an original 240 × 144 two-color raster with a cream circle. The [browse
 
 The [Tidepool tests](../apps/editor/e2e/fill-stack.spec.ts) add a translucent orange fill above a blue tile, compare a zoomed canvas sample with a downloaded PNG and move the orange below the blue. The center returns to blue. Hiding blue reveals the half-transparent orange. The corner stays clear and the border stays opaque. Undo, reload and HTML import reproduce the painted result. Other checks exercise gradient handles, token CSS, a hidden image and three fills clipped to editable text.
 
-The original fill anchors the stack so moving it preserves its color token. Only that fill supports a token. [File and clipboard tests](../packages/core/src/fill-stack.test.ts) cover older single fills, copied styles, hidden rows, bad data and protected groups. HTML exports omit hidden paints and store visible raster bytes once in CSS. Direct comparison remains pending.
+The original fill anchors the stack so moving it preserves its color token. Only that fill supported a token at first. See [color tokens on every color](#color-tokens-on-every-color). [File and clipboard tests](../packages/core/src/fill-stack.test.ts) cover older single fills, copied styles, hidden rows, bad data and protected groups. HTML exports omit hidden paints and store visible raster bytes once in CSS. Direct comparison remains pending.
 
 ## CSS Grid
 
@@ -881,6 +881,16 @@ Data from earlier versions opens unchanged. After the first change, an earlier v
 Known gaps: two tabs that change one file's entry in the list within milliseconds can lose one change. Comment images that exist only on a room's server are not copied when leaving.
 
 Tests: [several tabs](../apps/editor/e2e/tab-files.spec.ts), [random orders](../apps/editor/e2e/tab-files-random.spec.ts), [rooms](../apps/editor/e2e/leave-room.spec.ts) and [storage](../apps/editor/src/local-files.test.ts).
+
+## Color tokens on every color
+
+Every color can follow a color token through one shared control with a searchable menu. Creating and linking a token is one undo step. Switching a mode or deleting a token never changes a color by itself. The control works with the keyboard alone and keeps the focus after detaching. Exports use CSS variables with the color as fallback, and linked gradients look the same as on the canvas.
+
+Rooms use version 7 for the new links ([decision](decisions/0002-collaboration.md)). An older app is asked to update while a room uses them, and can join again after the linked layers, fills or pages are deleted.
+
+Known gaps: an instance that someone offline moves into another mode while its token is deleted shows the main component's color. A link to a deleted token on a living layer keeps older apps out until that color changes. When two people edit the same border, outline, text stroke or shadows at once, the last edit wins. Styles with links cannot be pasted into earlier versions.
+
+Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
 
 ## Next
 

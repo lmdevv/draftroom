@@ -6,8 +6,9 @@ import {
   savePaints,
   shared,
 } from "./inspector-selection.ts";
-import type { ColorPanelChange, SavedPaint } from "./color-panel-target.ts";
+import type { ColorPanelChange, ColorPanelTokenTarget, SavedPaint } from "./color-panel-target.ts";
 import { colorPreview } from "./color-preview.ts";
+import { ColorTokenControl } from "./color-token-control.tsx";
 import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
@@ -33,7 +34,6 @@ import {
   type BorderEdge,
   type ImageFill,
   type ShaderKind,
-  ColorTokenId,
   paintEdits,
   type PaintChannel,
   type DesignFile,
@@ -51,8 +51,6 @@ import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
 import { TextStrokeOrderMenu } from "./text-stroke-order-menu.tsx";
 import { TokenBindingSelect } from "./token-binding-select.tsx";
-import { TokenColorField } from "./token-color-field.tsx";
-import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
@@ -221,12 +219,53 @@ export function PaintControls({
     ...paintPatch(item, paintMode.index, {
       ...(paint.color !== undefined && { fill: paint.color }),
       ...(paint.opacity !== undefined && { fillOpacity: paint.opacity }),
+      ...(paint.fillToken !== undefined && { fillToken: paint.fillToken }),
     }),
-    ...(paint.fillToken !== undefined && { fillToken: paint.fillToken }),
     ...(paint.opacityToken !== undefined && {
       tokenBindings: { ...item.tokenBindings, fillOpacity: paint.opacityToken },
     }),
   });
+
+  const colorTokens = design.colorTokens ?? [];
+
+  const fillTokenBinding = shared(surfaces, (item) => paintLayer(item, paintMode.index).fillToken);
+
+  const fillTokenMixed =
+    fillTokenBinding === undefined &&
+    surfaces.some((item) => paintLayer(item, paintMode.index).fillToken !== undefined);
+
+  const fillTokenTarget: ColorPanelTokenTarget | undefined =
+    common && Predicate.isString(first.fill)
+      ? {
+          label: "Fill token",
+          binding: fillTokenBinding,
+          mixed: fillTokenMixed,
+          tokens: colorTokens,
+          onSelect: (tokenId, resolved) =>
+            edit({ fill: resolved, fillToken: tokenId, fillEnabled: true }),
+          onDetach: () => {
+            if (primary) {
+              dispatchEdits(new Map(), undefined, new Set(surfaces.map((item) => item.id)));
+            } else {
+              editLayers(surfaces, (item) => paintPatch(item, paintMode.index, {}, true));
+            }
+          },
+          onCreate: (id, name) =>
+            session.createAndLinkColorToken({
+              id,
+              name,
+              value: Predicate.isString(first.fill) ? first.fill : "#000000",
+              edits: (tokenId) =>
+                layerEdits(surfaces, (item) =>
+                  paintPatch(item, paintMode.index, {
+                    fill: Predicate.isString(first.fill) ? first.fill : "#000000",
+                    fillToken: tokenId,
+                    fillEnabled: true,
+                  }),
+                ),
+            }),
+        }
+      : undefined;
 
   const add = () => {
     const change = changeStack(layer, { kind: "add" });
@@ -297,6 +336,7 @@ export function PaintControls({
             fillEnabled={shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false)}
             fillOpacity={shared(surfaces, (item) => paintLayer(item, 0).fillOpacity ?? 1)}
             slot={slot}
+            design={design}
             colorTokens={design.colorTokens ?? []}
             fillChoices={fills}
             onChangeFillType={(kind) => {
@@ -413,21 +453,27 @@ export function PaintControls({
             ) : null}
             {common ? (
               Predicate.isString(first.fill) ? (
-                <ColorPicker
-                  label="Fill"
-                  enabled={fill}
-                  value={first.fill}
-                  panel={{
-                    id: slot.id,
-                    opacity: first.fillOpacity ?? 1,
-                    place: { others: slot.others, settings: first.fillBlendMode },
-                    onPreview: (next) => previewEach(() => fillChange(next)),
-                    onCommit: (next, mergeKey) => edit(fillChange(next), mergeKey),
-                    capture: () => savePaints(surfaces, saveFill),
-                    onRestore: (saved) => restorePaints(surfaces, saved, restoreFill),
-                  }}
-                  onCommit={(color) => edit({ fill: color, fillEnabled: true })}
-                />
+                <div className="color-token-row">
+                  <ColorPicker
+                    label="Fill"
+                    enabled={fill}
+                    value={first.fill}
+                    panel={{
+                      id: slot.id,
+                      opacity: first.fillOpacity ?? 1,
+                      place: { others: slot.others, settings: first.fillBlendMode },
+                      onPreview: (next) => previewEach(() => fillChange(next)),
+                      onCommit: (next, mergeKey) => edit(fillChange(next), mergeKey),
+                      capture: () => savePaints(surfaces, saveFill),
+                      onRestore: (saved) => restorePaints(surfaces, saved, restoreFill),
+                      ...(fillTokenTarget !== undefined && { token: fillTokenTarget }),
+                    }}
+                    onCommit={(color) => edit({ fill: color, fillEnabled: true })}
+                  />
+                  {fillTokenTarget !== undefined ? (
+                    <ColorTokenControl {...fillTokenTarget} value={first.fill} design={design} />
+                  ) : null}
+                </div>
               ) : first.fill.kind === "image" ? (
                 <button
                   type="button"
@@ -491,6 +537,7 @@ export function PaintControls({
                 shader={first.fill}
                 layers={surfaces}
                 index={paintMode.index}
+                design={design}
                 colorTokens={design.colorTokens ?? []}
                 sample={() => sample("fill")}
               />
@@ -515,6 +562,7 @@ export function PaintControls({
                   slot={slot}
                   gradient={first.fill}
                   size={paintSize(layer)}
+                  design={design}
                   preview={(paint) =>
                     previewEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
                   }
@@ -524,30 +572,43 @@ export function PaintControls({
                       mergeKey,
                     )
                   }
+                  onCreateStopToken={(stopIndex, id, name) => {
+                    const stopColor = isGradient(first.fill)
+                      ? (first.fill.stops[stopIndex]?.color ?? "#000000")
+                      : "#000000";
+
+                    return session.createAndLinkColorToken({
+                      id,
+                      name,
+                      value: stopColor,
+                      edits: (tokenId) =>
+                        layerEdits(surfaces, (item) => {
+                          const current = paintLayer(item, paintMode.index).fill;
+
+                          if (!isGradient(current)) return {};
+
+                          const existing = current.stops[stopIndex];
+
+                          if (existing === undefined) return {};
+
+                          return paintPatch(item, paintMode.index, {
+                            fill: {
+                              ...current,
+                              stops: current.stops.with(stopIndex, {
+                                ...existing,
+                                color: stopColor,
+                                colorToken: tokenId,
+                              }),
+                            },
+                            fillEnabled: true,
+                          });
+                        }),
+                    });
+                  }}
                 />
               </>
             ) : null}
           </div>
-          {single && primary && Predicate.isString(first.fill) ? (
-            <TokenControls<ColorTokenId, string>
-              key={JSON.stringify([first.id, first.fillToken])}
-              layerId={first.id}
-              binding={first.fillToken}
-              kind="color"
-              tokens={design.colorTokens ?? []}
-              identify={(id) => ColorTokenId.make(id)}
-              dispatch={session.colorToken}
-              renderFields={(value, change, token) => (
-                <TokenColorField
-                  label="Token"
-                  design={design}
-                  token={token}
-                  value={value}
-                  onCommit={change}
-                />
-              )}
-            />
-          ) : null}
           {fillOpacityToken}
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
@@ -579,6 +640,7 @@ export function PaintControls({
         return target === undefined ? null : (
           <StrokeEditor
             key={label}
+            design={design}
             first={target}
             layers={targets}
             sample={(channel) => sample(channel, targets)}
@@ -588,6 +650,7 @@ export function PaintControls({
       })}
       {editable ? (
         <OutlineControls
+          design={design}
           layers={surfaces}
           sample={sample}
           setColor={(channel, color) => applyColor(surfaces, channel, color)}
@@ -625,7 +688,7 @@ export function PaintControls({
             />
           </section>
         ) : (
-          <ShadowControls layers={surfaces} shadows={shadows} />
+          <ShadowControls design={design} layers={surfaces} shadows={shadows} />
         )
       ) : null}
     </>
@@ -708,11 +771,13 @@ const strokeScalingOptions = [
 ] as const;
 
 function StrokeEditor({
+  design,
   layers,
   first,
   sample,
   setColor,
 }: {
+  design: DesignFile;
   layers: readonly Layer[];
   first: Layer;
   sample: (channel: PaintChannel) => void;
@@ -744,12 +809,19 @@ function StrokeEditor({
   function edgeEdits(
     targetSide: BorderSide,
     patchOf: (edge: BorderEdge, layer: Layer) => Partial<BorderEdge>,
+    detachToken = false,
   ) {
     return layerEdits(layers, (layer) => {
       const stroke = strokeOf(layer);
       const current = independent === true ? sideEdgeOf(layer, targetSide) : stroke;
       const patch = patchOf(current, layer);
-      const merged = { ...current, ...patch };
+
+      const base =
+        detachToken || (patch.color !== undefined && patch.colorToken === undefined)
+          ? Struct.omit(current, ["colorToken"])
+          : current;
+
+      const merged = { ...base, ...patch };
       const cleaned = merged.visible === true ? unhideEdge(merged) : merged;
 
       const enableBorder = (patch.width !== undefined && patch.width > 0) || patch.visible === true;
@@ -759,7 +831,9 @@ function StrokeEditor({
       }
 
       return strokePatch(layer, {
-        ...stroke,
+        ...(detachToken || (patch.color !== undefined && patch.colorToken === undefined)
+          ? Struct.omit(stroke, ["colorToken"])
+          : stroke),
         ...(enableBorder && { enabled: true }),
         ...cleaned,
       });
@@ -837,7 +911,14 @@ function StrokeEditor({
               setSide("top");
               editLayers(layers, (layer) => {
                 const stroke = strokeOf(layer);
-                const primary = Struct.pick(edgeOf(layer), ["width", "color", "style", "opacity"]);
+
+                const primary = Struct.pick(edgeOf(layer), [
+                  "width",
+                  "color",
+                  "colorToken",
+                  "style",
+                  "opacity",
+                ]);
 
                 if (independent === true)
                   return {
@@ -1014,28 +1095,99 @@ function StrokeEditor({
             ))}
           </fieldset>
         ) : null}
-        <SharedColor
-          enabled={enabled !== false}
-          label={text ? "Text stroke" : path ? "Stroke" : "Border"}
-          value={shared(layers, (layer) => edgeOf(layer).color)}
-          first={edgeOf(first).color}
-          panel={{
-            id: ["stroke", first.kind, independent === true ? activeSide : "all"].join(":"),
-            opacity: edgeOf(first).opacity ?? 1,
-            opacityMixed: shared(layers, (layer) => edgeOf(layer).opacity ?? 1) === undefined,
-            onPreview: (next) => colorPreview.setLayers(paintSide(next)),
-            onCommit: (next, mergeKey) => dispatchEdits(paintSide(next), mergeKey),
-            capture: () =>
-              savePaints(layers, (layer) => {
-                const { color, opacity = 1 } = edgeOf(layer);
+        {(() => {
+          const strokeName = text ? "Text stroke" : path ? "Stroke" : "Border";
 
-                return { color, opacity };
+          const tokenLabel =
+            independent === true ? sideLabels[activeSide] + " border token" : strokeName + " token";
+
+          const edgeTokenBinding = shared(layers, (layer) => edgeOf(layer).colorToken);
+
+          const edgeTokenMixed =
+            edgeTokenBinding === undefined &&
+            layers.some((layer) => edgeOf(layer).colorToken !== undefined);
+
+          const strokeTokenTarget: ColorPanelTokenTarget = {
+            label: tokenLabel,
+            binding: edgeTokenBinding,
+            mixed: edgeTokenMixed,
+            tokens: design.colorTokens ?? [],
+            onSelect: (tokenId, resolved) =>
+              dispatchEdits(
+                edgeEdits(activeSide, (edge) => ({
+                  color: resolved,
+                  colorToken: tokenId,
+                  visible: true,
+                  width: edge.width || 1,
+                })),
+              ),
+            onDetach: () => dispatchEdits(edgeEdits(activeSide, () => ({}), true)),
+            onCreate: (id, name) =>
+              session.createAndLinkColorToken({
+                id,
+                name,
+                value: edgeOf(first).color,
+                edits: (tokenId) =>
+                  edgeEdits(activeSide, (edge) => ({
+                    color: edgeOf(first).color,
+                    colorToken: tokenId,
+                    visible: true,
+                    width: edge.width || 1,
+                  })),
               }),
-            onRestore: (saved) =>
-              dispatchEdits(edgeEdits(activeSide, (_edge, layer) => saved.get(layer.id) ?? {})),
-          }}
-          onCommit={(color) => setColor(channel, color)}
-        />
+          };
+
+          return (
+            <div className="color-token-row">
+              <SharedColor
+                enabled={enabled !== false}
+                label={strokeName}
+                value={shared(layers, (layer) => edgeOf(layer).color)}
+                first={edgeOf(first).color}
+                panel={{
+                  id: ["stroke", first.kind, independent === true ? activeSide : "all"].join(":"),
+                  opacity: edgeOf(first).opacity ?? 1,
+                  opacityMixed: shared(layers, (layer) => edgeOf(layer).opacity ?? 1) === undefined,
+                  onPreview: (next) => colorPreview.setLayers(paintSide(next)),
+                  onCommit: (next, mergeKey) => dispatchEdits(paintSide(next), mergeKey),
+                  capture: () =>
+                    savePaints(layers, (layer) => {
+                      const { color, colorToken, opacity = 1 } = edgeOf(layer);
+
+                      return {
+                        color,
+                        opacity,
+                        ...(colorToken !== undefined && { fillToken: colorToken }),
+                      };
+                    }),
+                  onRestore: (saved) =>
+                    dispatchEdits(
+                      edgeEdits(activeSide, (_edge, layer) => {
+                        const savedPaint = saved.get(layer.id);
+
+                        if (savedPaint === undefined) return {};
+
+                        return {
+                          ...(savedPaint.color !== undefined && { color: savedPaint.color }),
+                          ...(savedPaint.opacity !== undefined && { opacity: savedPaint.opacity }),
+                          ...(savedPaint.fillToken !== undefined && {
+                            colorToken: savedPaint.fillToken,
+                          }),
+                        };
+                      }),
+                    ),
+                  token: strokeTokenTarget,
+                }}
+                onCommit={(color) => setColor(channel, color)}
+              />
+              <ColorTokenControl
+                {...strokeTokenTarget}
+                value={edgeOf(first).color}
+                design={design}
+              />
+            </div>
+          );
+        })()}
         <NumberField
           label={text ? "Text stroke width" : path ? "Stroke width" : "Border width"}
           value={shared(layers, (layer) => edgeOf(layer).width)}

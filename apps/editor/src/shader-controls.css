@@ -225,8 +225,14 @@
 
 .shader-color-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+}
+
+.shader-color-line > .ct-control:has(.ct-linked),
+.shader-color-line > .ct-control:has(.ct-edit-form) {
+  flex: 1 0 100%;
 }
 
 .shader-color-hex {

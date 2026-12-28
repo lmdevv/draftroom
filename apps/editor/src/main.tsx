@@ -1252,7 +1252,8 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover, .ct-edit), :popover-open") !==
+        null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1279,8 +1280,9 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-        null
+      document.querySelector(
+        "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+      ) !== null
     )
       return;
     const surface = stage.querySelector(".stage");
@@ -3794,6 +3796,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
+          design={design}
           doc={sheet}
           tool={
             viewer

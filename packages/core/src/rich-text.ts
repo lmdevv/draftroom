@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Color } from "./color.ts";
+import { ColorTokenId } from "./token-ids.ts";
 import { Typography } from "./typography.ts";
 
 /** Only web, mail, phone and local fragment links may reach an exported anchor. */
@@ -15,6 +16,7 @@ const styleFields = {
   italic: Schema.optionalKey(Schema.Boolean),
   weight: Schema.optionalKey(Typography.fields.weight),
   color: Schema.optionalKey(Color),
+  colorToken: Schema.optionalKey(ColorTokenId),
   /** Opacity of `color`. A run without a color of its own follows its layer. */
   colorOpacity: Schema.optionalKey(
     Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
@@ -28,7 +30,12 @@ export const TextRun = Schema.Struct({
   start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   end: Schema.Int,
   ...styleFields,
-}).check(Schema.makeFilter(({ start, end }) => start < end));
+}).check(
+  Schema.makeFilter(
+    ({ start, end, color, colorToken }) =>
+      start < end && (colorToken === undefined || color !== undefined),
+  ),
+);
 
 /** A contiguous override of the layer's typography. */
 export type TextRun = typeof TextRun.Type;
@@ -46,6 +53,7 @@ function same(a: Style, b: Style) {
     a.italic === b.italic &&
     a.weight === b.weight &&
     a.color === b.color &&
+    a.colorToken === b.colorToken &&
     (a.colorOpacity ?? 1) === (b.colorOpacity ?? 1) &&
     a.decoration === b.decoration &&
     a.href === b.href
@@ -141,6 +149,7 @@ export function styleRange(
 
     const styled = {
       ...run,
+      ...(patch.color !== undefined && patch.colorToken === undefined && { colorToken: null }),
       ...patch,
       start: Math.max(start, run.start),
       end: Math.min(end, run.end),
@@ -148,7 +157,10 @@ export function styleRange(
 
     const next = Object.fromEntries(
       Object.entries(styled).filter(
-        ([key, value]) => value != null && (key !== "colorOpacity" || styled.color != null),
+        ([key, value]) =>
+          value != null &&
+          (key !== "colorOpacity" || styled.color != null) &&
+          (key !== "colorToken" || styled.color != null),
       ),
     );
 
@@ -161,28 +173,61 @@ export function styleRange(
   return result;
 }
 
-/** Color, opacity, or both to apply to a selected text range. */
+/** Color, color token, opacity, or a combination to apply to a selected text range. */
 export type TextRangePaint = {
   readonly color?: Color;
+  readonly colorToken?: ColorTokenId | null;
   readonly opacity?: number;
 };
 
-/** Effective color and opacity summary for a non-empty list of selected text segments. */
+/** Effective color, color token, and opacity summary for a non-empty list of selected text segments. */
 export type SelectedRangePaint = {
   readonly color: Color;
   readonly colorMixed: boolean;
+  /** Shared color token across the selected range, when every selected segment follows the same token. */
+  readonly colorToken?: ColorTokenId;
+  readonly colorTokenMixed: boolean;
   /** Present only when the layer has a solid fill or every selected character has its own color. */
   readonly opacity?: number;
   readonly opacityMixed: boolean;
 };
 
-/** Summarize the effective color and opacity across selected text segments. */
+type SharedRunToken = {
+  readonly colorToken?: ColorTokenId;
+  readonly colorTokenMixed: boolean;
+};
+
+function sharedRunToken(
+  segments: readonly TextRun[],
+  fallbackToken?: ColorTokenId,
+): SharedRunToken {
+  const first = segments[0];
+
+  if (first === undefined) return { colorTokenMixed: false };
+
+  const tokenOf = (run: TextRun) => (run.color === undefined ? fallbackToken : run.colorToken);
+  const token = tokenOf(first);
+  const mixed = segments.some((run) => tokenOf(run) !== token);
+
+  return {
+    ...(!mixed && token !== undefined && { colorToken: token }),
+    colorTokenMixed: mixed,
+  };
+}
+
+/** Summarize the effective color, token link, and opacity across selected text segments. */
 export function readRangePaint(
   segments: readonly TextRun[],
   fallbackColor: Color | undefined,
   fallbackOpacity = 1,
+  fallbackToken?: ColorTokenId,
 ): SelectedRangePaint {
   const first = segments[0];
+
+  const tokenSummary = sharedRunToken(
+    segments,
+    fallbackColor === undefined ? undefined : fallbackToken,
+  );
 
   if (fallbackColor === undefined) {
     const color = first?.color ?? "#000000";
@@ -190,7 +235,7 @@ export function readRangePaint(
     const colorMixed = segments.some((run) => run.color?.toLowerCase() !== firstKey);
 
     if (segments.length === 0 || segments.some((run) => run.color === undefined)) {
-      return { color, colorMixed, opacityMixed: false };
+      return { color, colorMixed, ...tokenSummary, opacityMixed: false };
     }
 
     const opacity = first?.colorOpacity ?? 1;
@@ -199,6 +244,7 @@ export function readRangePaint(
     return {
       color,
       colorMixed,
+      ...tokenSummary,
       opacity,
       opacityMixed: segments.some(
         (run) => Math.round((run.colorOpacity ?? 1) * 100) !== firstOpacityPercent,
@@ -219,6 +265,7 @@ export function readRangePaint(
   return {
     color,
     colorMixed: segments.some((run) => effectiveColor(run).toLowerCase() !== firstColorKey),
+    ...tokenSummary,
     opacity,
     opacityMixed: segments.some(
       (run) => Math.round(effectiveOpacity(run) * 100) !== firstOpacityPercent,
@@ -240,9 +287,10 @@ export function styleRangePaint(
   paint: TextRangePaint,
   fallbackColor: Color | undefined,
   fallbackOpacity = 1,
+  fallbackToken?: ColorTokenId,
 ): Runs {
   if (
-    (paint.color === undefined && paint.opacity === undefined) ||
+    (paint.color === undefined && paint.opacity === undefined && paint.colorToken === undefined) ||
     !Number.isInteger(start) ||
     !Number.isInteger(end) ||
     start < 0 ||
@@ -260,8 +308,31 @@ export function styleRangePaint(
   if (paint.color !== undefined) {
     return styleRange(text, runs, start, end, {
       color: paint.color,
+      colorToken: paint.colorToken ?? null,
       ...(opacityPatch !== undefined && { colorOpacity: opacityPatch }),
     });
+  }
+
+  if (paint.colorToken === null && paint.opacity === undefined) {
+    let next = runs;
+
+    for (const segment of segmentText(text, runs)) {
+      if (segment.end <= start || segment.start >= end) continue;
+      const from = Math.max(start, segment.start);
+      const to = Math.min(end, segment.end);
+
+      if (segment.color !== undefined) {
+        next = styleRange(text, next, from, to, { colorToken: null });
+      } else if (fallbackColor !== undefined && fallbackToken !== undefined) {
+        next = styleRange(text, next, from, to, {
+          color: fallbackColor,
+          colorToken: null,
+          ...(fallbackOpacity < 1 && { colorOpacity: fallbackOpacity }),
+        });
+      }
+    }
+
+    return next;
   }
 
   let next = runs;

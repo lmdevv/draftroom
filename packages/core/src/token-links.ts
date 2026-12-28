@@ -14,7 +14,6 @@ import {
   tokenBindingKind,
   tokenBindingProperties,
   tokenValue,
-  validFillToken,
   validNumberBinding,
   validTokenBinding,
   validTypographyToken,
@@ -29,7 +28,14 @@ import {
   type TypographyToken,
   type TypographyTokenId,
 } from "./model.ts";
-import { followShaderTokens, keepShaderLinks, showsTokenColor } from "./shader-links.ts";
+import {
+  followColorTokens,
+  followPageColorToken,
+  keepColorLinks,
+  keepPageColorLink,
+  sameTokenColor,
+} from "./color-links.ts";
+import { showsTokenColor } from "./shader-links.ts";
 import type { DesignFile } from "./pages.ts";
 import { sizingLimits, updateLayers, type WrittenLayers } from "./resize.ts";
 import { typographyOf } from "./typography.ts";
@@ -369,6 +375,7 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
     previous?.colorTokens === file.colorTokens &&
     previous?.typographyTokens === file.typographyTokens &&
     previous?.themeTokens === file.themeTokens &&
+    previous?.pages[index]?.fill === page.fill &&
     previous?.pages[index]?.layers === page.layers;
 
   if (previous && ((previous.themeModes?.length ?? 0) > 0 || themes.size > 0)) {
@@ -400,24 +407,18 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
       if (layer.themeMode != null && !themes.has(layer.themeMode))
         result = Struct.omit(result, ["themeMode"]);
 
-      if (layer.fillToken !== undefined) {
-        const token = colors.get(layer.fillToken);
-
-        if (!token || !matches((candidate) => validFillToken(layer, colors, candidate)))
-          result = Struct.omit(result, ["fillToken"]);
-        else if (!validFillToken(layer, colors, mode))
-          result = { ...result, fill: tokenValue(token, mode) };
-      }
-
-      result = keepShaderLinks(result, (color, id) => {
+      result = keepColorLinks(result, (color, id, isShader) => {
         const token = colors.get(id);
 
-        return (
-          token !== undefined &&
-          matches((candidate) => showsTokenColor(color, tokenValue(token, candidate)))
-        );
+        if (token === undefined) return false;
+
+        return matches((candidate) => {
+          const resolved = tokenValue(token, candidate);
+
+          return isShader ? showsTokenColor(color, resolved) : sameTokenColor(color, resolved);
+        });
       });
-      result = followShaderTokens(result, colors, mode);
+      result = followColorTokens(result, colors, mode);
 
       if (layer.typographyToken !== undefined) {
         const token = types.get(layer.typographyToken);
@@ -456,7 +457,29 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
     unchanged,
   );
 
-  return pages === file.pages ? file : { ...file, pages };
+  const docMode = file.themeMode ?? null;
+  const prevDocMode = previous === undefined ? docMode : (previous.themeMode ?? null);
+
+  const pagesWithFills = Arr.map(pages, (page, index) => {
+    if (unchanged(page, index) || page.fill?.colorToken === undefined) return page;
+
+    const kept = keepPageColorLink(page, (color, id) => {
+      const token = colors.get(id);
+
+      if (token === undefined) return false;
+
+      return (
+        sameTokenColor(color, tokenValue(token, prevDocMode)) ||
+        sameTokenColor(color, tokenValue(token, docMode))
+      );
+    });
+
+    return followPageColorToken(kept, colors, docMode);
+  });
+
+  const finalPages = pagesWithFills.every((page, i) => page === pages[i]) ? pages : pagesWithFills;
+
+  return finalPages === file.pages ? file : { ...file, pages: finalPages };
 }
 
 /** Give every selected layer the value its tokens have in the theme mode around it. */
@@ -468,18 +491,7 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
 
   const pages = mapPages(file, (layer, mode) => {
     if (!selects(layer)) return layer;
-    let result = layer;
-    const color = layer.fillToken === undefined ? undefined : colors.get(layer.fillToken);
-
-    if (
-      color !== undefined &&
-      layer.group !== true &&
-      Predicate.isString(layer.fill) &&
-      !validFillToken(layer, colors, mode)
-    )
-      result = { ...result, fill: tokenValue(color, mode) };
-
-    result = followShaderTokens(result, colors, mode);
+    let result = followColorTokens(layer, colors, mode);
 
     const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
 

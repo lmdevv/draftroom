@@ -44,6 +44,11 @@ export const colorPreview = {
     showLayers(nothing);
     showPage(fill);
   },
+  /** Shows both layer edits and an optional page fill change at once (e.g. live color token edits). */
+  setAll: (edits: ReadonlyMap<LayerId, Patch>, fill: PageFill | undefined): void => {
+    showLayers(edits);
+    showPage(fill);
+  },
   clear: (): void => {
     showLayers(nothing);
     showPage(undefined);

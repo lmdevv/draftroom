@@ -3,6 +3,7 @@ import {
   LayerId,
   pageList,
   savedStyles,
+  tokenValue,
   type ComponentId,
   type DesignFile,
   type Layer,
@@ -25,6 +26,8 @@ export class SearchScopeNotFound extends Schema.TaggedError<
 /** Reserve synthetic page roots without shadowing IDs in imported files. */
 export function describePages(file: DesignFile) {
   const ids = new Set(file.pages.flatMap((page) => page.layers.map((layer) => layer.id)));
+  const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const docMode = file.themeMode ?? null;
 
   return pageList(file).map((entry) => {
     if (entry.type === "divider") return entry;
@@ -32,6 +35,20 @@ export function describePages(file: DesignFile) {
     let rootNodeId = LayerId.make("page:" + id);
 
     while (ids.has(rootNodeId)) rootNodeId = LayerId.make(":" + rootNodeId);
+    const fillToken = fill?.colorToken === undefined ? undefined : colors.get(fill.colorToken);
+
+    if (fillToken === undefined) {
+      return {
+        id,
+        name,
+        type: entry.type,
+        icon: icon ?? null,
+        fill: fill ?? null,
+        isActive: id === file.activePageId,
+        layerCount: layers.length,
+        rootNodeId,
+      };
+    }
 
     return {
       id,
@@ -39,6 +56,13 @@ export function describePages(file: DesignFile) {
       type: entry.type,
       icon: icon ?? null,
       fill: fill ?? null,
+      fillBinding: {
+        kind: "color" as const,
+        id: fillToken.id,
+        name: fillToken.name,
+        alias: fillToken.alias ?? null,
+        value: tokenValue(fillToken, docMode),
+      },
       isActive: id === file.activePageId,
       layerCount: layers.length,
       rootNodeId,

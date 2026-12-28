@@ -1,6 +1,7 @@
 import {
   parseCssColor,
   parseShadowCss,
+  readTokenColorReference,
   splitDropShadows,
   type Layer,
   type ParsedCssColor,
@@ -17,18 +18,14 @@ const secondProbe = "#040506";
 
 /** Extract the fallback paint from `var(--color-..., fallback)` or `color-mix(..., var(...), transparent)`. */
 function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
-  const mixMatch =
-    /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-[a-z0-9-]+\s*,([^)]+)\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i.exec(
-      value,
-    );
+  const reference = readTokenColorReference(value);
 
-  if (mixMatch?.[1] !== undefined && mixMatch[2] !== undefined) {
-    const base = parseCssColor(mixMatch[1].trim());
-    const pct = Number.parseFloat(mixMatch[2]);
+  if (reference?.fallback !== undefined) {
+    const base = parseCssColor(reference.fallback);
 
-    if (base !== undefined && Number.isFinite(pct) && pct >= 0 && pct <= 100) {
-      return { color: base.color, opacity: base.opacity * (pct / 100) };
-    }
+    return base === undefined
+      ? undefined
+      : { color: base.color, opacity: base.opacity * reference.opacity };
   }
 
   const plainMix =
@@ -43,10 +40,6 @@ function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
     if (base !== undefined && share >= 0 && share <= 1)
       return { color: base.color, opacity: base.opacity * share };
   }
-
-  const varMatch = /^var\(\s*--color-[a-z0-9-]+\s*,(.+)\)$/i.exec(value);
-
-  if (varMatch?.[1] !== undefined) return parseCssColor(varMatch[1].trim());
 
   return undefined;
 }
