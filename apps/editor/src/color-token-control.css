@@ -31,6 +31,17 @@
   background: var(--soft);
 }
 
+/* The trigger keeps its place in the page when its color gains or loses a token. */
+.ct-unlinked {
+  display: contents;
+}
+
+/* The form is part of the panel. */
+.ct-edit {
+  display: contents;
+  color: inherit;
+}
+
 .ct-linked {
   display: flex;
   align-items: center;
@@ -58,6 +69,7 @@
 }
 
 .ct-pill:focus-visible,
+.ct-icon-btn:focus-visible,
 .ct-detach:focus-visible,
 .ct-trigger:focus-visible {
   outline: 2px solid var(--accent);

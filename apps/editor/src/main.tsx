@@ -1244,7 +1244,8 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover, .ct-edit), :popover-open") !==
+        null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1271,8 +1272,9 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-        null
+      document.querySelector(
+        "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+      ) !== null
     )
       return;
     const surface = stage.querySelector(".stage");

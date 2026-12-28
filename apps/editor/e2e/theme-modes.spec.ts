@@ -65,7 +65,7 @@ async function start(page: Page) {
   await chooseLayer(page, button(page, "Beacon"), "Theme");
   const day = await createMode(page, "Day");
   const night = await createMode(page, "Night");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#143749");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
@@ -143,7 +143,7 @@ test("explicit Base boundaries, rename, override reset and confirmed deletion pr
   await field(page, "Frame mode").selectOption("inherit");
   await expect(board(page).locator(heading)).toHaveCSS("font-size", "24px");
   await chooseLayer(page, button(page, "Beacon"), "Theme");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await button(page, "Reset to Base").click();
   await expect(board(page)).toHaveCSS("background-color", baseColor);
   await expect(board(page).locator(contents)).toHaveCSS("gap", "32px");
@@ -245,7 +245,7 @@ test("an unselected canvas can define the document default and create new tokens
   await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await change(page, "Color token name", "Ice");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#143749");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();

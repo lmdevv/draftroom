@@ -57,7 +57,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   await button(page, "Save mode").click();
   const nightMode = await field(page, "Frame mode").inputValue();
 
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#0f172a");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
@@ -66,7 +66,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Canvas Tint");
   await button(page, "Save token").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption({ label: "Surface" });
   await button(page, "Save token").click();
   await field(page, "Document mode").selectOption(nightMode);

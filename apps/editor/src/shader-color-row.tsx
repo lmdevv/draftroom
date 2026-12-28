@@ -78,7 +78,7 @@ export function ShaderColorRow({
   const tokenTarget: ColorPanelTokenTarget | undefined =
     onBindToken !== undefined
       ? {
-          label: "Link " + ariaLabel.toLowerCase() + " to color token",
+          label: ariaLabel + " token",
           binding: boundTokenId,
           mixed: boundTokenMixed,
           tokens: colorTokens,

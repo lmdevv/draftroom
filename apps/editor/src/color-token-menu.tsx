@@ -1,12 +1,14 @@
 import {
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, Pencil, Plus, Unlink2 } from "lucide-react";
@@ -18,6 +20,7 @@ import {
   type ColorToken,
   type ThemeMode,
 } from "@draftroom/core";
+import { stopActivationKeys, stopLayerKeys } from "./activation-keys.ts";
 import { ActiveMode } from "./token-controls.tsx";
 import { tokenId } from "./token-id.ts";
 import "./color-token-control.css";
@@ -60,6 +63,8 @@ export type ColorTokenMenuProps = {
   readonly badgeClassName?: string;
   /** Render compactly without mode subtitles (for pickers/toolbars). */
   readonly compact?: boolean;
+  /** The trigger, for an external inline form that gives the focus back when it closes. */
+  readonly triggerRef?: Ref<HTMLButtonElement | null>;
   /** Optional handler to open an inline editor for the linked token. */
   readonly onEditToken?: (bound: ColorToken) => void;
   /** Optional content rendered beneath the trigger/pill (e.g. inline token edit form). */
@@ -101,7 +106,20 @@ function resolveColor(token: ColorToken, mode: ThemeMode | undefined, hexOnly: b
   return hexOnly ? toSrgbHex(raw) : raw;
 }
 
+/** Holding the Enter that chose something must not press the button that has the focus next. */
+function ignoreHeldEnter(event: KeyboardEvent<HTMLElement>) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+}
+
+/** Keys pressed in the open menu belong to it, not to the selected layers. */
+function handlePopoverKeyDown(event: KeyboardEvent<HTMLElement>) {
+  ignoreHeldEnter(event);
+  stopLayerKeys(event);
+}
+
 function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  handlePopoverKeyDown(event);
+
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   event.preventDefault();
   event.stopPropagation();
@@ -131,6 +149,7 @@ export function ColorTokenMenu({
   hexOnly = false,
   badgeClassName,
   compact = false,
+  triggerRef: givenTriggerRef,
   onEditToken,
   below,
   hideMeta = false,
@@ -151,6 +170,11 @@ export function ColorTokenMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(
+    givenTriggerRef,
+    () => triggerRef.current,
+    [],
+  );
 
   const bound = binding === undefined ? undefined : tokens.find((token) => token.id === binding);
   const open = menuView !== "closed";
@@ -210,13 +234,25 @@ export function ColorTokenMenu({
     closeMenu(true);
   }
 
-  function handleLinkedKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "Backspace") {
-      event.preventDefault();
-      event.stopPropagation();
-      onDetach();
-      closeMenu(false);
-    }
+  /** The trigger stays when the link goes, so the next key press still belongs to this control. */
+  function detach() {
+    triggerRef.current?.focus();
+    closeMenu(false);
+    onDetach();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    ignoreHeldEnter(event);
+    stopActivationKeys(event);
+
+    // The editor would select the next layer, and Edit and Detach would be out of reach.
+    if (event.key === "Tab") event.stopPropagation();
+
+    if (event.key !== "Backspace" && event.key !== "Delete") return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (bound !== undefined || mixed) detach();
   }
 
   useLayoutEffect(() => {
@@ -273,7 +309,7 @@ export function ColorTokenMenu({
       closeMenu(false);
     };
 
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -281,15 +317,15 @@ export function ColorTokenMenu({
     };
 
     window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keydown", handleEscape, true);
 
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keydown", handleEscape, true);
     };
   }, [open]);
 
-  const detachLabel = "Detach " + label.toLowerCase();
+  const actionLabel = label.toLowerCase();
 
   const linkedClassName =
     badgeClassName !== undefined && badgeClassName !== ""
@@ -316,12 +352,14 @@ export function ColorTokenMenu({
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
                 onKeyDown={(event) => {
+                  handlePopoverKeyDown(event);
+
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
                     popoverRef.current
                       ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
                       ?.focus();
-                  } else if (event.key === "Enter") {
+                  } else if (event.key === "Enter" && !event.repeat) {
                     event.preventDefault();
 
                     if (filtered.length === 1 && filtered[0] !== undefined) {
@@ -344,10 +382,7 @@ export function ColorTokenMenu({
                     type="button"
                     role="menuitem"
                     className="ct-option ct-option-detach"
-                    onClick={() => {
-                      onDetach();
-                      closeMenu(true);
-                    }}
+                    onClick={detach}
                   >
                     <Unlink2 aria-hidden="true" />
                     <span className="ct-option-name">Detach mixed tokens</span>
@@ -388,6 +423,7 @@ export function ColorTokenMenu({
                 <button
                   type="button"
                   className="ct-create-btn"
+                  onKeyDown={handlePopoverKeyDown}
                   onClick={() => startCreate(query.trim())}
                 >
                   <Plus aria-hidden="true" />
@@ -413,6 +449,7 @@ export function ColorTokenMenu({
                   aria-label="Color token name"
                   placeholder="Color token name"
                   value={createName}
+                  onKeyDown={handlePopoverKeyDown}
                   onChange={(event) => {
                     setCreateError(undefined);
                     setCreateName(event.currentTarget.value);
@@ -425,10 +462,19 @@ export function ColorTokenMenu({
                 </p>
               ) : null}
               <div className="ct-form-actions">
-                <button type="button" onClick={() => setMenuView("search")}>
+                <button
+                  type="button"
+                  onKeyDown={handlePopoverKeyDown}
+                  onClick={() => setMenuView("search")}
+                >
                   Cancel
                 </button>
-                <button type="submit" className="ct-primary" disabled={!createName.trim()}>
+                <button
+                  type="submit"
+                  className="ct-primary"
+                  disabled={!createName.trim()}
+                  onKeyDown={handlePopoverKeyDown}
+                >
                   Save token
                 </button>
               </div>
@@ -441,67 +487,57 @@ export function ColorTokenMenu({
 
   return (
     <div className={compact ? "ct-control is-compact" : "ct-control"}>
-      {bound !== undefined ? (
-        <div className={linkedClassName}>
+      <div className={bound === undefined ? "ct-unlinked" : linkedClassName}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={bound !== undefined ? "ct-pill" : mixed ? "ct-trigger is-mixed" : "ct-trigger"}
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-pressed={bound !== undefined ? undefined : mixed ? "mixed" : false}
+          data-token-id={bound?.id}
+          title={
+            bound !== undefined
+              ? bound.name + " (Backspace to detach)"
+              : mixed
+                ? "Mixed color tokens"
+                : label
+          }
+          onKeyDown={handleKeyDown}
+          onClick={toggleMenu}
+        >
+          <FourCirclesIcon />
+          {bound !== undefined ? <span className="ct-pill-name">{bound.name}</span> : null}
+        </button>
+        {bound !== undefined && onEditToken !== undefined ? (
           <button
-            ref={triggerRef}
             type="button"
-            className="ct-pill"
-            aria-label={label}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            data-token-id={bound.id}
-            title={bound.name + " (Backspace to detach)"}
-            onKeyDown={handleLinkedKeyDown}
-            onClick={toggleMenu}
+            className="ct-icon-btn"
+            title={"Edit " + bound.name}
+            aria-label={"Edit " + actionLabel}
+            onKeyDown={handleKeyDown}
+            onClick={() => {
+              closeMenu(false);
+              onEditToken(bound);
+            }}
           >
-            <FourCirclesIcon />
-            <span className="ct-pill-name">{bound.name}</span>
+            <Pencil aria-hidden="true" />
           </button>
-          {onEditToken !== undefined ? (
-            <button
-              type="button"
-              className="ct-icon-btn"
-              title="Edit color token"
-              aria-label="Edit color token"
-              onClick={() => {
-                closeMenu(false);
-                onEditToken(bound);
-              }}
-            >
-              <Pencil aria-hidden="true" />
-            </button>
-          ) : null}
+        ) : null}
+        {bound !== undefined ? (
           <button
             type="button"
             className="ct-detach"
             title={"Detach " + bound.name}
-            aria-label={detachLabel}
-            onKeyDown={handleLinkedKeyDown}
-            onClick={() => {
-              closeMenu(false);
-              onDetach();
-            }}
+            aria-label={"Detach " + actionLabel}
+            onKeyDown={handleKeyDown}
+            onClick={detach}
           >
             <Unlink2 aria-hidden="true" />
           </button>
-        </div>
-      ) : (
-        <button
-          ref={triggerRef}
-          type="button"
-          className={mixed ? "ct-trigger is-mixed" : "ct-trigger"}
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-pressed={mixed ? "mixed" : false}
-          title={mixed ? "Mixed color tokens" : label}
-          onKeyDown={mixed ? handleLinkedKeyDown : undefined}
-          onClick={toggleMenu}
-        >
-          <FourCirclesIcon />
-        </button>
-      )}
+        ) : null}
+      </div>
 
       {!compact && !hideMeta && bound?.alias !== undefined ? (
         <small className="ct-meta">

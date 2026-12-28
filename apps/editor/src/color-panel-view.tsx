@@ -359,12 +359,14 @@ function sidePanel(anchor: HTMLElement | null) {
  */
 function usesEscape(target: EventTarget | null): boolean {
   return (
-    document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-      null ||
+    document.querySelector(
+      "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+    ) !== null ||
     (target instanceof Element &&
       target.closest(".theme-popover") === null &&
-      target.closest("input, textarea, select, [contenteditable=true], [role=menu], dialog") !==
-        null)
+      target.closest(
+        "input, textarea, select, [contenteditable=true], [role=menu], .ct-popover, dialog",
+      ) !== null)
   );
 }
 

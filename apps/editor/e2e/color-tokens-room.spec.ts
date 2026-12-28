@@ -124,10 +124,7 @@ test("two browsers converge on concurrent color-token linking, fill reorder, tok
   await button(ann, "Edit fill 1").click();
   await linkToken(ann, "Fill token", "Signal Coral");
   await linkToken(ann, "Border token", "Brand Blue");
-  await ann
-    .locator(".ct-linked", { has: button(ann, "Border token") })
-    .getByRole("button", { name: "Edit color token", exact: true })
-    .click();
+  await button(ann, "Edit border token").click();
   await field(ann, "Token hex").fill("#16a34a");
   await field(ann, "Token hex").press("Enter");
   await button(ann, "Save token").click();
@@ -165,10 +162,7 @@ test("two browsers converge on concurrent color-token linking, fill reorder, tok
 
   // Ann deletes Brand Blue -> both peers keep resolved color and drop links; Ann undoes -> links return!
   await button(ann, "Border token").scrollIntoViewIfNeeded();
-  await ann
-    .locator(".ct-linked", { has: button(ann, "Border token") })
-    .getByRole("button", { name: "Edit color token", exact: true })
-    .click();
+  await button(ann, "Edit border token").click();
   await button(ann, "Delete color token").click();
 
   await Promise.all(

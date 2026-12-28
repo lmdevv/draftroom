@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import {
   bindSelectionColorToken,
   collectSelectionColors,
@@ -63,6 +63,22 @@ export function SelectionColorsControls({
 }): ReactElement | null {
   const openId = useOpenColor();
   const [held, setHeld] = useState<HeldColor | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const linkedColor = useRef<string | null>(null);
+
+  // A linked color moves to the row of the token's color, and the focus goes with it.
+  useLayoutEffect(() => {
+    const color = linkedColor.current;
+    linkedColor.current = null;
+
+    if (color === null || document.activeElement !== document.body) return;
+    list.current
+      ?.querySelector<HTMLElement>(
+        '[data-selection-color="' + CSS.escape(color) + '"] [aria-haspopup="menu"]',
+      )
+      ?.focus();
+  });
+
   const hasChildren = roots.some((layer) => (scene.children.get(layer.id)?.length ?? 0) > 0);
   const colorTokens = design.colorTokens ?? [];
 
@@ -96,8 +112,10 @@ export function SelectionColorsControls({
       binding: entry.sharedTokenId,
       mixed: entry.sharedTokenId === undefined && entry.tokenIds.length > 0,
       tokens: colorTokens,
-      onSelect: (tokenId, resolved) =>
-        dispatchEdits(bindSelectionColorToken(scope, entry.color, tokenId, resolved, entry.uses)),
+      onSelect: (tokenId, resolved) => {
+        linkedColor.current = resolved.toLowerCase();
+        dispatchEdits(bindSelectionColorToken(scope, entry.color, tokenId, resolved, entry.uses));
+      },
       onDetach: () => {
         const { edits, detachFillTokens } = detachSelectionColorToken(
           scope,
@@ -165,7 +183,7 @@ export function SelectionColorsControls({
   return (
     <section className="selection-colors">
       <h2>Selection colors</h2>
-      <div className="selection-colors-list">
+      <div className="selection-colors-list" ref={list}>
         {rows.map(({ entry, id }) => {
           const display = entry.color.startsWith("#") ? entry.color.toUpperCase() : entry.color;
 

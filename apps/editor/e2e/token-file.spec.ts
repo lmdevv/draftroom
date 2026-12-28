@@ -56,7 +56,7 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await field(page, "Theme mode name").fill("Lagoon");
   await button(page, "Save mode").click();
   const mode = await field(page, "Frame mode").inputValue();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#115e67");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
@@ -66,7 +66,7 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption({ label: "Ocean / Deep" });
   await field(page, "Alias of").evaluate((node) => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tern-tokens-alias.png") });
@@ -118,7 +118,7 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await page.screenshot({ path: info.outputPath("tern-tokens-narrow.png") });
   await field(page, "Frame mode").selectOption("base");
   await expect(frame).toHaveCSS("background-color", "rgb(22, 55, 68)");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption("");
   await button(page, "Save token").click();
   expect((await saved(page)).colorTokens?.[1]?.alias).toBeUndefined();
