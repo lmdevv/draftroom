@@ -89,6 +89,7 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   setLocalFaces(
     fonts.map((font) => ({
       ...font,
+      address: 'url("/fonts/' + font.id + '")',
       read: async () => {
         const response = await fetch("/fonts/" + font.id);
 
