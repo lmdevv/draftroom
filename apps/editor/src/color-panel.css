@@ -90,6 +90,12 @@
   gap: 8px;
   padding: 8px 10px 7px;
   border-bottom: 1px solid var(--cp-line);
+  cursor: grab;
+  touch-action: none;
+}
+
+.cp-header[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .cp-tabs {

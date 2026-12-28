@@ -48,7 +48,7 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
     node,
     pageId,
     position: positions.get(pageId) ?? 0,
-    bounds: exportBounds(node),
+    bounds: exportBounds(node, scene),
   }));
 
   if (order === "canvas")

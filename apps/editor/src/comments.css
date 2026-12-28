@@ -152,6 +152,14 @@ main[data-comment-tool="true"] .stage {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   background: #fafafc;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.comment-popover-head[data-dragging="true"],
+.comment-composer-head[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .comment-popover-title {

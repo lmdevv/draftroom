@@ -1,7 +1,15 @@
 import { Predicate, Struct } from "effect";
 import { usePen } from "./pen.tsx";
+import { isSvgContainer } from "./pen-motion.ts";
+import {
+  onlyPath,
+  outsideDrawing,
+  staysInDrawing,
+  tidyDrawings,
+  visibleContainerAt,
+} from "./drawings.ts";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
-import { InlineText } from "./rich-text.tsx";
+import { InlineText, type OpenTextState } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
 import { usePreviewedLayer, usePreviewedPageFill } from "./color-preview.ts";
 import { paintColor } from "./paint-css.ts";
@@ -62,6 +70,7 @@ import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
 import { spacingDrag } from "./spacing-handles.tsx";
 import { SelectionSize } from "./selection-size.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
+import { selectionChrome, useSelectionChromeHidden } from "./selection-chrome.ts";
 import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
 import { HoverFeedback, SnapFeedback } from "./measurements.tsx";
@@ -82,6 +91,14 @@ import { session } from "./session.ts";
 
 function isStackFrame(layer: Layer | undefined): boolean {
   return layer?.layout !== undefined && layer.layout.direction !== "free";
+}
+
+const doubleClickMs = 500;
+
+const doubleClickDistance = 6;
+
+function selectionSignature(ids: ReadonlySet<LayerId>): string {
+  return Array.from(ids).toSorted().join("\0");
 }
 
 const previewPins = { horizontal: "start", vertical: "start" } as const;
@@ -154,6 +171,25 @@ function pendingSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): S
   }
 
   return apply(doc, pending.kind === "copy" ? pending.command : pending, shown);
+}
+
+/** A text layer that is open for typing. */
+type OpenText = {
+  readonly kind: "text";
+  readonly id: LayerId;
+  readonly sessionKey: string;
+  /** How the layer was before the typing. New text has no such state. */
+  readonly opened?: Pick<Layer, "text" | "name">;
+  readonly open: OpenTextState;
+};
+
+/** Text that is typed back to what it was also takes back the name that it had. */
+function withOldName(layer: Layer, patch: Patch, { opened }: OpenText): Patch {
+  return opened?.name === "Text" &&
+    patch.text === opened.text &&
+    layer.name === nameFromText(layer.text)
+    ? { ...patch, name: opened.name }
+    : patch;
 }
 
 export function fresh() {
@@ -310,6 +346,7 @@ function movement(
       shift,
       centered: alt,
       crop,
+      keepChildren: crop,
       fillIndex,
     });
 
@@ -376,7 +413,9 @@ function destination(
     }
 
     if (frame?.dataset.id !== undefined) {
-      const id = LayerId.make(frame.dataset.id);
+      const id = outsideDrawing(scene, LayerId.make(frame.dataset.id));
+
+      if (id === null) return null;
       const layer = scene.byId.get(id);
 
       // If dropping over an inherited default frame inside an untouched content slot, target the slot itself.
@@ -565,15 +604,14 @@ export function Canvas({
   });
 
   const [editing, setEditing] = useState<
-    | { kind: "title" | "text"; id: LayerId }
+    | { kind: "title"; id: LayerId }
+    | OpenText
     // New text stays out of the document and its history until it has content.
-    | {
-        kind: "text";
-        id: LayerId;
+    | (OpenText & {
         draft: Layer;
         before: LayerId | null;
         previous: ReadonlySet<LayerId>;
-      }
+      })
     | null
   >(null);
 
@@ -593,32 +631,94 @@ export function Canvas({
         ? null
         : {
             id: editing.id,
-            render: (layer) => (
-              <InlineText
-                design={design}
-                layer={layer}
-                finish={(patch) => {
-                  if ("draft" in editing) {
-                    const text = patch?.text ?? "";
+            render: (layer) => {
+              const merge = { key: editing.sessionKey, session: true as const };
+              const stored = () => session.get().sheet.layers.find(({ id }) => id === editing.id);
 
-                    if (text !== "") {
-                      session.select(editing.previous);
-                      session.dispatch({
-                        kind: "add",
-                        layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
-                        before: editing.before,
+              const store = (patch: Patch) => {
+                const current = stored();
+
+                if ("draft" in editing && current === undefined) {
+                  const text = patch.text ?? "";
+
+                  if (text === "") return;
+                  session.select(editing.previous);
+                  session.dispatch(
+                    {
+                      kind: "add",
+                      layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
+                      before: editing.before,
+                    },
+                    { merge },
+                  );
+                  setSelection(new Set([editing.id]));
+
+                  return;
+                }
+
+                const typed = current === undefined ? patch : withOldName(current, patch, editing);
+                session.dispatch(
+                  { kind: "change", edits: new Map([[editing.id, typed]]) },
+                  { merge },
+                );
+              };
+
+              return (
+                <InlineText
+                  design={design}
+                  layer={layer}
+                  open={editing.open}
+                  checkpoint={(patch) => {
+                    store(patch);
+
+                    if ("draft" in editing && stored() !== undefined)
+                      setEditing({
+                        kind: "text",
+                        id: editing.id,
+                        sessionKey: editing.sessionKey,
+                        open: editing.open,
                       });
-                      setSelection(new Set([layer.id]));
-                    }
-                  } else if (patch?.text === "" && layer.sourceNodeId === undefined) {
+                  }}
+                  finish={(patch) => {
                     // An empty text would stay behind as an invisible layer.
-                    session.dispatch({ kind: "remove", ids: new Set([layer.id]) });
-                  } else if (patch)
-                    session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
-                  setEditing(null);
-                }}
-              />
-            ),
+                    if (patch?.text === "" && layer.sourceNodeId === undefined) {
+                      if (stored() !== undefined)
+                        session.dispatch({ kind: "remove", ids: new Set([layer.id]) }, { merge });
+                    } else if (patch !== undefined) store(patch);
+
+                    setEditing(null);
+                  }}
+                  interrupted={(text, patch) => {
+                    const scene = indexScene(session.get().sheet);
+                    const parent = "draft" in editing ? editing.draft.parent : null;
+
+                    const place =
+                      scene.byId.get(editing.id) ??
+                      (parent === null ? undefined : scene.byId.get(parent));
+
+                    if (place !== undefined) {
+                      // Another field goes on with the text, unless nobody can see it.
+                      if (![place, ...ancestry(scene, place.parent)].some((item) => item.hidden))
+                        return;
+
+                      if (patch !== undefined && patch.text !== "") store(patch);
+                    } else if (parent !== null || !("draft" in editing)) {
+                      const typed = text !== "" && text !== editing.opened?.text;
+
+                      if (typed || !("draft" in editing))
+                        session.reportNotice(
+                          "“" +
+                            (layer.name === "" ? "Text" : layer.name) +
+                            "” was deleted while you were typing." +
+                            (typed ? " Your text: “" + text + "”" : ""),
+                        );
+                    }
+
+                    setEditing(null);
+                  }}
+                />
+              );
+            },
           },
     [design, editing, setSelection],
   );
@@ -628,11 +728,12 @@ export function Canvas({
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
 
-    if (held === undefined) return previewSheet(design, pendingSheet(doc, pending));
+    if (held === undefined)
+      return previewSheet(design, tidyDrawings(doc, pendingSheet(doc, pending)));
     const shown = () => held.byId;
-    const next = keepEmptiedStacks(doc, pendingSheet(doc, pending, shown), shown);
+    const tidy = tidyDrawings(doc, pendingSheet(doc, pending, shown));
 
-    return previewSheet(design, next, shown);
+    return previewSheet(design, keepEmptiedStacks(doc, tidy, shown), shown);
   }, [design, doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
@@ -665,6 +766,21 @@ export function Canvas({
       ? new Set(pending.roots)
       : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
   }, [doc.layers, marked, pen.active, pending]);
+
+  const chromeHidden = useSelectionChromeHidden();
+
+  useEffect(() => {
+    function reveal(event: globalThis.PointerEvent) {
+      // A drag in the color picker changes a color, and the outlines would cover it.
+      if (event.buttons === 0) selectionChrome.revealOnPointerMove(event.clientX, event.clientY);
+    }
+
+    window.addEventListener("pointermove", reveal, { passive: true });
+
+    return () => window.removeEventListener("pointermove", reveal);
+  }, []);
+
+  const visibleOutlines = chromeHidden ? none : outlines;
 
   const guided = useMemo(() => {
     const result = new Set<LayerId>();
@@ -714,16 +830,44 @@ export function Canvas({
       gesture !== null
     )
       return false;
-    const layer = editableRoots(doc.layers, id === undefined ? selection : new Set([id]))[0];
+    const targetId = id ?? selection.values().next().value;
 
-    if (layer?.path && !layer.hidden) {
-      pen.edit(indexScene(doc, stage.current ?? undefined), layer.id);
+    if (targetId === undefined) return false;
+    const layer = active.byId.get(targetId);
+
+    if (layer === undefined) return false;
+    const chain = [layer, ...ancestry(active, layer.parent)];
+
+    if (chain.some((item) => item.locked)) return false;
+
+    const path = layer.path ? layer : onlyPath(active, layer);
+
+    if (path !== undefined && !path.locked && !chain.some((item) => item.hidden)) {
+      if (path !== layer) setSelection(new Set([path.id]));
+      pen.edit(indexScene(doc, stage.current ?? undefined), path.id);
 
       return true;
     }
 
-    if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
-    setEditing({ kind: "text", id: layer.id });
+    if (layer.kind !== "Text") return false;
+    const sessionKey = "inline-text:" + crypto.randomUUID();
+    const hiddenChain = chain.filter((item) => item.hidden);
+
+    if (hiddenChain.length > 0) {
+      const edits = new Map<LayerId, Patch>(
+        hiddenChain.map((item) => [item.id, { hidden: false }]),
+      );
+
+      session.dispatch({ kind: "change", edits }, { merge: { key: sessionKey, session: true } });
+    }
+
+    setEditing({
+      kind: "text",
+      id: layer.id,
+      sessionKey,
+      open: { current: null },
+      opened: { text: layer.text, name: layer.name },
+    });
 
     return true;
   }
@@ -732,11 +876,14 @@ export function Canvas({
     if (
       readOnly ||
       picker !== null ||
+      event.defaultPrevented ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, .ct-control, .ct-popover, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, .shortcut-panel, .ct-control, .ct-popover, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
         ) !== null) ||
+      document.querySelector(".color-popover, .formatting-panel, .theme-popover, .shader-menu") !==
+        null ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -752,6 +899,20 @@ export function Canvas({
   });
 
   const lastDrag = useRef<DragPointer | null>(null);
+
+  const lastPress = useRef<{
+    readonly at: number;
+    readonly x: number;
+    readonly y: number;
+    readonly signature: string;
+  } | null>(null);
+
+  const openedOnPress = useRef<{
+    readonly id: LayerId;
+    readonly edit: boolean;
+    readonly shift: boolean;
+  } | null>(null);
+
   const keepParent = useRef(false);
   const copies = useRef<ReturnType<typeof prepareCopies> | null>(null);
   const dragMoved = useRef(false);
@@ -841,14 +1002,27 @@ export function Canvas({
       gestureKey(e);
     }
 
+    function handleOutsidePress(e: globalThis.PointerEvent) {
+      if (!(e.target instanceof Node) || stage.current?.contains(e.target) !== true) {
+        lastPress.current = null;
+      }
+    }
+
+    function handleBlur() {
+      lastPress.current = null;
+      cancelOnBlur();
+    }
+
     window.addEventListener("keydown", handleKey, true);
     window.addEventListener("keyup", handleKey, true);
-    window.addEventListener("blur", cancelOnBlur);
+    window.addEventListener("pointerdown", handleOutsidePress, true);
+    window.addEventListener("blur", handleBlur);
 
     return () => {
       window.removeEventListener("keydown", handleKey, true);
       window.removeEventListener("keyup", handleKey, true);
-      window.removeEventListener("blur", cancelOnBlur);
+      window.removeEventListener("pointerdown", handleOutsidePress, true);
+      window.removeEventListener("blur", handleBlur);
     };
   }, []);
   useEffect(() => {
@@ -1095,8 +1269,9 @@ export function Canvas({
 
     const id = direct?.dataset.id;
     const deep = e.ctrlKey || e.metaKey;
+    openedOnPress.current = null;
 
-    const hit =
+    let hit =
       id === undefined
         ? undefined
         : pointerTarget(
@@ -1106,18 +1281,31 @@ export function Canvas({
             deep || deepSelection || tool !== "Select" ? "deep" : "shallow",
           );
 
-    if (pen.begin(scene, hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null), at, target)) {
+    const hitParent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
+
+    const penParent =
+      tool === "Path" && !isSvgContainer(scene, hitParent)
+        ? (visibleContainerAt(scene, at, hit?.id) ?? hitParent)
+        : hitParent;
+
+    if (pen.begin(scene, penParent, at, target)) {
+      lastPress.current = null;
       e.preventDefault();
 
       return;
     }
 
-    if (tool === "Comment") return;
+    if (tool === "Comment") {
+      lastPress.current = null;
+
+      return;
+    }
 
     if (title && tool !== "Select") choose("Select");
 
     if (!title && tool !== "Select") {
-      const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
+      lastPress.current = null;
+      const parent = outsideDrawing(scene, hitParent);
       const origin = insideParent(scene, parent, at);
       const drawn = drawnLayer(fresh(), tool, origin, parent, pixels.point);
 
@@ -1140,10 +1328,38 @@ export function Canvas({
       return;
     }
 
+    // A finger may rest on a layer to open its menu, so only a finished double tap goes inside.
+    const drills = !title && !deep && e.button === 0 && e.pointerType !== "touch";
+
+    if (id !== undefined && drills) {
+      const prev = lastPress.current;
+
+      const repeatPress =
+        prev !== null &&
+        prev.signature === selectionSignature(selection) &&
+        e.timeStamp - prev.at <= doubleClickMs &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= doubleClickDistance;
+
+      if (repeatPress) {
+        const opened = doubleClickTarget(scene, LayerId.make(id), selection);
+
+        if (
+          opened !== undefined &&
+          !isArtboardBody(scene, opened.layer, selection) &&
+          (!e.shiftKey ||
+            pointerTarget(scene, opened.layer.id, selection, "shallow") !== opened.layer)
+        ) {
+          hit = opened.layer;
+          openedOnPress.current = { id: opened.layer.id, edit: opened.edit, shift: e.shiftKey };
+        }
+      }
+    } else lastPress.current = null;
+
     const body = hit !== undefined && !title && isArtboardBody(scene, hit, selection);
 
     // Command, or Ctrl outside a Mac, selects through frames. A drag with it is always a marquee.
     if (hit === undefined || body || (!title && (e.metaKey || (e.ctrlKey && !isMac)))) {
+      lastPress.current = null;
       start({
         kind: "marquee",
         start: point,
@@ -1157,8 +1373,14 @@ export function Canvas({
       return;
     }
 
-    const chosen = selection.has(hit.id);
+    const drilled = openedOnPress.current !== null && !openedOnPress.current.edit;
+    const chosen = !drilled && selection.has(hit.id);
     const next = new Set(chosen || e.shiftKey ? selection : []);
+
+    if (drilled) {
+      for (const parent of ancestry(scene, hit.parent)) next.delete(parent.id);
+    }
+
     next.add(hit.id);
 
     if (!chosen) setSelection(next);
@@ -1168,6 +1390,17 @@ export function Canvas({
 
     if (chosen && e.shiftKey) click = new Set([...selection].filter((item) => item !== hit.id));
     else if (chosen && selection.size > 1) click = new Set([hit.id]);
+
+    // The press that opened a frame ends the double-click, so a third fast click goes no deeper.
+    if (openedOnPress.current !== null) lastPress.current = null;
+    else if (id !== undefined && drills) {
+      lastPress.current = {
+        at: e.timeStamp,
+        x: e.clientX,
+        y: e.clientY,
+        signature: selectionSignature(click ?? next),
+      };
+    }
 
     if (hit.parent !== null) {
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
@@ -1263,20 +1496,26 @@ export function Canvas({
     if (
       (current.kind === "move" || current.kind === "reorder") &&
       !e.shiftKey &&
-      !keepParent.current
+      !keepParent.current &&
+      !staysInDrawing(current.scene, current.id, end, camera.zoom)
     ) {
-      const parent = destination(e, current.scene, current.moving, copies.current?.rootIds);
+      const over = destination(e, current.scene, current.moving, copies.current?.rootIds);
+      const keepAbsolute = e.ctrlKey || e.metaKey;
 
-      if (
-        parent !== undefined &&
-        (current.kind !== "reorder" ||
-          !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
-      ) {
+      const inOwnStack =
+        current.kind === "reorder" &&
+        over !== undefined &&
+        ancestry(current.scene, over).some((frame) => frame.id === current.parent);
+
+      const parent = inOwnStack ? current.parent : over;
+
+      if (parent !== undefined && (!inOwnStack || keepAbsolute)) {
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
         const target = parent === null ? undefined : current.scene.byId.get(parent);
 
         // A grabbed layer that stays in its stack moves by itself, and so do the others.
         const joinsFlow =
+          !keepAbsolute &&
           current.moving.get(current.id)?.parent !== parent &&
           isStackFrame(target) &&
           [...current.moving.values()].some((item) => {
@@ -1299,9 +1538,13 @@ export function Canvas({
             : undefined;
 
         const command = relocate(current.scene, current.id, parent, delta, {
-          moving: current.moving.keys(),
+          // Layers from elsewhere stay out of a stack that the grabbed layer was already in.
+          moving: [...current.moving.values()].flatMap((item) =>
+            !inOwnStack || item.parent === parent ? [item.id] : [],
+          ),
           snap: current.pixels.point,
           ...(before !== undefined && { before }),
+          ...(keepAbsolute && isStackFrame(target) && { absolute: true }),
         });
 
         if (command !== null) return command;
@@ -1377,6 +1620,12 @@ export function Canvas({
 
     if (!e.isPrimary || gesture === null) return;
     const hadMotion = dragMoved.current;
+
+    if (hadMotion) {
+      lastPress.current = null;
+      openedOnPress.current = null;
+    }
+
     cancelPendingMove();
 
     if (gesture.kind === "pan") {
@@ -1415,6 +1664,8 @@ export function Canvas({
           setEditing({
             kind: "text",
             id: draft.id,
+            sessionKey: "inline-text:" + crypto.randomUUID(),
+            open: { current: null },
             draft,
             before: gesture.before,
             previous: selection,
@@ -1661,11 +1912,26 @@ export function Canvas({
           const element = canvasLayer(target);
 
           if (element?.dataset.id === undefined) return;
+          const title = target.closest("[data-artboard]") !== null;
+
+          if (!title && openedOnPress.current !== null) {
+            const pressed = openedOnPress.current;
+            openedOnPress.current = null;
+
+            if (pressed.edit && !pressed.shift) {
+              const targetLayer = active.byId.get(pressed.id);
+
+              if (targetLayer && (targetLayer.kind === "Text" || targetLayer.path))
+                edit(pressed.id);
+            }
+
+            return;
+          }
+
           const opened = doubleClickTarget(active, LayerId.make(element.dataset.id), selection);
 
           if (opened === undefined) return;
           const hit = opened.layer;
-          const title = target.closest("[data-artboard]") !== null;
 
           if (!title && isArtboardBody(active, hit, selection)) return;
 
@@ -1736,7 +2002,7 @@ export function Canvas({
                 key={layer.id}
                 layer={layer}
                 zoom={camera.zoom}
-                selected={outlines.has(layer.id)}
+                selected={visibleOutlines.has(layer.id)}
                 editing={editing?.kind === "title" && editing.id === layer.id}
                 finish={() => setEditing(null)}
               />
@@ -1764,16 +2030,20 @@ export function Canvas({
                   : [],
               )
             : null}
-          {guided.size > 0 || outlines.size > 0 || spacingTarget !== undefined ? (
+          {guided.size > 0 ||
+          visibleOutlines.size > 0 ||
+          (!chromeHidden && spacingTarget !== undefined) ? (
             <SelectionOverlay
-              showSize={editing === null}
-              transforms={!readOnly && tool === "Select" && editing === null && !pen.active}
-              gradientIndex={editingPaint ? fillIndex : undefined}
-              spacingTarget={spacingTarget}
+              showSize={editing === null && !chromeHidden}
+              transforms={
+                !readOnly && tool === "Select" && editing === null && !pen.active && !chromeHidden
+              }
+              gradientIndex={editingPaint && !chromeHidden ? fillIndex : undefined}
+              spacingTarget={chromeHidden ? undefined : spacingTarget}
               spacingActive={drop?.spacing?.kind}
               doc={previewDoc}
               guided={guided}
-              outlines={outlines}
+              outlines={visibleOutlines}
               zoom={camera.zoom}
             />
           ) : null}
@@ -1799,8 +2069,8 @@ export function Canvas({
             doc={doc}
             scene={active}
             selection={selection}
-            measuring={measuring && outlines.size > 0}
-            outlines={outlines}
+            measuring={measuring && visibleOutlines.size > 0}
+            outlines={visibleOutlines}
             deep={deepSelection}
           />
         ) : null}

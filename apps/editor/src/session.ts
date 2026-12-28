@@ -105,7 +105,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { saveOpenEdit } from "./open-edit.ts";
+import { saveOpenEdit, saveOpenPageEdit } from "./open-edit.ts";
 import { tokenId } from "./token-id.ts";
 import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
@@ -139,6 +139,7 @@ import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
 import { indexScene, type Scene } from "./geometry.ts";
 import { keepEmptiedStacks } from "./stack-size.ts";
+import { tidyDrawings, tidyFileDrawings } from "./drawings.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
 import type { FileCall } from "./mcp-protocol.ts";
@@ -190,7 +191,15 @@ type MergeOption = string | { readonly key: string; readonly session: true };
 type HistoryMark = {
   /** Layers selected when this state was left, restored with it. */
   readonly selection: readonly LayerId[];
-  readonly merge?: { readonly key: string; readonly at: number; readonly session?: true };
+  /** Steps of one long edit that could not become a single entry. They undo and redo together. */
+  readonly gesture?: string;
+  readonly merge?: {
+    readonly key: string;
+    readonly at: number;
+    readonly session?: true;
+    /** The steps that could be redone before a text was opened, for a text that ends unchanged. */
+    readonly redo?: readonly HistoryEntry[];
+  };
 };
 
 type HistoryEntry = HistoryMark &
@@ -226,13 +235,22 @@ function shownLayers(sheet: Sheet, scene?: Scene): Shown {
   return () => (measured ??= measure(sheet)).byId;
 }
 
-function mark(merge: MergeOption | undefined): HistoryMark {
+function mark(merge: MergeOption | undefined, redo?: readonly HistoryEntry[]): HistoryMark {
   if (merge === undefined) return { selection: selected };
 
   if (Predicate.isString(merge))
     return { selection: selected, merge: { key: merge, at: Date.now() } };
 
-  return { selection: selected, merge: { key: merge.key, at: Date.now(), session: true } };
+  return {
+    selection: selected,
+    gesture: merge.key,
+    merge: {
+      key: merge.key,
+      at: Date.now(),
+      session: true,
+      ...(redo !== undefined && { redo }),
+    },
+  };
 }
 
 /** The newest entry when it belongs to the same burst or gesture. Undo and redo end it. */
@@ -467,6 +485,18 @@ function switchTo(current: State, target: FileEntry) {
   };
 }
 
+/** Change the steps that an open text keeps for redo in the same way as the history itself. */
+function withRedo(
+  entry: HistoryEntry,
+  change: (history: readonly HistoryEntry[]) => readonly HistoryEntry[],
+): HistoryEntry {
+  const redo = entry.merge?.redo;
+
+  return entry.merge === undefined || redo === undefined
+    ? entry
+    : { ...entry, merge: { ...entry.merge, redo: change(redo) } };
+}
+
 // A historical file switch must never reopen an archived or missing file or roll back a rename.
 function libraryHistory(current: State, directory: Directory) {
   const hidden = archivedFolders(directory.folders);
@@ -488,15 +518,25 @@ function libraryHistory(current: State, directory: Directory) {
     return last < 0 ? history : history.slice(last + 1);
   }
 
-  return { past: trim(current.past), future: trim(current.future) };
+  return {
+    past: trim(current.past).map((entry) => withRedo(entry, trim)),
+    future: trim(current.future),
+  };
 }
 
-function renameSteps(history: readonly HistoryEntry[], fileId: FileId, from: string, name: string) {
-  return history.map((entry) =>
-    entry.kind === "snapshot" && entry.fileId === fileId && entry.design.name === from
+function renameSteps(
+  history: readonly HistoryEntry[],
+  fileId: FileId,
+  from: string,
+  name: string,
+): readonly HistoryEntry[] {
+  return history.map((item) => {
+    const entry = withRedo(item, (redo) => renameSteps(redo, fileId, from, name));
+
+    return entry.kind === "snapshot" && entry.fileId === fileId && entry.design.name === from
       ? { ...entry, design: { ...entry.design, name } }
-      : entry,
-  );
+      : entry;
+  });
 }
 
 /** Bring in what other tabs did to the files. The open design stays as it is, except for its name. */
@@ -597,8 +637,15 @@ function record(
   if (!collab.isCollaborative()) {
     const joined = burst(current, merge);
 
+    const reverted =
+      joined?.kind === "snapshot" &&
+      joined.merge?.session === true &&
+      Equal.equals(design, joined.design);
+
+    const redo = joined === undefined ? current.future : joined.merge?.redo;
+
     const entry: HistoryEntry = {
-      ...mark(merge),
+      ...mark(merge, redo),
       kind: "snapshot",
       design: current.design,
       fileId: current.directory.current.id,
@@ -617,14 +664,15 @@ function record(
         design,
         replica: null,
         sheet: project(design),
-        past:
-          joined?.kind === "snapshot"
+        past: reverted
+          ? current.past.slice(0, -1)
+          : joined?.kind === "snapshot"
             ? [
                 ...current.past.slice(0, -1),
-                { ...joined, ...mark(merge), selection: joined.selection },
+                { ...joined, ...mark(merge, redo), selection: joined.selection },
               ]
             : [...current.past.slice(-99), entry],
-        future: [],
+        future: reverted ? (redo ?? []) : [],
       },
       current,
       false,
@@ -656,10 +704,22 @@ function record(
   const joined = burst(current, merge);
 
   const combined =
-    joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas, nextReplica) : undefined;
+    joined?.kind === "patch"
+      ? mergeUndoEntries(joined.deltas, deltas, nextReplica, {
+          session: joined.merge?.session === true,
+        })
+      : undefined;
+
+  const reverted =
+    joined?.kind === "patch" &&
+    joined.merge?.session === true &&
+    combined !== undefined &&
+    combined.length === 0;
+
+  const redo = joined === undefined ? current.future : joined.merge?.redo;
 
   const entry: HistoryEntry = {
-    ...mark(merge),
+    ...mark(merge, redo),
     kind: "patch",
     fileId: current.directory.current.id,
     returnPage: design.activePageId,
@@ -673,8 +733,10 @@ function record(
       design,
       replica: nextReplica,
       sheet: project(design),
-      past: [...(combined ? current.past.slice(0, -1) : current.past.slice(-99)), entry],
-      future: [],
+      past: reverted
+        ? current.past.slice(0, -1)
+        : [...(combined ? current.past.slice(0, -1) : current.past.slice(-99)), entry],
+      future: reverted ? (redo ?? []) : [],
     },
     current,
   );
@@ -691,7 +753,7 @@ function replace(
   sheet: Sheet,
   { syncFrom, merge, shown = shownLayers(current.sheet) }: Replacement = {},
 ) {
-  const next = withSheet(current.design, sheet, shown);
+  const next = withSheet(current.design, tidyDrawings(current.sheet, sheet), shown);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: STRUCTURE_NOTICE })
@@ -837,6 +899,9 @@ function designAction<
 }
 
 function pageCommand(command: PageCommand, merge?: string) {
+  // A text that is open belongs to the page that goes away.
+  if (command.kind === "select") saveOpenPageEdit();
+
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
       const design = changePage(current.design, command);
@@ -853,6 +918,8 @@ function pageCommand(command: PageCommand, merge?: string) {
 
 /** Switch the active page in memory without writing to browser storage or undo history. */
 function viewPage(id: PageId) {
+  saveOpenPageEdit();
+
   Effect.runSync(
     SubscriptionRef.update(state, (current) => {
       const design = changePage(current.design, { kind: "select", id });
@@ -902,7 +969,7 @@ const stepToFile = Effect.fn("document.stepToFile")(function* (shown: State, for
 });
 
 /** Returns the layers to select again, or undefined when nothing was undone or redone. */
-function step(forward: boolean): readonly LayerId[] | undefined {
+function stepOnce(forward: boolean): readonly LayerId[] | undefined {
   const before = Effect.runSync(SubscriptionRef.get(state));
   const latest = (forward ? before.future : before.past).at(-1);
 
@@ -957,6 +1024,7 @@ function step(forward: boolean): readonly LayerId[] | undefined {
 
       const flipped: HistoryEntry = {
         ...mark(undefined),
+        ...(entry.gesture !== undefined && { gesture: entry.gesture }),
         kind: "patch",
         fileId: current.directory.current.id,
         returnPage: entry.beforePage,
@@ -981,6 +1049,29 @@ function step(forward: boolean): readonly LayerId[] | undefined {
   const after = Effect.runSync(SubscriptionRef.get(state));
 
   return latest === undefined || after.design === before.design ? undefined : latest.selection;
+}
+
+/** {@link stepOnce} for all steps of one long edit. */
+function step(forward: boolean): readonly LayerId[] | undefined {
+  const next = () => {
+    const current = Effect.runSync(SubscriptionRef.get(state));
+
+    return forward ? current.future : current.past;
+  };
+
+  const gesture = next().at(-1)?.gesture;
+  const goesOn = () => gesture !== undefined && next().at(-1)?.gesture === gesture;
+  let restored = stepOnce(forward);
+
+  while (goesOn()) {
+    const { length } = next();
+    restored = stepOnce(forward) ?? restored;
+
+    // A refused step stays where it is.
+    if (next().length === length) break;
+  }
+
+  return restored;
 }
 
 function report(message: string) {
@@ -1358,7 +1449,12 @@ const edit = Effect.fn("document.edit")(function* (
           ? current
           : yield* record(
               current,
-              settleEdit(before, design, options?.propagated === true, shownLayers(current.sheet)),
+              settleEdit(
+                before,
+                tidyFileDrawings(before, design),
+                options?.propagated === true,
+                shownLayers(current.sheet),
+              ),
             );
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
@@ -2271,8 +2367,11 @@ export const session = {
     ),
   /** Let undo steps name the fills of a room like the server's copy does. */
   renameFills: (renames: FillRenames) => {
-    const rename = (entry: HistoryEntry): HistoryEntry =>
-      entry.kind === "patch" ? { ...entry, deltas: renames.deltas(entry.deltas) } : entry;
+    const rename = (item: HistoryEntry): HistoryEntry => {
+      const entry = withRedo(item, (redo) => redo.map(rename));
+
+      return entry.kind === "patch" ? { ...entry, deltas: renames.deltas(entry.deltas) } : entry;
+    };
 
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
@@ -2791,7 +2890,9 @@ export const session = {
 
         return commit(current.sheet, command, shown).pipe(
           Effect.map((sheet) =>
-            sheet === current.sheet ? sheet : keepEmptiedStacks(current.sheet, sheet, shown),
+            sheet === current.sheet
+              ? sheet
+              : keepEmptiedStacks(current.sheet, tidyDrawings(current.sheet, sheet), shown),
           ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
