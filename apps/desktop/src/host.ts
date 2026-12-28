@@ -30,7 +30,8 @@ import {
 import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
-import { localFonts } from "./local-fonts.ts";
+import { localFonts, type LocalFontAsset, type LocalFontScanOptions } from "./local-fonts.ts";
+import { extractTtcFace } from "./ttc.ts";
 import { createRecoveryStore, otherFilesDirty, type RecoveryRecord } from "./recovery.ts";
 import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { verifyBearerToken } from "./mcp-relay-security.ts";
@@ -128,6 +129,41 @@ function respond(res: ServerResponse, path: string | undefined) {
   );
 }
 
+function respondFont(res: ServerResponse, asset: LocalFontAsset | undefined) {
+  if (asset === undefined) {
+    res.writeHead(404).end();
+
+    return;
+  }
+
+  if (asset.kind === "file") {
+    respond(res, asset.path);
+
+    return;
+  }
+
+  Effect.runFork(
+    disk("Font unavailable.", () => bytes(asset.path)).pipe(
+      Effect.match({
+        onFailure: () => {
+          res.writeHead(404).end();
+        },
+        onSuccess: (data) => {
+          const extracted = extractTtcFace(data, asset.faceIndex);
+
+          if (extracted === undefined) {
+            res.writeHead(404).end();
+
+            return;
+          }
+
+          res.writeHead(200, { "Content-Type": extracted.contentType }).end(extracted.bytes);
+        },
+      }),
+    ),
+  );
+}
+
 type BoundAddress = {
   readonly address: string;
   readonly port: number;
@@ -218,6 +254,7 @@ export type DesktopHostOptions = {
   readonly artworkEncryption?: ArtworkEncryption;
   readonly artworkBaseUrl?: string;
   readonly figmaFetch?: FigmaProxyFetch;
+  readonly localFonts?: LocalFontScanOptions;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
   readonly relayCliPath?: string | undefined;
   readonly preferredPort?: number | undefined;
@@ -655,7 +692,7 @@ function createHost(
     }
 
     if (pathname.startsWith("/fonts/"))
-      return respond(res, activeCatalog.lookup(pathname.slice(7)));
+      return respondFont(res, activeCatalog.lookup(pathname.slice(7)));
     respond(res, /^\/assets\/[\w.-]+$/.test(pathname) ? join(dist, pathname) : undefined);
   });
 
@@ -770,7 +807,7 @@ function createHost(
           if (DesktopRequest.guards.RefreshFonts(parsed.value)) {
             const refresh = async () => {
               try {
-                activeCatalog = await Effect.runPromise(localFonts());
+                activeCatalog = await Effect.runPromise(localFonts(options?.localFonts));
 
                 const payload = JSON.stringify(
                   DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts }),
@@ -986,7 +1023,7 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
     .toString("utf8")
     .replace("<head>", '<head><meta name="draftroom-desktop" content="1">');
 
-  const fonts = yield* localFonts();
+  const fonts = yield* localFonts(options?.localFonts);
   const recovery = createRecoveryStore(directory);
   const host = createHost(directory, dist, html, settings, fonts, recovery, options);
   yield* Effect.addFinalizer(host.close);

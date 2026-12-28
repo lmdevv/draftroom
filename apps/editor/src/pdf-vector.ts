@@ -852,6 +852,7 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const { doc, missingFonts } = yield* standalone(printed.scene, printed.root, "html", {
     pixelRatio: shaderMinLivePixelRatio,
+    embedLocalFonts: false,
   });
 
   const printStyle = doc.createElement("style");

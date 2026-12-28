@@ -10,8 +10,9 @@ import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/d
 import { FileId, RoomId } from "@draftroom/core";
 import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
+import { buildRepoTtcFixture } from "./ttc-test-fixture.ts";
 import { atomicWrite, readText } from "./disk.ts";
-import { fixture } from "./host-fixture.ts";
+import { fixture, makeDir, writeFixture } from "./host-fixture.ts";
 
 const parseEvent = Schema.decodeSync(Schema.fromJsonString(DesktopEvent));
 
@@ -1066,6 +1067,60 @@ it("keeps the other files of a room tab, but never the content of the room", asy
     await enterWith(false);
     app.host.disposeTab("shared");
     expect(await scan()).toEqual([]);
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("lists and serves individual faces from a .ttc font collection while skipping broken collections", async () => {
+  const temp = await fixture();
+  const fontDir = join(temp.root, "custom-fonts");
+  await makeDir(fontDir);
+  const { ttc } = await buildRepoTtcFixture();
+  await writeFixture(join(fontDir, "repo-duo.ttc"), ttc);
+  await writeFixture(join(fontDir, "broken.ttc"), "ttcf-broken");
+
+  const app = await start(temp.root, temp.dist, {
+    localFonts: { roots: [fontDir] },
+  });
+
+  try {
+    const ws = connect(app.url);
+    const ready = parseEvent(await message(ws));
+
+    if (!DesktopEvent.guards.Ready(ready)) throw new Error("Expected Ready event");
+    expect(ready.fonts.map((font) => [font.family, font.weight, font.italic])).toEqual([
+      ["local:Repo Companion", 700, false],
+      ["local:Repo Duo", 400, false],
+      ["local:Repo Duo", 800, true],
+    ]);
+
+    const companion = ready.fonts.find((font) => font.family === "local:Repo Companion");
+    const duoItalic = ready.fonts.find((font) => font.family === "local:Repo Duo" && font.italic);
+
+    if (companion === undefined || duoItalic === undefined) {
+      throw new Error("Expected TTC faces in Ready event");
+    }
+
+    const [companionRes, duoItalicRes] = await Promise.all([
+      fetch(new URL("/fonts/" + companion.id, app.url)),
+      fetch(new URL("/fonts/" + duoItalic.id, app.url)),
+    ]);
+
+    expect(companionRes.status).toBe(200);
+    expect(companionRes.headers.get("content-type")).toBe("font/ttf");
+    expect(duoItalicRes.status).toBe(200);
+    expect(duoItalicRes.headers.get("content-type")).toBe("font/ttf");
+
+    const companionBytes = new Uint8Array(await companionRes.arrayBuffer());
+    const duoItalicBytes = new Uint8Array(await duoItalicRes.arrayBuffer());
+
+    // Extracted standalone SFNT files start with 0x00010000 (not "ttcf") and differ by face.
+    expect(new DataView(companionBytes.buffer).getUint32(0, false)).toBe(0x00010000);
+    expect(new DataView(duoItalicBytes.buffer).getUint32(0, false)).toBe(0x00010000);
+    expect(Buffer.from(companionBytes).equals(Buffer.from(duoItalicBytes))).toBe(false);
+    ws.close();
   } finally {
     await app.close();
     await temp.remove();
