@@ -13,6 +13,13 @@ import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
 import { transitionPageView, type PageView } from "./page-views.ts";
 import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
+import {
+  prunePlaceholderBatches,
+  removePlaceholderBatch,
+  resolvePlaceholders,
+  updatePlaceholderSize,
+  type ImagePlaceholderBatch,
+} from "./image-placeholders.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
@@ -518,6 +525,31 @@ function Editor() {
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
+
+  const [uploadPlaceholders, setUploadPlaceholders] = useState<readonly ImagePlaceholderBatch[]>(
+    [],
+  );
+
+  const [artworkPlaceholders, setArtworkPlaceholders] = useState<readonly ImagePlaceholderBatch[]>(
+    [],
+  );
+
+  useEffect(() => {
+    setUploadPlaceholders((current) =>
+      prunePlaceholderBatches(current, activeFile, design.activePageId),
+    );
+  }, [activeFile, design.activePageId]);
+
+  const canvasPlaceholders = useMemo(
+    () =>
+      resolvePlaceholders(
+        [...uploadPlaceholders, ...artworkPlaceholders],
+        activeFile,
+        design.activePageId,
+      ),
+    [uploadPlaceholders, artworkPlaceholders, activeFile, design.activePageId],
+  );
+
   const main = useRef<HTMLElement>(null);
   useEffect(
     () => session.measureWith((source) => measureNow(source, main.current ?? undefined)),
@@ -1914,17 +1946,43 @@ function Editor() {
   async function addImages(files: readonly File[], point?: { x: number; y: number }) {
     const stage = main.current;
 
-    if (!stage || !files.length || hasActiveGesture() || sample !== null) return;
+    if (viewer || !stage || !files.length || hasActiveGesture() || sample !== null) return;
     const at = toWorld(camera, point ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+    const snapshot = session.get();
+    const batchId = crypto.randomUUID();
 
-    const ids = await session.importImages(files, {
-      kind: "add",
+    const batch: ImagePlaceholderBatch = {
+      id: batchId,
+      file: snapshot.file,
+      pageId: snapshot.design.activePageId,
       at,
-      density: devicePixelRatio,
-      fresh,
-    });
+      gap: 24,
+      align: "center",
+      source: "upload",
+      items: files.map((file, index) => ({
+        id: batchId + ":" + String(index),
+        label: file.name.replace(/\.[^.]+$/, "") || "Image",
+        size: undefined,
+      })),
+    };
 
-    selectPasted(ids);
+    setUploadPlaceholders((current) => [...current, batch]);
+
+    try {
+      const ids = await session.importImages(files, {
+        kind: "add",
+        at,
+        density: devicePixelRatio,
+        fresh,
+        onMeasure: (index, size) => {
+          setUploadPlaceholders((current) => updatePlaceholderSize(current, batchId, index, size));
+        },
+      });
+
+      selectPasted(ids);
+    } finally {
+      setUploadPlaceholders((current) => removePlaceholderBatch(current, batchId));
+    }
   }
 
   async function importWebSnapshot(submission: WebSnapshotSubmission) {
@@ -3553,6 +3611,7 @@ function Editor() {
               index={fillIndex}
               target={imageTarget}
               fresh={fresh}
+              onPlaceholders={setArtworkPlaceholders}
               offline={(format) => offline.current?.open(format)}
               focus={(ids) => {
                 selectPasted(ids);
@@ -3767,6 +3826,7 @@ function Editor() {
           panelPreview={panelPreview}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
+          placeholders={canvasPlaceholders}
           dropImages={addImages}
           cssHost={cssHost}
           fillIndex={fillIndex}

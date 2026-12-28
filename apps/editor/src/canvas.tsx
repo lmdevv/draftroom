@@ -38,6 +38,8 @@ import {
 } from "@draftroom/core";
 import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
 import { BreakpointPreviewStrip } from "./breakpoint-controls.tsx";
+import { CanvasPlaceholders } from "./image-placeholders.tsx";
+import type { CanvasPlaceholder } from "./image-placeholders.ts";
 import {
   ancestry,
   canvasLayer,
@@ -235,6 +237,7 @@ type View = {
   panelPreview: PanelPreview | null;
   pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
+  placeholders?: readonly CanvasPlaceholder[];
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
   fillIndex: number;
@@ -475,6 +478,8 @@ function marqueeResult(
   );
 }
 
+const emptyPlaceholders: readonly CanvasPlaceholder[] = [];
+
 export function Canvas({
   readOnly = false,
   lastText,
@@ -482,6 +487,7 @@ export function Canvas({
   panelPreview,
   pageFill,
   working,
+  placeholders = emptyPlaceholders,
   dropImages,
   cssHost,
   fillIndex,
@@ -1692,6 +1698,7 @@ export function Canvas({
             pending?.kind === "copy" ? pending.marker : (pending ?? componentDropMarker),
             visibleRoots,
           )}
+          <CanvasPlaceholders placeholders={placeholders} />
           {componentDropLine === undefined ? null : (
             <span
               className="component-drop-indicator"

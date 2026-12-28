@@ -1,5 +1,6 @@
 import "./artwork-bar.css";
 import {
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -29,6 +30,7 @@ import {
   type Preview,
 } from "./generate-image.ts";
 import { nextArtboardX } from "./artboard.ts";
+import { artworkPlaceholderSize, type ImagePlaceholderBatch } from "./image-placeholders.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { orderedFills, paintPatch } from "./fill-stack.ts";
@@ -43,6 +45,7 @@ type Props = {
   readonly fresh: () => LayerId;
   readonly focus: (ids: readonly LayerId[]) => void;
   readonly offline: GenerateHandle["open"];
+  readonly onPlaceholders?: (batches: readonly ImagePlaceholderBatch[]) => void;
 };
 
 type Mode = "image" | "svg";
@@ -54,6 +57,7 @@ type ActiveJob = {
   readonly label: string;
   /** What was asked for. Equal requests have equal keys. */
   readonly key: string;
+  readonly placeholder?: ImagePlaceholderBatch;
 };
 
 /** A double click or a held Enter key must not pay for the same artwork again. */
@@ -115,6 +119,7 @@ export function ArtworkBar({
   fresh,
   focus,
   offline,
+  onPlaceholders,
 }: Props): ReactElement {
   const [mode, setMode] = useState<Mode>("image");
   const [tool, setTool] = useState<Tool>("create");
@@ -222,8 +227,16 @@ export function ArtworkBar({
     if (open && active === "create") prompt.current?.focus();
   }, [open, active, mode]);
 
+  useEffect(() => {
+    onPlaceholders?.(
+      jobs.flatMap((job) => (job.placeholder !== undefined ? [job.placeholder] : [])),
+    );
+  }, [jobs, onPlaceholders]);
+
+  useEffect(() => () => onPlaceholders?.([]), [onPlaceholders]);
+
   function perform<A>(
-    { label, key }: Omit<ActiveJob, "id">,
+    { label, key, placeholder }: Omit<ActiveJob, "id">,
     action: Effect.Effect<A, { readonly reason: string }>,
     success: (value: A) => void,
   ) {
@@ -232,7 +245,10 @@ export function ArtworkBar({
     const token = new AbortController();
     controllers.current.set(id, token);
     setError("");
-    setJobs((current) => [...current, { id, label, key }]);
+    setJobs((current) => [
+      ...current,
+      placeholder === undefined ? { id, label, key } : { id, label, key, placeholder },
+    ]);
 
     function complete(done: () => void) {
       if (controllers.current.get(id) !== token) return;
@@ -303,8 +319,29 @@ export function ArtworkBar({
     // The same artwork can be asked for again on purpose, but a layer needs only one cutout.
     if ((repeated || currentRemoving) && jobs.some((job) => job.key === key)) return;
 
+    const snapshot = session.get();
+    const batchId = crypto.randomUUID();
+    const size = artworkPlaceholderSize(chosenRatio);
+
+    const placeholder: ImagePlaceholderBatch | undefined = currentRemoving
+      ? undefined
+      : {
+          id: batchId,
+          file: snapshot.file,
+          pageId: snapshot.design.activePageId,
+          at: { x: nextArtboardX(snapshot.sheet.layers), y: 0 },
+          gap: 32,
+          align: "top-left",
+          source: "artwork",
+          items: choice.models.map((modelId, i) => ({
+            id: batchId + ":" + String(i) + ":" + modelId,
+            label,
+            size,
+          })),
+        };
+
     perform(
-      { label, key },
+      placeholder === undefined ? { label, key } : { label, key, placeholder },
       input.pipe(
         Effect.flatMap((reference) =>
           liveBatch(

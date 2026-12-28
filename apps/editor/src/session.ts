@@ -6,6 +6,7 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
+import { measureImageHeader } from "./image-placeholders.ts";
 import {
   Duration,
   Effect,
@@ -847,7 +848,16 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
+  | {
+      kind: "add";
+      at: Point;
+      density: number;
+      fresh: () => LayerId;
+      onMeasure?: (
+        index: number,
+        size: { readonly width: number; readonly height: number },
+      ) => void;
+    }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -857,13 +867,47 @@ const placeImages = Effect.fn("document.images")(function* (
 ) {
   const before = yield* SubscriptionRef.get(state);
 
-  const images = yield* Effect.forEach(files, (file) =>
+  if (target.kind === "add" && target.onMeasure !== undefined) {
+    const density = Math.max(1, target.density);
+    const reportMeasure = target.onMeasure;
+
+    yield* Effect.forEach(
+      files,
+      (file, index) => {
+        if (file.type === "image/svg+xml" || /\.svg$/i.test(file.name) || file.size < 16)
+          return Effect.void;
+
+        return Effect.tryPromise({
+          try: () => file.slice(0, 65536).arrayBuffer(),
+          catch: () => undefined,
+        }).pipe(
+          Effect.tap((header) =>
+            Effect.sync(() => {
+              const measured = measureImageHeader(new Uint8Array(header));
+
+              if (measured !== undefined) {
+                reportMeasure(index, {
+                  width: measured.width / density,
+                  height: measured.height / density,
+                });
+              }
+            }),
+          ),
+          Effect.ignore,
+        );
+      },
+      { concurrency: "unbounded" },
+    );
+  }
+
+  const images = yield* Effect.forEach(files, (file, index) =>
     Effect.gen(function* () {
       const name = file.name.replace(/\.[^.]+$/, "") || "Image";
 
       if (target.kind === "add" && (file.type === "image/svg+xml" || /\.svg$/i.test(file.name))) {
         const { layers } = yield* importSvg(yield* readFile(file), target.at, target.fresh, name);
         const [root, ...children] = layers;
+        target.onMeasure?.(index, { width: root.width, height: root.height });
 
         return { kind: "vector", width: root.width, height: root.height, root, children } as const;
       }
@@ -872,11 +916,15 @@ const placeImages = Effect.fn("document.images")(function* (
 
       // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
       const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+      const width = fill.width / density;
+      const height = fill.height / density;
+
+      if (target.kind === "add") target.onMeasure?.(index, { width, height });
 
       return {
         kind: "raster",
-        width: fill.width / density,
-        height: fill.height / density,
+        width,
+        height,
         fill,
         name,
       } as const;
