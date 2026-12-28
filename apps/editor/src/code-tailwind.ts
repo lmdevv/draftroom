@@ -1,5 +1,16 @@
 import { Predicate } from "effect";
 import type { Layer } from "@draftroom/core";
+import {
+  tailwindColors,
+  tailwindContainers,
+  tailwindFonts,
+  tailwindLeadings,
+  tailwindRadii,
+  tailwindShadows,
+  tailwindTextSizes,
+  tailwindTrackings,
+  tailwindWeights,
+} from "./tailwind-theme.ts";
 
 const EPSILON = 1e-6;
 
@@ -129,16 +140,9 @@ export function twPadding(
   return classes;
 }
 
-const namedRadii: ReadonlyMap<number, string> = new Map([
-  [2, "xs"],
-  [4, "sm"],
-  [6, "md"],
-  [8, "lg"],
-  [12, "xl"],
-  [16, "2xl"],
-  [24, "3xl"],
-  [32, "4xl"],
-]);
+const namedRadii: ReadonlyMap<number, string> = new Map(
+  Array.from(tailwindRadii, ([name, px]) => [px, name]),
+);
 
 function twRadiusToken(prefix: string, px: number): string {
   if (px >= 9999) return prefix + "-full";
@@ -189,17 +193,9 @@ export function twRadius(radius: Layer["radius"], ellipse: boolean): readonly st
   return classes;
 }
 
-const namedWeights: ReadonlyMap<number, string> = new Map([
-  [100, "font-thin"],
-  [200, "font-extralight"],
-  [300, "font-light"],
-  [400, "font-normal"],
-  [500, "font-medium"],
-  [600, "font-semibold"],
-  [700, "font-bold"],
-  [800, "font-extrabold"],
-  [900, "font-black"],
-]);
+const namedWeights: ReadonlyMap<number, string> = new Map(
+  Array.from(tailwindWeights, ([name, weight]) => [weight, "font-" + name]),
+);
 
 /** Emit a named Tailwind v4 font-weight utility or `font-[N]`, omitting 400 by default. */
 export function twFontWeight(weight: number, includeNormal = false): string | undefined {
@@ -239,22 +235,8 @@ export function twColor(prefix: string, color: string, named = true): string {
   return prefix + "-[" + encodeArbitrary(trimmed) + "]";
 }
 
-const namedTextSizes: ReadonlyMap<number, { readonly name: string; readonly leadingPx: number }> =
-  new Map([
-    [12, { name: "xs", leadingPx: 16 }],
-    [14, { name: "sm", leadingPx: 20 }],
-    [16, { name: "base", leadingPx: 24 }],
-    [18, { name: "lg", leadingPx: 28 }],
-    [20, { name: "xl", leadingPx: 28 }],
-    [24, { name: "2xl", leadingPx: 32 }],
-    [30, { name: "3xl", leadingPx: 36 }],
-    [36, { name: "4xl", leadingPx: 40 }],
-    [48, { name: "5xl", leadingPx: 48 }],
-    [60, { name: "6xl", leadingPx: 60 }],
-    [72, { name: "7xl", leadingPx: 72 }],
-    [96, { name: "8xl", leadingPx: 96 }],
-    [128, { name: "9xl", leadingPx: 128 }],
-  ]);
+const namedTextSizes: ReadonlyMap<number, { readonly name: string; readonly leading: number }> =
+  new Map(Array.from(tailwindTextSizes, ([name, { size, leading }]) => [size, { name, leading }]));
 
 /** Combine font size and line height into a single Tailwind v4 `text-<size>/<leading>` class. */
 export function twFontSizeAndLineHeight(fontSize: number | string, lineHeight: string): string {
@@ -269,7 +251,7 @@ export function twFontSizeAndLineHeight(fontSize: number | string, lineHeight: s
   const sizePart =
     named !== undefined ? "text-" + named.name : "text-[" + formatPxNumber(fontSize) + "px]";
 
-  return twTextSize(sizePart, lineHeight, named?.leadingPx);
+  return twTextSize(sizePart, lineHeight, named?.leading);
 }
 
 function twTextSize(sizePart: string, lineHeight: string, ownLeading?: number): string {
@@ -513,8 +495,6 @@ const reverseKeywords: ReadonlyMap<string, readonly (readonly [string, string])[
   ["auto-rows-min", [["grid-auto-rows", "min-content"]]],
   ["auto-rows-max", [["grid-auto-rows", "max-content"]]],
   ["auto-rows-fr", [["grid-auto-rows", "minmax(0, 1fr)"]]],
-  ["text-inherit", [["color", "inherit"]]],
-  ["border-transparent", [["border-color", "transparent"]]],
   ["pointer-events-none", [["pointer-events", "none"]]],
   [
     "inset-0",
@@ -527,27 +507,12 @@ const reverseKeywords: ReadonlyMap<string, readonly (readonly [string, string])[
   ],
 ]);
 
-const reverseWeights: ReadonlyMap<string, string> = new Map(
-  Array.from(namedWeights, ([weight, cls]) => [cls, String(weight)]),
-);
-
 const reverseRadii: ReadonlyMap<string, string> = new Map([
-  ...Array.from(namedRadii, ([px, name]) => [name, String(px) + "px"] as const),
+  ...Array.from(tailwindRadii, ([name, px]) => [name, String(px) + "px"] as const),
+  // The class without a name, and the two names that are not in the theme.
+  ["", "4px"],
+  ["none", "0px"],
   ["full", "9999px"],
-]);
-
-const reverseTextSizes: ReadonlyMap<string, { readonly size: string; readonly leading: string }> =
-  new Map(
-    Array.from(namedTextSizes, ([px, entry]) => [
-      entry.name,
-      { size: String(px) + "px", leading: String(entry.leadingPx) + "px" },
-    ]),
-  );
-
-const reverseColors: ReadonlyMap<string, string> = new Map([
-  ["white", "#FFFFFF"],
-  ["black", "#000000"],
-  ["transparent", "transparent"],
 ]);
 
 function decodeArbitrary(raw: string): string {
@@ -574,18 +539,53 @@ function parseSpacingToken(raw: string, negative: boolean): string | undefined {
   return undefined;
 }
 
-function decodeColorToken(raw: string): string | undefined {
-  const named = reverseColors.get(raw);
+const hexColor = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
 
-  if (named !== undefined) return named;
+/** The color with a part of its opacity, as Tailwind mixes it with transparent. */
+function fadedColor(color: string, share: number): string {
+  if (share === 1) return color;
 
-  if (raw.startsWith("[") && raw.endsWith("]")) {
-    const inner = raw.slice(1, -1).replace(/^color:/, "");
+  if (color.startsWith("oklch(") && !color.includes("/"))
+    return color.replace(/\)$/, ` / ${String(share)})`);
 
-    return decodeArbitrary(inner);
+  if (hexColor.test(color)) {
+    const pairs = color.length === 4 ? color.replace(/[\da-f]/gi, "$&$&") : color;
+    const channel = (at: number) => String(Number.parseInt(pairs.slice(at, at + 2), 16));
+
+    return `rgb(${channel(1)} ${channel(3)} ${channel(5)} / ${String(share)})`;
   }
 
-  return undefined;
+  return `color-mix(in oklab, ${color} ${String(cleanNumber(share * 100))}%, transparent)`;
+}
+
+/** The opacity of `/50`, `/[0.35]` or `/[35%]` after a color. */
+function parseOpacity(raw: string): number | undefined {
+  const inner = arbitrary(raw);
+  const percent = /^(\d+(?:\.\d+)?)%?$/.exec(inner ?? raw)?.[1];
+
+  if (percent === undefined || (inner === undefined && raw.endsWith("%"))) return undefined;
+  const value = Number(percent);
+  const share = inner === undefined || inner.endsWith("%") ? value / 100 : value;
+
+  return share <= 1 ? cleanNumber(share) : undefined;
+}
+
+function decodeColorToken(raw: string): string | undefined {
+  // A slash inside the brackets belongs to the color.
+  const slash = raw.indexOf("/", raw.startsWith("[") ? raw.indexOf("]") : 0);
+  const name = slash < 0 ? raw : raw.slice(0, slash);
+  const share = slash < 0 ? 1 : parseOpacity(raw.slice(slash + 1));
+
+  if (share === undefined) return undefined;
+
+  if (name === "transparent") return name;
+
+  if (name === "current") return share === 1 ? "currentcolor" : undefined;
+
+  if (name === "inherit") return slash < 0 ? name : undefined;
+  const color = tailwindColors.get(name) ?? arbitrary(name)?.replace(/^color:/, "");
+
+  return color === undefined ? undefined : fadedColor(color, share);
 }
 
 const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
@@ -640,6 +640,15 @@ const fractionPrefixes: ReadonlySet<string> = new Set([
   "right",
   "bottom",
 ]);
+
+/** Utilities that take a named width, such as `max-w-md`. */
+const containerPrefixes: ReadonlySet<string> = new Set(["w", "min-w", "max-w", "basis"]);
+
+function containerWidth(name: string): string | undefined {
+  const px = tailwindContainers.get(name);
+
+  return px === undefined ? undefined : String(px) + "px";
+}
 
 function parseFraction(raw: string, negative: boolean): string | undefined {
   const [, part, whole] = /^(\d+)\/([1-9]\d*)$/.exec(raw) ?? [];
@@ -725,7 +734,7 @@ function applyBorderUtility(target: Map<string, string>, token: string): boolean
       return true;
     }
 
-    const color = reverseColors.get(rest);
+    const color = decodeColorToken(rest);
 
     if (color !== undefined) {
       for (const side of sides) target.set(side + "-color", color);
@@ -762,12 +771,12 @@ function readFontSize(value: string): ReturnType<ClassReader> {
   const slash = value.indexOf("/", value.startsWith("[") ? value.indexOf("]") : 0);
   const size = slash >= 0 ? value.slice(0, slash) : value;
   const leading = slash >= 0 ? parseSpacingToken(value.slice(slash + 1), false) : undefined;
-  const named = reverseTextSizes.get(size);
-  const pixels = named?.size ?? arbitrary(size)?.replace(/^length:/, "");
+  const named = tailwindTextSizes.get(size);
+  const pixels = (named && String(named.size) + "px") ?? arbitrary(size)?.replace(/^length:/, "");
 
   if (pixels === undefined || !(pixelLength.test(pixels) || value.startsWith("[length:")))
     return undefined;
-  const lineHeight = leading ?? named?.leading;
+  const lineHeight = leading ?? (named && String(named.leading) + "px");
 
   return lineHeight === undefined
     ? [["font-size", pixels]]
@@ -775,6 +784,46 @@ function readFontSize(value: string): ReturnType<ClassReader> {
         ["font-size", pixels],
         ["line-height", lineHeight],
       ];
+}
+
+const tintName = "--tw-shadow-color";
+
+function readShadow(value: string): ReturnType<ClassReader> {
+  if (value === "none") return [["box-shadow", "none"]];
+  const layers = tailwindShadows.get(value);
+
+  if (layers !== undefined)
+    return [
+      [
+        "box-shadow",
+        layers
+          .map(([lengths, share]) => `${lengths} var(${tintName}, rgb(0 0 0 / ${String(share)}))`)
+          .join(", "),
+      ],
+    ];
+  const css = arbitrary(value);
+
+  // Brackets hold a shadow or the color of one.
+  return css !== undefined && /^(?:inset )?-?[\d.]/.test(css)
+    ? [["box-shadow", css]]
+    : single(tintName, decodeColorToken(value));
+}
+
+/** Put the color of `shadow-blue-500`, or the usual black, into the named shadow. */
+function tintShadow(css: Map<string, string>) {
+  const tint = css.get(tintName);
+  const shadow = css.get("box-shadow");
+  css.delete(tintName);
+
+  if (shadow === undefined) return;
+
+  css.set(
+    "box-shadow",
+    shadow.replace(
+      /var\(--tw-shadow-color, (rgb\([^)]*\))\)/g,
+      (_, black: string) => tint ?? black,
+    ),
+  );
 }
 
 function readBackground(value: string): ReturnType<ClassReader> {
@@ -843,6 +892,12 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
   [
     "font-",
     (value) => {
+      const stack = tailwindFonts.get(value);
+
+      if (stack !== undefined) return [["font-family", stack]];
+      const weight = tailwindWeights.get(value);
+
+      if (weight !== undefined) return [["font-weight", String(weight)]];
       const css = arbitrary(value);
 
       return css?.startsWith("number:") === true || (css !== undefined && wholeNumber.test(css))
@@ -850,8 +905,28 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
         : single("font-family", css?.replace(/^family-name:/, ""));
     },
   ],
-  ["tracking-", (value) => single("letter-spacing", arbitrary(value))],
-  ["leading-", (value) => single("line-height", parseSpacingToken(value, false))],
+  [
+    "tracking-",
+    (value) => {
+      const percent = tailwindTrackings.get(value);
+
+      return single(
+        "letter-spacing",
+        percent === undefined ? arbitrary(value) : String(percent / 100) + "em",
+      );
+    },
+  ],
+  [
+    "leading-",
+    (value) => {
+      const percent = value === "none" ? 100 : tailwindLeadings.get(value);
+
+      return single(
+        "line-height",
+        percent === undefined ? parseSpacingToken(value, false) : String(percent / 100),
+      );
+    },
+  ],
   ["underline-offset-", (value) => single("text-underline-offset", pixelsOf(value))],
   ["outline-offset-", (value) => single("outline-offset", pixelsOf(value))],
   [
@@ -864,6 +939,16 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
         : single("text-decoration-color", decodeColorToken(value));
     },
   ],
+  ["fill-", (value) => single("fill", decodeColorToken(value))],
+  [
+    "stroke-",
+    (value) =>
+      wholeNumber.test(value)
+        ? [["stroke-width", value]]
+        : single("stroke", decodeColorToken(value)),
+  ],
+  ["shadow", (value) => (value === "" ? readShadow("sm") : undefined)],
+  ["shadow-", readShadow],
   ["bg-size-", (value) => single("background-size", arbitrary(value))],
   [
     "bg-[length:",
@@ -884,12 +969,10 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
 const arbitraryDeclaration = /^\[(-{0,2}[a-z][a-z0-9-]*):([^;{}]+)\]$/;
 
 function applyClass(target: Map<string, string>, token: string): boolean {
-  const weight = reverseWeights.get(token);
   const declaration = arbitraryDeclaration.exec(token);
 
   const fixed =
     reverseKeywords.get(token) ??
-    (weight === undefined ? undefined : ([["font-weight", weight]] as const)) ??
     (declaration?.[1] === undefined || declaration[2] === undefined
       ? undefined
       : ([[declaration[1], decodeArbitrary(declaration[2])]] as const));
@@ -914,7 +997,7 @@ function applyClass(target: Map<string, string>, token: string): boolean {
   }
 
   for (const [prefix, properties] of radiusProps) {
-    if (!token.startsWith(prefix + "-")) continue;
+    if (token !== prefix && !token.startsWith(prefix + "-")) continue;
     const value = token.slice(prefix.length + 1);
     const radius = reverseRadii.get(value) ?? arbitrary(value);
 
@@ -952,7 +1035,8 @@ function applyClass(target: Map<string, string>, token: string): boolean {
 
     const length =
       parseSpacingToken(value, negative) ??
-      (fractionPrefixes.has(prefix) ? parseFraction(value, negative) : undefined);
+      (fractionPrefixes.has(prefix) ? parseFraction(value, negative) : undefined) ??
+      (negative || !containerPrefixes.has(prefix) ? undefined : containerWidth(value));
 
     if (length === undefined) continue;
 
@@ -974,6 +1058,11 @@ export type TailwindClasses = {
 export function readTailwindClasses(className: string): TailwindClasses {
   const css = new Map<string, string>();
   const tokens = className.trim().split(/\s+/).filter(Boolean);
+  const ignored = new Set(tokens.filter((token) => !applyClass(css, token)));
 
-  return { css, ignored: tokens.filter((token) => !applyClass(css, token)) };
+  // A line height of its own counts wherever it stands, because `text-sm` brings only a usual one.
+  for (const token of tokens) if (token.startsWith("leading-")) applyClass(css, token);
+  tintShadow(css);
+
+  return { css, ignored: tokens.filter((token) => ignored.has(token)) };
 }

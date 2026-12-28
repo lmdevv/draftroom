@@ -92,7 +92,7 @@ The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variabl
 - **Source:** https://github.com/tailwindlabs/tailwindcss (`packages/tailwindcss/theme.css`)
 - **License:** MIT
 - **Copyright:** Copyright (c) Tailwind Labs, Inc.
-- **Scope:** `apps/editor/src/starter-theme.ts` uses the Tailwind CSS v4 default scale values (gray and blue color ramps, corner radii, container widths, responsive breakpoints, font weights, font sizes, line heights, and letter spacing) for the 84-token starter theme.
+- **Scope:** `apps/editor/src/tailwind-theme.ts` holds the Tailwind CSS v4 default theme values (all color ramps, corner radii, container widths, font weights, font sizes, line heights, letter spacing, font stacks and shadows). Draftroom reads and writes Tailwind classes with them, and `apps/editor/src/starter-theme.ts` makes its 84 tokens from them and from the responsive breakpoints.
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >
