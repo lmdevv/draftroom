@@ -11,7 +11,6 @@ import {
   imageStyle,
   isGradient,
   isShaderFill,
-  isSizedRadial,
   orderedFills,
   primaryIndex,
   visibleOutline,
@@ -28,6 +27,7 @@ import {
   type TextRun,
   type Typography,
 } from "@draftroom/core";
+import { linkedGradientGeometry } from "./code-color.ts";
 
 const EPSILON = 1e-6;
 
@@ -61,23 +61,8 @@ export function cssLinkedColor(
   );
 }
 
-function gradientGeometry(gradient: Gradient): string {
-  const mix = gradient.mix === undefined ? "" : " in " + gradient.mix;
-
-  if (gradient.kind === "linear") return String(gradient.angle) + "deg" + mix;
-  const center = " at " + String(gradient.x) + "% " + String(gradient.y) + "%";
-
-  if (gradient.kind === "conic") return "from " + String(gradient.angle) + "deg" + center + mix;
-
-  const size = isSizedRadial(gradient)
-    ? "ellipse " + String(gradient.radius.x) + "% " + String(gradient.radius.y) + "%"
-    : gradient.contour;
-
-  return size + center + mix;
-}
-
 function linkedGradientCss(gradient: Gradient, opacity = 1): string {
-  const items: string[] = [gradientGeometry(gradient)];
+  const items: string[] = [linkedGradientGeometry(gradient, opacity)];
 
   for (let index = 0; index < gradient.stops.length; index++) {
     const stop = gradient.stops[index];

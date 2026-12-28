@@ -86,6 +86,7 @@ export {
   parseCssColor,
   parseOpaqueCssColor,
   parseTokenColor,
+  readTokenColorReference,
   readColorEdit,
   type ColorTokenLookup,
   type ParsedCssColor,
@@ -170,7 +171,7 @@ export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
-export { encodeStyles, pasteStyles } from "./style-transfer.ts";
+export { encodeStyles, pasteStyles, type StyleTarget } from "./style-transfer.ts";
 
 export { parentsFirst, updatedIds } from "./style-updates.ts";
 

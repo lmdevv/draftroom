@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Struct } from "effect";
 import {
   activePage,
   addBorderSide,
@@ -21,6 +21,7 @@ import {
   ColorTokenId,
   copyLayers,
   decodeLayers,
+  defaultShaderFill,
   deleteTokens,
   designToReplica,
   detachSelectionColorToken,
@@ -29,8 +30,10 @@ import {
   encodeStyles,
   encodeTheme,
   fromSheet,
+  hasColorLinks,
   hasNewColorLinksInReplica,
   isDesign,
+  isShaderFill,
   LayerId,
   namesNewColorLinks,
   newLayer,
@@ -39,6 +42,7 @@ import {
   pasteStyles,
   pasteTheme,
   readDesign,
+  reconcileTokens,
   replaceSelectionColor,
   resizeArtboardToWidth,
   ROOM_VERSION,
@@ -50,6 +54,7 @@ import {
   typographyOf,
   unusedColorTokens,
   usedColorTokens,
+  withShaderColorToken,
   withSheet,
   writeDesign,
   type DesignFile,
@@ -460,7 +465,7 @@ describe("color token links on every color", () => {
     assert.isUndefined(layerOf(editedCard, cardId).outline?.colorToken);
   });
 
-  it.effect("handles copying to another file and copy/paste styles", () =>
+  it.effect("copies layers to another file with their colors and without their links", () =>
     Effect.gen(function* () {
       const fixture = makeFixture();
       const card = layerOf(fixture, cardId);
@@ -491,43 +496,167 @@ describe("color token links on every color", () => {
       assert.isUndefined(pasted?.border?.sides?.right.colorToken);
       assert.strictEqual(pasted?.shadows?.[0]?.color, "#112233");
       assert.isUndefined(pasted?.shadows?.[0]?.colorToken);
+    }),
+  );
 
-      // Copy styles copies resolved colors without token links and detaches any prior links on target
-      const stylesText = yield* encodeStyles(card);
-      const targetId = LayerId.make("target");
+  describe("Copy styles", () => {
+    const targetId = LayerId.make("target");
+    const nightId = LayerId.make("night");
+    const nightTargetId = LayerId.make("night-target");
+    const plain = { fill: "#808080" };
 
-      const withTarget = withSheet(fixture, {
+    /** The fixture with a plain layer next to the card, and one in a dark frame. */
+    const withTargets = (file: DesignFile, kind: "Rectangle" | "Text" = "Rectangle"): DesignFile =>
+      withSheet(file, {
         version: 1,
-        name: fixture.name,
+        name: file.name,
         layers: [
-          ...activePage(fixture).layers,
-          { ...newLayer(targetId, "Rectangle", box, boardId), fill: "#112233", fillToken: ink },
+          ...activePage(file).layers,
+          { ...newLayer(targetId, kind, box, null), ...plain },
+          {
+            ...newLayer(nightId, "Frame", { x: 0, y: 600, width: 400, height: 400 }),
+            themeMode: dark,
+          },
+          { ...newLayer(nightTargetId, kind, box, nightId), ...plain },
         ],
       });
 
-      const styledSheet = yield* pasteStyles(
-        { version: 1, name: withTarget.name, layers: activePage(withTarget).layers },
-        new Set([targetId]),
-        stylesText,
+    const paste = Effect.fn("test.paste")(function* (
+      file: DesignFile,
+      text: string,
+      documentId: string,
+    ) {
+      const sheet = yield* pasteStyles(
+        { version: 1, name: file.name, layers: activePage(file).layers },
+        new Set([targetId, nightTargetId]),
+        text,
+        { documentId, design: file },
       );
 
-      const styledDoc = settleEdit(withTarget, withSheet(withTarget, styledSheet), false);
-      assert.isTrue(isDesign(styledDoc));
-      const styledTarget = layerOf(styledDoc, targetId);
-      assert.strictEqual(styledTarget.fill, "#112233");
-      assert.isUndefined(styledTarget.fillToken);
-      assert.strictEqual(styledTarget.fillStack?.above[0]?.fill, "#cc4422");
-      assert.isUndefined(styledTarget.fillStack?.above[0]?.fillToken);
-      assert.strictEqual(styledTarget.border?.color, "#112233");
-      assert.isUndefined(styledTarget.border?.colorToken);
-      assert.strictEqual(styledTarget.border?.sides?.right.color, "#cc4422");
-      assert.isUndefined(styledTarget.border?.sides?.right.colorToken);
-      assert.strictEqual(styledTarget.outline?.color, "#cc4422");
-      assert.isUndefined(styledTarget.outline?.colorToken);
-      assert.strictEqual(styledTarget.shadows?.[0]?.color, "#112233");
-      assert.isUndefined(styledTarget.shadows?.[0]?.colorToken);
-    }),
-  );
+      const next = settleEdit(file, withSheet(file, sheet), false);
+      assert.isTrue(isDesign(next));
+
+      return { base: layerOf(next, targetId), night: layerOf(next, nightTargetId) };
+    });
+
+    const styled = ["fill", "fillToken", "fillStack", "border", "outline", "shadows"] as const;
+
+    it.effect("keeps every link in the same document and shows the target's theme mode", () =>
+      Effect.gen(function* () {
+        const file = withTargets(makeFixture());
+        const card = layerOf(file, cardId);
+        const { base, night } = yield* paste(file, yield* encodeStyles(card, "one"), "one");
+        assert.deepStrictEqual(Struct.pick(base, styled), Struct.pick(card, styled));
+        assert.deepStrictEqual([night.fill, night.fillToken], ["#eef2ff", ink]);
+        assert.deepStrictEqual(night.fillStack?.above[0], {
+          fill: "#ff8866",
+          fillToken: accent,
+          fillEnabled: true,
+          fillOpacity: 0.7,
+        });
+        assert.deepStrictEqual(night.border?.sides?.right, {
+          width: 3,
+          color: "#ff8866",
+          colorToken: accent,
+        });
+        assert.deepStrictEqual(
+          [night.outline?.color, night.outline?.colorToken],
+          ["#ff8866", accent],
+        );
+        assert.deepStrictEqual(
+          night.shadows?.map(({ color, colorToken }) => [color, colorToken]),
+          [
+            ["#eef2ff", ink],
+            ["#ff8866", accent],
+          ],
+        );
+      }),
+    );
+
+    it.effect("keeps the links of gradients, shaders, text strokes and underlines", () =>
+      Effect.gen(function* () {
+        const shader = withShaderColorToken(
+          { ...defaultShaderFill("mesh-gradient"), colors: ["#112233", "#ffffff"] },
+          "colors.0",
+          ink,
+        );
+
+        const file = withTargets(makeFixture(), "Text");
+
+        const source: Layer = {
+          ...Struct.omit(layerOf(file, titleId), ["fillToken"]),
+          fill: shader,
+          fillStack: {
+            above: [{ fill: linear, fillEnabled: true, fillOpacity: 1 }],
+            below: [],
+          },
+        };
+
+        const { base, night } = yield* paste(file, yield* encodeStyles(source, "one"), "one");
+        assert.deepStrictEqual(base.fill, shader);
+        assert.deepStrictEqual(base.fillStack, source.fillStack);
+        assert.strictEqual(base.textStroke?.colorToken, accent);
+        assert.strictEqual(base.typography?.underline?.colorToken, accent);
+        const nightShader = night.fill;
+        assert.isTrue(isShaderFill(nightShader));
+
+        if (isShaderFill(nightShader)) {
+          assert.deepStrictEqual(nightShader.colorTokens, { "colors.0": ink });
+          assert.strictEqual(nightShader.colors?.[0]?.slice(0, 7), "#eef2ff");
+        }
+
+        assert.strictEqual(night.typography?.underline?.color, "#ff8866");
+      }),
+    );
+
+    it.effect("takes the newest value of the same document and drops a deleted token", () =>
+      Effect.gen(function* () {
+        const file = withTargets(makeFixture());
+        const text = yield* encodeStyles(layerOf(file, cardId), "one");
+
+        const recolored = yield* changeColorToken(file, {
+          kind: "edit",
+          id: ink,
+          name: "Ink",
+          value: "#445566",
+        });
+
+        const edited = yield* paste(recolored, text, "one");
+        assert.deepStrictEqual([edited.base.fill, edited.base.fillToken], ["#445566", ink]);
+        const without = yield* changeColorToken(file, { kind: "delete", id: ink });
+        const { base } = yield* paste(without, text, "one");
+        assert.deepStrictEqual([base.fill, base.fillToken], ["#112233", undefined]);
+        assert.strictEqual(base.outline?.colorToken, accent);
+      }),
+    );
+
+    it.effect(
+      "keeps the color in another document, and the link only where it shows the same",
+      () =>
+        Effect.gen(function* () {
+          const file = withTargets(makeFixture());
+          const text = yield* encodeStyles(layerOf(file, cardId), "one");
+          const twin = yield* paste(file, text, "two");
+          assert.strictEqual(twin.base.fillToken, ink);
+          assert.strictEqual(twin.base.outline?.colorToken, accent);
+          assert.deepStrictEqual([twin.night.fill, twin.night.fillToken], ["#112233", undefined]);
+          assert.deepStrictEqual(
+            [twin.night.outline?.color, twin.night.outline?.colorToken],
+            ["#cc4422", undefined],
+          );
+
+          const empty = Struct.omit(file, ["colorTokens"]);
+          const other = yield* paste(reconcileTokens(empty), text, "two");
+
+          for (const layer of [other.base, other.night]) {
+            assert.isFalse(hasColorLinks(layer));
+            assert.strictEqual(layer.fill, "#112233");
+            assert.strictEqual(layer.border?.sides?.right.color, "#cc4422");
+            assert.strictEqual(layer.shadows?.[0]?.color, "#112233");
+          }
+        }),
+    );
+  });
 
   it.effect(
     "propagates color links across components, overrides in different theme modes, and breakpoints",

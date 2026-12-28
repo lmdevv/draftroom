@@ -1403,13 +1403,20 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
   );
 });
 
+/** A room keeps its ID for everyone in it. A file on this computer has only its own. */
+const documentIdOf = (current: State): string =>
+  collab.getSnapshot().roomId ?? current.directory.current.id;
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
 ) {
   yield* SubscriptionRef.updateEffect(state, (current) =>
     Effect.gen(function* () {
-      const sheet = yield* pasteStyles(current.sheet, selection, text);
+      const sheet = yield* pasteStyles(current.sheet, selection, text, {
+        documentId: documentIdOf(current),
+        design: current.design,
+      });
 
       if (sheet === current.sheet) return { ...current, message: "Styles already match" };
       const next = yield* replace(current, sheet);
@@ -1763,7 +1770,13 @@ export const session = {
       ),
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
-  copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  copyStyles: (layer: Layer) =>
+    copySnapshot(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap((current) => encodeStyles(layer, documentIdOf(current))),
+      ),
+      "styles",
+    ),
   copyTheme: () =>
     Effect.runPromise(
       SubscriptionRef.get(state).pipe(

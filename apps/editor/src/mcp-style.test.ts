@@ -1159,6 +1159,27 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.isUndefined(detached.border?.colorToken);
     assert.isUndefined(detached.outline?.colorToken);
 
+    // The CSS that Draftroom exports has a fallback, which can be a function of its own.
+    const exported = Effect.runSync(
+      stylePatch(
+        rect,
+        {
+          backgroundColor: "var(--color-brand, color(display-p3 1 0 0))",
+          border: "2px solid var(--color-accent, rgb(204, 68, 34))",
+          boxShadow:
+            "0px 4px 8px color-mix(in display-p3, var(--color-accent, color(display-p3 1 0 0)) 40%, transparent)",
+        },
+        undefined,
+        file,
+        null,
+      ),
+    );
+
+    assert.strictEqual(exported.fillToken, brand);
+    assert.strictEqual(exported.border?.colorToken, accent);
+    assert.strictEqual(exported.shadows?.[0]?.colorToken, accent);
+    assert.strictEqual(exported.shadows?.[0]?.opacity, 0.4);
+
     // Unknown token ID rejects cleanly
     const failed = Effect.runSync(
       Effect.flip(stylePatch(rect, { borderColor: "var(--color-missing)" }, undefined, file, null)),

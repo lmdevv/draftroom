@@ -1125,8 +1125,8 @@ describe("remote edits of a component instance", () => {
               nodeIds: ["chip"],
               styles: {
                 border: "2px solid var(--color-brand)",
-                outline: "1px solid var(--color-brand)",
-                boxShadow: "0px 2px 6px var(--color-brand)",
+                outline: "1px solid var(--color-brand, color(display-p3 1 0 0))",
+                boxShadow: "0px 2px 6px var(--color-brand, rgb(17, 68, 136))",
               },
             },
           ],

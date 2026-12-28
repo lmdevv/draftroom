@@ -3,6 +3,7 @@ import {
   dropShadows,
   formatCssColor,
   formatFilterCss,
+  gradientMixOf,
   isSizedRadial,
   visibleOutline,
   type Color,
@@ -69,8 +70,26 @@ export function exportLinkedColor(color: Color, { token, opacity, alpha }: Color
   );
 }
 
-function gradientGeometry(gradient: Gradient): string {
-  const mix = gradient.mix === undefined ? "" : " in " + gradient.mix;
+/**
+ * The space to state in a gradient, if any.
+ *
+ * Browsers mix a gradient in OKLAB as soon as one stop is not a plain sRGB color, and `color-mix()`
+ * never is. The canvas shows such a stop as a plain color, so the code names the space it mixes in.
+ */
+function statedMix({ stops, mix }: Gradient, opacity: number): string | undefined {
+  if (mix !== undefined) return mix;
+
+  const mixesColor = stops.some(
+    (stop) => stop.colorToken !== undefined && stop.opacity * opacity < 1 - EPSILON,
+  );
+
+  return mixesColor ? (gradientMixOf(stops, mix) ?? "srgb") : undefined;
+}
+
+/** Format where a gradient with linked stops runs, up to its first stop. */
+export function linkedGradientGeometry(gradient: Gradient, opacity: number): string {
+  const space = statedMix(gradient, opacity);
+  const mix = space === undefined ? "" : " in " + space;
 
   if (gradient.kind === "linear") return String(gradient.angle) + "deg" + mix;
   const center = " at " + String(gradient.x) + "% " + String(gradient.y) + "%";
@@ -86,7 +105,7 @@ function gradientGeometry(gradient: Gradient): string {
 
 /** Format a gradient paint using uppercase `#RRGGBB` / `#RRGGBBAA` stops, CSS variables for linked stops, and exact canvas geometry. */
 export function exportGradientCss(gradient: Gradient, opacity = 1): string {
-  const items: string[] = [gradientGeometry(gradient)];
+  const items: string[] = [linkedGradientGeometry(gradient, opacity)];
 
   for (let index = 0; index < gradient.stops.length; index++) {
     const stop = gradient.stops[index];
