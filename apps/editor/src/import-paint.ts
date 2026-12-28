@@ -6,6 +6,7 @@ import {
   type Layer,
   type ParsedCssColor,
 } from "@draftroom/core";
+import { nestsColorMixes } from "@draftroom/page-snapshot";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -44,6 +45,9 @@ function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
   return undefined;
 }
 
+/** No color is longer. A browser needs time for every letter and minutes for nested mixes. */
+const longestColor = 4_096;
+
 /** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
 export function importColor(value: string): ParsedCssColor | undefined {
   const parsed = parseCssColor(value);
@@ -57,6 +61,8 @@ export function importColor(value: string): ParsedCssColor | undefined {
 
   // Canvas would resolve currentcolor to black.
   if (trimmed === "" || trimmed.toLowerCase() === "currentcolor") return undefined;
+
+  if (trimmed.length > longestColor || nestsColorMixes(trimmed)) return undefined;
 
   if (!("OffscreenCanvas" in globalThis)) return undefined;
 

@@ -1113,6 +1113,17 @@ export function ExportControls({
             </button>
             <button
               type="button"
+              aria-label="Copy SVG"
+              disabled={pending}
+              title="Copy SVG"
+              onClick={() => {
+                void send({ destination: "clipboard", format: "svg" });
+              }}
+            >
+              SVG
+            </button>
+            <button
+              type="button"
               aria-label="Copy clone tag"
               disabled={pending}
               title="Copy an HTML reference to this layer for use in this file"

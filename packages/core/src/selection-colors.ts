@@ -15,6 +15,7 @@ import { visibleOutline } from "./outline.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
 import { shaderColors, withShaderColor } from "./shader-colors.ts";
 import { withShaderColorToken, type ShaderFill } from "./shaders.ts";
+import { canStyleLayer, isFillEnabled, svgGroupIds } from "./svg-group.ts";
 import { isUnderlineVisible, typographyOf, visibleUnderlinePaint } from "./typography.ts";
 
 /** One distinct color used across a selection, with its layer count, owners, shared opacity and bound tokens. */
@@ -388,12 +389,13 @@ type LayerVisitResult = {
 };
 
 /** Visit every visible color of a layer in the order they are listed, and collect the changes. */
-function visitLayer(layer: Layer, visit: Visit): LayerVisitResult {
-  if (layer.group === true || layer.hidden || layer.locked) return { detachFillToken: false };
+function visitLayer(layer: Layer, visit: Visit, svgGroups: ReadonlySet<LayerId>): LayerVisitResult {
+  if (!canStyleLayer(layer, svgGroups) || layer.hidden || layer.locked)
+    return { detachFillToken: false };
   let patch: Patch = {};
   let detachFillToken = false;
 
-  if (layer.fillEnabled !== false) {
+  if (isFillEnabled(layer)) {
     const opacity = layer.fillOpacity ?? 1;
     const next = visitFill(layer.fill, opacity, layer.fillToken, "fill", visit);
 
@@ -505,26 +507,32 @@ export function collectSelectionColors(
   layers: readonly Layer[],
   tokens?: readonly ColorToken[],
   held: ReadonlySet<string> = new Set(),
+  svgGroups?: ReadonlySet<LayerId>,
 ): readonly SelectionColorEntry[] {
   const tokenById = new Map((tokens ?? []).map((token) => [token.id, token.name]));
   const buckets = new Map<string, { readonly color: Color; readonly uses: Use[] }>();
+  const resolvedSvgGroups = svgGroups ?? svgGroupIds(layers);
 
   for (const layer of layers) {
-    visitLayer(layer, (paint, place) => {
-      const { color, opacity, token } = paint;
-      const bucket = buckets.get(colorKey(color)) ?? { color, uses: [] };
-      buckets.set(colorKey(color), bucket);
-      const tokenId = token ?? undefined;
-      bucket.uses.push({
-        key: useKey(layer, place),
-        layerId: layer.id,
-        opacity: Math.max(0, Math.min(1, opacity)),
-        tokenId,
-        token: tokenId === undefined ? undefined : tokenById.get(tokenId),
-      });
+    visitLayer(
+      layer,
+      (paint, place) => {
+        const { color, opacity, token } = paint;
+        const bucket = buckets.get(colorKey(color)) ?? { color, uses: [] };
+        buckets.set(colorKey(color), bucket);
+        const tokenId = token ?? undefined;
+        bucket.uses.push({
+          key: useKey(layer, place),
+          layerId: layer.id,
+          opacity: Math.max(0, Math.min(1, opacity)),
+          tokenId,
+          token: tokenId === undefined ? undefined : tokenById.get(tokenId),
+        });
 
-      return paint;
-    });
+        return paint;
+      },
+      resolvedSvgGroups,
+    );
   }
 
   return Array.from(buckets.values())
@@ -552,16 +560,21 @@ function repaintUses(
   color: Color,
   repaint: (paint: Paint) => Paint,
   uses: ReadonlySet<string> | undefined,
+  svgGroups?: ReadonlySet<LayerId>,
 ): SelectionColorDetach {
   const edits = new Map<LayerId, Patch>();
   const detachFillTokens = new Set<LayerId>();
   const target = colorKey(color);
+  const resolvedSvgGroups = svgGroups ?? svgGroupIds(layers);
 
   for (const layer of layers) {
-    const result = visitLayer(layer, (paint, place) =>
-      colorKey(paint.color) === target && uses?.has(useKey(layer, place)) !== false
-        ? repaint(paint)
-        : paint,
+    const result = visitLayer(
+      layer,
+      (paint, place) =>
+        colorKey(paint.color) === target && uses?.has(useKey(layer, place)) !== false
+          ? repaint(paint)
+          : paint,
+      resolvedSvgGroups,
     );
 
     if (result.patch !== undefined) edits.set(layer.id, result.patch);
@@ -581,10 +594,17 @@ export function replaceSelectionColor(
   from: Color,
   to: Color,
   uses?: ReadonlySet<string>,
+  svgGroups?: ReadonlySet<LayerId>,
 ): ReadonlyMap<LayerId, Patch> {
   if (colorKey(from) === colorKey(to)) return new Map();
 
-  return repaintUses(layers, from, (paint) => ({ ...paint, color: to, token: null }), uses).edits;
+  return repaintUses(
+    layers,
+    from,
+    (paint) => ({ ...paint, color: to, token: null }),
+    uses,
+    svgGroups,
+  ).edits;
 }
 
 /**
@@ -597,12 +617,14 @@ export function bindSelectionColorToken(
   tokenId: ColorTokenId,
   tokenColor: Color,
   uses?: ReadonlySet<string>,
+  svgGroups?: ReadonlySet<LayerId>,
 ): ReadonlyMap<LayerId, Patch> {
   return repaintUses(
     layers,
     color,
     (paint) => ({ ...paint, color: tokenColor, token: tokenId }),
     uses,
+    svgGroups,
   ).edits;
 }
 
@@ -614,12 +636,14 @@ export function detachSelectionColorToken(
   layers: readonly Layer[],
   color: Color,
   uses?: ReadonlySet<string>,
+  svgGroups?: ReadonlySet<LayerId>,
 ): SelectionColorDetach {
   return repaintUses(
     layers,
     color,
     (paint) => (paint.token === undefined ? paint : { ...paint, token: null }),
     uses,
+    svgGroups,
   );
 }
 
@@ -632,8 +656,10 @@ export function replaceSelectionColorOpacity(
   color: Color,
   opacity: number,
   uses?: ReadonlySet<string>,
+  svgGroups?: ReadonlySet<LayerId>,
 ): ReadonlyMap<LayerId, Patch> {
   const clamped = Math.max(0, Math.min(1, opacity));
 
-  return repaintUses(layers, color, (paint) => ({ ...paint, opacity: clamped }), uses).edits;
+  return repaintUses(layers, color, (paint) => ({ ...paint, opacity: clamped }), uses, svgGroups)
+    .edits;
 }

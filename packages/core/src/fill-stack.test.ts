@@ -79,7 +79,7 @@ it.effect("keeps stacked fills across documents, clipboard, styles and old singl
   }),
 );
 
-it.effect("rejects missing or invalid stack fields and any fill stack on a group", () =>
+it.effect("rejects missing or invalid stack fields and keeps the fill stack of a group", () =>
   Effect.gen(function* () {
     for (const fillStack of [
       { below: [] },
@@ -105,9 +105,11 @@ it.effect("rejects missing or invalid stack fields and any fill stack on a group
       const layers = [{ ...group, fillStack }];
       const clip = layerClipboardMarker + "1\n" + JSON.stringify(layers);
       const edits = new Map([[group.id, { fillStack }]]);
-      assert.isTrue(yield* Effect.isFailure(readDesign(JSON.stringify({ ...sheet, layers }))));
-      assert.isTrue(yield* Effect.isFailure(decodeLayers(clip)));
-      assert.isTrue(yield* Effect.isFailure(commit(sheet, { kind: "change", edits })));
+      const file = yield* readDesign(JSON.stringify({ ...sheet, layers }));
+      assert.deepEqual(file.pages[0].layers, layers);
+      assert.deepEqual(yield* decodeLayers(clip), layers);
+      const edited = yield* commit(sheet, { kind: "change", edits });
+      assert.deepEqual(edited.layers[2]?.fillStack, fillStack);
     }
   }),
 );
@@ -246,19 +248,18 @@ it.effect(
 
       assert.isFalse("fillBlendMode" in (committed.layers[0] ?? {}));
 
-      // Reject invalid fillBlendMode values and fillBlendMode on groups.
+      // Reject invalid fillBlendMode values. A group keeps its own.
       assert.isTrue(
         yield* Effect.isFailure(
           readDesign(JSON.stringify({ ...sheet, layers: [{ ...plain, fillBlendMode: "bogus" }] })),
         ),
       );
-      assert.isTrue(
-        yield* Effect.isFailure(
-          readDesign(
-            JSON.stringify({ ...sheet, layers: [{ ...group, fillBlendMode: "multiply" }] }),
-          ),
-        ),
+
+      const blended = yield* readDesign(
+        JSON.stringify({ ...sheet, layers: [{ ...group, fillBlendMode: "multiply" }] }),
       );
+
+      assert.strictEqual(blended.pages[0].layers[0]?.fillBlendMode, "multiply");
 
       // Component overrides preserve and propagate fillBlendMode.
       const mainFrame = newLayer(LayerId.make("comp"), "Frame", box);

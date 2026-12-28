@@ -1,5 +1,11 @@
 import { Effect, Predicate, Schema } from "effect";
-import { isShaderFill, shaderDefinition, type Layer, type ShaderFill } from "@draftroom/core";
+import {
+  isFillEnabled,
+  isShaderFill,
+  shaderDefinition,
+  type Layer,
+  type ShaderFill,
+} from "@draftroom/core";
 import { collectVisibleSubtree, renderBranch, standalone } from "./export-html.ts";
 import { imageDimensions, type ExportSize } from "./export-size.ts";
 import type { Scene } from "./geometry.ts";
@@ -225,7 +231,7 @@ export function hasAnimatedLayers(
   gifTimelines: ReadonlyMap<string, GifTimeline>,
 ): boolean {
   for (const layer of layers) {
-    if (layer.fillEnabled !== false) {
+    if (isFillEnabled(layer)) {
       if (isShaderFill(layer.fill) && isAnimatedShader(layer.fill)) return true;
 
       if (!Predicate.isString(layer.fill) && layer.fill.kind === "image") {

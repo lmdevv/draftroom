@@ -5,6 +5,7 @@ import {
   flowAxis,
   googleFamilyName,
   hasStack,
+  isFillEnabled,
   isGoogleFamily,
   isInstanceContentSlot,
   isOwnContentSlot,
@@ -18,6 +19,7 @@ import {
   type Layer,
   type LayerId,
   type ShaderSurface,
+  drawnLayer,
 } from "@draftroom/core";
 import { innerRadius } from "./borders.ts";
 import { exportGradientCss, exportLinkedColor } from "./code-color.ts";
@@ -34,7 +36,7 @@ import {
   type LinkedComponentTarget,
   type LinkedPropValue,
 } from "./export-html.ts";
-import type { Scene } from "./geometry.ts";
+import { type Scene, drawnScene } from "./geometry.ts";
 import {
   embedGoogleFaces,
   trackGoogleExportFace,
@@ -773,8 +775,7 @@ function serializeBranch(
       node.path === undefined &&
       node.kind !== "Text" &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
       isShaderFill(node.fill);
 
     const presentation = buildLayerPresentation(
@@ -798,13 +799,7 @@ function serializeBranch(
     const outerAttrs = formatPresentationAttrs(presentation.outer);
 
     // The picture alone cannot be edited, so its settings come along for pasting the code back.
-    if (
-      !emitLiveShader &&
-      !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
-      isShaderFill(node.fill)
-    )
+    if (!emitLiveShader && !hasStack(node) && isFillEnabled(node) && isShaderFill(node.fill))
       outerAttrs.push(
         formatJsxAttr("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity)),
       );
@@ -1077,15 +1072,20 @@ function collectFonts(
  * live shaders, and optional offline font embedding.
  */
 export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(function* (
-  scene: Scene,
-  node: Layer,
+  source: Scene,
+  selected: Layer,
   styleMode: "inline" | "tailwind",
   options: IdiomaticComponentOptions = {},
 ) {
+  const scene = drawnScene(source);
+  const node = drawnLayer(selected, source.svgGroups);
   const definitions = node.componentProps ?? [];
 
   const variantEntries: readonly { readonly scene: Scene; readonly frame: Layer }[] =
-    options.variants ??
+    options.variants?.map((entry) => ({
+      scene: drawnScene(entry.scene),
+      frame: drawnLayer(entry.frame, entry.scene.svgGroups),
+    })) ??
     (node.componentId !== undefined
       ? Array.from(scene.byId.values()).flatMap((layer) =>
           layer.variantOf === node.componentId ? [{ scene, frame: layer }] : [],

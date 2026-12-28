@@ -10,6 +10,7 @@ import {
 } from "./model.ts";
 import { gradientCss, isGradient, paintColor, type Gradient } from "./paint-css.ts";
 import type { ShaderFill } from "./shaders.ts";
+import { isFillEnabled } from "./svg-group.ts";
 
 /** Pixel box a paint is rendered for. */
 export type SurfaceSize = { readonly width: number; readonly height: number };
@@ -75,7 +76,7 @@ export function primaryIndex(layer: Layer) {
 export function orderedFills(layer: Layer): FillPaint[] {
   const primary: FillPaint = {
     fill: layer.fill,
-    fillEnabled: layer.fillEnabled ?? true,
+    fillEnabled: isFillEnabled(layer),
     fillOpacity: layer.fillOpacity ?? 1,
     ...(layer.fillBlendMode !== undefined && { fillBlendMode: layer.fillBlendMode }),
     ...(layer.fillToken !== undefined && { fillToken: layer.fillToken }),

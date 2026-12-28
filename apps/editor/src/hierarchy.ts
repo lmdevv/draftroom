@@ -1,6 +1,7 @@
 import {
   applyMatrix,
   decomposeOrthogonal,
+  dropShadows,
   hasFlexItemSizing,
   invertOrthogonal,
   layerItemStyles,
@@ -25,8 +26,9 @@ import {
   type Sheet,
   standInSides,
   wrapperStyles,
+  drawnLayer,
 } from "@draftroom/core";
-import { borderOutsets } from "./borders.ts";
+import { borderInsets, borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
 import {
   ancestry,
@@ -237,22 +239,60 @@ function drawingOutsets(node: Layer, scene: Scene | undefined) {
     ? (scene?.children.get(node.id) ?? []).filter((child) => !child.hidden)
     : [];
 
+  if (paths.length === 0) return { top: 0, right: 0, bottom: 0, left: 0 };
+  const inset = borderInsets(node.border);
   const boxes = paths.map((child) => exportBounds(scene?.byId.get(child.id) ?? child));
 
   return {
-    top: Math.max(0, ...boxes.map((box) => -box.y)),
-    right: Math.max(0, ...boxes.map((box) => box.x + box.width - node.width)),
-    bottom: Math.max(0, ...boxes.map((box) => box.y + box.height - node.height)),
-    left: Math.max(0, ...boxes.map((box) => -box.x)),
+    top: Math.max(0, ...boxes.map((box) => -(box.y + inset.top))),
+    right: Math.max(0, ...boxes.map((box) => box.x + inset.left + box.width - node.width)),
+    bottom: Math.max(0, ...boxes.map((box) => box.y + inset.top + box.height - node.height)),
+    left: Math.max(0, ...boxes.map((box) => -(box.x + inset.left))),
   };
 }
 
+/** Expand a local-coordinate painted box `[left, top, right, bottom]` to cover outer shadows. */
+function expandForShadows(
+  node: Layer,
+  base: { left: number; top: number; right: number; bottom: number },
+) {
+  let { left, top, right, bottom } = base;
+
+  if (node.shadowType === "drop") {
+    for (const shadow of dropShadows(node)) {
+      const reach = Math.ceil(shadow.blur * 3);
+      const curLeft = left;
+      const curTop = top;
+      const curRight = right;
+      const curBottom = bottom;
+      left = Math.min(curLeft, curLeft + shadow.x - reach);
+      top = Math.min(curTop, curTop + shadow.y - reach);
+      right = Math.max(curRight, curRight + shadow.x + reach);
+      bottom = Math.max(curBottom, curBottom + shadow.y + reach);
+    }
+
+    return { left, top, right, bottom };
+  }
+
+  for (const shadow of node.shadows ?? []) {
+    if (!shadow.visible || shadow.inset) continue;
+    const reach = Math.ceil(shadow.blur * 1.5) + Math.max(0, shadow.spread);
+    left = Math.min(left, shadow.x - reach);
+    top = Math.min(top, shadow.y - reach);
+    right = Math.max(right, node.width + shadow.x + reach);
+    bottom = Math.max(bottom, node.height + shadow.y + reach);
+  }
+
+  return { left, top, right, bottom };
+}
+
 /**
- * A raster includes the full outer stroke and outline, rotated about the original layer center.
+ * A raster includes the full outer stroke, outline and shadows, rotated about the layer center.
  *
  * @param scene - Holds the paths of a drawing, whose strokes belong to the picture too.
  */
-export function exportBounds(node: Layer, scene?: Scene): Box {
+export function exportBounds(source: Layer, scene?: Scene): Box {
+  const node = scene === undefined ? source : drawnLayer(source, scene.svgGroups);
   const extra = outlineOutset(node.outline);
 
   if (node.path) {
@@ -269,10 +309,30 @@ export function exportBounds(node: Layer, scene?: Scene): Box {
 
   const border = borderOutsets(node.border);
   const strokes = drawingOutsets(node, scene);
-  const top = Math.max(border.top, strokes.top, extra);
-  const right = Math.max(border.right, strokes.right, extra);
-  const bottom = Math.max(border.bottom, strokes.bottom, extra);
-  const left = Math.max(border.left, strokes.left, extra);
+  const baseLeft = Math.max(border.left, strokes.left, extra);
+  const baseTop = Math.max(border.top, strokes.top, extra);
+  const baseRight = Math.max(border.right, strokes.right, extra);
+  const baseBottom = Math.max(border.bottom, strokes.bottom, extra);
+
+  const painted =
+    node.group === true
+      ? expandForShadows(node, {
+          left: -baseLeft,
+          top: -baseTop,
+          right: node.width + baseRight,
+          bottom: node.height + baseBottom,
+        })
+      : {
+          left: -baseLeft,
+          top: -baseTop,
+          right: node.width + baseRight,
+          bottom: node.height + baseBottom,
+        };
+
+  const top = Math.max(0, -painted.top);
+  const right = Math.max(0, painted.right - node.width);
+  const bottom = Math.max(0, painted.bottom - node.height);
+  const left = Math.max(0, -painted.left);
 
   if (!(top || right || bottom || left)) return enclosingBox([node]);
 

@@ -1388,7 +1388,7 @@
         "productTest": "apps/editor/e2e/svg-export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Reef checks native XML, rotated geometry, independent radii, clipping, gradients, stroke bounds, hidden layers and reopening. CSS-only artwork uses foreignObject and needs a browser. Reopened strokes can be separate paths. Direct comparison pending."
+      "notes": "Reef checks native XML, rotated geometry, independent radii, clipping, gradients, stroke bounds, hidden layers and reopening. CSS-only artwork uses foreignObject and needs a browser. Reopened strokes can be separate paths. Direct comparison pending. Copy as SVG restores a styled SVG exactly, or names the style that prevents it. See svg-copy.spec.ts."
     },
     {
       "id": "output.css-copy-inspect",
@@ -1710,7 +1710,7 @@
         "productTest": "apps/editor/e2e/svg-import.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending. Partly compared with Paper on 2026-12-27."
+      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending. Partly compared with Paper on 2026-12-27. Drop shadows and a single blur are read when a layer shows them exactly. Other filters are refused. A whole SVG has Fill, Border, Outline, Corners and Shadow panels. See svg-panels.spec.ts, svg-hidden-styles.spec.ts, svg-commands.spec.ts and svg-tools.spec.ts."
     },
     {
       "id": "import.generate-images",
@@ -1840,10 +1840,10 @@
         "Edit the captured layers and compare against the original page."
       ],
       "evidence": {
-        "productTest": "apps/editor/e2e/web-snapshot.spec.ts",
+        "productTest": "apps/editor/e2e/snapshot-pages.spec.ts",
         "parityComparison": null
       },
-      "notes": "Sandboxed web snapshot import sanitizes HTML/CSS under a strict CSP inside a script-blocked offscreen iframe, measures computed styles and rects at selectable desktop/tablet/mobile or custom viewports, and converts stylesheet-backed markup into editable native Draftroom frames, flex/grid layouts, typography, paints, borders, shadows, images and SVGs in one undoable step. Unit tests live in apps/editor/src/import-snapshot.test.ts. Direct Paper comparison remains pending."
+      "notes": "A browser extension copies an element, the visible area or a full page, and Draftroom pastes it as editable layers in one undoable step. HTML files and saved pages use the same converter. Twelve test pages are copied through the real extension and compared as pictures. Form controls, skewed boxes, repeating gradients and missing fonts look different. What is inside fields and editors is not copied, but the copy can show how long it is. Text that the page shows anywhere else may be copied, although words and numbers of four or more signs and whole values of three or more letters, two in Chinese, Japanese and Korean, are hidden where they are found. Slow or hostile pastes are limited before the browser does the work, and one import adds at most 10,000 layers. Safety tests are in snapshot-privacy.spec.ts, snapshot-cancel.spec.ts, snapshot-limits.spec.ts, snapshot-fuzz.spec.ts, desktop-snapshot.spec.ts, snapshot-safety.spec.ts and snapshot-clipboard.spec.ts, sizes in snapshot-size.spec.ts, and saved pages in web-snapshot.spec.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.read-document-tree",

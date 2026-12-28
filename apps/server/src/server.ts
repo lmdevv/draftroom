@@ -16,10 +16,12 @@ import {
   hasContentSlots,
   hasInstanceSizeOverrides,
   hasNewColorLinksInReplica,
+  hasSvgGroupStylesInReplica,
   instanceSizeVersion,
   namesContentSlots,
   namesInstanceSizeOverrides,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   parseRoomVersion,
   patchForOlderApp,
   replicaForOlderApp,
@@ -29,6 +31,7 @@ import {
   ServerMessage,
   ServerSeq,
   shaderLinkVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
   withoutDeletedInstanceSizeOverrides,
@@ -268,7 +271,11 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links" | "instance size overrides";
+type UpdateReason =
+  | "component slots"
+  | "color token links"
+  | "instance size overrides"
+  | "SVG styles";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -492,6 +499,13 @@ function updateReasonForCommit(
   )
     return "instance size overrides";
 
+  if (
+    version < svgPanelsVersion &&
+    (namesSvgGroupStyles(confirmed.patch, () => change.after) ||
+      hasSvgGroupStylesInReplica(change.after))
+  )
+    return "SVG styles";
+
   return undefined;
 }
 
@@ -503,6 +517,8 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
 
   if (version < instanceSizeVersion && hasInstanceSizeOverrides(replica))
     return "instance size overrides";
+
+  if (version < svgPanelsVersion && hasSvgGroupStylesInReplica(replica)) return "SVG styles";
 
   return undefined;
 }
@@ -626,7 +642,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     roomId: RoomId,
     lastSeq: ServerSeq,
   ) {
-    if (version >= instanceSizeVersion) return yield* store.loadRoom(roomId, lastSeq);
+    if (version >= svgPanelsVersion) return yield* store.loadRoom(roomId, lastSeq);
     const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
 
     if (loaded.snapshot === null) return loaded;
@@ -1524,10 +1540,16 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          if (client.roomVersion < instanceSizeVersion) {
+          if (client.roomVersion < svgPanelsVersion) {
             const currentRep = await Effect.runPromise(
               Effect.option(store.currentReplica(client.roomId)),
             );
+
+            const afterPatch = () =>
+              Option.match(currentRep, {
+                onNone: () => null,
+                onSome: (current) => applyPatch(current, patch),
+              });
 
             const reason: UpdateReason | undefined =
               client.roomVersion < CONTENT_SLOTS_ROOM_VERSION &&
@@ -1535,18 +1557,17 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
                 (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
                 ? "component slots"
                 : client.roomVersion < colorLinkVersion &&
-                    (namesNewColorLinks(patch, () =>
-                      Option.match(currentRep, {
-                        onNone: () => null,
-                        onSome: (current) => applyPatch(current, patch),
-                      }),
-                    ) ||
+                    (namesNewColorLinks(patch, afterPatch) ||
                       (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value)))
                   ? "color token links"
-                  : namesInstanceSizeOverrides(patch) ||
-                      (Option.isSome(currentRep) && hasInstanceSizeOverrides(currentRep.value))
+                  : client.roomVersion < instanceSizeVersion &&
+                      (namesInstanceSizeOverrides(patch) ||
+                        (Option.isSome(currentRep) && hasInstanceSizeOverrides(currentRep.value)))
                     ? "instance size overrides"
-                    : undefined;
+                    : namesSvgGroupStyles(patch, afterPatch) ||
+                        (Option.isSome(currentRep) && hasSvgGroupStylesInReplica(currentRep.value))
+                      ? "SVG styles"
+                      : undefined;
 
             if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent

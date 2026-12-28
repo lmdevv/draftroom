@@ -3,10 +3,12 @@ import {
   applyMatrix,
   copyLayers,
   descendants,
+  drawnLayer,
   identityMatrix,
   invertOrthogonal,
   layerMatrix,
   mulMatrix,
+  svgGroupIds,
   type Layer,
   type Matrix2D,
   type Sheet,
@@ -32,19 +34,63 @@ export type Scene = {
   readonly children: ReadonlyMap<LayerId | null, readonly Layer[]>;
   readonly byId: ReadonlyMap<LayerId, Layer>;
   readonly scroll: ReadonlyMap<LayerId, Point>;
+  readonly svgGroups: ReadonlySet<LayerId>;
 };
 
 export { axis, flowAxis } from "@draftroom/core";
 
+const drawnScenes = new WeakMap<Scene, Scene>();
+
+/** The scene as the canvas and the exports draw it, without the styles that no group shows. */
+export function drawnScene(scene: Scene): Scene {
+  const cached = drawnScenes.get(scene);
+
+  if (cached !== undefined) return cached;
+  const changed = new Map<LayerId, Layer>();
+  const parents = new Set<LayerId | null>();
+
+  for (const [id, layer] of scene.byId) {
+    const drawn = drawnLayer(layer, scene.svgGroups);
+
+    if (drawn === layer) continue;
+    changed.set(id, drawn);
+    parents.add(layer.parent);
+  }
+
+  if (changed.size === 0) {
+    drawnScenes.set(scene, scene);
+
+    return scene;
+  }
+
+  const children = new Map(scene.children);
+
+  for (const parent of parents) {
+    const siblings = scene.children.get(parent) ?? [];
+    children.set(
+      parent,
+      siblings.map((sibling) => drawnLayer(sibling, scene.svgGroups)),
+    );
+  }
+
+  const drawn: Scene = { ...scene, byId: new Map([...scene.byId, ...changed]), children };
+  drawnScenes.set(scene, drawn);
+  drawnScenes.set(drawn, drawn);
+
+  return drawn;
+}
+
 /**
- * The SVG container that the pen puts around its paths. It fits them and exists only for them. An
- * imported SVG has a view box of its own, so it clips, and a group of layers never turns its fill off.
+ * The SVG container that the pen puts around its paths. It fits them and exists only for them, also
+ * inside another group. An imported SVG has a view box of its own (`overflow: "hidden"`). Any other
+ * group omits `fillEnabled`, or states `drawing: false` while it has a fill.
  */
 export function isDrawing(layer: Layer | undefined): boolean {
   return (
     layer?.kind === "Frame" &&
     layer.group === true &&
-    layer.fillEnabled === false &&
+    layer.fillEnabled !== undefined &&
+    layer.drawing !== false &&
     layer.overflow === "visible"
   );
 }
@@ -82,7 +128,7 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
 
   const scroll = new Map<LayerId, Point>();
 
-  const scene = { children, byId, scroll };
+  const scene: Scene = { children, byId, scroll, svgGroups: svgGroupIds(doc.layers) };
 
   if (stage !== undefined) {
     const camera = stage.querySelector(".camera");

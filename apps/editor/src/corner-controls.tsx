@@ -1,4 +1,4 @@
-import type { DesignFile, Layer } from "@draftroom/core";
+import { canStyleLayer, type DesignFile, type Layer, type LayerId } from "@draftroom/core";
 import { Predicate } from "effect";
 import { Scan } from "lucide-react";
 import { expandedCorners } from "./corners.ts";
@@ -20,9 +20,11 @@ const kinds = ["Rectangle", "Ellipse"] as const;
 export function CornerControls({
   layers,
   themeTokens,
+  svgGroups,
 }: {
   layers: readonly Layer[];
   themeTokens?: DesignFile["themeTokens"];
+  svgGroups?: ReadonlySet<LayerId>;
 }) {
   const convertible = layers.filter(
     (layer) =>
@@ -30,7 +32,8 @@ export function CornerControls({
   );
 
   const targets = layers.filter(
-    (layer) => layer.kind === "Rectangle" || (layer.kind === "Frame" && layer.group !== true),
+    (layer) =>
+      layer.kind === "Rectangle" || (layer.kind === "Frame" && canStyleLayer(layer, svgGroups)),
   );
 
   if (targets.length === 0 && convertible.length === 0) return null;

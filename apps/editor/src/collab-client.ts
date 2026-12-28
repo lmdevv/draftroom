@@ -13,6 +13,7 @@ import {
   namesInstanceSizeOverrides,
   namesItemStyles,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   normalizeReplica,
   OperationSeq,
   PageId,
@@ -988,15 +989,17 @@ export class CollabClient {
       from: patch.opId,
       serverVersion,
       warning: cannotShare(
-        namesInstanceSizeOverrides(patch)
-          ? "instance size overrides"
-          : namesContentSlots(patch)
-            ? "component slots"
-            : namesItemStyles(patch)
-              ? "margins and other placement styles"
-              : namesNewColorLinks(patch, this.roomWithEdits)
-                ? "color token links"
-                : "linked shader colors and new shader values",
+        namesSvgGroupStyles(patch, this.roomWithEdits)
+          ? "SVG styles"
+          : namesInstanceSizeOverrides(patch)
+            ? "instance size overrides"
+            : namesContentSlots(patch)
+              ? "component slots"
+              : namesItemStyles(patch)
+                ? "margins and other placement styles"
+                : namesNewColorLinks(patch, this.roomWithEdits)
+                  ? "color token links"
+                  : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

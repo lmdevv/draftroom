@@ -9,6 +9,7 @@ import {
   formatFilterCss,
   hasStack,
   imageStyle,
+  isFillEnabled,
   isGradient,
   isShaderFill,
   orderedFills,
@@ -225,7 +226,7 @@ export function applyLinkedColorCss(
 ): CSSProperties {
   const next: CSSProperties = { ...styles };
 
-  if (layer.fillEnabled !== false && layer.group !== true) {
+  if (isFillEnabled(layer)) {
     if (hasStack(layer)) {
       if (styles.backgroundImage !== undefined) {
         const stacked = linkedStackStyle(layer, shader);

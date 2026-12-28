@@ -13,6 +13,13 @@ import { mergeBlockMargins, type BlockParent } from "./block-margins.ts";
 import { resolveVariables } from "./css-variables.ts";
 import { arrangeDrawings } from "./import-inline-drawings.ts";
 import { importWrappedImage } from "./import-code-fills.ts";
+import {
+  importProblem,
+  maxImportedLayers,
+  readsSlowly,
+  slowStyles,
+  tooManyLayers,
+} from "./import-limits.ts";
 import { importSvg, isDrawingStyle, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -568,6 +575,59 @@ function percentShares(
     : { start, end };
 }
 
+/** New sizes for the children of one stack whose percentages do not fit in it. */
+function shrinkStack(
+  stack: Layer,
+  all: readonly Layer[],
+  shrinkable: ReadonlySet<LayerId>,
+): ReadonlyMap<LayerId, Patch> {
+  const edits = new Map<LayerId, Patch>();
+  const direction = stack.layout?.direction;
+
+  if (direction !== "row" && direction !== "column") return edits;
+
+  if (stack.layout?.wrap != null) return edits;
+  const side = direction === "row" ? "width" : "height";
+  const field = direction === "row" ? "widthSizing" : "heightSizing";
+  const children = all.filter((layer) => layer.pins == null && !layer.hidden);
+  const shrinks = (layer: Layer) => layer[field]?.mode === "relative" && shrinkable.has(layer.id);
+  const parts = children.filter(shrinks);
+
+  if (parts.length === 0) return edits;
+  const gaps = (stack.layout?.gap ?? 0) * (children.length - 1);
+
+  // Nothing has measured content that fits itself, but it takes some room.
+  const others = children.reduce((sum, layer) => {
+    if (shrinks(layer)) return sum;
+    const mode = layer[field]?.mode;
+
+    return sum + (mode === "hug" || mode === "fill" ? 1 : layer[side]);
+  }, 0);
+
+  const room = parentContentBox(stack, true)[side] - gaps - others;
+  const wanted = parts.reduce((sum, layer) => sum + layer[side], 0);
+
+  // Each size was rounded to a pixel.
+  if (wanted <= room + parts.length / 2) return edits;
+
+  for (const layer of parts) {
+    const rule = layer[field];
+    const whole = rule?.mode === "relative" && rule.percent === 100;
+
+    edits.set(
+      layer.id,
+      whole
+        ? { [field]: sizingWithMode(rule, "fill") }
+        : {
+            [side]: Math.max(1, Math.round((room * layer[side]) / wanted)),
+            [field]: fixedSizing(rule),
+          },
+    );
+  }
+
+  return edits;
+}
+
 /**
  * CSS shrinks percentages that do not fit beside their siblings, and the canvas does not. Such
  * layers share the room that the others leave, as Fill for 100% and otherwise as a Fixed size.
@@ -579,59 +639,33 @@ function shrinkPercents(
   stacks: ReadonlyMap<LayerId, ReadonlySet<LayerId>>,
 ): readonly Layer[] {
   let sheet: Sheet = { version: 1, name: "", layers };
+  let byId = new Map(layers.map((layer) => [layer.id, layer]));
+  const inside = Map.groupBy(layers, (layer) => layer.parent);
+  const levels = new Map<LayerId, number>();
 
-  for (const [id, shrinkable] of stacks) {
-    const stack = sheet.layers.find((layer) => layer.id === id);
-    const direction = stack?.layout?.direction;
+  for (const [id] of stacks) {
+    const parent = byId.get(id)?.parent;
+    levels.set(id, parent == null ? 0 : (levels.get(parent) ?? 0) + 1);
+  }
 
-    if (stack === undefined || (direction !== "row" && direction !== "column")) continue;
-
-    if (stack.layout?.wrap != null) continue;
-    const side = direction === "row" ? "width" : "height";
-    const field = direction === "row" ? "widthSizing" : "heightSizing";
-
-    const children = sheet.layers.filter(
-      (layer) => layer.parent === id && layer.pins == null && !layer.hidden,
-    );
-
-    const parts = children.filter(
-      (layer) => layer[field]?.mode === "relative" && shrinkable.has(layer.id),
-    );
-
-    if (parts.length === 0) continue;
-    const gaps = (stack.layout?.gap ?? 0) * (children.length - 1);
-
-    // Nothing has measured content that fits itself, but it takes some room.
-    const others = children.reduce((sum, layer) => {
-      if (parts.includes(layer)) return sum;
-      const mode = layer[field]?.mode;
-
-      return sum + (mode === "hug" || mode === "fill" ? 1 : layer[side]);
-    }, 0);
-
-    const room = parentContentBox(stack, true)[side] - gaps - others;
-    const wanted = parts.reduce((sum, layer) => sum + layer[side], 0);
-
-    // Each size was rounded to a pixel.
-    if (wanted <= room + parts.length / 2) continue;
+  // Stacks beside each other do not change each other, so each level needs one edit of the sheet.
+  for (const [, level] of Map.groupBy(stacks, ([id]) => levels.get(id) ?? 0)) {
     const edits = new Map<LayerId, Patch>();
 
-    for (const layer of parts) {
-      const rule = layer[field];
-      const whole = rule?.mode === "relative" && rule.percent === 100;
+    for (const [id, shrinkable] of level) {
+      const stack = byId.get(id);
 
-      edits.set(
-        layer.id,
-        whole
-          ? { [field]: sizingWithMode(rule, "fill") }
-          : {
-              [side]: Math.max(1, Math.round((room * layer[side]) / wanted)),
-              [field]: fixedSizing(rule),
-            },
-      );
+      if (stack === undefined) continue;
+
+      const children = (inside.get(id) ?? []).flatMap((layer) => byId.get(layer.id) ?? []);
+
+      for (const [child, patch] of shrinkStack(stack, children, shrinkable))
+        edits.set(child, patch);
     }
 
+    if (edits.size === 0) continue;
     sheet = apply(sheet, { kind: "change", edits });
+    byId = new Map(sheet.layers.map((layer) => [layer.id, layer]));
   }
 
   return sheet.layers;
@@ -850,6 +884,7 @@ function parse(
   file: DesignFile,
   options?: HtmlImportOptions,
 ) {
+  if (readsSlowly(source)) return new HtmlImportError({ reason: slowStyles });
   const template = document.createElement("template");
   template.innerHTML = source;
 
@@ -917,6 +952,9 @@ function parse(
     parent?: Layer,
     inherited?: ImportedType,
   ): HtmlImportError | undefined {
+    // Clones, instances and drawings each add many layers for a few letters of markup.
+    if (layers.length > maxImportedLayers) return new HtmlImportError({ reason: tooManyLayers });
+
     if (element instanceof SVGSVGElement) {
       const { drawing, box } = splitDrawing(element);
 
@@ -955,8 +993,8 @@ function parse(
       const path = code ? singlePath(imported) : undefined;
       const painted = placed.fillEnabled !== false;
 
-      // Only a path can hold a background, and only copied code clips one to its outline.
-      if (placed.border !== undefined || (painted && path === undefined)) skipped = true;
+      // Only a path cannot hold a box border; an SVG group keeps its box styles.
+      if (path !== undefined && placed.border !== undefined) skipped = true;
       const { name: _name, fill: _fill, fillEnabled: _enabled, ...place } = placed;
 
       const label =
@@ -966,13 +1004,28 @@ function parse(
         ...(path === undefined
           ? svgRoot
           : { ...Struct.omit(svgRoot, ["group", "overflow"]), ...path }),
-        ...Struct.omit(place, ["id", "kind", "radius", "fillOpacity", "border", "layout"]),
+        ...Struct.omit(
+          place,
+          path === undefined
+            ? ["id", "kind", "fillOpacity", "layout"]
+            : ["id", "kind", "radius", "fillOpacity", "border", "layout"],
+        ),
         opacity: placed.opacity * svgRoot.opacity,
         hidden: placed.hidden || svgRoot.hidden,
         ...(label.trim() !== "" && { name: label }),
-        ...(painted &&
-          path !== undefined &&
-          Struct.pick(placed, ["fill", "fillEnabled", "fillOpacity", "fillStack", "fillToken"])),
+        ...(painted
+          ? {
+              ...Struct.pick(placed, [
+                "fill",
+                "fillEnabled",
+                "fillOpacity",
+                "fillBlendMode",
+                "fillStack",
+                "fillToken",
+              ]),
+              ...(path === undefined && { fillEnabled: true }),
+            }
+          : path === undefined && { fillEnabled: false }),
       };
 
       layers.push(whole);
@@ -2621,6 +2674,10 @@ export const importHtml = Effect.fn("html.import")(function* (
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
   const { skipped, failedImages, notes, unplaced } = parsed;
+  // Texts are laid out next, and the browser cannot be stopped then.
+  const problem = importProblem(parsed.layers);
+
+  if (problem !== undefined) return yield* new HtmlImportError({ reason: problem });
 
   const layers =
     unplaced.size === 0 ? parsed.layers : yield* placeMeasured(parsed.layers, unplaced);

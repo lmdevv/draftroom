@@ -12,6 +12,7 @@ import {
   Effect,
   Equal,
   Fiber,
+  Match,
   Option,
   Predicate,
   Result,
@@ -42,6 +43,8 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  canStyleLayer,
+  svgGroupIds,
   type Box,
   applyPatch,
   buildUndoPatch,
@@ -107,18 +110,22 @@ import {
 } from "@draftroom/core";
 import { saveOpenEdit, saveOpenPageEdit } from "./open-edit.ts";
 import { tokenId } from "./token-id.ts";
+import { hiddenStyles } from "./hidden-styles.ts";
 import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
+import { importProblem, maxImportedLayers, tooManyTogether } from "./import-limits.ts";
 import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
+  importClipboardSnapshot,
   importWebSnapshot,
-  isWebSnapshotMarkup,
   type SnapshotCaptureOptions,
 } from "./import-snapshot.ts";
+import { SnapshotImportError, type SnapshotImportResult } from "./snapshot-convert.ts";
+import { isWebSnapshotMarkup } from "./snapshot-sandbox.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import { combineArtboards } from "./mcp-pdf.ts";
 import { PdfFailure } from "./pdf.ts";
@@ -167,6 +174,7 @@ import {
   type FilesChanged,
 } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { hasStorageRoom } from "./storage-room.ts";
 import {
   accessEnded,
   contentToKeep,
@@ -618,7 +626,20 @@ function openNewFile(current: State, design: DesignFile) {
   );
 }
 
-function record(
+/** Save an edit as one step of the history. */
+function record(...edit: Parameters<typeof store>) {
+  const [current] = edit;
+
+  return store(...edit).pipe(
+    Effect.map((next) => {
+      const notice = saveRefused(next) ? undefined : hiddenStyles(current.sheet, next.sheet);
+
+      return notice === undefined ? next : { ...next, message: notice };
+    }),
+  );
+}
+
+function store(
   current: State,
   design: DesignFile,
   fileChange = false,
@@ -1124,14 +1145,28 @@ type ImageTarget =
     }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
-/** Say which files of a batch could not be read, or why when it was the only one. */
-function unreadableImages(failures: readonly { readonly file: string; readonly reason: string }[]) {
-  const [first] = failures;
+type ImageProblem = {
+  readonly file: string;
+  readonly reason: string;
+  /** The file is fine, but what it holds has no place in the document. */
+  readonly wasRead: boolean;
+};
 
-  return failures.length === 1 && first !== undefined
-    ? first.file + ": " + first.reason
-    : "Could not read " + failures.map(({ file }) => file).join(", ");
+/** Say which files of a batch are missing, and why when it was one or when they could be read. */
+function imageProblems(failures: readonly ImageProblem[]): string {
+  const named = failures.filter(({ wasRead }) => wasRead || failures.length === 1);
+  const unread = failures.filter((failure) => !named.includes(failure));
+
+  return [
+    ...Array.from(
+      Map.groupBy(named, ({ reason }) => reason),
+      ([reason, files]) => files.map(({ file }) => file).join(", ") + ": " + reason,
+    ),
+    ...(unread.length === 0 ? [] : ["Could not read " + unread.map(({ file }) => file).join(", ")]),
+  ].join(" ");
 }
+
+const notRead = (reason: string) => ({ kind: "failed", reason, wasRead: false }) as const;
 
 /**
  * Decode the batch before writing. The pictures land on the page they were given to, whatever
@@ -1174,7 +1209,9 @@ const placeImages = Effect.fn("document.images")(function* (
     );
   }
 
-  const failures: { readonly file: string; readonly reason: string }[] = [];
+  const failures: ImageProblem[] = [];
+  let vectorLayers = 0;
+  let vectorChars = 0;
 
   const read = yield* Effect.forEach(files, (file, index) =>
     Effect.gen(function* () {
@@ -1182,6 +1219,11 @@ const placeImages = Effect.fn("document.images")(function* (
 
       if (target.kind === "add" && (file.type === "image/svg+xml" || /\.svg$/i.test(file.name))) {
         const { layers } = yield* importSvg(yield* readFile(file), target.at, target.fresh, name);
+
+        if (vectorLayers + layers.length > maxImportedLayers)
+          return { kind: "failed", reason: tooManyTogether, wasRead: true } as const;
+        vectorChars += yield* refuseUnsavable(layers, vectorChars);
+        vectorLayers += layers.length;
         const [root, ...children] = layers;
         target.onMeasure?.(index, { width: root.width, height: root.height });
 
@@ -1206,14 +1248,16 @@ const placeImages = Effect.fn("document.images")(function* (
       } as const;
     }).pipe(
       Effect.catchTags({
-        ImageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
-        SvgImportError: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
-        StorageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
+        ImageFailure: ({ reason }) => Effect.succeed(notRead(reason)),
+        SvgImportError: ({ reason }) => Effect.succeed(notRead(reason)),
+        SnapshotImportError: ({ reason }) =>
+          Effect.succeed({ kind: "failed", reason, wasRead: true } as const),
+        StorageFailure: ({ reason }) => Effect.succeed(notRead(reason)),
       }),
       Effect.tap((result) =>
         Effect.sync(() => {
           if (result.kind !== "failed") return;
-          failures.push({ file: file.name, reason: result.reason });
+          failures.push({ file: file.name, reason: result.reason, wasRead: result.wasRead });
 
           if (target.kind === "add") target.onFail?.(index);
         }),
@@ -1236,7 +1280,7 @@ const placeImages = Effect.fn("document.images")(function* (
         const [only] = failures;
 
         if (only === undefined) return [[], current] as const;
-        const message = files.length === 1 ? only.reason : unreadableImages(failures);
+        const message = files.length === 1 ? only.reason : imageProblems(failures);
 
         return [[], { ...current, message }] as const;
       }
@@ -1246,11 +1290,12 @@ const placeImages = Effect.fn("document.images")(function* (
 
       if (target.kind === "replace") {
         const layers = editableRoots(current.sheet.layers, new Set(target.ids));
+        const svgGroups = svgGroupIds(current.sheet.layers);
 
         if (
           first.kind !== "raster" ||
           layers.length !== target.ids.length ||
-          layers.some((layer) => layer.group === true) ||
+          layers.some((layer) => !canStyleLayer(layer, svgGroups)) ||
           images.length !== 1 ||
           !sameTargetFills(before.sheet.layers, layers, target.index)
         )
@@ -1308,7 +1353,7 @@ const placeImages = Effect.fn("document.images")(function* (
       if (failures.length === 0 || saveRefused(next)) return [ids, next] as const;
       const placed = next.message === "" ? "" : next.message + " · ";
 
-      return [ids, { ...next, message: placed + unreadableImages(failures) }] as const;
+      return [ids, { ...next, message: placed + imageProblems(failures) }] as const;
     }),
   );
 });
@@ -1327,14 +1372,47 @@ function sameTargetFills(before: readonly Layer[], now: readonly Layer[], index:
   });
 }
 
-function withSnapshotOmissions(next: State, omissions: readonly string[]): State {
-  if (omissions.length === 0 || next.autosave !== "ready") return next;
+type SnapshotLosses = Pick<SnapshotImportResult, "omissions" | "copied">;
 
-  return {
-    ...next,
-    message: next.message + " · Web snapshot omitted " + omissions.join(", "),
-  };
+function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosses): State {
+  if (next.autosave !== "ready") return next;
+
+  const notes = [
+    // The desktop app says nothing about a change that it saves later.
+    ...(next.message === "" ? [] : [next.message]),
+    ...(copied === undefined
+      ? []
+      : [`Copied the first ${String(copied.elements)} of ${String(copied.total)} elements`]),
+    ...(omissions.length === 0 ? [] : ["Web snapshot omitted " + omissions.join(", ")]),
+  ];
+
+  return { ...next, message: notes.join(" · ") };
 }
+
+/**
+ * What cannot be saved would be gone after the next reload.
+ *
+ * @param before - Letters of the files before this one that are not saved yet.
+ * @returns Letters that these layers take.
+ */
+const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[], before: number = 0) {
+  const problem = importProblem(layers);
+
+  if (problem !== undefined) return yield* new SnapshotImportError({ reason: problem });
+  const { localFileOpen } = yield* SubscriptionRef.get(state);
+
+  const chars = JSON.stringify(layers).length;
+
+  if (!localFileOpen || hasStorageRoom(before + chars)) return chars;
+
+  return yield* new SnapshotImportError({
+    reason:
+      before > 0
+        ? "This browser has no room left to save this file too."
+        : "This browser has no room left to save this. Nothing was added. " +
+          "Use a smaller part or delete files you no longer need.",
+  });
+});
 
 const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   source: string | File,
@@ -1344,6 +1422,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
   const imported = yield* importWebSnapshot(html, options, fresh);
+  yield* refuseUnsavable(imported.layers);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -1354,7 +1433,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
         return yield* new StaleDocument();
       const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-      return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+      return [imported.root, withSnapshotOmissions(next, imported)] as const;
     }),
   );
 });
@@ -1381,6 +1460,7 @@ const paste = Effect.fn("document.paste")(function* (
         : { viewportWidth: defaultSnapshotViewportWidth, origin, name: fileName };
 
     const imported = yield* importWebSnapshot(html, options, fresh);
+    yield* refuseUnsavable(imported.layers);
 
     return yield* SubscriptionRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
@@ -1391,7 +1471,7 @@ const paste = Effect.fn("document.paste")(function* (
           return yield* new StaleDocument();
         const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-        return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+        return [imported.root, withSnapshotOmissions(next, imported)] as const;
       }),
     );
   }
@@ -1415,6 +1495,7 @@ const paste = Effect.fn("document.paste")(function* (
         { images },
       );
 
+      yield* refuseUnsavable(layers);
       const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
 
@@ -1554,18 +1635,45 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
 ) {
   const target = yield* SubscriptionRef.get(state);
 
-  const imported =
-    input.format === "figma"
-      ? yield* figmaLayers(input.text, fresh)
-      : {
-          layers: yield* decodeLayers(input.text),
-          omissions: [],
+  const imported = yield* Match.value(input.format).pipe(
+    Match.when("figma", () => figmaLayers(input.text, fresh)),
+    Match.when("snapshot", () =>
+      importClipboardSnapshot(input.text, fresh).pipe(
+        Effect.tap(({ layers }) => refuseUnsavable(layers)),
+        Effect.map(({ layers, omissions, copied }) => ({
+          layers,
+          omissions,
+          ...(copied !== undefined && { copied }),
           missingImages: noMissingImages,
-          fileKey: null,
-        };
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+    Match.orElse(() =>
+      decodeLayers(input.text).pipe(
+        Effect.map((layers) => ({
+          layers,
+          omissions: noOmissions,
+          missingImages: noMissingImages,
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+  );
 
   const placed = placeBranches(imported.layers, scene, selection, view, fresh);
-  const { layers, roots, before } = placed;
+  const { roots, before } = placed;
+
+  // The lines of a page are one pixel wide, and between two pixels they would blur.
+  const layers =
+    input.format === "snapshot"
+      ? placed.layers.map((layer) =>
+          roots.includes(layer.id)
+            ? { ...layer, x: Math.round(layer.x), y: Math.round(layer.y) }
+            : layer,
+        )
+      : placed.layers;
+
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -1582,7 +1690,12 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
       const next = yield* runCommand(current, { kind: "add", layers, before });
       const outcome: PasteOutcome = { roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      const updated =
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported)
+          : withOmissions(next, imported.omissions);
+
+      return [outcome, updated] as const;
     }),
   );
 });
@@ -1616,11 +1729,30 @@ const targetSource = Effect.fn("document.targetSource")(function* (
     return imported;
   }
 
+  if (input.format === "snapshot") {
+    const imported = yield* importClipboardSnapshot(input.text, fresh);
+    yield* refuseUnsavable(imported.layers);
+
+    if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
+      return yield* new PasteSourceError({
+        reason: "Cannot paste protected snapshot layers here.",
+      });
+
+    return {
+      layers: imported.layers,
+      omissions: imported.omissions,
+      ...(imported.copied !== undefined && { copied: imported.copied }),
+      missingImages: noMissingImages,
+      fileKey: noFileKey,
+    };
+  }
+
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
   const markup = jsxToHtml(input.text) ?? input.text;
   const images = yield* resolveHtmlRemoteImages(markup);
   const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
+  yield* refuseUnsavable(imported.layers);
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
@@ -1682,7 +1814,12 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
 
       const outcome: PasteOutcome = { roots: result.roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      return [
+        outcome,
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported)
+          : withOmissions(next, imported.omissions),
+      ] as const;
     }),
   );
 });
@@ -2401,6 +2538,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           PasteTargetError: (error) => report(error.reason),
           HtmlImportError: (error) => report(error.reason),
@@ -2410,13 +2549,19 @@ export const session = {
       ),
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
-  copyStyles: (layer: Layer) =>
-    copySnapshot(
+  copyStyles: (layer: Layer) => {
+    const source =
+      layer.group === true && layer.fillEnabled === undefined
+        ? { ...layer, fillEnabled: false }
+        : layer;
+
+    return copySnapshot(
       SubscriptionRef.get(state).pipe(
-        Effect.flatMap((current) => encodeStyles(layer, documentIdOf(current))),
+        Effect.flatMap((current) => encodeStyles(source, documentIdOf(current))),
       ),
       "styles",
-    ),
+    );
+  },
   copyTheme: () =>
     Effect.runPromise(
       SubscriptionRef.get(state).pipe(
@@ -2470,6 +2615,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),
         }),

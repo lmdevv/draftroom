@@ -39,6 +39,7 @@ import {
   storedModes,
 } from "./collab-lost-links.ts";
 import { colorPlaces } from "./color-places.ts";
+import { svgGroupsAmong, svgGroupTokenProperties } from "./svg-group.ts";
 import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
 import {
   applyStyleOp,
@@ -919,6 +920,7 @@ const layerFieldReaders: LayerFieldReaders = {
   blendMode: (f) =>
     f.blendMode === undefined ? undefined : { field: "blendMode", value: f.blendMode },
   group: (f) => (f.group === undefined ? undefined : { field: "group", value: f.group }),
+  drawing: (f) => (f.drawing === undefined ? undefined : { field: "drawing", value: f.drawing }),
   pins: (f) => (f.pins === undefined ? undefined : { field: "pins", value: f.pins }),
   layout: (f) => (f.layout === undefined ? undefined : { field: "layout", value: f.layout }),
   gridCell: (f) =>
@@ -1060,6 +1062,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, blendMode: set.value };
     case "group":
       return { ...fields, group: set.value };
+    case "drawing":
+      return { ...fields, drawing: set.value };
     case "pins":
       return { ...fields, pins: set.value };
     case "layout":
@@ -2220,6 +2224,17 @@ function withLostTokens(replica: Replica): DesignFile {
     colorTokens[token.id] = { ...token, alive: true };
 
   return normalizeReplica({ ...replica, colorTokens });
+}
+
+const recordFields = (record: LayerRecord) => record.fields;
+
+/** The SVGs among the live layers of a room. */
+export function replicaSvgGroupIds(replica: Replica): ReadonlySet<LayerId> {
+  const live = Object.values(replica.layers).filter(
+    (record) => record.alive && replica.pages[record.pageId]?.alive === true,
+  );
+
+  return svgGroupsAmong(live, recordFields);
 }
 
 /**
@@ -3497,6 +3512,7 @@ const nonFrameKeys = [
   "layoutGuides",
   "overflow",
   "group",
+  "drawing",
   "themeMode",
   "breakpoints",
   "activeBreakpoint",
@@ -3523,11 +3539,6 @@ const nonTextKeys = [
 ] as const;
 
 const groupKeys = [
-  "fillToken",
-  "fillBlendMode",
-  "fillStack",
-  "shadows",
-  "shadowType",
   "themeMode",
   "breakpoints",
   "activeBreakpoint",
@@ -3604,17 +3615,18 @@ function sanitizeLayerFields(
     layer = omitLayerKeys(layer, groupKeys);
 
     if (layer.tokenBindings !== undefined) {
-      const opacityBinding = layer.tokenBindings.opacity;
+      const cleaned = { ...layer.tokenBindings };
+
+      for (const prop of tokenBindingProperties)
+        if (!svgGroupTokenProperties.has(prop)) delete cleaned[prop];
 
       layer =
-        opacityBinding === undefined
+        Object.keys(cleaned).length === 0
           ? Struct.omit(layer, ["tokenBindings"])
-          : { ...layer, tokenBindings: { opacity: opacityBinding } };
+          : { ...layer, tokenBindings: cleaned };
     }
-
-    if (!Predicate.isString(layer.fill)) layer = { ...layer, fill: "#000000" };
-
-    if (!Predicate.isNumber(layer.radius)) layer = { ...layer, radius: 0 };
+  } else if (layer.drawing !== undefined) {
+    layer = Struct.omit(layer, ["drawing"]);
   }
 
   if (!Predicate.isNumber(layer.radius) && layer.kind !== "Frame" && layer.kind !== "Rectangle") {

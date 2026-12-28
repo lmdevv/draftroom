@@ -1,0 +1,259 @@
+{
+  "clip": {
+    "version": 2,
+    "name": "Untitled",
+    "activePageId": "canvas",
+    "pages": [
+      {
+        "id": "canvas",
+        "name": "Canvas",
+        "layers": [
+          {
+            "group": true,
+            "overflow": "hidden",
+            "id": "6c96b36b-8d04-4aaa-a93b-95ab125f4cb0",
+            "parent": null,
+            "kind": "Frame",
+            "name": "SVG",
+            "x": -70,
+            "y": -60,
+            "width": 140,
+            "height": 120,
+            "rotation": 0,
+            "fill": "#ffffff",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          },
+          {
+            "group": true,
+            "overflow": "hidden",
+            "id": "dd16cdd8-c39b-4e31-98ac-6bd7cd76c439",
+            "parent": "6c96b36b-8d04-4aaa-a93b-95ab125f4cb0",
+            "kind": "Frame",
+            "name": "Group",
+            "x": 10,
+            "y": 10,
+            "width": 100,
+            "height": 80,
+            "rotation": 0,
+            "fill": "#ffffff",
+            "opacity": 1,
+            "radius": 24,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          },
+          {
+            "fillEnabled": true,
+            "fillOpacity": 1,
+            "border": {
+              "width": 1,
+              "color": "#000000",
+              "opacity": 1,
+              "enabled": false,
+              "placement": "center"
+            },
+            "id": "026325ca-380f-4975-8634-c8e8d3117442",
+            "parent": "dd16cdd8-c39b-4e31-98ac-6bd7cd76c439",
+            "path": {
+              "width": 100,
+              "height": 100,
+              "closed": true,
+              "nodes": [
+                {
+                  "x": 0,
+                  "y": 0
+                },
+                {
+                  "x": 100,
+                  "y": 50
+                },
+                {
+                  "x": 0,
+                  "y": 100
+                }
+              ],
+              "fillRule": "nonzero",
+              "lineCap": "butt",
+              "lineJoin": "miter"
+            },
+            "kind": "Path",
+            "name": "Path",
+            "x": 10,
+            "y": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0,
+            "fill": "#0f766e",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          },
+          {
+            "fillEnabled": true,
+            "fillOpacity": 1,
+            "border": {
+              "width": 1,
+              "color": "#000000",
+              "opacity": 1,
+              "enabled": false,
+              "placement": "center"
+            },
+            "id": "c35aa8b2-956a-4a2f-93a7-05f6ed7cd095",
+            "parent": "dd16cdd8-c39b-4e31-98ac-6bd7cd76c439",
+            "path": {
+              "width": 140,
+              "height": 120,
+              "closed": true,
+              "nodes": [
+                {
+                  "x": 0,
+                  "y": 0
+                },
+                {
+                  "x": 140,
+                  "y": 0
+                },
+                {
+                  "x": 140,
+                  "y": 120
+                },
+                {
+                  "x": 0,
+                  "y": 120
+                }
+              ],
+              "fillRule": "nonzero",
+              "lineCap": "butt",
+              "lineJoin": "miter"
+            },
+            "kind": "Path",
+            "name": "Path",
+            "x": -10,
+            "y": -10,
+            "width": 140,
+            "height": 120,
+            "rotation": 0,
+            "fill": "#f59e0b",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          }
+        ]
+      }
+    ]
+  },
+  "penGrouped": {
+    "version": 2,
+    "name": "Untitled",
+    "activePageId": "canvas",
+    "pages": [
+      {
+        "id": "canvas",
+        "name": "Canvas",
+        "layers": [
+          {
+            "group": true,
+            "pins": null,
+            "overflow": "visible",
+            "id": "af8bc9d3-c144-4a46-b72a-01839a105856",
+            "parent": null,
+            "kind": "Frame",
+            "name": "Group",
+            "x": -230,
+            "y": -261,
+            "width": 300,
+            "height": 120,
+            "rotation": 0,
+            "fill": "#ffffff",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          },
+          {
+            "fillEnabled": false,
+            "border": {
+              "width": 2,
+              "color": "#242333",
+              "placement": "center"
+            },
+            "id": "2daf1963-d1d7-41c0-bf0f-a43598bf6efd",
+            "parent": "af8bc9d3-c144-4a46-b72a-01839a105856",
+            "path": {
+              "width": 100,
+              "height": 120,
+              "closed": false,
+              "nodes": [
+                {
+                  "x": 0,
+                  "y": 0
+                },
+                {
+                  "x": 100,
+                  "y": 80
+                },
+                {
+                  "x": 20,
+                  "y": 120
+                }
+              ]
+            },
+            "kind": "Path",
+            "name": "Path",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 120,
+            "rotation": 0,
+            "fill": "#9d9bff",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          },
+          {
+            "id": "4b3a05db-8438-420b-b084-30ec99139f69",
+            "parent": "af8bc9d3-c144-4a46-b72a-01839a105856",
+            "kind": "Rectangle",
+            "name": "Rectangle",
+            "x": 200,
+            "y": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0,
+            "fill": "#dddddd",
+            "opacity": 1,
+            "radius": 0,
+            "text": "Text",
+            "fontSize": 28,
+            "bold": false,
+            "hidden": false,
+            "locked": false
+          }
+        ]
+      }
+    ]
+  }
+}

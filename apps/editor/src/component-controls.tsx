@@ -498,7 +498,8 @@ export function InstanceInspectorHeader({
 export function ComponentControls({ design, scene, layer, focusLayer }: Controls): ReactNode {
   const [error, setError] = useState<string>();
 
-  if (layer === undefined || layer.group === true) return null;
+  if (layer === undefined || (layer.group === true && layer.sourceNodeId === undefined))
+    return null;
 
   if (layer.kind !== "Frame" && !layer.sourceNodeId) return null;
   const all = design.pages.flatMap((page) => page.layers);

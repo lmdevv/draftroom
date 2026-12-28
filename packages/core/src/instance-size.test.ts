@@ -512,7 +512,7 @@ describe("instance own size", () => {
       const start = yield* baseDesign;
       const room = designToReplica(start);
       assert.isFalse(hasInstanceSizeOverrides(room));
-      assert.strictEqual(ROOM_VERSION, instanceSizeVersion);
+      assert.isAtLeast(ROOM_VERSION, instanceSizeVersion);
 
       // Alice resizes instA width; Bob concurrently resizes instA height.
       const alicePatch = diffReplica(room, patch(start, instA, { width: 320 }), op("alice", 1));

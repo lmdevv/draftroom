@@ -588,8 +588,6 @@ export function validColorLinks(
 ): boolean {
   if (!hasColorLinks(layer)) return true;
 
-  if (layer.group === true) return false;
-
   if (layer.fillToken !== undefined) {
     if (!Predicate.isString(layer.fill)) return false;
 
@@ -790,7 +788,6 @@ export function followColorLinkFields(
 ): ColorLinkFields {
   if (!hasColorLinks(layer)) return layer;
 
-  if (layer.group === true) return withoutShaderLinks(stripColorLinkFields(layer, false));
   const next = reviseColorLinkFields(layer, follower(tokens, mode, lost));
 
   return hasShaderLinks(next) ? followShaderTokens(next, tokens, mode, lost) : next;
@@ -862,9 +859,6 @@ export function releaseColorLinks<Target extends ColorLinkFields>(
   release: LinkRelease,
 ): Target | Omit<Target, "fillToken"> {
   if (!hasColorLinks(layer)) return layer;
-
-  if (layer.group === true)
-    return mergeColorLinkFields(layer, withoutShaderLinks(stripColorLinkFields(layer, false)));
 
   return reviseColorLinkFields(layer, releaser(release));
 }
@@ -975,8 +969,6 @@ export function keepColorLinks(
   keeps: (color: string, token: ColorTokenId, isShader: boolean) => boolean,
 ): Layer {
   if (!hasColorLinks(layer)) return layer;
-
-  if (layer.group === true) return withoutColorLinks(layer);
 
   const next = reviseColorLinkFields(layer, (color, id, isShader) => ({
     color,
