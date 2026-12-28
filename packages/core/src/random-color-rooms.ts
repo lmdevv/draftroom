@@ -53,7 +53,7 @@ import {
   SyncPatch,
 } from "./index.ts";
 import { layerModes } from "./model.ts";
-import { RoomVersion } from "./room-version.ts";
+import { CONTENT_SLOTS_ROOM_VERSION, RoomVersion, svgPanelsVersion } from "./room-version.ts";
 import type { Random } from "./random-layers.ts";
 import { trackWrites } from "./random-room-writes.ts";
 import { setShaderColorSlot, shaderColorSlotValue } from "./shaders.ts";
@@ -425,8 +425,43 @@ function withNotes(file: DesignFile): DesignFile {
   return changePage(aliased, { kind: "select", id: file.activePageId });
 }
 
-/** A component with every kind of color, a variant and a slot, used on its own and nested. */
-export function startColorRoom(withSlot: boolean): DesignFile {
+/** An SVG with a fill and extra fills of its own. */
+function startIcon(parent: LayerId): readonly Layer[] {
+  const icon: Layer = {
+    ...newLayer(id("icon"), "Frame", { x: 20, y: 200, width: 60, height: 60 }, parent),
+    group: true,
+    fill: "#112233",
+    fillEnabled: true,
+    fillStack: { above: [extraPaint("#445566")], below: [extraPaint("#778899")] },
+    border: { width: 2, color: "#abcdef" },
+    outline: { width: 3, color: "#654321" },
+    shadows: [addedShadow(4, "#101010")],
+  };
+
+  const glyph: Layer = {
+    ...newLayer(id("glyph"), "Path", { x: 5, y: 5, width: 40, height: 40 }, icon.id),
+    fill: "#aa0011",
+    path: {
+      width: 40,
+      height: 40,
+      closed: true,
+      nodes: [
+        { x: 0, y: 0 },
+        { x: 40, y: 0 },
+        { x: 20, y: 40 },
+      ],
+    },
+  };
+
+  return [icon, glyph];
+}
+
+/**
+ * A component with every kind of color, a variant, a slot and an SVG, used on its own and nested.
+ *
+ * @param oldest - The oldest app in the room. It leaves out what this one cannot open.
+ */
+export function startColorRoom(oldest = ROOM_VERSION): DesignFile {
   const box = { x: 10, y: 10, width: 120, height: 60 };
   const frame = { x: 0, y: 0, width: 300, height: 300 };
   const inCard = (name: string, kind: Layer["kind"]) => newLayer(id(name), kind, box, id("card"));
@@ -485,6 +520,7 @@ export function startColorRoom(withSlot: boolean): DesignFile {
       runs: [{ start: 0, end: 4, color: "#404040" }],
     },
     newLayer(id("slot"), "Frame", box, id("card")),
+    ...(oldest >= svgPanelsVersion ? startIcon(id("card")) : []),
   ];
 
   const start = fromSheet({
@@ -504,7 +540,9 @@ export function startColorRoom(withSlot: boolean): DesignFile {
 
   const commands: readonly ComponentCommand[] = [
     { kind: "promote", id: id("card") },
-    ...(withSlot ? [{ kind: "setContentSlot", id: id("slot"), name: "children" } as const] : []),
+    ...(oldest >= CONTENT_SLOTS_ROOM_VERSION
+      ? [{ kind: "setContentSlot", id: id("slot"), name: "children" } as const]
+      : []),
     {
       kind: "variant",
       id: id("compact"),
@@ -1302,11 +1340,11 @@ export function runColorRoom(
 ): ColorRoomReport {
   const oldest = members.reduce(
     (least, { version }) => (version < least ? version : least),
-    colorLinkVersion,
+    ROOM_VERSION,
   );
 
   const edits = new Map<string, number>();
-  let server = designToReplica(linkSome(startColorRoom(oldest >= 6), random, oldest));
+  let server = designToReplica(linkSome(startColorRoom(oldest), random, oldest));
   let local = normalizeReplica(server);
   // The room as a server has it that starts again from a saved copy and the patches since.
   let onDisk = reloaded(server);

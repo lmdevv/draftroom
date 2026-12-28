@@ -118,7 +118,7 @@ function recoloredRoom(style: Partial<Layer> = { fill: "#112233", fillToken: ink
 
 describe("the color beside a link in a room", () => {
   it("does not come back on instances when the token is deleted after a recolor or a mode switch", () => {
-    const start = startColorRoom(true);
+    const start = startColorRoom();
     const part = LayerId.make("solid");
 
     const linked = reviseLayers(start, (layer) =>
@@ -398,7 +398,7 @@ describe("a deletion while someone else edits", () => {
     const host = LayerId.make("host");
 
     const start = designToReplica(
-      reviseLayers(startColorRoom(true), (layer) =>
+      reviseLayers(startColorRoom(), (layer) =>
         layer.id === part ? { ...layer, fill: "#112233", fillToken: ink } : layer,
       ),
     );
@@ -825,7 +825,7 @@ describe("the place of a link that comes back", () => {
   });
 
   it("tells a fill above the main one from an equal one below in an override", () => {
-    const base = designToReplica(startColorRoom(true));
+    const base = designToReplica(startColorRoom());
     const target = solidInOne(base)?.id;
     assert.isDefined(target);
     const linked = extra({ fill: "#112233", fillToken: ink });
@@ -853,7 +853,7 @@ describe("the place of a link that comes back", () => {
 
   it("finds both of two equal extra fills in an override whose tokens went together", () => {
     const sea = ColorTokenId.make("sea");
-    const base = designToReplica(startColorRoom(true));
+    const base = designToReplica(startColorRoom());
     const target = solidInOne(base)?.id;
     assert.isDefined(target);
 
@@ -1125,7 +1125,7 @@ describe("instances of a component when a deleted token returns", () => {
 
   const beginInstance = () => {
     const start = designToReplica(
-      reviseLayers(startColorRoom(true), (layer) =>
+      reviseLayers(startColorRoom(), (layer) =>
         layer.id === part
           ? { ...layer, border: { width: 2, color: "#112233", colorToken: ink } }
           : layer,
