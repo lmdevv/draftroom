@@ -4,7 +4,10 @@
  *
  *   pnpm --filter @draftroom/editor build
  *   pnpm --filter @draftroom/editor measure:edits [--count 5000] [--tree flat] [--edit move]
- *     [--runs 5] [--room] [--profile <folder>]
+ *     [--runs 5] [--room] [--profile <folder>] [--linked]
+ *
+ * `--linked` gives every rectangle the same color token and also measures token edits and the
+ * nudge after them. In a room it reads a second person's page for each edit as well.
  *
  * `busy` is the main-thread time from the last input event until the page is idle again, so it
  * holds saving and rendering whether they run at once or later. `script` is its JavaScript part.
@@ -14,6 +17,7 @@ import { parseArgs } from "node:util";
 import { chromium, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { Effect, Redacted } from "effect";
 import {
+  ColorTokenId,
   fromSheet,
   LayerId,
   newLayer,
@@ -36,7 +40,9 @@ type Tree = (typeof trees)[number];
 // Moving comes last, because a dropped layer may cover one that a later edit has to click.
 const editNames = ["nudge", "resize", "color", "text", "move"] as const;
 
-type EditName = (typeof editNames)[number];
+const tokenEditNames = ["nudge", "recolor", "recolor-nudge", "delete", "delete-nudge"] as const;
+
+type EditName = (typeof editNames)[number] | (typeof tokenEditNames)[number];
 
 const { values: options } = parseArgs({
   // pnpm passes the separator on.
@@ -47,6 +53,7 @@ const { values: options } = parseArgs({
     edit: { type: "string", multiple: true },
     runs: { type: "string", default: "5" },
     room: { type: "boolean", default: false },
+    linked: { type: "boolean", default: false },
     profile: { type: "string" },
   },
 });
@@ -128,7 +135,21 @@ function nested(count: number): Layer[] {
 function file(tree: Tree, count: number): DesignFile {
   const layers = tree === "flat" ? flat(count) : nested(count);
 
-  return fromSheet({ version: 1, name: tree + " " + String(count), layers });
+  const plain = fromSheet({ version: 1, name: tree + " " + String(count), layers });
+
+  if (!options.linked) return plain;
+  const brand = ColorTokenId.make("brand");
+  const [page] = plain.pages;
+
+  const linked = page.layers.map((layer) =>
+    layer.kind === "Rectangle" ? { ...layer, fill: "#2563eb", fillToken: brand } : layer,
+  );
+
+  return {
+    ...plain,
+    pages: [{ ...page, layers: linked }],
+    colorTokens: [{ id: brand, name: "Brand", value: "#2563eb" }],
+  };
 }
 
 type Reading = { readonly busy: number; readonly script: number };
@@ -171,6 +192,17 @@ async function select(page: Page, id: string) {
   await page.keyboard.up("Control");
 }
 
+async function openToken(page: Page) {
+  await page.getByRole("button", { name: /^Edit (fill|color) token$/ }).click();
+}
+
+async function recolor(page: Page, run: number) {
+  await openToken(page);
+  const field = page.getByLabel("Token hex");
+  await field.fill("#e1" + String(10 + run) + "48");
+  await field.press("Enter");
+}
+
 /**
  * Do everything up to the event that commits the edit.
  *
@@ -179,7 +211,13 @@ async function select(page: Page, id: string) {
 async function prepare(page: Page, name: EditName, run: number): Promise<() => Promise<void>> {
   // Layers 3, 13, 23 and so on are the texts.
   const id = "layer-" + String(name === "text" ? 3 + run * 10 : 5 + run * 10);
-  await select(page, id);
+
+  const pick = () =>
+    options.linked
+      ? page.getByRole("button", { name: "Layer " + String(4 + run), exact: true }).click()
+      : select(page, id);
+
+  await pick();
 
   switch (name) {
     case "move": {
@@ -214,6 +252,34 @@ async function prepare(page: Page, name: EditName, run: number): Promise<() => P
 
       return () => field.blur();
     }
+
+    case "recolor": {
+      await recolor(page, run);
+
+      return () => page.getByRole("button", { name: "Save token" }).click();
+    }
+
+    case "recolor-nudge": {
+      await recolor(page, 40 + run);
+      await page.getByRole("button", { name: "Save token" }).click();
+      await pick();
+
+      return () => page.keyboard.press("ArrowRight");
+    }
+
+    case "delete": {
+      await openToken(page);
+
+      return () => page.getByRole("button", { name: "Delete color token" }).click();
+    }
+
+    case "delete-nudge": {
+      await openToken(page);
+      await page.getByRole("button", { name: "Delete color token" }).click();
+      await pick();
+
+      return () => page.keyboard.press("ArrowRight");
+    }
   }
 
   return name satisfies never;
@@ -225,14 +291,28 @@ function median(values: readonly number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? Number.NaN;
 }
 
+type Peer = { readonly page: Page; readonly cdp: CDPSession };
+
+type Readings = { readonly own: Reading; readonly peer?: Reading };
+
+const spent = (before: Reading, after: Reading): Reading => ({
+  busy: after.busy - before.busy,
+  script: after.script - before.script,
+});
+
+/** Steps to take back, so that the next run finds the token again. */
+const undoSteps = { delete: 1, "delete-nudge": 2 } as const;
+
 /** Make one edit. Later runs work on a file that has some history. */
 async function measureOnce(
   page: Page,
   cdp: CDPSession,
   { name, run, profile }: { name: EditName; run: number; profile: string | undefined },
-): Promise<Reading> {
+  peer: Peer | undefined,
+): Promise<Readings> {
   const commit = await prepare(page, name, run);
   const before = await settle(page, cdp);
+  const peerBefore = peer === undefined ? undefined : await settle(peer.page, peer.cdp);
 
   if (profile !== undefined) await cdp.send("Profiler.start");
   await commit();
@@ -241,10 +321,23 @@ async function measureOnce(
   if (profile !== undefined)
     await writeE2eText(profile, JSON.stringify((await cdp.send("Profiler.stop")).profile));
 
-  if (await page.getByLabel("Undo", { exact: true }).isDisabled())
-    throw new Error(name + " did not change the document");
+  const peerAfter = peer === undefined ? undefined : await settle(peer.page, peer.cdp);
+  const undo = page.getByLabel("Undo", { exact: true });
 
-  return { busy: after.busy - before.busy, script: after.script - before.script };
+  if (await undo.isDisabled()) throw new Error(name + " did not change the document");
+
+  if (name === "delete" || name === "delete-nudge") {
+    await undo.click();
+
+    if (undoSteps[name] === 2) await undo.click();
+    await settle(page, cdp);
+  }
+
+  return {
+    own: spent(before, after),
+    ...(peerBefore !== undefined &&
+      peerAfter !== undefined && { peer: spent(peerBefore, peerAfter) }),
+  };
 }
 
 /** Run the jobs one after another, because two at once would disturb each other. */
@@ -252,7 +345,29 @@ function inTurn<Item, Result>(items: readonly Item[], job: (item: Item) => Promi
   return Effect.runPromise(Effect.forEach(items, (item) => Effect.promise(() => job(item))));
 }
 
-async function measure(page: Page, label: string, names: readonly EditName[], runs: number) {
+function report(label: string, name: string, readings: readonly Reading[]) {
+  const busy = readings.map((reading) => reading.busy);
+  const script = readings.map((reading) => reading.script);
+
+  console.log(
+    [
+      label.padEnd(18),
+      name.padEnd(options.linked ? 20 : 7),
+      "busy " + median(busy).toFixed(0).padStart(5) + " ms",
+      "script " + median(script).toFixed(0).padStart(5) + " ms",
+      "(busy " + Math.min(...busy).toFixed(0) + "–" + Math.max(...busy).toFixed(0) + ")",
+    ].join("  "),
+  );
+}
+
+type Job = {
+  readonly label: string;
+  readonly names: readonly EditName[];
+  readonly runs: number;
+  readonly peerPage?: Page | undefined;
+};
+
+async function measure(page: Page, { label, names, runs, peerPage }: Job) {
   const cdp = await page.context().newCDPSession(page);
   const folder = options.profile;
   await cdp.send("Performance.enable");
@@ -264,35 +379,42 @@ async function measure(page: Page, label: string, names: readonly EditName[], ru
   }
 
   await settle(page, cdp);
+  let peer: Peer | undefined;
+
+  if (peerPage !== undefined) {
+    peer = { page: peerPage, cdp: await peerPage.context().newCDPSession(peerPage) };
+    await peer.cdp.send("Performance.enable");
+  }
 
   await inTurn(names, async (name) => {
     const all = await inTurn(
       Array.from({ length: runs + 1 }, (_, run) => run),
       (run) =>
-        measureOnce(page, cdp, {
-          name,
-          run,
-          profile:
-            folder !== undefined && run === runs
-              ? join(folder, label.replaceAll(" ", "-") + "-" + name + ".cpuprofile")
-              : undefined,
-        }),
+        measureOnce(
+          page,
+          cdp,
+          {
+            name,
+            run,
+            profile:
+              folder !== undefined && run === runs
+                ? join(folder, label.replaceAll(" ", "-") + "-" + name + ".cpuprofile")
+                : undefined,
+          },
+          peer,
+        ),
     );
 
     // The first run warms the code up.
     const readings = all.slice(1);
-    const busy = readings.map((reading) => reading.busy);
-    const script = readings.map((reading) => reading.script);
-
-    console.log(
-      [
-        label.padEnd(18),
-        name.padEnd(7),
-        "busy " + median(busy).toFixed(0).padStart(5) + " ms",
-        "script " + median(script).toFixed(0).padStart(5) + " ms",
-        "(busy " + Math.min(...busy).toFixed(0) + "–" + Math.max(...busy).toFixed(0) + ")",
-      ].join("  "),
+    report(
+      label,
+      name,
+      readings.map(({ own }) => own),
     );
+    const seen = readings.flatMap((reading) => reading.peer ?? []);
+
+    if (seen.length > 0) report(label, name + " (peer)", seen);
   });
 }
 
@@ -310,12 +432,13 @@ async function openLocal(browser: Browser, url: string, design: DesignFile) {
   return page;
 }
 
+/** Open one room for one person, or for two with `--linked`. */
 async function openRoom(
   browser: Browser,
   url: string,
   server: CollabServer,
   design: DesignFile,
-): Promise<Page> {
+): Promise<readonly Page[]> {
   const room = await server.createRoom({ design });
 
   const params = new URLSearchParams({
@@ -326,11 +449,13 @@ async function openRoom(
     color: "#6346ed",
   });
 
-  const page = await browser.newPage({ viewport });
-  await page.goto(url + "/#" + params.toString());
-  await page.locator('[data-collab-status="synced"]').waitFor();
+  return inTurn(options.linked ? [1, 2] : [1], async () => {
+    const page = await browser.newPage({ viewport });
+    await page.goto(url + "/#" + params.toString());
+    await page.locator('[data-collab-status="synced"]').waitFor();
 
-  return page;
+    return page;
+  });
 }
 
 function chosen<Name extends string>(all: readonly Name[], picked: readonly string[] | undefined) {
@@ -340,7 +465,11 @@ function chosen<Name extends string>(all: readonly Name[], picked: readonly stri
 async function main() {
   const runs = Number(options.runs);
   const counts = (options.count ?? ["100", "1000", "5000"]).map(Number);
-  const names = chosen(editNames, options.edit);
+
+  const names: readonly EditName[] = options.linked
+    ? chosen(tokenEditNames, options.edit)
+    : chosen(editNames, options.edit);
+
   const editor = await startStaticEditorServer();
   const db = await createE2eDb();
   const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: db.dbPath });
@@ -354,14 +483,17 @@ async function main() {
     await inTurn(files, async ({ tree, count }) => {
       const design = file(tree, count);
 
-      const page = options.room
+      const [page, peerPage] = options.room
         ? await openRoom(browser, editor.url, server, design)
-        : await openLocal(browser, editor.url, design);
+        : [await openLocal(browser, editor.url, design)];
+
+      if (page === undefined) throw new Error("Expected a page");
 
       await page.locator('[data-testid="canvas"] [data-id="layer-5"]').waitFor();
       await page.keyboard.press("Shift+1");
       const label = [tree, String(count), ...(options.room ? ["room"] : [])].join(" ");
-      await measure(page, label, names, runs);
+      await measure(page, { label, names, runs, peerPage });
+      await peerPage?.close();
       await page.close();
     });
   } finally {
