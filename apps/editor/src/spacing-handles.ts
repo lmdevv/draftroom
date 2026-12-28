@@ -1,5 +1,5 @@
 import { Struct } from "effect";
-import type { Layer, Point } from "@draftroom/core";
+import { effectiveStackGap, type Layer, type Point } from "@draftroom/core";
 import { drawnFlow } from "./flow-insertion.ts";
 import { paddingBox, type Scene } from "./geometry.ts";
 
@@ -209,6 +209,7 @@ export function spacingControls(
 
   const row = layout.direction === "row";
   const wrapped = layout.wrap?.enabled === true;
+  const shownGap = effectiveStackGap(frame, scene.children.get(frame.id) ?? []);
   const lines = groupLines(flowChildren, row, wrapped);
   let gapIndex = 0;
 
@@ -238,7 +239,7 @@ export function spacingControls(
             height: Math.max(0, bottom - top),
           },
           label: "Gap",
-          value: layout.gap,
+          value: shownGap,
         });
       } else {
         const startY = first.y + first.height;
@@ -259,7 +260,7 @@ export function spacingControls(
             height: Math.abs(endY - startY),
           },
           label: "Gap",
-          value: layout.gap,
+          value: shownGap,
         });
       }
     }

@@ -501,7 +501,8 @@ test("pastes binary fig-kiwi clipboard (zstd + worker) with instances, vectors, 
   await expect(layer(page, "MaskedDot")).toHaveCount(0);
   await expect(button(page, "MaskedDot")).toBeVisible();
 
-  await expect(status(page)).toContainText("negative spacing");
+  await expect(status(page)).not.toContainText("negative spacing");
+  await expect(layer(page, "RichHeadline")).toHaveCSS("margin-top", "-6px");
   await expect(status(page)).toContainText("arbitrary dash lengths");
   await expect(status(page)).toContainText("glass effects");
   await expect(status(page)).toContainText("noise");
@@ -723,4 +724,100 @@ test("fetches missing Figma images via token dialog without persisting the token
   // Undo reverts the fetched image fill cleanly in one step.
   await button(page, "Undo").click();
   await expect(photo).toHaveCSS("background-image", "none");
+});
+
+test("negative gap from Figma stays overlapping, editable in the Gap field, and identical in copied code", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const stack = {
+    type: "FRAME",
+    name: "AvatarStack",
+    width: 120,
+    height: 48,
+    layoutMode: "HORIZONTAL",
+    layoutSizingHorizontal: "HUG",
+    layoutSizingVertical: "HUG",
+    itemSpacing: -12,
+    padding: 4,
+    fills: [{ type: "SOLID", color: { r: 0.96, g: 0.97, b: 0.99 } }],
+    children: [
+      {
+        type: "ELLIPSE",
+        name: "Avatar 1",
+        width: 40,
+        height: 40,
+        fills: [{ type: "SOLID", color: { r: 0.94, g: 0.27, b: 0.27 } }],
+      },
+      {
+        type: "ELLIPSE",
+        name: "Avatar 2",
+        width: 40,
+        height: 40,
+        fills: [{ type: "SOLID", color: { r: 0.23, g: 0.51, b: 0.96 } }],
+      },
+      {
+        type: "ELLIPSE",
+        name: "Avatar 3",
+        width: 40,
+        height: 40,
+        fills: [{ type: "SOLID", color: { r: 0.06, g: 0.72, b: 0.51 } }],
+      },
+    ],
+  };
+
+  await paste(page, marker(JSON.stringify(stack)));
+  await expect(status(page)).not.toContainText("negative spacing");
+
+  const first = await layer(page, "Avatar 1").boundingBox();
+  const second = await layer(page, "Avatar 2").boundingBox();
+  const third = await layer(page, "Avatar 3").boundingBox();
+
+  if (first === null || second === null || third === null) throw new Error("Missing avatars");
+  // Each 40px avatar starts 28px after the previous (40 - 12 = 28).
+  expect(Math.abs(second.x - first.x - 28)).toBeLessThanOrEqual(1);
+  expect(Math.abs(third.x - second.x - 28)).toBeLessThanOrEqual(1);
+
+  // Gap field shows -12 and edits both negative and positive values in one undo step.
+  await expect(field(page, "Gap")).toHaveValue("-12");
+
+  // Copy as React CSS and Tailwind both preserve the negative margin overlap.
+  await page.keyboard.press("Alt+r");
+  const reactCode = await page.evaluate(() => navigator.clipboard.readText());
+  expect(reactCode).toContain("marginLeft: '-12px'");
+
+  await page.keyboard.press("Alt+t");
+  const tailwindCode = await page.evaluate(() => navigator.clipboard.readText());
+  expect(tailwindCode).toContain("[margin-left:-12px]");
+
+  // Edit Gap to -6, verify overlap updates, then edit to 8 and undo back in one step each.
+  await field(page, "Gap").fill("-6");
+  await field(page, "Gap").press("Enter");
+  await expect(field(page, "Gap")).toHaveValue("-6");
+  const secondAfterNeg = await layer(page, "Avatar 2").boundingBox();
+
+  if (secondAfterNeg === null) throw new Error("Missing Avatar 2");
+  expect(Math.abs(secondAfterNeg.x - first.x - 34)).toBeLessThanOrEqual(1);
+
+  await field(page, "Gap").fill("8");
+  await field(page, "Gap").press("Enter");
+  await expect(field(page, "Gap")).toHaveValue("8");
+  const secondAfterPos = await layer(page, "Avatar 2").boundingBox();
+
+  if (secondAfterPos === null) throw new Error("Missing Avatar 2");
+  expect(Math.abs(secondAfterPos.x - first.x - 48)).toBeLessThanOrEqual(1);
+
+  await button(page, "Undo").click();
+  await expect(field(page, "Gap")).toHaveValue("-6");
+  await button(page, "Undo").click();
+  await expect(field(page, "Gap")).toHaveValue("-12");
+
+  // Survives reload.
+  await page.reload();
+  await button(page, "AvatarStack").click();
+  await expect(field(page, "Gap")).toHaveValue("-12");
 });

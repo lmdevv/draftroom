@@ -349,6 +349,8 @@ export {
 
 export { standInSides, movedLayer, sidesFromPlace, wrapperStyles } from "./flow-styles.ts";
 
+export { effectiveStackGap, negativeGapProperty, stackGapEdits } from "./stack-gap.ts";
+
 export {
   alignSelfValues,
   clearAxisItemStyles,

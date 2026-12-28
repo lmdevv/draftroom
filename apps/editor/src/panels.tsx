@@ -1,7 +1,7 @@
 import { stopActivationKeys } from "./activation-keys.ts";
 import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
-import { Struct } from "effect";
+import { Schema, Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
@@ -51,13 +51,18 @@ import {
 import {
   activePage,
   editableRoots,
+  effectiveStackGap,
   enclosingInstanceOf,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
+  negativeGapProperty,
+  omitOtherStyles,
+  OtherStyles,
   setLayoutAlign,
   setLayoutDirection,
   sizingLimits,
+  stackGapEdits,
   typographyOf,
   type BasicAlign,
   type DesignFile,
@@ -67,13 +72,14 @@ import {
   type LayerId,
   type LayerOrder,
   type LayerSizing,
+  type Patch,
   type RowAlign,
   type SizingMode,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { dispatchEdits, editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
@@ -1165,9 +1171,11 @@ function stackOf(layer: Layer): StackLayout | undefined {
 
 function FrameControls({
   layers,
+  scene,
   themeTokens,
 }: {
   layers: readonly Layer[];
+  scene: Scene;
   themeTokens?: DesignFile["themeTokens"];
 }) {
   const first = layers[0];
@@ -1189,9 +1197,48 @@ function FrameControls({
   const row = stackDirection === "row";
 
   function changeDirection(next: LayoutDirection) {
-    editLayers(layers, (layer) => ({
-      layout: setLayoutDirection(layer.layout ?? starterLayout, next),
-    }));
+    const edits = new Map<LayerId, Patch>();
+
+    for (const layer of layers) {
+      const current = layer.layout;
+      const nextLayout = setLayoutDirection(current ?? starterLayout, next);
+      edits.set(layer.id, { layout: nextLayout });
+
+      if (
+        (current?.direction === "row" || current?.direction === "column") &&
+        (next === "row" || next === "column") &&
+        current.direction !== next
+      ) {
+        const children = scene.children.get(layer.id) ?? [];
+        const gap = effectiveStackGap(layer, children);
+
+        if (gap < 0) {
+          const oldProp = negativeGapProperty(current.direction);
+          const newProp = negativeGapProperty(next);
+
+          for (const child of children) {
+            if (child.hidden || child.pins != null || child.locked) continue;
+
+            const oldVal = child.otherStyles?.[oldProp];
+
+            if (oldVal === undefined) continue;
+            const stripped = omitOtherStyles(child, new Set([oldProp]));
+            const nextOther = { ...stripped?.otherStyles, [newProp]: oldVal };
+
+            if (Schema.is(OtherStyles)(nextOther)) {
+              edits.set(child.id, {
+                otherStyles: nextOther,
+                ...(stripped?.otherStylesDisabled !== undefined && {
+                  otherStylesDisabled: stripped.otherStylesDisabled,
+                }),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    dispatchEdits(edits);
   }
 
   const align = shared(flows, shownAlign);
@@ -1267,14 +1314,21 @@ function FrameControls({
                       : "Row gap"
                   : "Gap"
               }
-              value={shared(stacks, (layer) => stackOf(layer)?.gap)}
-              onCommit={(gap) =>
-                editLayers(stacks, (layer) => {
-                  const stack = stackOf(layer);
+              min={anyWrapped ? 0 : -10000}
+              value={shared(stacks, (layer) =>
+                effectiveStackGap(layer, scene.children.get(layer.id) ?? []),
+              )}
+              onCommit={(gap) => {
+                const edits = new Map<LayerId, Patch>();
 
-                  return stack === undefined ? {} : { layout: { ...stack, gap } };
-                })
-              }
+                for (const layer of stacks) {
+                  const batch = stackGapEdits(layer, scene.children.get(layer.id) ?? [], gap);
+
+                  for (const [targetId, patch] of batch) edits.set(targetId, patch);
+                }
+
+                dispatchEdits(edits);
+              }}
             />
             {anyWrapped ? (
               <NumberField
@@ -2257,7 +2311,9 @@ export function Inspector({
             </>
           ) : null}
         </section>
-        {frames.length > 0 ? <FrameControls layers={frames} themeTokens={themeTokens} /> : null}
+        {frames.length > 0 ? (
+          <FrameControls layers={frames} scene={scene} themeTokens={themeTokens} />
+        ) : null}
         {layers.length === 1 ? (
           <>
             {isBreakpointArtboard(first) ? (

@@ -3,7 +3,9 @@ import {
   blurFilter,
   designSchema,
   type LayerFilter,
+  negativeGapProperty,
   newLayer,
+  OtherStyles,
   PageId,
   SafeUrl,
   styleRange,
@@ -758,7 +760,14 @@ const directions: ReadonlyMap<string, "row" | "column"> = new Map([
   ["VERTICAL", "column"],
 ]);
 
-function layout(input: Node, omitted: Omissions): Layout {
+type BuiltLayout = {
+  readonly layout: Layout;
+  readonly negativeGap?: number;
+  readonly negativeLineGap?: number;
+  readonly wrappedCompensated?: boolean;
+};
+
+function layout(input: Node, omitted: Omissions): BuiltLayout {
   const mode = input.layoutMode;
 
   if (mode !== undefined && !["NONE", "HORIZONTAL", "VERTICAL"].includes(mode))
@@ -766,13 +775,11 @@ function layout(input: Node, omitted: Omissions): Layout {
 
   const horizontal = input.horizontalPadding ?? input.padding ?? 0;
   const vertical = input.verticalPadding ?? input.padding ?? 0;
-  const top = input.paddingTop ?? vertical;
+  let top = input.paddingTop ?? vertical;
   const right = input.paddingRight ?? horizontal;
   const bottom = input.paddingBottom ?? vertical;
-  const left = input.paddingLeft ?? horizontal;
+  let left = input.paddingLeft ?? horizontal;
   const gap = input.itemSpacing ?? 0;
-
-  if (gap < 0) omitted.add("negative spacing");
 
   const direction = directions.get(mode ?? "") ?? "free";
 
@@ -781,43 +788,80 @@ function layout(input: Node, omitted: Omissions): Layout {
       ? "space-between"
       : alignment(input.primaryAxisAlignItems, omitted);
 
-  const wrap =
-    input.layoutWrap === "WRAP"
-      ? (() => {
-          const lineGap = input.counterAxisSpacing ?? gap;
+  const isWrapped = input.layoutWrap === "WRAP";
+  const lineGap = isWrapped ? (input.counterAxisSpacing ?? gap) : 0;
+  let negativeGap: number | undefined;
+  let negativeLineGap: number | undefined;
+  let wrappedCompensated = false;
 
-          if (lineGap < 0) omitted.add("negative spacing");
+  if (direction === "row" || direction === "column") {
+    if (!isWrapped) {
+      if (gap < 0) negativeGap = gap;
+    } else {
+      if (gap < 0) {
+        if (justify === "start") {
+          negativeGap = gap;
+          wrappedCompensated = true;
 
-          const wrapAlign =
-            input.counterAxisAlignContent === "SPACE_BETWEEN" ? "space-between" : "start";
+          if (direction === "row") left += Math.abs(gap);
+          else top += Math.abs(gap);
+        } else {
+          omitted.add("negative spacing");
+        }
+      }
 
-          return { enabled: true, gap: Math.max(0, lineGap), align: wrapAlign } as const;
-        })()
-      : undefined;
+      if (lineGap < 0) {
+        if (input.counterAxisAlignContent !== "SPACE_BETWEEN") {
+          negativeLineGap = lineGap;
+          wrappedCompensated = true;
+
+          if (direction === "row") top += Math.abs(lineGap);
+          else left += Math.abs(lineGap);
+        } else {
+          omitted.add("negative spacing");
+        }
+      }
+    }
+  }
+
+  const wrap = isWrapped
+    ? (() => {
+        const wrapAlign =
+          input.counterAxisAlignContent === "SPACE_BETWEEN" ? "space-between" : "start";
+
+        return { enabled: true, gap: Math.max(0, lineGap), align: wrapAlign } as const;
+      })()
+    : undefined;
 
   const paddingSides =
     top === right && top === bottom && top === left ? undefined : { right, bottom, left };
 
-  if (direction === "row") {
-    return {
-      direction: "row",
-      gap: Math.max(0, gap),
-      padding: top,
-      align: rowAlignment(input.counterAxisAlignItems, omitted),
-      justify,
-      ...(wrap !== undefined && { wrap }),
-      ...(paddingSides !== undefined && { paddingSides }),
-    };
-  }
+  const result: Layout =
+    direction === "row"
+      ? {
+          direction: "row",
+          gap: Math.max(0, gap),
+          padding: top,
+          align: rowAlignment(input.counterAxisAlignItems, omitted),
+          justify,
+          ...(wrap !== undefined && { wrap }),
+          ...(paddingSides !== undefined && { paddingSides }),
+        }
+      : {
+          direction,
+          gap: Math.max(0, gap),
+          padding: top,
+          align: alignment(input.counterAxisAlignItems, omitted),
+          justify,
+          ...(wrap !== undefined && { wrap }),
+          ...(paddingSides !== undefined && { paddingSides }),
+        };
 
   return {
-    direction,
-    gap: Math.max(0, gap),
-    padding: top,
-    align: alignment(input.counterAxisAlignItems, omitted),
-    justify,
-    ...(wrap !== undefined && { wrap }),
-    ...(paddingSides !== undefined && { paddingSides }),
+    layout: result,
+    ...(negativeGap !== undefined && { negativeGap }),
+    ...(negativeLineGap !== undefined && { negativeLineGap }),
+    ...(wrappedCompensated && { wrappedCompensated }),
   };
 }
 
@@ -1137,15 +1181,17 @@ function convert(input: Node, base: Layer, omitted: Omissions) {
       }
 
       return { ...base, group: true, overflow: "visible" } as const;
-    default:
+    default: {
       if (input.type !== "FRAME" && input.type !== "SLOT") omitted.add("component links");
+      const built = layout(input, omitted);
 
       return {
         ...base,
         radius,
-        layout: layout(input, omitted),
+        layout: built.layout,
         overflow: input.clipsContent === true ? "hidden" : "visible",
       } as const;
+    }
   }
 }
 
@@ -1168,7 +1214,14 @@ const kinds: ReadonlyMap<string, Layer["kind"]> = new Map([
   ["BOOLEAN_OPERATION", "Path"],
 ]);
 
-type Parent = { readonly layer: Layer; readonly origin: Point };
+type Parent = {
+  readonly layer: Layer;
+  readonly origin: Point;
+  readonly negativeGap?: number;
+  readonly negativeLineGap?: number;
+  readonly wrappedCompensated?: boolean;
+  inFlowSeen: number;
+};
 
 function poseOf(
   input: Node,
@@ -1274,6 +1327,44 @@ function queueChildren(children: readonly Node[], parent: Parent | undefined): P
   return entries.toReversed();
 }
 
+function formatNegativePx(value: number): string {
+  const clean = Number(value.toFixed(4));
+
+  return String(Object.is(clean, -0) ? 0 : clean) + "px";
+}
+
+function applyParentNegativeSpacing(layer: Layer, parent: Parent | undefined): Layer {
+  if (parent === undefined || layer.hidden || layer.pins != null) return layer;
+
+  const direction = parent.layer.layout?.direction;
+
+  if (direction !== "row" && direction !== "column") return layer;
+
+  const index = parent.inFlowSeen;
+  parent.inFlowSeen += 1;
+
+  const entries = new Map<string, string>(Object.entries(layer.otherStyles ?? {}));
+  let changed = false;
+
+  if (parent.negativeGap !== undefined && (parent.wrappedCompensated === true || index > 0)) {
+    entries.set(negativeGapProperty(direction), formatNegativePx(parent.negativeGap));
+    changed = true;
+  }
+
+  if (parent.negativeLineGap !== undefined && parent.wrappedCompensated === true) {
+    const crossProp = direction === "row" ? "margin-top" : "margin-left";
+    entries.set(crossProp, formatNegativePx(parent.negativeLineGap));
+    changed = true;
+  }
+
+  if (!changed) return layer;
+  const next = Object.fromEntries(entries);
+
+  if (!Schema.is(OtherStyles)(next)) return layer;
+
+  return { ...layer, otherStyles: next };
+}
+
 const pageLayers = Effect.fn("figma.layers")(function* (
   roots: readonly Node[],
   fresh: () => LayerId,
@@ -1351,11 +1442,21 @@ const pageLayers = Effect.fn("figma.layers")(function* (
 
       if (!painted || (kind !== "Frame" && (input.children?.length ?? 0) > 0))
         return yield* invalid();
-      const layer = applyEffects(input, painted, omitted);
+      const layer = applyParentNegativeSpacing(applyEffects(input, painted, omitted), parent);
       layers.push(layer);
+
+      const frameSpacing =
+        kind === "Frame" && input.type !== "GROUP" ? layout(input, new Set()) : undefined;
+
       nextParent = {
         layer,
         origin: box ?? { x: (parent?.origin.x ?? 0) + pose.x, y: (parent?.origin.y ?? 0) + pose.y },
+        ...(frameSpacing?.negativeGap !== undefined && { negativeGap: frameSpacing.negativeGap }),
+        ...(frameSpacing?.negativeLineGap !== undefined && {
+          negativeLineGap: frameSpacing.negativeLineGap,
+        }),
+        ...(frameSpacing?.wrappedCompensated === true && { wrappedCompensated: true }),
+        inFlowSeen: 0,
       };
     }
 

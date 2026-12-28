@@ -438,3 +438,61 @@ it("imports per-fill blend modes from Figma JSON in front-to-back order", () => 
     { fill: "#80bfff", fillEnabled: true, fillOpacity: 1 },
   ]);
 });
+
+it("keeps negative itemSpacing from Figma stacks as negative leading margins on subsequent flow children", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        type: "FRAME",
+        name: "Avatars",
+        width: 140,
+        height: 44,
+        layoutMode: "HORIZONTAL",
+        itemSpacing: -12,
+        children: [
+          { type: "ELLIPSE", name: "First", width: 40, height: 40, fills: [ink] },
+          { type: "ELLIPSE", name: "Hidden", width: 40, height: 40, visible: false, fills: [ink] },
+          {
+            type: "RECTANGLE",
+            name: "Pinned",
+            width: 12,
+            height: 12,
+            layoutPositioning: "ABSOLUTE",
+            x: 4,
+            y: 4,
+            fills: [ink],
+          },
+          { type: "ELLIPSE", name: "Second", width: 40, height: 40, fills: [ink] },
+          { type: "ELLIPSE", name: "Third", width: 40, height: 40, fills: [ink] },
+        ],
+      },
+      {
+        type: "FRAME",
+        name: "Cards",
+        width: 120,
+        height: 140,
+        layoutMode: "VERTICAL",
+        itemSpacing: -8,
+        children: [
+          { type: "RECTANGLE", name: "Top", width: 100, height: 40, fills: [ink] },
+          { type: "RECTANGLE", name: "Bottom", width: 100, height: 40, fills: [ink] },
+        ],
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  expect(omissions).toEqual([]);
+  const byName = new Map(design.pages[0].layers.map((layer) => [layer.name, layer]));
+
+  expect(byName.get("Avatars")?.layout).toMatchObject({ direction: "row", gap: 0 });
+  expect(byName.get("First")?.otherStyles).toBeUndefined();
+  expect(byName.get("Hidden")?.otherStyles).toBeUndefined();
+  expect(byName.get("Pinned")?.otherStyles).toBeUndefined();
+  expect(byName.get("Second")?.otherStyles).toEqual({ "margin-left": "-12px" });
+  expect(byName.get("Third")?.otherStyles).toEqual({ "margin-left": "-12px" });
+
+  expect(byName.get("Cards")?.layout).toMatchObject({ direction: "column", gap: 0 });
+  expect(byName.get("Top")?.otherStyles).toBeUndefined();
+  expect(byName.get("Bottom")?.otherStyles).toEqual({ "margin-top": "-8px" });
+});
