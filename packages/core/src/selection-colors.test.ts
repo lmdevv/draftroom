@@ -361,7 +361,8 @@ it("reads and sets the opacity of a color on a part of a text, together with its
     runs: [{ start: 4, end: 8, color: red, bold: true }],
   };
 
-  const faded: Layer = { ...text, ...replaceSelectionColorOpacity([text], red, 0.4).get(text.id) };
+  const fadedPatch = replaceSelectionColorOpacity([text], red, 0.4).get(text.id);
+  const faded: Layer = fadedPatch === undefined ? text : patchLayer(text, fadedPatch);
   assert.strictEqual(faded.fillOpacity, 0.4);
   assert.deepEqual(faded.runs, [{ start: 4, end: 8, color: red, bold: true, colorOpacity: 0.4 }]);
   assert.strictEqual(collectSelectionColors([faded])[0]?.opacity, 0.4);

@@ -72,7 +72,6 @@ Missing, in the order in which a person would notice:
 
 - a browser extension that copies an element of a web page
 - text editing that survives a change of tab, and selection outlines that hide while nudging or undoing
-- color tokens for borders, outlines, shadows, text strokes, underlines, gradient stops and the page color
 - a size of its own for an instance, and fills, borders and shadows for a whole SVG
 - the modifier keys that keep children in place on resize and keep a layer absolute on drop
 - a placeholder while a picture loads, and loosely written colors in color fields
@@ -80,7 +79,7 @@ Missing, in the order in which a person would notice:
 - update checks and installers for Windows, macOS, Deb and RPM
 - negative gaps from Figma, `.ttc` fonts, font hints and axis previews
 
-Closed since: panels that can be resized, Recents and folder menus in the dashboard, and several frames in one PDF.
+Closed since: panels that can be resized, Recents and folder menus in the dashboard, several frames in one PDF, and color tokens for every color.
 
 Kept as they are: components are drawn on the canvas instead of written as JSX, Recraft stands in for a vector model that OpenRouter does not offer, Command+W closes a tab, and HEIC pictures need the system's decoder.
 

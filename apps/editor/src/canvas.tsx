@@ -28,6 +28,7 @@ import {
   zoomAt,
   type Camera,
   type Command,
+  type DesignFile,
   type Layer,
   type PageFill,
   type Patch,
@@ -239,6 +240,7 @@ type View = {
   cssHost: HTMLDivElement | null;
   fillIndex: number;
   gradientEditing: boolean;
+  design: DesignFile;
   doc: Sheet;
   tool: Tool;
   camera: Camera;
@@ -486,6 +488,7 @@ export function Canvas({
   cssHost,
   fillIndex,
   gradientEditing,
+  design,
   doc,
   tool,
   camera,
@@ -585,6 +588,7 @@ export function Canvas({
             id: editing.id,
             render: (layer) => (
               <InlineText
+                design={design}
                 layer={layer}
                 finish={(patch) => {
                   if ("draft" in editing) {
@@ -609,7 +613,7 @@ export function Canvas({
               />
             ),
           },
-    [editing, setSelection],
+    [design, editing, setSelection],
   );
 
   const held = gesture !== null && "scene" in gesture ? gesture.scene : panelPreview?.scene;
@@ -723,7 +727,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, .formatting-panel, .ct-control, .ct-popover, dialog, [role=menu], [role=separator], hr[tabindex], [aria-haspopup], [aria-expanded]",
         ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||

@@ -1,0 +1,341 @@
+import { encodeWebSnapshot, type WebSnapshotDocument, type WebSnapshotMode } from "@draftroom/core";
+import { elementLabel, measurePage } from "@draftroom/page-snapshot";
+import { Effect, Match } from "effect";
+import { pickerStyles } from "./picker-style.ts";
+import {
+  elementAt,
+  innerElement,
+  isPickable,
+  outerElement,
+  screenBox,
+  siblingOf,
+} from "./targets.ts";
+
+/** Active picker session controller returned by {@link startPicker}. */
+export type PickerSession = {
+  readonly stop: () => void;
+};
+
+/** Puts a snapshot on the clipboard outside the page. */
+export type WriteSnapshot = (text: string) => Promise<boolean>;
+
+const htmlNamespace = "http://www.w3.org/1999/xhtml";
+
+/** A page can name an element `createElement`, which hides the method of its document. */
+function create(doc: Document, tag: string, className: string, text = ""): HTMLElement {
+  const element = Document.prototype.createElementNS.call(doc, htmlNamespace, tag);
+
+  if (!(element instanceof HTMLElement)) throw new Error("No HTML elements on this page.");
+  element.className = className;
+  element.textContent = text;
+
+  return element;
+}
+
+/** Everything outside an open modal dialog ignores the mouse, so the picker has to stand in it. */
+function topElement(doc: Document): Element {
+  const modal = Array.from(Document.prototype.querySelectorAll.call(doc, "dialog:modal")).at(-1);
+
+  return modal ?? doc.documentElement;
+}
+
+/** Add an interface that the page can neither read nor restyle. */
+function mount(doc: Document, ...content: readonly HTMLElement[]): HTMLElement {
+  const host = create(doc, "div", "");
+  host.setAttribute("data-draftroom-snapshot", "");
+  host.setAttribute("popover", "manual");
+
+  host.style.cssText =
+    "all: initial !important; position: fixed !important; inset: 0 !important; width: 100% !important; " +
+    "height: 100% !important; background: none !important; pointer-events: none !important; " +
+    "z-index: 2147483647 !important";
+  const shadow = host.attachShadow({ mode: "closed" });
+  shadow.append(create(doc, "style", "", pickerStyles), ...content);
+  topElement(doc).append(host);
+  host.showPopover();
+
+  return host;
+}
+
+const hold = (event: Event) => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+
+const isOver = (button: HTMLElement, { clientX, clientY }: MouseEvent) => {
+  const { left, right, top, bottom } = button.getBoundingClientRect();
+
+  return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
+};
+
+let toast: HTMLElement | undefined;
+
+function showToast(doc: Document, title: string, note: string, failed = false): void {
+  toast?.remove();
+  const box = create(doc, "div", failed ? "toast error" : "toast");
+  box.setAttribute("role", "status");
+  box.append(create(doc, "p", "title", title));
+
+  if (note !== "") box.append(create(doc, "p", "note", note));
+  const host = mount(doc, box);
+  toast = host;
+  setTimeout(() => host.remove(), 6000);
+}
+
+/** What the person should know about a snapshot before pasting it. */
+function noteFor({ copied, omissions }: WebSnapshotDocument): string {
+  const parts = [
+    ...(copied === undefined
+      ? []
+      : [
+          "Copied the first " +
+            String(copied.elements) +
+            " of " +
+            String(copied.total) +
+            " elements. Pick a smaller part to get the rest.",
+        ]),
+    ...(omissions.length === 0 ? [] : ["Not copied: " + omissions.join(", ") + "."]),
+  ];
+
+  return parts.length === 0 ? "Paste it in Draftroom to get editable layers." : parts.join(" ");
+}
+
+/**
+ * Start picking on a page. Hover highlights an element, the arrow keys move to its parent, child and
+ * neighbors, a click or Enter copies it, and Escape ends without a copy. Only events from the
+ * person count, because a page can send events of its own.
+ */
+export function startPicker(
+  doc: Document,
+  win: Window,
+  write: WriteSnapshot,
+  onFinished?: () => void,
+): PickerSession {
+  toast?.remove();
+  const cover = create(doc, "div", "cover");
+  cover.tabIndex = -1;
+  const highlight = create(doc, "div", "highlight");
+  const badge = create(doc, "div", "badge");
+  const badgeName = create(doc, "span", "");
+  const badgeSize = create(doc, "span", "size");
+  badge.append(badgeName, badgeSize);
+  const toolbar = create(doc, "div", "toolbar");
+
+  const hint = create(
+    doc,
+    "span",
+    "hint",
+    "Click to copy · Arrow keys change the element · Esc ends",
+  );
+
+  const visible = create(doc, "button", "", "Visible area");
+  const page = create(doc, "button", "primary", "Full page");
+  const cancel = create(doc, "button", "", "Cancel");
+  toolbar.append(create(doc, "span", "brand", "Draftroom Snapshot"), hint, visible, page, cancel);
+  const layer = create(doc, "div", "layer");
+  layer.append(cover, highlight, badge, toolbar);
+  const host = mount(doc, layer);
+  const controller = new AbortController();
+  let target: Element | undefined;
+  /** The arrow keys chose the target, so a click keeps it until the mouse moves. */
+  let walked = false;
+  let trail: Element[] = [];
+  let state: "picking" | "copying" | "ended" = "picking";
+  const focused = doc.activeElement;
+
+  // Keys go to the page inside a frame as long as the frame has the focus.
+  if (focused !== null && focused.localName === "iframe") cover.focus({ preventScroll: true });
+
+  const draw = () => {
+    const shown = target !== undefined;
+    highlight.style.display = shown ? "block" : "none";
+    badge.style.display = shown ? "flex" : "none";
+
+    if (target === undefined) return;
+    const { left, top, width, height } = screenBox(target);
+    highlight.style.left = String(left) + "px";
+    highlight.style.top = String(top) + "px";
+    highlight.style.width = String(Math.max(1, width)) + "px";
+    highlight.style.height = String(Math.max(1, height)) + "px";
+    badgeName.textContent = elementLabel(target);
+    badgeSize.textContent = String(Math.round(width)) + " × " + String(Math.round(height));
+    const above = top >= 34 ? top - 30 : Math.min(win.innerHeight - 76, top + height + 6);
+    badge.style.left = String(Math.max(8, Math.min(win.innerWidth - 220, left))) + "px";
+    badge.style.top = String(Math.max(8, above)) + "px";
+  };
+
+  const stop = () => {
+    if (state === "ended") return;
+    state = "ended";
+    controller.abort();
+    host.remove();
+
+    if (focused instanceof HTMLElement && focused.localName === "iframe")
+      focused.focus({ preventScroll: true });
+    onFinished?.();
+  };
+
+  const copy = async (mode: WebSnapshotMode, element?: Element) => {
+    if (state !== "picking") return;
+    state = "copying";
+    layer.classList.add("busy");
+    hint.textContent = "Copying…";
+
+    // Show the message before the work starts.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    try {
+      const snapshot = await measurePage(doc, win, {
+        source: "live",
+        mode,
+        ignored: host,
+        ...(element !== undefined && { element }),
+      });
+
+      if (snapshot === undefined) throw new Error("Nothing to copy.");
+      const text = await Effect.runPromise(encodeWebSnapshot(snapshot));
+      const copied = await write(text);
+      stop();
+
+      if (!copied) {
+        showToast(doc, "Could not write to the clipboard", "Reload the page and try again.", true);
+
+        return;
+      }
+
+      const name =
+        mode === "page"
+          ? "the page"
+          : mode === "viewport" || element === undefined
+            ? "the visible area"
+            : elementLabel(element);
+
+      showToast(doc, "Copied " + name + " for Draftroom", noteFor(snapshot));
+    } catch {
+      stop();
+      showToast(doc, "Could not copy this part", "Pick a smaller part of the page.", true);
+    }
+  };
+
+  const isOurs = (event: Event) => event.composedPath()[0] === host;
+
+  const aim = (event: MouseEvent) => elementAt(doc, event.clientX, event.clientY, host);
+
+  const walk = (next: Element | undefined) => {
+    if (next === undefined) return;
+    target = next;
+    walked = true;
+    draw();
+  };
+
+  const pressKey = (key: string, command: boolean) =>
+    Match.value(key).pipe(
+      Match.when("Escape", () => stop()),
+      Match.when("Enter", () => {
+        if (command) void copy("page");
+        else if (target !== undefined) void copy("element", target);
+      }),
+      Match.when("ArrowUp", () => {
+        const outer = target === undefined ? undefined : outerElement(target);
+
+        if (outer !== undefined && target !== undefined) trail.push(target);
+        walk(outer);
+      }),
+      Match.when("ArrowDown", () =>
+        walk(trail.pop() ?? (target === undefined ? undefined : innerElement(target))),
+      ),
+      Match.whenOr("ArrowLeft", "ArrowRight", (arrow) => {
+        const next =
+          target === undefined ? undefined : siblingOf(target, arrow === "ArrowLeft" ? -1 : 1);
+
+        if (next !== undefined) trail = [];
+        walk(next);
+      }),
+      Match.orElse(() => undefined),
+    );
+
+  const keys = new Set(["Escape", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+  const options = { capture: true, signal: controller.signal } as const;
+
+  const onPage = (names: readonly string[], listener: (event: Event) => void) => {
+    for (const name of names) win.addEventListener(name, listener, options);
+  };
+
+  // The page gets neither the click nor the parts that come before and after it.
+  onPage(
+    [
+      "pointerdown",
+      "pointerup",
+      "pointercancel",
+      "mousedown",
+      "mouseup",
+      "dblclick",
+      "auxclick",
+      "contextmenu",
+      "touchstart",
+      "touchend",
+      "dragstart",
+    ],
+    (event) => {
+      if (event.isTrusted) hold(event);
+    },
+  );
+
+  win.addEventListener(
+    "mousemove",
+    (event) => {
+      if (!event.isTrusted || state !== "picking") return;
+      const hit = isOver(toolbar, event) ? undefined : aim(event);
+
+      if (hit === undefined || hit === target) return;
+      target = hit;
+      walked = false;
+      trail = [];
+      draw();
+    },
+    options,
+  );
+
+  win.addEventListener(
+    "click",
+    (event) => {
+      if (!event.isTrusted) return;
+      const ours = isOurs(event);
+      hold(event);
+
+      // Something of the page may lie over the picker, and a click on it says nothing.
+      if (!ours || state !== "picking") return;
+
+      if (isOver(visible, event)) void copy("viewport");
+      else if (isOver(page, event)) void copy("page");
+      else if (isOver(cancel, event)) stop();
+      else if (!isOver(toolbar, event)) {
+        const picked = walked && target?.isConnected === true ? target : aim(event);
+
+        if (picked !== undefined && isPickable(picked)) void copy("element", picked);
+      }
+    },
+    options,
+  );
+
+  win.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.isTrusted || !keys.has(event.key)) return;
+      hold(event);
+
+      if (state === "picking") pressKey(event.key, event.metaKey || event.ctrlKey);
+    },
+    options,
+  );
+
+  onPage(["keyup", "keypress"], (event) => {
+    if (event instanceof KeyboardEvent && event.isTrusted && keys.has(event.key)) hold(event);
+  });
+
+  onPage(["scroll", "resize"], draw);
+  target = innerElement(doc.body) ?? doc.body;
+  draw();
+
+  return { stop };
+}

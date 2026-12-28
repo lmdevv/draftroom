@@ -4,13 +4,21 @@
   "workspaces": {
     ".": {},
     "apps/editor": {
-      "project": ["src/**/*.{ts,tsx,css}", "server/**/*.ts", "e2e/**/*.ts"]
+      "project": ["src/**/*.{ts,tsx,css}", "server/**/*.ts", "e2e/**/*.ts"],
+      "entry": ["e2e/fixtures/react-form.ts", "e2e/fixtures/clean-page.ts"]
     },
     "packages/core": {
       "project": ["src/**/*.ts"]
     },
+    "packages/page-snapshot": {
+      "project": ["src/**/*.ts"]
+    },
     "apps/server": {
       "project": ["src/**/*.ts"]
+    },
+    "apps/extension": {
+      "project": ["src/**/*.ts"],
+      "entry": ["src/background.ts", "src/content.ts", "src/offscreen.ts"]
     },
     "apps/desktop": {
       "project": ["src/**/*.ts"],

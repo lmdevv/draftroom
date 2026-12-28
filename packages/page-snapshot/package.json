@@ -1,0 +1,16 @@
+{
+  "name": "@draftroom/page-snapshot",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@draftroom/core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "5.0.3"
+  }
+}

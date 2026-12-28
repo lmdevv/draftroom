@@ -12,7 +12,12 @@ const field = (page: Page, name: string) => page.getByLabel(name, { exact: true 
 
 const layer = (page: Page, name: string) => page.locator('[data-name="' + name + '"]');
 
-const token = (page: Page) => field(page, "Fill token");
+const token = (page: Page) => button(page, "Fill token");
+
+async function pickFillToken(page: Page, name: string) {
+  await token(page).click();
+  await page.getByRole("menuitem", { name }).click();
+}
 
 async function saved(page: Page) {
   const text = await savedText(page);
@@ -35,13 +40,17 @@ async function start(page: Page) {
   await button(page, "New document").click();
   await open(page);
   await button(page, "Sail").click();
+  await token(page).click();
   await button(page, "Create color token").click();
   await expect(field(page, "Color token name")).toBeFocused();
   await field(page, "Color token name").fill("Deep teal");
   await button(page, "Save token").click();
-  await expect(token(page)).toHaveValue(/^deep-teal-/);
+  await expect(token(page)).toHaveAttribute("data-token-id", /^deep-teal-/);
+  const id = await token(page).getAttribute("data-token-id");
 
-  return token(page).inputValue();
+  if (id === null) throw new Error("Missing bound color token id");
+
+  return id;
 }
 
 test("Cove changes two pages from one token, with undo, reload and JSON reopen", async ({
@@ -51,9 +60,9 @@ test("Cove changes two pages from one token, with undo, reload and JSON reopen",
   await addPage(page);
   await open(page, cove.replace("Sail", "Fin"));
   await button(page, "Flag").click();
-  await token(page).selectOption({ label: "Deep teal" });
+  await pickFillToken(page, "Deep teal");
   await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(34, 100, 111)");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Color token name").fill("Harbour");
   await field(page, "Token hex").fill("#ad3e30");
   await field(page, "Token hex").press("Enter");
@@ -87,7 +96,7 @@ test("Cove changes two pages from one token, with undo, reload and JSON reopen",
   await button(page, "Switch to Canvas").click();
   await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(173, 62, 48)");
   await button(page, "Sail").click();
-  await expect(token(page)).toHaveValue(id);
+  await expect(token(page)).toHaveAttribute("data-token-id", id);
   await token(page).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("cove-bound.png") });
 });
@@ -97,33 +106,34 @@ test("detaching, overriding and deleting preserve resolved paints and history", 
 }) => {
   const id = await start(page);
   await button(page, "Flag").click();
-  await token(page).selectOption(id);
-  await token(page).selectOption({ label: "Detach" });
-  await expect(token(page)).toHaveValue("");
+  await pickFillToken(page, "Deep teal");
+  await expect(token(page)).toHaveAttribute("data-token-id", id);
+  await button(page, "Detach fill token").click();
+  await expect(token(page)).not.toHaveAttribute("data-token-id");
   await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(34, 100, 111)");
   await button(page, "Undo").click();
   await button(page, "Flag").click();
-  await expect(token(page)).toHaveValue(id);
+  await expect(token(page)).toHaveAttribute("data-token-id", id);
   await field(page, "Fill hex").fill("#bf513a");
   await field(page, "Fill hex").press("Enter");
-  await expect(token(page)).toHaveValue("");
+  await expect(token(page)).not.toHaveAttribute("data-token-id");
   await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(191, 81, 58)");
   await button(page, "Sail").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#c38834");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
   await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(191, 81, 58)");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await button(page, "Delete color token").click();
-  await expect(token(page)).toHaveCount(0);
+  await expect(token(page)).not.toHaveAttribute("data-token-id");
   await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(195, 136, 52)");
   expect((await saved(page)).pages[0].layers.every((item) => item.fillToken === undefined)).toBe(
     true,
   );
   await button(page, "Undo").click();
   await button(page, "Sail").click();
-  await expect(token(page)).toHaveValue(id);
+  await expect(token(page)).toHaveAttribute("data-token-id", id);
   await field(page, "Fill type").selectOption("linear");
   await page.reload();
   await button(page, "Sail").click();
@@ -150,7 +160,7 @@ test("copied CSS uses the same custom property for text and paint with independe
   const sail = await copy();
   expect(sail).toContain("background-color: var(--color-" + id + ", #22646f)");
   await button(page, "Flag").click();
-  await token(page).selectOption(id);
+  await pickFillToken(page, "Deep teal");
   await field(page, "Fill opacity").fill("40");
   await field(page, "Fill opacity").press("Enter");
   await button(page, "Inspect CSS").click();
@@ -181,7 +191,7 @@ test("duplicate names, cancelled edits and whitespace leave the saved file uncha
   await start(page);
   await page.setViewportSize({ width: 900, height: 780 });
   const before = await saved(page);
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#89ab23");
   await field(page, "Token hex").press("Enter");
   await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(137, 171, 35)");
@@ -190,6 +200,7 @@ test("duplicate names, cancelled edits and whitespace leave the saved file uncha
   await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(34, 100, 111)");
   await expect(field(page, "Fill hex")).toHaveValue("#22646f");
   await button(page, "Flag").click();
+  await token(page).click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("   ");
   await expect(button(page, "Save token")).toBeDisabled();
@@ -202,6 +213,7 @@ test("duplicate names, cancelled edits and whitespace leave the saved file uncha
   await field(page, "Color token name").fill("Sand");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await button(page, "Cancel").click();
+  await page.keyboard.press("Escape");
   expect(await saved(page)).toEqual(before);
   await button(page, "Undo").click();
   expect((await saved(page)).colorTokens ?? []).toHaveLength(0);

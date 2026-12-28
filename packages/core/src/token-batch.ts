@@ -1,4 +1,4 @@
-import { Struct } from "effect";
+import { Array as Arr, Struct } from "effect";
 import {
   ColorTokenId,
   NumberVariableId,
@@ -14,10 +14,10 @@ import {
   type ThemeTokenKind,
   type TypographyToken,
 } from "./model.ts";
-import { dropLostOverrideTokens } from "./components.ts";
+import { settleDeletedTokens } from "./components.ts";
 import { detachNumber, detachTokenBinding, mapPages } from "./token-links.ts";
 import type { DesignFile } from "./pages.ts";
-import { followShaderTokens } from "./shader-links.ts";
+import { followColorTokens, followPageColorToken } from "./color-links.ts";
 import { nameAllocator, type FreshId } from "./unique-names.ts";
 
 /** Identifies a single token across Draftroom's four token stores without duplicating state. */
@@ -305,8 +305,8 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
 
   const keptColors = new Map(nextColors.map((token) => [token.id, token]));
 
-  const pages = mapPages(file, (layer, mode) => {
-    let updated = colorIds.size > 0 ? followShaderTokens(layer, keptColors, mode) : layer;
+  const mappedPages = mapPages(file, (layer, mode) => {
+    let updated = colorIds.size > 0 ? followColorTokens(layer, keptColors, mode) : layer;
 
     if (updated.fillToken !== undefined && colorIds.has(updated.fillToken)) {
       updated = Struct.omit(updated, ["fillToken"]);
@@ -339,6 +339,13 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
     return updated;
   });
 
+  const pages =
+    colorIds.size > 0
+      ? Arr.map(mappedPages, (page) =>
+          followPageColorToken(page, keptColors, file.themeMode ?? null),
+        )
+      : mappedPages;
+
   const base: DesignFile = {
     ...Struct.omit(file, ["colorTokens", "themeTokens", "typographyTokens", "numberVariables"]),
     ...(nextColors.length > 0 && { colorTokens: nextColors }),
@@ -348,7 +355,7 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
     pages,
   };
 
-  return dropLostOverrideTokens(base);
+  return settleDeletedTokens(base, file);
 }
 
 /** Put a renamed copy after every selected item. */

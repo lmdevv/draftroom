@@ -1,5 +1,11 @@
 import type { ParsedCssColor } from "./color-input.ts";
-import { gradientReach, type GradientMix, type GradientStop, type RadialRadius } from "./model.ts";
+import {
+  gradientReach,
+  type ColorTokenId,
+  type GradientMix,
+  type GradientStop,
+  type RadialRadius,
+} from "./model.ts";
 import { gradientMixOf } from "./gradient-sample.ts";
 import { splitTopLevel } from "./other-styles.ts";
 import type { Gradient } from "./paint-css.ts";
@@ -13,6 +19,7 @@ export type GradientBox = {
 type StopEntry = {
   readonly kind: "stop";
   readonly color: string;
+  readonly colorToken?: ColorTokenId;
   readonly opacity: number;
   readonly position: number | undefined;
 };
@@ -79,21 +86,16 @@ function parseStop(
   parseColor: (value: string) => ParsedCssColor | undefined,
   conic: boolean,
 ): StopEntry | undefined {
-  const trimmed = value.trim();
+  const tokens = splitTopLevel(value.trim(), " ");
 
-  const match =
-    /^(#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]+\))(?:\s+(\S+))?$/i.exec(
-      trimmed,
-    );
+  if (tokens === undefined || tokens.length === 0 || tokens.length > 2) return undefined;
+  const [colorPart, posToken] = tokens;
 
-  if (match?.[1] === undefined) return undefined;
-  const colorToken = match[1];
-  const posToken = match[2];
-
+  if (colorPart === undefined) return undefined;
   const position = posToken === undefined ? undefined : parsePositionValue(posToken, conic);
 
   if (posToken !== undefined && position === undefined) return undefined;
-  const paint = parseColor(colorToken);
+  const paint = parseColor(colorPart);
 
   return paint === undefined ? undefined : { kind: "stop", ...paint, position };
 }
@@ -125,7 +127,14 @@ function resolveStops(
 
   if (stops.length < 2 || hints.has(stops.length - 1)) return undefined;
 
-  const resolved: { color: string; opacity: number; position: number; hint?: number }[] = [];
+  const resolved: {
+    color: string;
+    colorToken?: ColorTokenId;
+    opacity: number;
+    position: number;
+    hint?: number;
+  }[] = [];
+
   const pending: StopEntry[] = [];
   // The first stop may lie before 0%, and one without a position sits at 0%.
   let start = stops[0]?.position ?? 0;
@@ -144,6 +153,7 @@ function resolveStops(
     for (const [i, item] of pending.entries()) {
       resolved.push({
         color: item.color,
+        ...(item.colorToken !== undefined && { colorToken: item.colorToken }),
         opacity: item.opacity,
         position:
           i + 1 === pending.length ? end : start + ((end - start) * (i + 1)) / pending.length,

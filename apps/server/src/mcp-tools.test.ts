@@ -1113,4 +1113,73 @@ describe("remote edits of a component instance", () => {
     assert.isUndefined(layerIn(linked, "pill").tokenBindings);
     assert.isTrue(wrongKind);
   });
+
+  it("reads and sets color token links on borders, outlines, shadows, and page fills via MCP", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const withStyle = yield* edit(base, "update_styles", {
+          updates: [
+            {
+              nodeIds: ["chip"],
+              styles: {
+                border: "2px solid var(--color-brand)",
+                outline: "1px solid var(--color-brand, color(display-p3 1 0 0))",
+                boxShadow: "0px 2px 6px var(--color-brand, rgb(17, 68, 136))",
+              },
+            },
+          ],
+        });
+
+        const withPage = yield* edit(withStyle, "update_pages", {
+          updates: [
+            {
+              pageId: base.activePageId,
+              fill: { color: "#000000", colorToken: "brand", opacity: 1 },
+            },
+          ],
+        });
+
+        const info = yield* readFrom(withPage, "get_node_info", { nodeIds: ["chip"] });
+        const found = yield* readFrom(withPage, "find_nodes", { tokenId: "brand" });
+        const basic = yield* readFrom(withPage, "get_basic_info", {});
+
+        const badPage = yield* Effect.isFailure(
+          edit(withPage, "update_pages", {
+            updates: [
+              {
+                pageId: base.activePageId,
+                fill: { color: "#000000", colorToken: "missing", opacity: 1 },
+              },
+            ],
+          }),
+        );
+
+        return { withPage, info: info.data, found: found.data, basic: basic.data, badPage };
+      }),
+    );
+
+    const chip = layerIn(result.withPage, "chip");
+    assert.strictEqual(chip.border?.color, "#114488");
+    assert.strictEqual(chip.border?.colorToken, "brand");
+    assert.strictEqual(chip.outline?.colorToken, "brand");
+    assert.strictEqual(chip.shadows?.[0]?.colorToken, "brand");
+    assert.strictEqual(result.withPage.pages[0].fill?.color, "#114488");
+    assert.strictEqual(result.withPage.pages[0].fill?.colorToken, "brand");
+    assert.isTrue(result.badPage);
+
+    const infoJson = JSON.stringify(result.info);
+    assert.isTrue(infoJson.includes('"border":{'));
+    assert.isTrue(infoJson.includes('"outline":{'));
+    assert.isTrue(infoJson.includes('"shadows[0]":{'));
+
+    const foundJson = JSON.stringify(result.found);
+    assert.isTrue(foundJson.includes('"tokenProperty":"border"'));
+    assert.isTrue(foundJson.includes('"tokenProperty":"outline"'));
+
+    const basicJson = JSON.stringify(result.basic);
+    assert.isTrue(basicJson.includes('"fillBinding":{'));
+    assert.isTrue(basicJson.includes('"colorToken":"brand"'));
+  });
 });

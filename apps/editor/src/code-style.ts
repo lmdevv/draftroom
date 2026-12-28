@@ -51,7 +51,6 @@ import {
   exportLinkedColor,
   exportOutlineCss,
   exportShadowCss,
-  formatExportColor,
 } from "./code-color.ts";
 import {
   encodeArbitrary,
@@ -218,18 +217,21 @@ function isSameEdge(a: BorderEdge, b: BorderEdge): boolean {
     a.width === b.width &&
     (a.style ?? "solid") === (b.style ?? "solid") &&
     a.color === b.color &&
+    a.colorToken === b.colorToken &&
     (a.opacity ?? 1) === (b.opacity ?? 1)
   );
 }
 
+function exportEdgeColor(edge: BorderEdge): string {
+  return exportLinkedColor(edge.color, {
+    token: edge.colorToken,
+    opacity: edge.opacity ?? 1,
+    alpha: undefined,
+  });
+}
+
 function formatBorderEdge(edge: BorderEdge): string {
-  return (
-    formatPxNumber(edge.width) +
-    "px " +
-    (edge.style ?? "solid") +
-    " " +
-    formatExportColor(edge.color, edge.opacity ?? 1)
-  );
+  return formatPxNumber(edge.width) + "px " + (edge.style ?? "solid") + " " + exportEdgeColor(edge);
 }
 
 function exportPaintSurface(
@@ -239,7 +241,13 @@ function exportPaintSurface(
   tokenCss?: string,
 ) {
   if (Predicate.isString(row.fill)) {
-    const ink = tokenCss ?? formatExportColor(row.fill, row.fillOpacity);
+    const ink =
+      tokenCss ??
+      exportLinkedColor(row.fill, {
+        token: row.fillToken,
+        opacity: row.fillOpacity,
+        alpha: undefined,
+      });
 
     return {
       backgroundImage: "linear-gradient(" + ink + ", " + ink + ")",
@@ -270,7 +278,7 @@ function exportInk(node: Layer, color: string): string {
   });
 }
 
-function exportStackSurface(node: Layer, shader: ShaderSurface) {
+export function exportStackSurface(node: Layer, shader: ShaderSurface) {
   const rows = orderedFills(node);
   const primary = primaryIndex(node);
 
@@ -460,7 +468,7 @@ function addInsideBorderReact(map: Map<string, string | number>, border: Border)
   }
 
   for (const [side, edge] of active) {
-    map.set("border" + side + "Color", formatExportColor(edge.color, edge.opacity ?? 1));
+    map.set("border" + side + "Color", exportEdgeColor(edge));
     map.set("border" + side + "Style", edge.style ?? "solid");
     map.set("border" + side + "Width", pxString(edge.width));
   }
@@ -488,7 +496,7 @@ function addInsideBorderTailwind(classes: string[], border: Border) {
     const style = top.style ?? "solid";
 
     if (style !== "solid") classes.push("border-" + style);
-    classes.push(twColor("border", formatExportColor(top.color, top.opacity ?? 1), false));
+    classes.push(twColor("border", exportEdgeColor(top), false));
 
     return;
   }
@@ -507,9 +515,7 @@ function addInsideBorderTailwind(classes: string[], border: Border) {
       classes.push("[border-" + long + "-style:" + style + "]");
     }
 
-    classes.push(
-      twColor("border-" + short, formatExportColor(edge.color, edge.opacity ?? 1), false),
-    );
+    classes.push(twColor("border-" + short, exportEdgeColor(edge), false));
   }
 
   if (sharedStyle !== undefined && sharedStyle !== "solid") {
@@ -772,7 +778,15 @@ function addDecoration(
   // A run can be underlined while the underline of its layer is switched off.
   if (decoration !== "underline" || type.underline?.enabled === false) return;
   const paint = visibleUnderlinePaint(type.underline);
-  const color = paint === undefined ? undefined : formatExportColor(paint.color, paint.opacity);
+
+  const color =
+    paint === undefined
+      ? undefined
+      : exportLinkedColor(paint.color, {
+          token: type.underline?.colorToken,
+          opacity: paint.opacity,
+          alpha: undefined,
+        });
 
   const { textDecorationThickness, textUnderlineOffset, textDecorationStyle } = underlineCss(
     type,
@@ -1549,7 +1563,12 @@ export function buildLayerPresentation(
   const glyphs = visibleStroke(node.textStroke);
 
   if (glyphs !== undefined) {
-    const strokeColor = formatExportColor(glyphs.color, glyphs.opacity ?? 1);
+    const strokeColor = exportLinkedColor(glyphs.color, {
+      token: glyphs.colorToken,
+      opacity: glyphs.opacity ?? 1,
+      alpha: undefined,
+    });
+
     const strokeWidth = pxString(glyphs.width);
 
     if (styleMode === "tailwind") {
@@ -1839,7 +1858,11 @@ export function buildRunPresentation(
   }
 
   if (run.color !== undefined) {
-    const color = formatExportColor(run.color, run.colorOpacity ?? 1);
+    const color = exportLinkedColor(run.color, {
+      token: run.colorToken,
+      opacity: run.colorOpacity ?? 1,
+      alpha: undefined,
+    });
 
     if (styleMode === "tailwind") classes.push(twColor("text", color));
     else react.set("color", color);

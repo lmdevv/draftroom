@@ -35,7 +35,15 @@ import { visibleOutline } from "./outline.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import type { DesignFile } from "./pages.ts";
 import { textStrokeOrderOf, visibleStroke } from "./paints.ts";
-import { alignShaderTokens, hasShaderLinks, lostShaderLinks } from "./shader-links.ts";
+import {
+  alignColorTokens,
+  hasOverrideColorLinks,
+  lostBorderColorLinks,
+  lostFillColorLinks,
+  lostRunColorLinks,
+  lostShadowColorLinks,
+  lostUnderlineColorLink,
+} from "./color-links.ts";
 import { nameFromText } from "./text-names.ts";
 import {
   applyMatrix,
@@ -907,6 +915,7 @@ function normalizedEdge(edge: BorderEdge) {
   return {
     width: edge.width,
     color: edge.color.toLowerCase(),
+    colorToken: edge.colorToken,
     opacity: edge.opacity ?? 1,
     style: edge.style ?? "solid",
     visible: edge.visible ?? true,
@@ -953,6 +962,7 @@ function sameOutline(nodeOutline: Layer["outline"], sourceOutline: Layer["outlin
     nodeOutline.width === sourceOutline.width &&
     (nodeOutline.style ?? "solid") === (sourceOutline.style ?? "solid") &&
     nodeOutline.color.toLowerCase() === sourceOutline.color.toLowerCase() &&
+    nodeOutline.colorToken === sourceOutline.colorToken &&
     (nodeOutline.opacity ?? 1) === (sourceOutline.opacity ?? 1) &&
     (nodeOutline.offset ?? 0) === (sourceOutline.offset ?? 0) &&
     (nodeOutline.enabled ?? true) === (sourceOutline.enabled ?? true)
@@ -972,6 +982,7 @@ function sameTextStroke(
   return (
     nodeStroke.width === sourceStroke.width &&
     nodeStroke.color.toLowerCase() === sourceStroke.color.toLowerCase() &&
+    nodeStroke.colorToken === sourceStroke.colorToken &&
     (nodeStroke.opacity ?? 1) === (sourceStroke.opacity ?? 1) &&
     (nodeStroke.enabled ?? true) === (sourceStroke.enabled ?? true) &&
     textStrokeOrderOf(nodeStroke) === textStrokeOrderOf(sourceStroke)
@@ -1145,12 +1156,7 @@ function withType(layer: Layer, change: Partial<ReturnType<typeof typographyOf>>
  * A token resolves differently in each theme mode, so those differences are nobody's edit.
  */
 function alignTokens(node: Layer, other: Layer): Layer {
-  let result = node;
-
-  if (node.fillToken !== undefined && node.fillToken === other.fillToken)
-    result = { ...result, fill: other.fill };
-
-  result = alignShaderTokens(result, other);
+  let result = alignColorTokens(node, other);
 
   if (node.typographyToken !== undefined && node.typographyToken === other.typographyToken)
     result = {
@@ -1450,11 +1456,11 @@ function capture(
   const current = alignTokens(node, before);
   const own = source === undefined ? node : alignTokens(node, source);
 
-  if (before.text !== node.text || !Equal.equals(before.runs, node.runs)) {
+  if (before.text !== node.text || !Equal.equals(before.runs, current.runs)) {
     result =
       source !== undefined &&
       node.text === source.text &&
-      Equal.equals(node.runs ?? [], source.runs ?? [])
+      Equal.equals(own.runs ?? [], source.runs ?? [])
         ? Struct.omit(result, ["text", "runs"])
         : { ...result, text: node.text, runs: node.runs ?? [] };
   }
@@ -1522,16 +1528,16 @@ function capture(
         : { ...result, exports: node.exports ?? [] };
   }
 
-  if (node.group !== true && !Equal.equals(before.border, node.border)) {
+  if (node.group !== true && !Equal.equals(before.border, current.border)) {
     result =
-      source !== undefined && sameBorder(node.border, source.border)
+      source !== undefined && sameBorder(own.border, source.border)
         ? Struct.omit(result, ["border"])
         : { ...result, border: node.border ?? null };
   }
 
-  if (node.kind === "Text" && !Equal.equals(before.textStroke, node.textStroke)) {
+  if (node.kind === "Text" && !Equal.equals(before.textStroke, current.textStroke)) {
     result =
-      source !== undefined && sameTextStroke(node.textStroke, source.textStroke)
+      source !== undefined && sameTextStroke(own.textStroke, source.textStroke)
         ? Struct.omit(result, ["textStroke"])
         : { ...result, textStroke: node.textStroke ?? null };
   }
@@ -1552,20 +1558,20 @@ function capture(
     );
   }
 
-  if (node.group !== true && !Equal.equals(before.outline, node.outline)) {
+  if (node.group !== true && !Equal.equals(before.outline, current.outline)) {
     result =
-      source !== undefined && sameOutline(node.outline, source.outline)
+      source !== undefined && sameOutline(own.outline, source.outline)
         ? Struct.omit(result, ["outline"])
         : { ...result, outline: node.outline ?? null };
   }
 
   if (
     node.group !== true &&
-    (!Equal.equals(before.shadows ?? [], node.shadows ?? []) ||
+    (!Equal.equals(before.shadows ?? [], current.shadows ?? []) ||
       (before.shadowType ?? "box") !== (node.shadowType ?? "box"))
   ) {
     result =
-      source !== undefined && sameShadows(node, source)
+      source !== undefined && sameShadows(own, source)
         ? Struct.omit(result, ["shadows"])
         : {
             ...result,
@@ -2973,18 +2979,60 @@ function withShownValue(
   return property satisfies never;
 }
 
-/** The layer already shows the last value of a token it lost, so the override takes that value. */
-function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
-  const { fill, typography, numberBindings, tokenBindings } = value;
+function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverrides {
+  const { fill, border, outline, textStroke, shadows, typography, runs } = value;
   let next = value;
 
-  if (
-    fill !== undefined &&
-    layer.group !== true &&
-    ((fill.fillToken !== undefined && layer.fillToken === undefined) ||
-      lostShaderLinks(fill, layer))
-  )
+  if (fill !== undefined && layer.group !== true && lostFillColorLinks(fill, layer))
     next = { ...next, fill: Struct.pick(layer, paints) };
+
+  if (border != null && layer.group !== true && lostBorderColorLinks(border, layer.border))
+    next = { ...next, border: layer.border ?? null };
+
+  if (
+    outline?.colorToken !== undefined &&
+    layer.group !== true &&
+    layer.outline?.colorToken !== outline.colorToken
+  )
+    next = { ...next, outline: layer.outline ?? null };
+
+  if (
+    textStroke?.colorToken !== undefined &&
+    layer.kind === "Text" &&
+    layer.textStroke?.colorToken !== textStroke.colorToken
+  )
+    next = { ...next, textStroke: layer.textStroke ?? null };
+
+  if (
+    shadows !== undefined &&
+    layer.group !== true &&
+    lostShadowColorLinks(shadows.shadows, layer.shadows)
+  )
+    next = {
+      ...next,
+      shadows: {
+        shadows: layer.shadows ?? [],
+        ...(layer.shadowType !== undefined && { shadowType: layer.shadowType }),
+      },
+    };
+
+  if (
+    typography !== undefined &&
+    layer.kind === "Text" &&
+    lostUnderlineColorLink(typography.typography?.underline, layer.typography?.underline)
+  )
+    next = { ...next, typography: Struct.pick(layer, typeFields) };
+
+  if (runs !== undefined && layer.kind === "Text" && lostRunColorLinks(runs, layer.runs))
+    next = layer.runs === undefined ? Struct.omit(next, ["runs"]) : { ...next, runs: layer.runs };
+
+  return next;
+}
+
+/** The layer already shows the last value of a token it lost, so the override takes that value. */
+function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
+  const { typography, numberBindings, tokenBindings } = value;
+  let next = withoutLostColorLinks(value, layer);
 
   if (
     typography?.typographyToken !== undefined &&
@@ -3028,31 +3076,33 @@ function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
 export function dropLostOverrideTokens(file: DesignFile): DesignFile {
   return repairOverrides(
     file,
-    ({ fill, typography, numberBindings, tokenBindings }) =>
-      fill?.fillToken !== undefined ||
-      (fill !== undefined && hasShaderLinks(fill)) ||
-      typography?.typographyToken !== undefined ||
-      numberBindings !== undefined ||
-      tokenBindings !== undefined,
+    (override) =>
+      hasOverrideColorLinks(override) ||
+      override.typography?.typographyToken !== undefined ||
+      override.numberBindings !== undefined ||
+      override.tokenBindings !== undefined,
     withoutLostToken,
   );
 }
 
 /**
- * Drop only the shader color links that a layer no longer has from its override.
+ * Finish deleting tokens without changing how anything looks.
+ *
+ * An instance in another theme mode shows another value than its main component. Without the token
+ * it would follow the main component's value, so it keeps its own as an override.
+ */
+export function settleDeletedTokens(file: DesignFile, previous: DesignFile): DesignFile {
+  return dropLostOverrideTokens(propagateComponents(file, previous));
+}
+
+/**
+ * Drop only the color links that a layer no longer has from its override.
  *
  * A room keeps the link to a deleted token in what it stores, so that restoring the token brings
  * the link back. The document must not show it.
  */
 export function dropLostOverrideShaderLinks(file: DesignFile): DesignFile {
-  return repairOverrides(
-    file,
-    ({ fill }) => fill !== undefined && hasShaderLinks(fill),
-    (value, layer) =>
-      value.fill !== undefined && layer.group !== true && lostShaderLinks(value.fill, layer)
-        ? { ...value, fill: Struct.pick(layer, paints) }
-        : value,
-  );
+  return repairOverrides(file, hasOverrideColorLinks, withoutLostColorLinks);
 }
 
 function repairOverrides(

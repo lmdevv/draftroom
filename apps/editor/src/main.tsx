@@ -1250,7 +1250,8 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover, .ct-edit), :popover-open") !==
+        null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1277,8 +1278,9 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-        null
+      document.querySelector(
+        "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+      ) !== null
     )
       return;
     const surface = stage.querySelector(".stage");
@@ -2161,7 +2163,7 @@ function Editor() {
 
     if (source.format === "unsupported") return false;
 
-    if (source.format === "native" || source.format === "figma") {
+    if (source.format === "native" || source.format === "figma" || source.format === "snapshot") {
       if (selection.size > 0 && members.length === 0) return true;
       const { x, y } = toWorld(camera, { x: 0, y: 0 });
       const end = toWorld(camera, { x: stage.clientWidth, y: stage.clientHeight });
@@ -3789,6 +3791,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
+          design={design}
           doc={sheet}
           tool={
             viewer

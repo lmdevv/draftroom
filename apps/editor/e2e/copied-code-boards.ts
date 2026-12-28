@@ -12,7 +12,7 @@ import {
   type Layer,
   type VectorPath,
 } from "@draftroom/core";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 
 /** A 2x2 image with a red, a green, a blue and a yellow pixel. */
 export const samplePngDataUrl =
@@ -672,11 +672,16 @@ const token = (id: string) => ThemeTokenId.make(id);
 
 const sea = ColorTokenId.make("sea");
 
+const reef = ColorTokenId.make("reef");
+
 const tall = NumberVariableId.make("tall");
 
 // Tailwind has sizes such as "md" of its own, which win on a page without the theme of the file.
 const tokens = {
-  colorTokens: [{ id: sea, name: "Sea", value: "#22646f" }],
+  colorTokens: [
+    { id: sea, name: "Sea", value: "#22646f" },
+    { id: reef, name: "Reef", value: "color(display-p3 0.95 0.3 0.15)" },
+  ],
   numberVariables: [{ id: tall, name: "Tall", value: 70 }],
   themeTokens: [
     { id: token("half"), name: "Half", kind: "opacity", value: 50 },
@@ -763,6 +768,63 @@ const linked: readonly Panel[] = [
     ),
   ]),
 ];
+
+/** Linked colors that show what is behind them, in each of the spaces a gradient can mix in. */
+const linkedStops = {
+  srgb: [
+    { color: "#22646f", colorToken: sea, opacity: 0.4 },
+    { color: "#ffcc00", opacity: 1 },
+  ],
+  p3: [
+    { color: "color(display-p3 0.95 0.3 0.15)", colorToken: reef, opacity: 0.4 },
+    { color: "#22646f", colorToken: sea, opacity: 0.9 },
+  ],
+  oklab: [
+    { color: "#22646f", colorToken: sea, opacity: 0.4 },
+    { color: "#ffcc00", opacity: 1 },
+  ],
+} as const;
+
+const gradientKinds = {
+  linear: { kind: "linear", angle: 90 },
+  radial: { kind: "radial", x: 40, y: 50, contour: "ellipse" },
+  conic: { kind: "conic", x: 50, y: 50, angle: 30 },
+} as const;
+
+function linkedGradient(
+  kind: keyof typeof gradientKinds,
+  space: keyof typeof linkedStops,
+): Layer["fill"] {
+  const [from, to] = linkedStops[space];
+
+  return {
+    ...gradientKinds[kind],
+    ...(space === "oklab" && { mix: space }),
+    // It ends where it starts. Rounding decides on which side of the hard edge of a cone a pixel is.
+    stops: [
+      { ...from, position: 0 },
+      { ...to, position: 50 },
+      { ...from, position: 100 },
+    ],
+  };
+}
+
+/** A linked gradient as the only fill, at half strength, and above another fill. */
+const gradients: readonly Panel[] = Struct.keys(gradientKinds).flatMap((kind) =>
+  Struct.keys(linkedStops).map((space) => {
+    const name = kind + "-" + space;
+    const fill = linkedGradient(kind, space);
+
+    return panel(name, {}, [
+      rect(name + "-own", name, at(10, 10, 84, 54), { fill }),
+      rect(name + "-half", name, at(106, 10, 84, 54), { fill, fillOpacity: 0.5 }),
+      rect(name + "-stack", name, at(10, 76, 180, 54), {
+        fill: "#8899cc",
+        fillStack: { above: [{ fill, fillEnabled: true, fillOpacity: 0.7 }], below: [] },
+      }),
+    ]);
+  }),
+);
 
 const share = (percent: number, min: number | null = null, max: number | null = null) => ({
   mode: "relative" as const,
@@ -858,6 +920,7 @@ const codeBoards = {
   DetailPanels: details,
   LinkPanels: linked,
   PartPanels: parts,
+  GradientPanels: gradients,
 } as const;
 
 /** The name of a board. */
@@ -881,7 +944,7 @@ export function codeBoardFile(name: CodeBoard): DesignFile {
   };
 
   return {
-    ...(name === "LinkPanels" && tokens),
+    ...((name === "LinkPanels" || name === "GradientPanels") && tokens),
     version: 2,
     name,
     activePageId: PageId.make("page-1"),

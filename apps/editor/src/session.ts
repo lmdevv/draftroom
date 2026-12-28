@@ -10,6 +10,7 @@ import {
   Duration,
   Effect,
   Fiber,
+  Match,
   Option,
   Predicate,
   Result,
@@ -79,6 +80,8 @@ import {
   importTokens,
   exportTokens,
   type BreakpointCommand,
+  type Color,
+  type ColorTokenId,
   type CommentThread,
   type DesignFile,
   type NumberVariableId,
@@ -111,10 +114,12 @@ import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
+  importClipboardSnapshot,
   importWebSnapshot,
-  isWebSnapshotMarkup,
   type SnapshotCaptureOptions,
 } from "./import-snapshot.ts";
+import { SnapshotImportError, type SnapshotImportResult } from "./snapshot-convert.ts";
+import { isWebSnapshotMarkup } from "./snapshot-sandbox.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import { combineArtboards } from "./mcp-pdf.ts";
 import { PdfFailure } from "./pdf.ts";
@@ -161,6 +166,7 @@ import {
   type FilesChanged,
 } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { hasStorageRoom } from "./storage-room.ts";
 import {
   accessEnded,
   contentToKeep,
@@ -1113,14 +1119,35 @@ const placeImages = Effect.fn("document.images")(function* (
   );
 });
 
-function withSnapshotOmissions(next: State, omissions: readonly string[]): State {
-  if (omissions.length === 0 || next.autosave !== "ready") return next;
+type SnapshotLosses = Pick<SnapshotImportResult, "omissions" | "copied">;
 
-  return {
-    ...next,
-    message: next.message + " · Web snapshot omitted " + omissions.join(", "),
-  };
+function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosses): State {
+  if (next.autosave !== "ready") return next;
+
+  const notes = [
+    ...(copied === undefined
+      ? []
+      : [`Copied the first ${String(copied.elements)} of ${String(copied.total)} elements`]),
+    ...(omissions.length === 0 ? [] : ["Web snapshot omitted " + omissions.join(", ")]),
+  ];
+
+  return { ...next, message: [next.message, ...notes].join(" · ") };
 }
+
+/** A page that cannot be saved would be gone after the next reload. */
+const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
+  const { localFileOpen } = yield* SubscriptionRef.get(state);
+
+  const saves = !localFileOpen || hasStorageRoom(JSON.stringify(layers).length);
+
+  return yield* saves
+    ? Effect.void
+    : new SnapshotImportError({
+        reason:
+          "This browser has no room left to save the snapshot. Nothing pasted. " +
+          "Copy a smaller part or delete files you no longer need.",
+      });
+});
 
 const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   source: string | File,
@@ -1130,6 +1157,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
   const imported = yield* importWebSnapshot(html, options, fresh);
+  yield* refuseUnsavable(imported.layers);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -1140,7 +1168,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
         return yield* new StaleDocument();
       const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-      return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+      return [imported.root, withSnapshotOmissions(next, imported)] as const;
     }),
   );
 });
@@ -1167,6 +1195,7 @@ const paste = Effect.fn("document.paste")(function* (
         : { viewportWidth: defaultSnapshotViewportWidth, origin, name: fileName };
 
     const imported = yield* importWebSnapshot(html, options, fresh);
+    yield* refuseUnsavable(imported.layers);
 
     return yield* SubscriptionRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
@@ -1177,7 +1206,7 @@ const paste = Effect.fn("document.paste")(function* (
           return yield* new StaleDocument();
         const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
-        return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+        return [imported.root, withSnapshotOmissions(next, imported)] as const;
       }),
     );
   }
@@ -1340,18 +1369,45 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
 ) {
   const target = yield* SubscriptionRef.get(state);
 
-  const imported =
-    input.format === "figma"
-      ? yield* figmaLayers(input.text, fresh)
-      : {
-          layers: yield* decodeLayers(input.text),
-          omissions: [],
+  const imported = yield* Match.value(input.format).pipe(
+    Match.when("figma", () => figmaLayers(input.text, fresh)),
+    Match.when("snapshot", () =>
+      importClipboardSnapshot(input.text, fresh).pipe(
+        Effect.tap(({ layers }) => refuseUnsavable(layers)),
+        Effect.map(({ layers, omissions, copied }) => ({
+          layers,
+          omissions,
+          ...(copied !== undefined && { copied }),
           missingImages: noMissingImages,
-          fileKey: null,
-        };
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+    Match.orElse(() =>
+      decodeLayers(input.text).pipe(
+        Effect.map((layers) => ({
+          layers,
+          omissions: noOmissions,
+          missingImages: noMissingImages,
+          fileKey: noFileKey,
+        })),
+      ),
+    ),
+  );
 
   const placed = placeBranches(imported.layers, scene, selection, view, fresh);
-  const { layers, roots, before } = placed;
+  const { roots, before } = placed;
+
+  // The lines of a page are one pixel wide, and between two pixels they would blur.
+  const layers =
+    input.format === "snapshot"
+      ? placed.layers.map((layer) =>
+          roots.includes(layer.id)
+            ? { ...layer, x: Math.round(layer.x), y: Math.round(layer.y) }
+            : layer,
+        )
+      : placed.layers;
+
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -1368,7 +1424,12 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
       const next = yield* runCommand(current, { kind: "add", layers, before });
       const outcome: PasteOutcome = { roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      const updated =
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported)
+          : withOmissions(next, imported.omissions);
+
+      return [outcome, updated] as const;
     }),
   );
 });
@@ -1400,6 +1461,24 @@ const targetSource = Effect.fn("document.targetSource")(function* (
       });
 
     return imported;
+  }
+
+  if (input.format === "snapshot") {
+    const imported = yield* importClipboardSnapshot(input.text, fresh);
+    yield* refuseUnsavable(imported.layers);
+
+    if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
+      return yield* new PasteSourceError({
+        reason: "Cannot paste protected snapshot layers here.",
+      });
+
+    return {
+      layers: imported.layers,
+      omissions: imported.omissions,
+      ...(imported.copied !== undefined && { copied: imported.copied }),
+      missingImages: noMissingImages,
+      fileKey: noFileKey,
+    };
   }
 
   if (input.format === "unsupported")
@@ -1468,7 +1547,12 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
 
       const outcome: PasteOutcome = { roots: result.roots, pendingImages };
 
-      return [outcome, withOmissions(next, imported.omissions)] as const;
+      return [
+        outcome,
+        input.format === "snapshot"
+          ? withSnapshotOmissions(next, imported)
+          : withOmissions(next, imported.omissions),
+      ] as const;
     }),
   );
 });
@@ -1563,13 +1647,20 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
   );
 });
 
+/** A room keeps its ID for everyone in it. A file on this computer has only its own. */
+const documentIdOf = (current: State): string =>
+  collab.getSnapshot().roomId ?? current.directory.current.id;
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
 ) {
   yield* SubscriptionRef.updateEffect(state, (current) =>
     Effect.gen(function* () {
-      const sheet = yield* pasteStyles(current.sheet, selection, text);
+      const sheet = yield* pasteStyles(current.sheet, selection, text, {
+        documentId: documentIdOf(current),
+        design: current.design,
+      });
 
       if (sheet === current.sheet) return { ...current, message: "Styles already match" };
       const next = yield* replace(current, sheet);
@@ -2169,6 +2260,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           PasteTargetError: (error) => report(error.reason),
           HtmlImportError: (error) => report(error.reason),
@@ -2178,7 +2271,13 @@ export const session = {
       ),
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
-  copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  copyStyles: (layer: Layer) =>
+    copySnapshot(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap((current) => encodeStyles(layer, documentIdOf(current))),
+      ),
+      "styles",
+    ),
   copyTheme: () =>
     Effect.runPromise(
       SubscriptionRef.get(state).pipe(
@@ -2232,6 +2331,8 @@ export const session = {
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
+          WebSnapshotError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),
         }),
@@ -2303,6 +2404,60 @@ export const session = {
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
+  createAndLinkColorToken: (() => {
+    const run = designAction(
+      (
+        design,
+        {
+          id,
+          name,
+          value,
+          edits,
+          pageFill,
+        }: {
+          readonly kind: "define";
+          readonly id: ColorTokenId;
+          readonly name: string;
+          readonly value: Color;
+          readonly edits?: (tokenId: ColorTokenId) => ReadonlyMap<LayerId, Patch>;
+          readonly pageFill?: { readonly pageId: PageId; readonly opacity: number };
+        },
+      ) =>
+        changeColorToken(design, { kind: "define", id, name, value }).pipe(
+          Effect.flatMap((next) => {
+            if (pageFill !== undefined) {
+              return Effect.succeed(
+                changePage(next, {
+                  kind: "fill",
+                  id: pageFill.pageId,
+                  fill: { color: value, colorToken: id, opacity: pageFill.opacity },
+                }),
+              );
+            }
+
+            if (edits === undefined) return Effect.succeed(next);
+            const changes = edits(id);
+
+            if (changes.size === 0) return Effect.succeed(next);
+            const shown = shownLayers(project(next));
+
+            return commit(project(next), { kind: "change", edits: changes }, shown).pipe(
+              Effect.mapError(() => ({ reason: "Could not link the new color token." })),
+              Effect.map((sheet) => withSheet(next, sheet, shown)),
+            );
+          }),
+          Effect.map((next) => reconcileTokens(next, design)),
+        ),
+    );
+
+    return (input: {
+      readonly id: ColorTokenId;
+      readonly name: string;
+      readonly value: Color;
+      readonly edits?: (tokenId: ColorTokenId) => ReadonlyMap<LayerId, Patch>;
+      readonly pageFill?: { readonly pageId: PageId; readonly opacity: number };
+    }) => run({ kind: "define", ...input });
+  })(),
   typographyToken: designAction(changeTypographyToken),
   themeToken: designAction((design, command: ThemeTokenCommand) =>
     changeThemeToken(design, command, shownLayers(project(design))),

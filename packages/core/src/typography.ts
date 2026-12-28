@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import { Color } from "./color.ts";
+import { ColorTokenId } from "./token-ids.ts";
 
 /** Both the editor and the file decoder accept the same decimal syntax. */
 export function isTypeMetric(field: "lineHeight" | "letterSpacing", value: string) {
@@ -158,6 +159,7 @@ const underlineOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maxi
 /** Optional underline styling properties rendered alongside `decoration: "underline"`. */
 export const TextUnderline = Schema.Struct({
   color: Schema.optionalKey(Color),
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity: Schema.optionalKey(underlineOpacity),
   enabled: Schema.optionalKey(Schema.Boolean),
   colorEnabled: Schema.optionalKey(Schema.Boolean),
@@ -178,7 +180,9 @@ export const TextUnderline = Schema.Struct({
     ),
   ),
   style: Schema.optionalKey(Schema.Literals(underlineStyles)),
-});
+}).check(
+  Schema.makeFilter(({ color, colorToken }) => colorToken === undefined || color !== undefined),
+);
 
 export type TextUnderline = typeof TextUnderline.Type;
 
