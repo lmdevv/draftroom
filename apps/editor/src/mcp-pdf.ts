@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { DesignFile, Layer, PageId } from "@draftroom/core";
-import { isVisibleArtboard } from "./artboard-title.tsx";
+import { isVisibleArtboard } from "./artboard.ts";
 import { imageDimensions } from "./export-size.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";

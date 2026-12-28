@@ -71,7 +71,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(await get("get_selection")).toMatchObject({ selection: [], viewport: { zoom: 1 } });
     await button(page, "New document").click();
     expect(await get("get_basic_info")).toMatchObject({
-      document: { name: "Untitled" },
+      document: { name: expect.stringMatching(/^[A-Z][a-z]+ [a-z]+$/) },
       artboards: [],
     });
 
@@ -216,7 +216,9 @@ test("MCP authorizes one tab, rejects foreign origins and revokes its token on d
       ]);
 
       expect(a.structuredContent).toMatchObject({ document: { name: "Forma • Poster study" } });
-      expect(b.structuredContent).toMatchObject({ document: { name: "Untitled" } });
+      expect(b.structuredContent).toMatchObject({
+        document: { name: expect.stringMatching(/^[A-Z][a-z]+ [a-z]+$/) },
+      });
       await button(other, "Disconnect MCP").click();
       await expect
         .poll(async () =>
@@ -1182,7 +1184,7 @@ test("MCP manages page icons and dividers atomically without changing the active
 
   await page.reload();
   await page.getByLabel("Open file").setInputFiles(downloadPath);
-  await expect(page.getByRole("region", { name: "Pages" }).getByRole("separator")).toHaveCount(1);
+  await expect(page.getByRole("separator", { name: "Page divider" })).toHaveCount(1);
   const reader = await enable(page);
 
   try {

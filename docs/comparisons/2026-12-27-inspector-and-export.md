@@ -47,7 +47,7 @@ Both apps, measured side by side. Some facts were first noted on 2026-12-26 in t
 
 ## Different, still being built
 
-- Paper has its own color picker, with OKLCH, HSL and RGB fields and three rules for changing the hue. Draftroom opens the browser's basic color box.
+- Paper has its own color picker, with OKLCH, HSL and RGB fields and three rules for changing the hue. Draftroom opened the browser's basic color box then. It has its own picker now.
 
 ## Not measured
 

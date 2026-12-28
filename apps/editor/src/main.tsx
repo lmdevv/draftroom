@@ -129,8 +129,10 @@ import {
   useGoogleFontsPreference,
   useNavigationPreferences,
   useOpenLinksInDesktop,
+  usePanelSizes,
   useWheelSettings,
 } from "./preferences.ts";
+import { MIN_SIDEBAR_WIDTH, clampSidebarWidth, maxSidebarWidth } from "./panel-sizes.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
@@ -183,8 +185,10 @@ import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
+import { hasDesignTheme } from "./theme-controls.tsx";
 import type { ComponentDropTarget } from "./component-drop.ts";
 import { useExportMemory } from "./export-memory.ts";
+import { selectedRootLayers } from "./combined-pdf.ts";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
@@ -357,6 +361,37 @@ function Editor() {
   const navigationPreferences = useNavigationPreferences();
   const openLinksInDesktop = useOpenLinksInDesktop();
   const googleFonts = useGoogleFontsPreference();
+  const panelSizes = usePanelSizes();
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [draftSidebarWidth, setDraftSidebarWidth] = useState<number | null>(null);
+
+  useEffect(() => {
+    function handleResize() {
+      setViewportWidth(window.innerWidth);
+    }
+
+    window.addEventListener("resize", handleResize);
+
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const effectiveSidebarWidth = clampSidebarWidth(
+    draftSidebarWidth ?? panelSizes.value.sidebarWidth,
+    viewportWidth,
+  );
+
+  const sidebarMaxWidth = maxSidebarWidth(viewportWidth);
+
+  useLayoutEffect(() => {
+    const rootEl = document.getElementById("root");
+
+    if (rootEl === null) return undefined;
+    rootEl.style.setProperty("--left-sidebar-width", String(effectiveSidebarWidth) + "px");
+
+    return () => {
+      rootEl.style.removeProperty("--left-sidebar-width");
+    };
+  }, [effectiveSidebarWidth]);
   const [desktopLinkTarget, setDesktopLinkTarget] = useState<LinkTarget | null>(null);
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
@@ -1149,6 +1184,7 @@ function Editor() {
   }
 
   const members = editableRoots(sheet.layers, selection);
+  const selectedRoots = selectedRootLayers(sheet.layers, selection);
 
   const exportTargets = viewer
     ? (() => {
@@ -1509,6 +1545,14 @@ function Editor() {
 
     const scene = request.format === "css" ? tree : indexScene(sheet, main.current ?? undefined);
 
+    if (
+      request.destination === "download" &&
+      request.format === "pdf" &&
+      request.combine === true
+    ) {
+      return session.exportSelection(scene, selectedRoots, request);
+    }
+
     return session.exportSelection(scene, exportTargets, request);
   }
 
@@ -1584,6 +1628,27 @@ function Editor() {
     }
 
     const scene = indexScene(sheet, main.current ?? undefined);
+    const firstSaved = exports[0]?.settings;
+
+    if (
+      exports.length > 1 &&
+      firstSaved !== undefined &&
+      firstSaved.format === "pdf" &&
+      firstSaved.combine === true &&
+      exports.every(
+        ({ settings }) =>
+          settings.format === "pdf" &&
+          settings.combine === true &&
+          settings.quality === firstSaved.quality,
+      )
+    ) {
+      await session.exportSelection(scene, selectedRoots, {
+        destination: "download",
+        ...firstSaved,
+      });
+
+      return;
+    }
 
     async function exportAgain({ layer, settings }: (typeof exports)[number]) {
       if (settings.format !== "mp4")
@@ -2686,6 +2751,17 @@ function Editor() {
     duplicate: { run: duplicate, enabled: chosen },
     "copy-styles": transferring("copyStyles", () => selection.size === 1 && styled()),
     "paste-styles": transferring("pasteStyles", styled),
+    "copy-theme": {
+      run: () => {
+        void session.copyTheme();
+      },
+      enabled: () => hasDesignTheme(design),
+    },
+    "paste-theme": {
+      run: () => {
+        void session.pasteTheme();
+      },
+    },
     delete: { run: remove, enabled: chosen },
     rename: { run: renameLayer, enabled: single },
     download: { run: session.download },
@@ -3562,6 +3638,18 @@ function Editor() {
       <LeftPanel
         tab={leftTab}
         choose={setLeftTab}
+        resize={{
+          width: effectiveSidebarWidth,
+          min: MIN_SIDEBAR_WIDTH,
+          max: sidebarMaxWidth,
+          onPreview: setDraftSidebarWidth,
+          onCommit: (width) => {
+            panelSizes.change((current) => ({ ...current, sidebarWidth: width }));
+          },
+          onReset: () => {
+            panelSizes.change((current) => ({ ...current, sidebarWidth: null }));
+          },
+        }}
         components={
           <ComponentsPanel
             design={design}
@@ -3595,7 +3683,23 @@ function Editor() {
               design={design}
               readOnly={viewer}
               onCopyLink={copyPageLink}
+              canCopyTheme={hasDesignTheme(design)}
+              onCopyTheme={() => {
+                void session.copyTheme();
+              }}
+              onPasteTheme={() => {
+                void session.pasteTheme();
+              }}
               change={changePage}
+              resize={{
+                height: panelSizes.value.pageListHeight,
+                onCommit: (height) => {
+                  panelSizes.change((current) => ({ ...current, pageListHeight: height }));
+                },
+                onReset: () => {
+                  panelSizes.change((current) => ({ ...current, pageListHeight: null }));
+                },
+              }}
             />
             <div className="layers-bar">
               <h2>
@@ -4015,6 +4119,9 @@ function Editor() {
               onExport: exportSelection,
               onExportSaved: exportSavedRowsSelection,
               savedFiles: savedRows.length,
+              selectedArtboards: selectedRoots.filter(
+                (layer) => layer.parent === null && layer.kind === "Frame" && layer.group !== true,
+              ).length,
               onExportVideo: exportVideoSelection,
               saved:
                 exportTargets.length === 1 && exportTargets[0] !== undefined

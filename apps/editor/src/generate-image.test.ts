@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type ImageFill, LayerId, newLayer, type Layer } from "@draftroom/core";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
-import { unchangedImage } from "./generate-image.ts";
+import { nameFromPrompt, unchangedImage } from "./generate-image.ts";
 
 const picture = (src: string): ImageFill => ({
   kind: "image",
@@ -65,5 +65,25 @@ describe("unchangedImage", () => {
   it("finds nothing when the image was replaced", () => {
     const target = { layer, index: primaryIndex(layer), image };
     expect(unchangedImage([{ ...layer, fill: picture("CCCC") }], target)).toBeUndefined();
+  });
+});
+
+describe("nameFromPrompt", () => {
+  it("derives short sentence-case names and strips leading request words", () => {
+    expect(nameFromPrompt("A gold star badge", "svg")).toBe("Gold star badge");
+    expect(nameFromPrompt("Create an image of harbor sunset over cliffs", "png")).toBe(
+      "Harbor sunset over cliffs",
+    );
+    expect(nameFromPrompt("Violet orbit", "gif")).toBe("Violet orbit");
+    expect(nameFromPrompt("  coral waves!\n\nSelected text\nExtra", "png")).toBe("Coral waves");
+  });
+
+  it("caps long prompts and falls back cleanly for blank or punctuation-only prompts", () => {
+    expect(
+      nameFromPrompt("a supercalifragilisticexpialidocious lighthouse", "png").length,
+    ).toBeLessThanOrEqual(32);
+    expect(nameFromPrompt("   ", "png")).toBe("Generated image");
+    expect(nameFromPrompt("!!!", "gif")).toBe("Animated GIF");
+    expect(nameFromPrompt("", "svg")).toBe("Generated vector");
   });
 });

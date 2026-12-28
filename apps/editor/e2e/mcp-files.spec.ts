@@ -205,11 +205,13 @@ test("Wharf keeps local undo inside the active file when prior files become arch
     const parent = folder(await invoke(client, "create_folder", { name: "Archive test" }));
     await invoke(client, "move_file", { fileId: currentFileId, ...parent });
     await button(page, "New document").click();
+    const createdName = await page.getByLabel("Document name").inputValue();
+    expect(createdName).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
     await addPage(page);
     await invoke(client, "archive_folder", parent);
     await button(page, "Undo").click();
     await expect(button(page, "Undo")).toBeDisabled();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await expect(page.getByLabel("Document name")).toHaveValue(createdName);
     await invoke(client, "restore_folder", parent);
     await invoke(client, "archive_file", { fileId: currentFileId });
     await openFiles(page);

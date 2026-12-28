@@ -1,9 +1,10 @@
-import { fromSheet, LayerId, type DesignFile } from "@draftroom/core";
+import { fromSheet, LayerId, randomFileName, type DesignFile } from "@draftroom/core";
 import {
   Archive,
   ArrowLeft,
   Check,
   ChevronRight,
+  Clock,
   Copy,
   File,
   Folder,
@@ -16,12 +17,13 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { Effect } from "effect";
+import { Effect, Match } from "effect";
 import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { isVisibleArtboard } from "./artboard-title.tsx";
@@ -29,21 +31,31 @@ import { collab } from "./collab-client.ts";
 import { writeClipboardText } from "./copy-layer.ts";
 import {
   buildDashboardFileLink,
+  canDropOnFolder,
   currentTimestamp,
   duplicateFileEntries,
   focusAfterRemoval,
+  folderContains,
   formatRelativeTime,
   libraryFailureMessage,
+  recentFiles,
   resolveMenuTargets,
   storedDate,
+  type DashboardDrag,
 } from "./dashboard-helpers.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { FileId, type Directory, type FileEntry } from "./file-directory.ts";
-import { FolderId, addFolder, archivedFolders, folderPath } from "./file-folders.ts";
+import {
+  FolderId,
+  addFolder,
+  archivedFolders,
+  folderPath,
+  type Folder as DashboardFolder,
+} from "./file-folders.ts";
 import { indexScene } from "./geometry.ts";
 import type { FileCall } from "./mcp-protocol.ts";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
-import { useDashboardView, type DashboardView } from "./preferences.ts";
+import { useDashboardView, useRecentFileUsage, type DashboardView } from "./preferences.ts";
 import { renderTree } from "./render-tree.tsx";
 import { session } from "./session.ts";
 import "./dashboard.css";
@@ -85,10 +97,12 @@ function RelativeTimeCell({
 
 /** The new name stays in this field, so typing does not draw every preview again. */
 function RenameField({
+  label = "File name",
   name,
   commit,
   cancel,
 }: {
+  readonly label?: string;
   readonly name: string;
   readonly commit: (name: string, restoreFocus: boolean) => void;
   readonly cancel: () => void;
@@ -106,7 +120,7 @@ function RenameField({
       ref={field}
       type="text"
       className="file-rename-input"
-      aria-label="File name"
+      aria-label={label}
       value={draft}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onKeyDown={(event) => {
@@ -135,10 +149,13 @@ function FileItem({
   selected,
   active,
   renaming,
+  dragging,
   now,
   setTitleRef,
   onCommitRename,
   onCancelRename,
+  onDragStart,
+  onDragEnd,
   select,
   open,
   cover,
@@ -151,10 +168,13 @@ function FileItem({
   readonly selected: boolean;
   readonly active: boolean;
   readonly renaming: boolean;
+  readonly dragging: boolean;
   readonly now: number;
   readonly setTitleRef: (node: HTMLButtonElement | null) => void;
   readonly onCommitRename: (name: string, restoreFocus: boolean) => void;
   readonly onCancelRename: () => void;
+  readonly onDragStart: (event: ReactDragEvent<HTMLElement>) => void;
+  readonly onDragEnd: () => void;
   readonly select: () => void;
   readonly open: () => void;
   readonly cover: (id: LayerId) => void;
@@ -217,6 +237,10 @@ function FileItem({
       <File aria-hidden="true" />
     );
 
+  const canDrag = !readOnly && !renaming;
+
+  const dragHandlers = canDrag ? { draggable: true, onDragStart, onDragEnd } : {};
+
   const titleControl =
     renaming && !readOnly ? (
       <RenameField name={design.name} commit={onCommitRename} cancel={onCancelRename} />
@@ -228,6 +252,7 @@ function FileItem({
         onClick={open}
         onKeyDown={onControlKeyDown}
         title={design.name}
+        {...dragHandlers}
       >
         <strong>{design.name}</strong>
       </button>
@@ -252,7 +277,12 @@ function FileItem({
 
   if (view === "list") {
     return (
-      <article className="file-row" data-selected={selected} data-file-id={file.id}>
+      <article
+        className="file-row"
+        data-selected={selected}
+        data-dragging={dragging ? "true" : undefined}
+        data-file-id={file.id}
+      >
         <div className="file-row-main">
           {readOnly ? null : (
             <button
@@ -272,6 +302,7 @@ function FileItem({
             aria-label={"Open " + design.name}
             onClick={open}
             onKeyDown={onControlKeyDown}
+            {...dragHandlers}
           >
             {previewGraphic}
           </button>
@@ -302,13 +333,19 @@ function FileItem({
   }
 
   return (
-    <article className="file-card" data-selected={selected} data-file-id={file.id}>
+    <article
+      className="file-card"
+      data-selected={selected}
+      data-dragging={dragging ? "true" : undefined}
+      data-file-id={file.id}
+    >
       <button
         type="button"
         className="file-preview"
         aria-label={"Open " + design.name}
         onClick={open}
         onKeyDown={onControlKeyDown}
+        {...dragHandlers}
       >
         {previewGraphic}
       </button>
@@ -346,7 +383,16 @@ function FileItem({
 type Panel =
   | { readonly kind: "browse" }
   | { readonly kind: "move"; readonly parent: FolderId | null }
-  | { readonly kind: "create"; readonly parent: FolderId | null };
+  | {
+      readonly kind: "move-folder";
+      readonly folderId: FolderId;
+      readonly parent: FolderId | null;
+    }
+  | {
+      readonly kind: "create";
+      readonly parent: FolderId | null;
+      readonly movingFolderId?: FolderId;
+    };
 
 /** The modal keeps the current canvas mounted so closing the dashboard restores its view. */
 export function Dashboard({
@@ -366,11 +412,15 @@ export function Dashboard({
   const searchField = useRef<HTMLInputElement>(null);
   const tools = useRef<HTMLFormElement>(null);
   const titleRefs = useRef(new Map<FileId, HTMLButtonElement>());
+  const folderRefs = useRef(new Map<FolderId, HTMLButtonElement>());
   const renameHandledRef = useRef(false);
   /** Files to try for the focus after the next render. The search field comes last. */
   const nextFocus = useRef<readonly FileId[] | null>(null);
+  const nextFolderFocus = useRef<FolderId | null>(null);
   const dashboardView = useDashboardView();
+  const recentUsage = useRecentFileUsage();
   const [now, setNow] = useState(() => Date.now());
+  const [section, setSection] = useState<"files" | "recents">("files");
   const [folder, setFolder] = useState(directory.current.folder);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(new Set<FileId>());
@@ -383,15 +433,39 @@ export function Dashboard({
     readonly anchor: MenuAnchor;
   } | null>(null);
 
+  const [folderMenu, setFolderMenu] = useState<{
+    readonly id: FolderId;
+    readonly anchor: MenuAnchor;
+  } | null>(null);
+
   const [renamingId, setRenamingId] = useState<FileId | null>(null);
+  const [renamingFolderId, setRenamingFolderId] = useState<FolderId | null>(null);
+  const [drag, setDrag] = useState<DashboardDrag | null>(null);
+  const [dropTarget, setDropTarget] = useState<FolderId | "root" | null>(null);
 
   const { folders, current, files } = directory;
   const view = dashboardView.value;
   const path = folderPath(folders, folder);
   const query = search.trim().toLowerCase();
+  const inRecents = section === "recents" && query === "";
   const hidden = archivedFolders(folders);
   const available = (id: FolderId | null) => id === null || !hidden.has(id);
   const destinations = folders.filter((item) => !hidden.has(item.id));
+
+  const movingFolderId = Match.value(panel).pipe(
+    Match.discriminatorsExhaustive("kind")({
+      browse: () => undefined,
+      move: () => undefined,
+      "move-folder": (currentPanel) => currentPanel.folderId,
+      create: (currentPanel) => currentPanel.movingFolderId,
+    }),
+  );
+
+  const moveDestinations =
+    movingFolderId !== undefined
+      ? destinations.filter((item) => !folderContains(folders, movingFolderId, item.id))
+      : destinations;
+
   const archived = folders.filter((item) => item.archived === true && available(item.parent));
   const removed = files.filter((file) => file.archived === true && available(file.folder));
 
@@ -400,13 +474,17 @@ export function Dashboard({
     ...files.filter((file) => file.archived !== true && available(file.folder)),
   ];
 
-  const visible = all.filter((file) =>
-    query ? file.design.name.toLowerCase().includes(query) : file.folder === folder,
-  );
+  const visible = inRecents
+    ? recentFiles(all, current.id, recentUsage.value)
+    : all.filter((file) =>
+        query ? file.design.name.toLowerCase().includes(query) : file.folder === folder,
+      );
 
-  const children = destinations.filter((item) =>
-    query ? item.name.toLowerCase().includes(query) : item.parent === folder,
-  );
+  const children = inRecents
+    ? []
+    : destinations.filter((item) =>
+        query ? item.name.toLowerCase().includes(query) : item.parent === folder,
+      );
 
   // A search or a rename can hide a selected file. Commands only touch the ones on screen.
   const chosen: ReadonlySet<FileId> = new Set(
@@ -418,6 +496,10 @@ export function Dashboard({
   const readOnly = viewer || inRoom;
   const canCopyLink = desktopKey === undefined && !inRoom;
   const menuFile = fileMenu === null ? undefined : visible.find((item) => item.id === fileMenu.id);
+
+  const menuFolder =
+    folderMenu === null ? undefined : children.find((item) => item.id === folderMenu.id);
+
   const alertMessage = error ?? warning ?? dashboardView.warning;
 
   useLayoutEffect(() => {
@@ -446,11 +528,27 @@ export function Dashboard({
       const card = event.target.closest<HTMLElement>("[data-file-id]");
       const id = card?.dataset.fileId;
 
-      if (id === undefined) return;
+      if (id !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        setFolderMenu(null);
+        setFileMenu({ id: FileId.make(id), anchor: { x: event.clientX, y: event.clientY } });
+
+        return;
+      }
+
+      const folderNode = event.target.closest<HTMLElement>("[data-folder-id]");
+      const folderId = folderNode?.dataset.folderId;
+
+      if (folderId === undefined) return;
 
       event.preventDefault();
       event.stopPropagation();
-      setFileMenu({ id: FileId.make(id), anchor: { x: event.clientX, y: event.clientY } });
+      setFileMenu(null);
+      setFolderMenu({
+        id: FolderId.make(folderId),
+        anchor: { x: event.clientX, y: event.clientY },
+      });
     }
 
     node.addEventListener("contextmenu", handleContextMenu);
@@ -467,6 +565,14 @@ export function Dashboard({
   }, [panel.kind]);
 
   useLayoutEffect(() => {
+    if (nextFolderFocus.current !== null) {
+      const target = folderRefs.current.get(nextFolderFocus.current);
+      nextFolderFocus.current = null;
+      target?.focus();
+
+      return;
+    }
+
     if (nextFocus.current === null) return;
 
     const [title] = nextFocus.current.flatMap((id) => titleRefs.current.get(id) ?? []);
@@ -481,15 +587,26 @@ export function Dashboard({
     setSelected(new Set());
     setPanel({ kind: "browse" });
     setFileMenu(null);
+    setFolderMenu(null);
     setRenamingId(null);
+    setRenamingFolderId(null);
+    setDrag(null);
+    setDropTarget(null);
     setError(null);
     setNotice(null);
   }
 
   function browse(id: FolderId | null) {
     reset();
+    setSection("files");
     setSearch("");
     setFolder(id);
+  }
+
+  function openRecents() {
+    reset();
+    setSection("recents");
+    setSearch("");
   }
 
   /** Close the form and return to the files it was for. */
@@ -575,17 +692,198 @@ export function Dashboard({
     browse(parent);
   }
 
-  function create(name: string, parent: FolderId | null) {
+  function moveFolder(folderId: FolderId, parent: FolderId | null) {
+    if (
+      !runLibrary(
+        { name: "move_folder", arguments: { folderId, parentId: parent } },
+        "Could not move this folder. Check available storage and reload.",
+      )
+    )
+      return;
+    nextFolderFocus.current = folderId;
+    browse(parent);
+  }
+
+  function create(name: string, parent: FolderId | null, targetFolderId?: FolderId) {
     const id = FolderId.make(crypto.randomUUID());
     const next = addFolder(folders, { id, parent, name: name.trim() });
 
-    if (!next) setError("Choose a unique folder name.");
-    else move(id, next);
+    if (!next) {
+      setError("Choose a unique folder name.");
+
+      return;
+    }
+
+    if (targetFolderId !== undefined) {
+      if (
+        !runLibrary(
+          { name: "create_folder", arguments: { name: name.trim(), parentId: parent } },
+          "Could not create this folder. Check available storage and reload.",
+          false,
+        )
+      )
+        return;
+
+      const latest = session.get().directory.folders;
+
+      const created = latest.find(
+        (item) => item.parent === parent && item.name.toLowerCase() === name.trim().toLowerCase(),
+      );
+
+      if (created !== undefined) moveFolder(targetFolderId, created.id);
+      else reset();
+
+      return;
+    }
+
+    move(id, next);
+  }
+
+  function recordFileUse(fileId: FileId, stamp: number) {
+    recentUsage.change((prev) => ({ ...prev, [fileId]: stamp }));
   }
 
   function openFile(file: FileEntry) {
+    const stamp = currentTimestamp();
+    recordFileUse(file.id, stamp);
+
     if (file.id === current.id) close();
     else open(file);
+  }
+
+  function startFolderRename(item: DashboardFolder) {
+    renameHandledRef.current = false;
+    setRenamingId(null);
+    setRenamingFolderId(item.id);
+    setError(null);
+    setNotice(null);
+  }
+
+  function commitFolderRename(item: DashboardFolder, name: string, restoreFocus: boolean) {
+    if (renameHandledRef.current) return;
+
+    renameHandledRef.current = true;
+
+    if (restoreFocus) nextFolderFocus.current = item.id;
+
+    const trimmed = name.trim();
+    setRenamingFolderId(null);
+
+    if (trimmed === "" || trimmed === item.name) return;
+
+    runLibrary(
+      { name: "rename_folder", arguments: { folderId: item.id, name: trimmed } },
+      "Could not rename this folder. Check available storage and reload.",
+      false,
+    );
+  }
+
+  function cancelFolderRename(folderId: FolderId) {
+    if (renameHandledRef.current) return;
+
+    renameHandledRef.current = true;
+    nextFolderFocus.current = folderId;
+    setRenamingFolderId(null);
+  }
+
+  function startFolderMove(item: DashboardFolder) {
+    setError(null);
+    setNotice(null);
+    setSelected(new Set());
+    setPanel({ kind: "move-folder", folderId: item.id, parent: item.parent });
+  }
+
+  function archiveFolder(item: DashboardFolder) {
+    if (folderContains(folders, item.id, current.folder)) return;
+
+    runLibrary(
+      { name: "archive_folder", arguments: { folderId: item.id } },
+      "Could not archive this folder. Check available storage and reload.",
+    );
+  }
+
+  function folderMenuGroups(item: DashboardFolder): readonly (readonly MenuItem[])[] {
+    const primary: MenuItem[] = [{ id: "open", label: "Open", run: () => browse(item.id) }];
+
+    if (readOnly) return [primary];
+
+    return [
+      primary,
+      [
+        { id: "rename", label: "Rename", run: () => startFolderRename(item) },
+        { id: "move", label: "Move to\u2026", run: () => startFolderMove(item) },
+      ],
+      [
+        {
+          id: "archive",
+          label: "Archive",
+          disabled: folderContains(folders, item.id, current.folder),
+          run: () => archiveFolder(item),
+        },
+      ],
+    ];
+  }
+
+  function dropOnFolder(targetFolder: FolderId | null) {
+    const active = drag;
+    setDrag(null);
+    setDropTarget(null);
+
+    if (readOnly || active === null) return;
+
+    if (!canDropOnFolder({ drag: active, targetFolder, folders, files: all })) return;
+
+    if (active.kind === "file") {
+      const [first, ...rest] = [...active.ids];
+
+      if (first === undefined) return;
+
+      runLibrary(
+        {
+          name: "move_resources",
+          arguments: { resourceIds: [first, ...rest], folderId: targetFolder },
+        },
+        "Could not move files. Check available storage and reload.",
+      );
+
+      return;
+    }
+
+    runLibrary(
+      { name: "move_folder", arguments: { folderId: active.id, parentId: targetFolder } },
+      "Could not move this folder. Check available storage and reload.",
+    );
+  }
+
+  function dropTargetProps(targetFolder: FolderId | null) {
+    const key = targetFolder ?? "root";
+
+    if (readOnly || drag === null || !canDropOnFolder({ drag, targetFolder, folders, files: all }))
+      return {};
+
+    function over(event: ReactDragEvent<HTMLElement>) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropTarget((currentTarget) => (currentTarget === key ? currentTarget : key));
+    }
+
+    return {
+      "data-drop-target": dropTarget === key ? "true" : undefined,
+      onDragEnter: over,
+      onDragOver: over,
+      onDragLeave: (event: ReactDragEvent<HTMLElement>) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setDropTarget((currentTarget) => (currentTarget === key ? null : currentTarget));
+      },
+      onDrop: (event: ReactDragEvent<HTMLElement>) => {
+        event.preventDefault();
+        dropOnFolder(targetFolder);
+      },
+    };
   }
 
   function startRename(file: FileEntry) {
@@ -710,7 +1008,9 @@ export function Dashboard({
         event.preventDefault();
 
         if (fileMenu !== null) setFileMenu(null);
+        else if (folderMenu !== null) setFolderMenu(null);
         else if (renamingId !== null) cancelRename(renamingId);
+        else if (renamingFolderId !== null) cancelFolderRename(renamingFolderId);
         else if (panel.kind === "browse") close();
         else closePanel();
       }}
@@ -740,7 +1040,7 @@ export function Dashboard({
               type="button"
               onClick={() => {
                 reset();
-                setPanel({ kind: "create", parent: folder });
+                setPanel({ kind: "create", parent: inRecents ? null : folder });
               }}
             >
               <FolderPlus />
@@ -751,11 +1051,13 @@ export function Dashboard({
               className="files-primary"
               onClick={() => {
                 const stamp = currentTimestamp();
+                const id = FileId.make(crypto.randomUUID());
+                recordFileUse(id, stamp);
 
                 open({
-                  id: FileId.make(crypto.randomUUID()),
-                  folder,
-                  design: fromSheet({ version: 1, name: "Untitled", layers: [] }),
+                  id,
+                  folder: inRecents ? null : folder,
+                  design: fromSheet({ version: 1, name: randomFileName(), layers: [] }),
                   createdAt: stamp,
                   updatedAt: stamp,
                 });
@@ -770,16 +1072,33 @@ export function Dashboard({
       <div className="files-body">
         <div className="files-bar">
           <nav aria-label="Folder path">
-            <button type="button" onClick={() => browse(null)} aria-label="All files">
+            <button
+              type="button"
+              onClick={() => browse(null)}
+              aria-label="All files"
+              {...dropTargetProps(null)}
+            >
               My files
             </button>
             {!query &&
+              !inRecents &&
               path.map((item) => (
-                <button type="button" key={item.id} onClick={() => browse(item.id)}>
+                <button
+                  type="button"
+                  key={item.id}
+                  onClick={() => browse(item.id)}
+                  {...dropTargetProps(item.id)}
+                >
                   <ChevronRight />
                   {item.name}
                 </button>
               ))}
+            {inRecents && (
+              <span>
+                <ChevronRight />
+                Recents
+              </span>
+            )}
             {query && (
               <span>
                 <ChevronRight />
@@ -787,26 +1106,37 @@ export function Dashboard({
               </span>
             )}
           </nav>
-          <fieldset className="files-view" aria-label="View layout">
+          <div className="files-bar-actions">
             <button
               type="button"
-              aria-label="Grid view"
-              title="Grid view"
-              aria-pressed={view === "grid"}
-              onClick={() => dashboardView.update("grid")}
+              className="files-recents-toggle"
+              aria-pressed={inRecents}
+              onClick={() => (inRecents ? browse(folder) : openRecents())}
             >
-              <LayoutGrid aria-hidden="true" />
+              <Clock aria-hidden="true" />
+              Recents
             </button>
-            <button
-              type="button"
-              aria-label="List view"
-              title="List view"
-              aria-pressed={view === "list"}
-              onClick={() => dashboardView.update("list")}
-            >
-              <List aria-hidden="true" />
-            </button>
-          </fieldset>
+            <fieldset className="files-view" aria-label="View layout">
+              <button
+                type="button"
+                aria-label="Grid view"
+                title="Grid view"
+                aria-pressed={view === "grid"}
+                onClick={() => dashboardView.update("grid")}
+              >
+                <LayoutGrid aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="List view"
+                title="List view"
+                aria-pressed={view === "list"}
+                onClick={() => dashboardView.update("list")}
+              >
+                <List aria-hidden="true" />
+              </button>
+            </fieldset>
+          </div>
         </div>
         <div className="files-status">
           {alertMessage !== null && <p role="alert">{alertMessage}</p>}
@@ -819,11 +1149,17 @@ export function Dashboard({
                 event.preventDefault();
 
                 if (panel.kind === "move") move(panel.parent);
-                else create(event.currentTarget.querySelector("input")?.value ?? "", panel.parent);
+                else if (panel.kind === "move-folder") moveFolder(panel.folderId, panel.parent);
+                else
+                  create(
+                    event.currentTarget.querySelector("input")?.value ?? "",
+                    panel.parent,
+                    panel.movingFolderId,
+                  );
               }}
             >
               <label>
-                {panel.kind === "move" ? "Move to" : "Create in"}{" "}
+                {panel.kind === "move" || panel.kind === "move-folder" ? "Move to" : "Create in"}{" "}
                 <select
                   aria-label="Destination folder"
                   value={panel.parent ?? ""}
@@ -837,7 +1173,7 @@ export function Dashboard({
                   }
                 >
                   <option value="">My files</option>
-                  {destinations.map((item) => (
+                  {moveDestinations.map((item) => (
                     <option key={item.id} value={item.id}>
                       {folderPath(folders, item.id)
                         .map((part) => part.name)
@@ -846,10 +1182,16 @@ export function Dashboard({
                   ))}
                 </select>
               </label>
-              {panel.kind === "move" ? (
+              {panel.kind === "move" || panel.kind === "move-folder" ? (
                 <button
                   type="button"
-                  onClick={() => setPanel({ kind: "create", parent: panel.parent })}
+                  onClick={() =>
+                    setPanel({
+                      kind: "create",
+                      parent: panel.parent,
+                      ...(panel.kind === "move-folder" && { movingFolderId: panel.folderId }),
+                    })
+                  }
                 >
                   <FolderPlus />
                   New destination
@@ -858,9 +1200,9 @@ export function Dashboard({
                 <input name="folder" aria-label="Folder name" placeholder="Folder name" required />
               )}
               <button className="files-primary" type="submit">
-                {panel.kind === "move"
+                {panel.kind === "move" || panel.kind === "move-folder"
                   ? "Move here"
-                  : chosen.size
+                  : chosen.size || panel.movingFolderId !== undefined
                     ? "Create and move"
                     : "Create folder"}
               </button>
@@ -925,17 +1267,76 @@ export function Dashboard({
         )}
         {children.length > 0 && (
           <div className={view === "list" ? "folders-list" : "files-grid"}>
-            {children.map((item) => (
-              <button
-                type="button"
-                className="folder-item"
-                key={item.id}
-                onClick={() => browse(item.id)}
-              >
-                <Folder />
-                {item.name}
-              </button>
-            ))}
+            {children.map((item) => {
+              const isRenamingFolder = !readOnly && renamingFolderId === item.id;
+              const isDraggingFolder = drag?.kind === "folder" && drag.id === item.id;
+
+              if (isRenamingFolder) {
+                return (
+                  <div
+                    key={item.id}
+                    className="folder-item folder-item-renaming"
+                    data-folder-id={item.id}
+                  >
+                    <Folder aria-hidden="true" />
+                    <RenameField
+                      label="Folder name"
+                      name={item.name}
+                      commit={(nextName, restoreFocus) =>
+                        commitFolderRename(item, nextName, restoreFocus)
+                      }
+                      cancel={() => cancelFolderRename(item.id)}
+                    />
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  ref={(node) => {
+                    if (node === null) folderRefs.current.delete(item.id);
+                    else folderRefs.current.set(item.id, node);
+                  }}
+                  type="button"
+                  className="folder-item"
+                  key={item.id}
+                  data-folder-id={item.id}
+                  data-dragging={isDraggingFolder ? "true" : undefined}
+                  draggable={!readOnly}
+                  onDragStart={
+                    readOnly
+                      ? undefined
+                      : (event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", item.id);
+                          setDrag({ kind: "folder", id: item.id });
+                        }
+                  }
+                  onDragEnd={() => {
+                    setDrag(null);
+                    setDropTarget(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (!isContextMenuKey(event)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+
+                    if (event.repeat) return;
+                    const box = event.currentTarget.getBoundingClientRect();
+                    setFileMenu(null);
+                    setFolderMenu({
+                      id: item.id,
+                      anchor: { x: box.left + 24, y: Math.min(box.bottom, box.top + 48) },
+                    });
+                  }}
+                  onClick={() => browse(item.id)}
+                  {...dropTargetProps(item.id)}
+                >
+                  <Folder />
+                  {item.name}
+                </button>
+              );
+            })}
           </div>
         )}
         {visible.length > 0 && (
@@ -954,7 +1355,7 @@ export function Dashboard({
                 readOnly={readOnly}
                 file={file}
                 location={
-                  query
+                  query || inRecents
                     ? [
                         "My files",
                         ...folderPath(folders, file.folder).map((item) => item.name),
@@ -964,6 +1365,7 @@ export function Dashboard({
                 active={file.id === current.id}
                 selected={selected.has(file.id)}
                 renaming={renamingId === file.id}
+                dragging={drag?.kind === "file" && drag.ids.has(file.id)}
                 now={now}
                 setTitleRef={(node) => {
                   if (node === null) titleRefs.current.delete(file.id);
@@ -971,6 +1373,16 @@ export function Dashboard({
                 }}
                 onCommitRename={(name, restoreFocus) => commitRename(file, name, restoreFocus)}
                 onCancelRename={() => cancelRename(file.id)}
+                onDragStart={(event) => {
+                  const targets = resolveMenuTargets(file.id, chosen);
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", file.id);
+                  setDrag({ kind: "file", ids: targets });
+                }}
+                onDragEnd={() => {
+                  setDrag(null);
+                  setDropTarget(null);
+                }}
                 select={() => {
                   setPanel({ kind: "browse" });
                   setSelected(selected.symmetricDifference(new Set([file.id])));
@@ -986,14 +1398,21 @@ export function Dashboard({
                         : files.with(files.indexOf(file), { ...file, cover }),
                   })
                 }
-                openMenu={(anchor) => setFileMenu({ id: file.id, anchor })}
+                openMenu={(anchor) => {
+                  setFolderMenu(null);
+                  setFileMenu({ id: file.id, anchor });
+                }}
               />
             ))}
           </div>
         )}
         {visible.length === 0 && children.length === 0 && (
           <p className="files-empty">
-            {query ? "No matching files or folders" : "This folder is empty."}
+            {query
+              ? "No matching files or folders"
+              : inRecents
+                ? "No recent files."
+                : "This folder is empty."}
           </p>
         )}
       </div>
@@ -1004,6 +1423,16 @@ export function Dashboard({
           groups={fileMenuGroups(menuFile)}
           anchor={fileMenu.anchor}
           close={() => setFileMenu(null)}
+          passKey={() => false}
+        />
+      ) : null}
+      {menuFolder !== undefined && folderMenu !== null ? (
+        <Menu
+          key={menuFolder.id}
+          label="Folder menu"
+          groups={folderMenuGroups(menuFolder)}
+          anchor={folderMenu.anchor}
+          close={() => setFolderMenu(null)}
           passKey={() => false}
         />
       ) : null}

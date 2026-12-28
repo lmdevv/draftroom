@@ -17,6 +17,8 @@ import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
+export { randomFileName } from "./file-names.ts";
+
 export {
   applyTextEdit,
   readRangePaint,
@@ -335,7 +337,9 @@ export type { LayerOrder } from "./order.ts";
 
 export {
   applyShaderPreset,
+  clearShaderImage,
   defaultShaderFill,
+  isClearedShaderImage,
   isShaderKind,
   legacyShaderDefaultFit,
   legacyShaderKinds,
@@ -354,6 +358,7 @@ export {
   ShaderGroup,
   shaderGroupLabels,
   shaderGroups,
+  shaderImageSrc,
   shaderIntensityBounds,
   ShaderKind,
   shaderKinds,

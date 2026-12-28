@@ -178,7 +178,7 @@ test("opens a REST export as one file change and reflows native layers after edi
   await expect(card).toHaveCount(1);
   await button(page, "Undo").click();
   await expect(card).toHaveCount(0);
-  await expect(field(page, "Document name")).toHaveValue("Untitled");
+  await expect(field(page, "Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
   await button(page, "Redo").click();
   await button(page, "Ferry ticket").click();
   await setNumber(page, "Gap", "12");

@@ -296,6 +296,8 @@ test("a new page asks for its name, and any page has a menu without being opened
     "Move page down",
     "Add divider",
     "Page icon",
+    "Copy theme",
+    "Paste theme",
     "Delete page",
   ]);
   await expect(menuItem(page, "Move page up")).toHaveAttribute("aria-disabled", "true");

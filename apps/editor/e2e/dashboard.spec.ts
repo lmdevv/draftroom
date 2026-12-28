@@ -112,7 +112,7 @@ test("a selected artboard stays on the cover through reload, new file and reopen
   );
   expect(await savedText(page)).toBe(harbor);
   await button(page, "New file").click();
-  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+  await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
   await page.reload();
   await openFiles(page);
   await expect(cover).toHaveValue("Pier");
@@ -227,25 +227,27 @@ test("undo and redo across New keep both files, also after another tab edits one
   await other.goto("/");
   await expect(button(other, "Bay")).toBeVisible();
   await button(page, "New document").click();
+  const createdName = await page.getByLabel("Document name").inputValue();
+  expect(createdName).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
   await button(page, "Undo").click();
   await expect(button(page, "Bay")).toBeVisible();
   await button(page, "Redo").click();
-  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
-  const untitled = await savedText(page);
+  await expect(page.getByLabel("Document name")).toHaveValue(createdName);
+  const created = await savedText(page);
   // Each tab saves the file it shows.
   await addPage(other);
   await expect(other.locator("output.status")).toHaveText("Saved locally");
   await addPage(page);
   await expect(page.locator("output.status")).toHaveText("Saved locally");
   await button(page, "Undo").click();
-  expect(await savedText(page)).toBe(untitled);
+  expect(await savedText(page)).toBe(created);
   // Undo goes back to the file as the other tab left it, not as it was.
   await button(page, "Undo").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
   await expect(button(page, "Switch to Page 2")).toBeVisible();
   await expect(button(page, "Undo")).toBeDisabled();
   await button(page, "Redo").click();
-  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+  await expect(page.getByLabel("Document name")).toHaveValue(createdName);
   await page.reload();
   await openFiles(page);
   await button(page, "Open Harbor Book").click();

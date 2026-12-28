@@ -1,6 +1,6 @@
 # Draftroom
 
-Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. Version one focuses on individual design work, including reusable styles and themes. Team workspaces and collaboration are planned for later.
+Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser and as a desktop app. A file can be shared for editing together, with comments. Team workspaces are planned for later.
 
 ## Run locally
 
@@ -32,6 +32,8 @@ Use Ctrl or Command with A to select siblings. Add Shift to select the other sib
 Press Alt or Option with L to collapse every branch on the current page except the one with the selected layer. Selecting a layer on the canvas opens its branch. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
 
 Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
+
+The address bar follows the open file or shared file, its page and a single selected layer, so a reload brings you back to the same place. If you paste a link to another shared file into an open tab, reload the page to open it.
 
 Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
 
@@ -95,7 +97,7 @@ Select a text layer and choose **Create typography token** to save its font, siz
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
+The inspector's typography applies to the whole text layer. While you edit a text, selected characters can have their own weight, italics, lines, color and link. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
@@ -108,6 +110,8 @@ Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctr
 Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Drag a page or a divider to move it. Right-click a divider to duplicate or delete it, or tab to its remove button. Click the **Pages** heading to fold the list. Each page remembers which layers were selected.
 
 Switching pages restores the last pan, zoom and selection of that page while the file stays open.
+
+Drag the right edge of the left panel or the lower edge of **Pages** to resize them, or focus an edge and use the arrow keys. Double-click an edge to restore the default size. The sizes stay in this browser.
 
 Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. On the canvas, **Select layer** in this menu lists every layer under the pointer, and **Select parent** picks the layer around the selected one. An artboard also offers **Set as file thumbnail**. **Create component** works on any single layer. Draftroom puts a frame around a layer that isn't one. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
@@ -169,13 +173,13 @@ With a mode active, the pencil beside a linked color, number or type style edits
 
 Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one in the **Theme** tab and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** to keep a copy of those values. Deleting the source also leaves a copy.
 
-With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import.
+With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import. **Copy theme** and **Paste theme** move a theme between files and are also in the canvas, page and main menus.
 
 Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.designtokens.org/TR/2025.10/format/). It reads opaque sRGB colors, nonnegative pixel dimensions, typography with supported font families and numeric weights, and whole-token aliases. It rounds imported color channels to eight bits. The `org.draftroom` extension stores names, IDs, order, mode overrides and exact type settings. Keep it for round trips. Descriptions and third-party extensions do not transfer.
 
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
 
-Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas.
+Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas. If you remove a shader's picture, it stays empty.
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 
@@ -187,7 +191,7 @@ Choose how colors mix between stops: sRGB, OKLAB or OKLCH. A midpoint sets where
 
 Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color stop along the line or ring. The square moves the center of a radial or conic gradient. The outlined circle turns a linear or conic gradient. Shift constrains angles to 15° steps. Hold Ctrl or Command to bypass snapping. Escape cancels a drag or leaves gradient editing.
 
-For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking or pressing Enter with the eyedropper to add the color to the end of the gradient instead. It stays open for more colors, spaces all stops evenly and turns a solid fill into a linear gradient. Undo removes the added colors in one step.
+For HTML from other editors, import reads several backgrounds, and gradients with percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking or pressing Enter with the eyedropper to add the color to the end of the gradient instead. It stays open for more colors, spaces all stops evenly and turns a solid fill into a linear gradient. Undo removes the added colors in one step.
 
 Click a color swatch to open the color picker. It edits sRGB and Display P3 colors in an area, with sliders, or as hex, RGB, HSL or OKLCH values. The canvas follows a drag, which is one undo step. **Previous** restores the color and its token link. The same picker edits text, page, selection, token and shader colors. Selected characters of a text can have their own color and opacity.
 
@@ -195,7 +199,7 @@ Press **I** to sample a canvas color into the selected fills. With nothing selec
 
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
-Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
+Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand. With several frames selected, choose **PDF** and then **Combined PDF** for one file in canvas order, or **Separate PDFs**.
 
 Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, or to open **Export** when a layer has none yet. This browser remembers the settings, not the document. Ctrl/Command+Alt/Option+R starts a video of an animated layer. With text selected it aligns the text right.
 
@@ -242,7 +246,7 @@ Rooms keep working when the app and the server are different versions. If the se
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
 
-Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser.
+Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser. Folders have a menu too. Drag files or folders onto a folder or onto the path above the list to move them. **Recents** lists files by last use.
 
 In the desktop app, each file has its own place on disk. A new file or a copy asks where to save it. If other files in a tab are not saved yet, the tab stays open and tells you. Every file in a tab, with its place on disk, unsaved edits and comments, comes back after a reload, a crash or a restart, also while the tab is in a shared room.
 
@@ -439,7 +443,7 @@ Run the Electron desktop shell against a local build:
 pnpm desktop
 ```
 
-Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP.
+Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP. Press **Ctrl/Command + L** to copy a link to the open file or shared room. The link holds no credentials.
 
 ### Sharing and multiplayer in the desktop app
 
@@ -469,7 +473,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, advanced SVG import and vector PDF output, image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. [The gap audit](docs/gap-audit.md) lists what Paper has and Draftroom does not have yet.
 
 ## Project structure
 

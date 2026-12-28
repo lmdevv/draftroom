@@ -3,7 +3,8 @@ import type { ReactElement } from "react";
 import { axis, type Scene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
 
-function dimension(
+/** Format one selection dimension label, rounding Fit and Fill readouts to whole pixels. */
+export function formatSelectionDimension(
   size: number,
   side: "width" | "height",
   sizing?: Layer["widthSizing"],
@@ -20,9 +21,9 @@ function dimension(
   }
 
   if (sizing?.mode === "hug" && (layer?.kind === "Text" || axis(layer) !== undefined))
-    return "Fit " + value;
+    return "Fit " + String(Math.round(size));
 
-  if (sizing?.mode === "fill" && layer?.parent != null) return "Fill " + value;
+  if (sizing?.mode === "fill" && layer?.parent != null) return "Fill " + String(Math.round(size));
 
   if (sizing?.mode === "relative" && layer?.parent != null)
     return formatPercent(sizing.percent) + " " + value;
@@ -59,8 +60,8 @@ export function SelectionSize({
       ? { ...box, rotation: 0 }
       : relativePose(scene, { ...layer, flipX: false, flipY: false }, null, { x: 0, y: 0 });
 
-  const width = dimension(box.width, "width", layer?.widthSizing, layer, parent);
-  const height = dimension(box.height, "height", layer?.heightSizing, layer, parent);
+  const width = formatSelectionDimension(box.width, "width", layer?.widthSizing, layer, parent);
+  const height = formatSelectionDimension(box.height, "height", layer?.heightSizing, layer, parent);
 
   const isInstance =
     outlines.size > 0 &&

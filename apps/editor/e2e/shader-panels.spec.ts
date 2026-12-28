@@ -639,3 +639,96 @@ test("two people keep a parameter and a token change of the same linked shader",
     await db.remove();
   }
 });
+
+test("clearing a shader image leaves no picture while old files keep their sample picture", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.goto("/");
+  const image = await twoColorPicture(page);
+  const lens = LayerId.make("lens");
+
+  await open(
+    page,
+    designOf(
+      rectangle(stripes, "Cleared Glass", 0, still(defaultShaderFill("fluted-glass", { image }))),
+      rectangle(card, "Legacy Glass", 260, still(defaultShaderFill("fluted-glass"))),
+      rectangle(lens, "Cleared Lens", 520, still(defaultShaderFill("lens-distortion", { image }))),
+    ),
+    "Cleared Glass",
+  );
+
+  const canvasStats = (layerId: string) =>
+    page.locator('[data-id="' + layerId + '"] canvas.shader-fill').evaluate((node) => {
+      if (!(node instanceof HTMLCanvasElement)) return { opaque: -1, colorful: -1 };
+      const ctx = node.getContext("2d");
+
+      if (ctx === null) return { opaque: -1, colorful: -1 };
+      const data = ctx.getImageData(0, 0, node.width, node.height).data;
+      let opaque = 0;
+      let colorful = 0;
+
+      for (let i = 0; i < data.length; i += 16) {
+        const r = data[i] ?? 0;
+        const g = data[i + 1] ?? 0;
+        const b = data[i + 2] ?? 0;
+        const a = data[i + 3] ?? 0;
+
+        if (a > 10) opaque += 1;
+
+        if (a > 10 && Math.max(r, g, b) - Math.min(r, g, b) > 40) colorful += 1;
+      }
+
+      return { opaque, colorful };
+    });
+
+  // Custom-image shaders and the legacy omitted-image shader all draw colorful image pixels initially.
+  await expect.poll(async () => (await canvasStats(stripes)).colorful).toBeGreaterThan(20);
+  await expect.poll(async () => (await canvasStats(card)).colorful).toBeGreaterThan(20);
+  await expect.poll(async () => (await canvasStats(lens)).opaque).toBeGreaterThan(20);
+
+  // Clear Fluted Glass image: inspector shows No image and the canvas drops all picture colors (no sample fallback).
+  await button(page, "Clear shader image").click();
+  await expect(page.locator(".shader-image-note")).toHaveText("No image");
+  await expect(button(page, "Clear shader image")).toHaveCount(0);
+  await expect(button(page, "Upload shader image")).toBeVisible();
+  await expect.poll(async () => (await canvasStats(stripes)).colorful).toBe(0);
+
+  // Clear Lens Distortion image: renders completely empty with zero opaque pixels.
+  await button(page, "Cleared Lens").click();
+  await button(page, "Clear shader image").click();
+  await expect(page.locator(".shader-image-note")).toHaveText("No image");
+  await expect.poll(async () => (await canvasStats(lens)).opaque).toBe(0);
+
+  // The legacy shader with omitted image keeps rendering the built-in sample picture unchanged.
+  await expect.poll(async () => (await canvasStats(card)).colorful).toBeGreaterThan(20);
+
+  await button(page, "Cleared Glass").click();
+  await page.screenshot({ path: info.outputPath("shader-cleared-image-1484x1066.png") });
+
+  // Cleared state persists across reload.
+  await page.reload();
+  await button(page, "Cleared Glass").click();
+  await expect(page.locator(".shader-image-note")).toHaveText("No image");
+  await expect.poll(async () => (await canvasStats(stripes)).colorful).toBe(0);
+  await expect.poll(async () => (await canvasStats(lens)).opaque).toBe(0);
+  await expect.poll(async () => (await canvasStats(card)).colorful).toBeGreaterThan(20);
+
+  await button(page, "Legacy Glass").click();
+  await expect(page.locator(".shader-image-note")).toHaveText("Sample image");
+
+  // Single-step undo restores the cleared image cleanly.
+  await open(
+    page,
+    designOf(
+      rectangle(stripes, "Cleared Glass", 0, still(defaultShaderFill("fluted-glass", { image }))),
+    ),
+    "Cleared Glass",
+  );
+  await button(page, "Clear shader image").click();
+  await expect(page.locator(".shader-image-note")).toHaveText("No image");
+  await expect.poll(async () => (await canvasStats(stripes)).colorful).toBe(0);
+  await button(page, "Undo").click();
+  await expect(button(page, "Clear shader image")).toBeVisible();
+  await expect.poll(async () => (await canvasStats(stripes)).colorful).toBeGreaterThan(20);
+});

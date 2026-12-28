@@ -9,6 +9,7 @@ import {
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
+  randomFileName,
   readDesignWithComments,
   writeDesignWithComments,
   type CommentThread,
@@ -210,6 +211,8 @@ function matchRendererShellShortcut(
   if (key === "t" || e.code === "KeyT") return "new-tab";
 
   if (key === "w" || e.code === "KeyW") return "close-tab";
+
+  if (key === "l" || e.code === "KeyL") return "copy-link";
 
   if ((key === "r" || e.code === "KeyR") && !hasSelection) return "reload";
 
@@ -501,6 +504,20 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       return;
     }
 
+    if (next === "Copy Link") {
+      if (inRoom) {
+        session.reportNotice(
+          "Copied link. It opens for people who already have access to this file",
+        );
+      } else if (diskCopy(copies, openFileId()).path.length > 0) {
+        session.reportNotice("Copied file link");
+      } else {
+        session.reportNotice("Save this file first to copy a link.");
+      }
+
+      return;
+    }
+
     if (next === "Save" || next === "Save As") {
       // Reuse the in-flight save's settlement if one is already running.
       if (saveInFlight.current) return;
@@ -588,7 +605,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
           }
         }
 
-        const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
+        const blank = fromSheet({ version: 1, name: randomFileName(), layers: [] });
         send(request.Detach.make({}));
         setDiskCopy({ path: "", saved: blank, conflict: false });
         session.loadDesktop(blank);

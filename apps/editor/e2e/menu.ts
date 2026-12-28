@@ -21,17 +21,21 @@ export async function expectItems(page: Page, menu: string, names: readonly stri
 }
 
 /**
- * The text of the file that was saved or opened last, as the browser keeps it. The first file has
- * the key from before every file had one. Preferences live elsewhere.
+ * The text of the file that was saved or opened last, as the browser keeps it. The file that the
+ * list calls `home` has the key from before every file had one. Preferences live elsewhere.
  */
 export function savedText(page: Page) {
   return page.evaluate(() => {
-    const last = localStorage.getItem("draftroom.files.v2.last") ?? "";
+    const last = localStorage.getItem("draftroom.files.v2.last");
+    const own = localStorage.getItem("draftroom.files.v2.design:" + String(last));
 
-    return (
-      localStorage.getItem("draftroom.files.v2.design:" + last) ??
-      localStorage.getItem("draftroom.document.v1")
-    );
+    if (own !== null) return own;
+    const list = localStorage.getItem("draftroom.files.v1") ?? "";
+
+    if (last !== null && !list.startsWith('{"version":2,"home":{"id":' + JSON.stringify(last)))
+      throw new Error("The file that was used last is not stored: " + last);
+
+    return localStorage.getItem("draftroom.document.v1");
   });
 }
 
