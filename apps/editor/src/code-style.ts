@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import {
   activeOtherStyles,
   axis,
@@ -43,6 +43,10 @@ import {
   type ShaderSurface,
   type TextRun,
   type Typography,
+  leadsOverlap,
+  overlapMargins,
+  overlapPadding,
+  relativeLength,
 } from "@draftroom/core";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import {
@@ -80,6 +84,7 @@ import {
   exportFontStack,
   exportLetterSpacing,
   exportLineHeight,
+  gapVariable,
   layerVariable,
   pxString,
 } from "./code-variables.ts";
@@ -421,16 +426,37 @@ function addPaddingReact(
   map.set("padding", [pxString(top), pxString(right), pxString(bottom), pxString(left)].join(" "));
 }
 
+const paddingSides = [
+  ["top", "pt", "paddingTop"],
+  ["right", "pr", "paddingRight"],
+  ["bottom", "pb", "paddingBottom"],
+  ["left", "pl", "paddingLeft"],
+] as const;
+
 function addPadding(
   node: Layer,
-  { padding, paddingSides }: NonNullable<Layer["layout"]>,
+  { padding, paddingSides: sides }: NonNullable<Layer["layout"]>,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
   classes: string[],
 ) {
-  const variable = paddingSides === undefined ? layerVariable(node, "padding") : undefined;
+  const variable = sides === undefined ? layerVariable(node, "padding") : undefined;
+  const room = overlapPadding(node, gapVariable(node), variable);
 
-  const { right, bottom, left } = paddingSides ?? {
+  if (room !== undefined) {
+    for (const [side, prefix, name] of paddingSides) {
+      const length = room[side];
+
+      if (length === 0) continue;
+
+      if (styleMode === "tailwind") classes.push(twLength(prefix, length));
+      else react.set(name, Predicate.isNumber(length) ? pxString(length) : length);
+    }
+
+    return;
+  }
+
+  const { right, bottom, left } = sides ?? {
     right: padding,
     bottom: padding,
     left: padding,
@@ -547,7 +573,12 @@ function addFrameLayout(
 ) {
   const direction = axis(node);
   const layout = node.layout;
-  const gap = layerVariable(node, "gap") ?? layout?.gap ?? 0;
+
+  // The margins of the children carry a gap below zero.
+  const drawn = (property: "gap" | "lineGap", value: number) =>
+    value < 0 ? 0 : (layerVariable(node, property) ?? value);
+
+  const gap = drawn("gap", layout?.gap ?? 0);
 
   if (layout?.direction === "grid") {
     const { grid } = layout;
@@ -615,7 +646,7 @@ function addFrameLayout(
 
     if (packRows !== "stretch") addAlignContent(packRows, styleMode, react, classes);
 
-    addGap(layerVariable(node, "lineGap") ?? grid.rowGap, gap, styleMode, react, classes);
+    addGap(drawn("lineGap", grid.rowGap), gap, styleMode, react, classes);
     addPadding(node, layout, styleMode, react, classes);
 
     return;
@@ -648,7 +679,7 @@ function addFrameLayout(
     if (layout.justify !== "start") addJustifyContent(layout.justify, styleMode, react, classes);
 
     if (wrap !== undefined) {
-      const lineGap = layerVariable(node, "lineGap") ?? wrap.gap;
+      const lineGap = drawn("lineGap", wrap.gap);
       const rowGap = direction === "row" ? lineGap : gap;
       const colGap = direction === "row" ? gap : lineGap;
       addGap(rowGap, colGap, styleMode, react, classes);
@@ -736,6 +767,15 @@ function addGap(
 }
 
 const noShift = { x: 0, y: 0 };
+
+/** The margins that can draw an overlap, with their CSS name and Tailwind prefix. */
+const marginWriters = [
+  ["marginTop", "margin-top", "mt"],
+  ["marginRight", "margin-right", "mr"],
+  ["marginLeft", "margin-left", "ml"],
+  ["marginInlineStart", "margin-inline-start", "ms"],
+  ["marginBlockStart", "margin-block-start", undefined],
+] as const;
 
 function addOtherStyles(
   styles: OtherStyles | undefined,
@@ -1095,11 +1135,13 @@ export function buildLayerPresentation(
     else heightVal = node.height;
   }
 
+  const measured = isStackChild ? parent : undefined;
+
   if (!isRoot && node.widthSizing?.mode === "relative")
-    widthVal = formatPercent(node.widthSizing.percent);
+    widthVal = relativeLength(measured, "width", node.widthSizing.percent, gapVariable(parent));
 
   if (!isRoot && node.heightSizing?.mode === "relative")
-    heightVal = formatPercent(node.heightSizing.percent);
+    heightVal = relativeLength(measured, "height", node.heightSizing.percent, gapVariable(parent));
 
   // Two insets size a box, but a browser gives a drawing between them its own size.
   if (sharesX !== undefined)
@@ -1320,7 +1362,43 @@ export function buildLayerPresentation(
   }
 
   // Other styles (user-authored extra CSS properties)
-  addOtherStyles(styles, styleMode, react, twStyle, classes);
+  const overlap = isStackChild
+    ? overlapMargins(
+        parent,
+        node,
+        listed,
+        leadsOverlap(parent, node, scene.children.get(node.parent)),
+        gapVariable(parent),
+      )
+    : undefined;
+
+  const drawnMargins = marginWriters.flatMap(([name, property, prefix]) => {
+    const value = overlap?.[name];
+
+    return value === undefined ? [] : [{ name, property, prefix, value }];
+  });
+
+  addOtherStyles(
+    styles &&
+      Struct.omit(
+        styles,
+        drawnMargins.map(({ property }) => property),
+      ),
+    styleMode,
+    react,
+    twStyle,
+    classes,
+  );
+
+  for (const { name, property, prefix, value } of drawnMargins)
+    if (styleMode === "inline")
+      react.set(name, Predicate.isNumber(value) ? pxString(value) : value);
+    else
+      classes.push(
+        prefix === undefined
+          ? twArbitrary(property, Predicate.isNumber(value) ? pxString(value) : value)
+          : twLength(prefix, value),
+      );
 
   if (item.isolation !== "isolate" && needsIsolation(scene, node)) {
     if (styleMode === "tailwind") classes.push("isolate");

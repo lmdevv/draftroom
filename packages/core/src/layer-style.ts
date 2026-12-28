@@ -21,9 +21,17 @@ import { otherStyleCssProperties } from "./other-style-css.ts";
 import { activeOtherStyles } from "./other-styles.ts";
 import { freePlacement } from "./css-translate.ts";
 import { outlineCss } from "./outline.ts";
+import {
+  cssGap,
+  overlapMargins,
+  overlapPadding,
+  relativeLength,
+  savedSpacing,
+  type ReadGap,
+} from "./stack-gap.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
-import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
+import { formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
 import type { ShaderFill } from "./shaders.ts";
 import { typeCss } from "./type-style.ts";
@@ -74,10 +82,15 @@ export function isHollow(layer: Layer, children: readonly Layer[] | undefined) {
   );
 }
 
-function relativeDimensionCss(percent: number, roundRelative: boolean): string {
-  const formatted = formatPercent(percent);
+function relativeDimensionCss(
+  parent: Layer | undefined,
+  side: "width" | "height",
+  percent: number,
+  roundRelative: boolean,
+): string {
+  const size = relativeLength(parent, side, percent);
 
-  return roundRelative && percent !== 100 ? "round(" + formatted + ", 1px)" : formatted;
+  return roundRelative && percent !== 100 ? "round(" + size + ", 1px)" : size;
 }
 
 function scalePinCss(percent: number, roundRelative: boolean): string {
@@ -153,6 +166,8 @@ function sizeStyle(
   const fillSize = flow === undefined ? "100%" : "auto";
   const flexManaged = !grid && hasFlexItemSizing(item);
 
+  // A pinned layer measures the padding box, which stays as it is.
+  const measured = flow === undefined ? undefined : parent;
   const { width: autoWidth, height: autoHeight } = ratioSides(layer, item);
   const open = layer.kind !== "Frame" || layer.overflow === "visible";
 
@@ -179,7 +194,7 @@ function sizeStyle(
     width: fillX
       ? fillSize
       : relX !== undefined
-        ? relativeDimensionCss(relX, roundRelative)
+        ? relativeDimensionCss(measured, "width", relX, roundRelative)
         : intrinsic && width?.mode === "hug"
           ? "max-content"
           : autoWidth
@@ -188,7 +203,7 @@ function sizeStyle(
     height: fillY
       ? fillSize
       : relY !== undefined
-        ? relativeDimensionCss(relY, roundRelative)
+        ? relativeDimensionCss(measured, "height", relY, roundRelative)
         : intrinsic && height?.mode === "hug"
           ? "max-content"
           : autoHeight
@@ -230,6 +245,11 @@ type LayerStyleOptions = {
   readonly canvas?: boolean;
   /** Round relative percentage dimensions to whole pixels, matching the live canvas. */
   readonly roundRelative?: boolean;
+  /**
+   * How to draw a negative gap of the parent. `leads` comes from `leadsOverlap`. Without this the
+   * style has only the margins that the layer has itself.
+   */
+  readonly overlap?: { readonly leads: boolean; readonly read?: ReadGap | undefined } | undefined;
 };
 
 const noShift = { x: 0, y: 0 };
@@ -277,8 +297,11 @@ export function layerStyle(
     "flexBasis",
   ]);
 
+  const { overlap } = options;
+
   const placement = {
     ...otherCss,
+    ...(overlap && overlapMargins(parent, node, item, overlap.leads, overlap.read)),
     position: free ? ("absolute" as const) : ("relative" as const),
     ...sized,
     width: scaleX !== undefined ? undefined : sized.width,
@@ -363,18 +386,26 @@ export function contentPerspective(node: Layer) {
   return { perspective, perspectiveOrigin: `calc(50% + ${x}) calc(50% + ${y})` };
 }
 
+/** The padding of a frame as CSS draws it, with the room that a negative gap needs. */
+function drawnPadding(node: Layer) {
+  const { layout } = node;
+
+  if (layout === undefined) return undefined;
+  const { padding, paddingSides } = layout;
+  const drawn = overlapPadding(node) ?? (paddingSides && { top: padding, ...paddingSides });
+
+  if (drawn === undefined) return padding;
+
+  return [drawn.top, drawn.right, drawn.bottom, drawn.left]
+    .map((value) => String(value) + "px")
+    .join(" ");
+}
+
 /** Inner layout shared by live frames and exported containers. */
 export function frameStyle(node: Layer) {
   const direction = axis(node);
   const layout = node.layout;
-  const sides = layout?.paddingSides;
-
-  const padding =
-    layout && sides
-      ? [layout.padding, sides.right, sides.bottom, sides.left]
-          .map((value) => String(value) + "px")
-          .join(" ")
-      : layout?.padding;
+  const padding = drawnPadding(node);
 
   const overflow = node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden");
 
@@ -390,7 +421,7 @@ export function frameStyle(node: Layer) {
       gridAutoFlow: grid.autoFlow,
       gridAutoColumns: grid.autoColumns,
       gridAutoRows: grid.autoRows,
-      gap: String(grid.rowGap) + "px " + String(layout.gap) + "px",
+      gap: String(cssGap(grid.rowGap)) + "px " + String(cssGap(layout.gap)) + "px",
       alignItems: layout.align,
       justifyContent: grid.packColumns ?? "stretch",
       alignContent: grid.packRows ?? "stretch",
@@ -398,11 +429,12 @@ export function frameStyle(node: Layer) {
   }
 
   const wrap = direction !== undefined && layout?.wrap?.enabled === true ? layout.wrap : undefined;
-  const gap = layout?.gap;
+  const gap = layout && cssGap(layout.gap);
+  const lineGap = wrap && cssGap(wrap.gap);
 
   const spacing =
-    wrap && gap !== undefined
-      ? (direction === "row" ? [wrap.gap, gap] : [gap, wrap.gap])
+    lineGap !== undefined && gap !== undefined
+      ? (direction === "row" ? [lineGap, gap] : [gap, lineGap])
           .map((value) => String(value) + "px")
           .join(" ")
       : gap;
@@ -452,7 +484,15 @@ export function savedStyles(
     add(cssDeclarations(textWrapCss(node, type)));
   }
 
-  if (node.kind === "Frame") add(cssDeclarations(frameStyle(node)));
+  if (node.kind === "Frame") {
+    add(cssDeclarations(frameStyle(node)));
+    const spacing = savedSpacing(node);
+
+    if (spacing) {
+      styles.set("gap", spacing.gap);
+      styles.set("padding", spacing.padding);
+    }
+  }
 
   const border = visibleStroke(node.border);
 

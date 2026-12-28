@@ -17,6 +17,7 @@ import {
   isLineHeight,
   isTypeMetric,
   mergeTypeStyle,
+  lowestGap,
   NumberVariableId,
   ThemeTokenId,
   tokenChange,
@@ -950,7 +951,7 @@ export function ThemeTokenPopover({
               <NumberField
                 label="Token value"
                 caption="Pixels"
-                min={0}
+                min={draft.kind === "number" ? lowestGap : 0}
                 value={Predicate.isNumber(draft.value) ? draft.value : 0}
                 onCommit={(value) => updateDraft({ ...draft, value })}
               />

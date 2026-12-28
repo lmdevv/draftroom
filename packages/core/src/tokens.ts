@@ -4,7 +4,7 @@ import {
   editableRoots,
   ColorToken,
   canBindTokenProperty,
-  canSize,
+  canDrive,
   layerModes,
   tokenValue,
   type ModeValue,
@@ -520,25 +520,29 @@ function numberFamily(
   };
 }
 
-/** A layer keeps a positive size, so a variable that can be zero must not drive one. */
-function sizesLayerToZero(file: DesignFile): boolean {
-  const zero = new Set(
-    file.numberVariables?.filter((item) => !canSize(item)).map((item) => item.id),
+/** Why a value cannot stay on a layer that follows it, or undefined when every layer can. */
+function unfitValue(file: DesignFile): string | undefined {
+  const low = new Map(
+    (file.numberVariables ?? []).flatMap((item) =>
+      canDrive(item, "width") ? [] : [[item.id, item] as const],
+    ),
   );
 
-  return (
-    zero.size > 0 &&
-    file.pages.some((page) =>
-      page.layers.some(
-        ({ numberBindings }) =>
-          (numberBindings?.width !== undefined && zero.has(numberBindings.width)) ||
-          (numberBindings?.height !== undefined && zero.has(numberBindings.height)),
-      ),
-    )
-  );
+  if (low.size === 0) return undefined;
+
+  for (const { numberBindings } of file.pages.flatMap((page) => page.layers))
+    for (const property of numberBindings === undefined ? [] : numberProperties) {
+      const id = numberBindings?.[property];
+      const variable = id === undefined ? undefined : low.get(id);
+
+      if (variable !== undefined && !canDrive(variable, property))
+        return property === "width" || property === "height"
+          ? "Width and height must be greater than zero."
+          : "Only a gap can be negative. Padding and corners must be zero or more.";
+    }
+
+  return undefined;
 }
-
-const zeroSizeReason = "Width and height must be greater than zero.";
 
 /** One variable can drive several independent properties on the same layer. */
 export const changeNumberVariable = Effect.fn("numberVariables.change")(function* (
@@ -551,7 +555,9 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
     Effect.mapError((reason) => new InvalidNumberVariable({ reason })),
   );
 
-  if (sizesLayerToZero(next)) return yield* new InvalidNumberVariable({ reason: zeroSizeReason });
+  const reason = unfitValue(next);
+
+  if (reason !== undefined) return yield* new InvalidNumberVariable({ reason });
 
   return next;
 });
@@ -1164,8 +1170,9 @@ export const setTokenValues = Effect.fn("tokens.setValues")(function* (
     modeId,
   ).pipe(Effect.mapError(invalid));
 
-  if (numbers.updated > 0 && sizesLayerToZero(numbers.design))
-    return yield* invalid(zeroSizeReason);
+  const unfit = numbers.updated > 0 ? unfitValue(numbers.design) : undefined;
+
+  if (unfit !== undefined) return yield* invalid(unfit);
 
   const typed: ThemeToken[] = [];
   let updated = 0;

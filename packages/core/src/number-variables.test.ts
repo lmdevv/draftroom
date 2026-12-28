@@ -321,6 +321,33 @@ it.effect("rejects incompatible bindings, inaccessible layers and zero edits ato
   }),
 );
 
+it.effect("drives a gap below zero, and nothing else", () =>
+  Effect.gen(function* () {
+    const stack = make("frame", "Frame", { layout: flow() });
+
+    const file = yield* changeNumberVariable(fileOf([stack]), cmd.bind(space.id, stack.id, "gap"));
+
+    const lower = yield* changeNumberVariable(file, cmd.edit(space.id, "Space", -12));
+    const layer = lower.pages[0].layers[0];
+    assert.strictEqual(layer?.layout?.gap, -12);
+    assert.deepEqual(yield* readDesign(yield* writeDesign(lower)), lower);
+
+    for (const property of ["padding", "radius", "width"] as const)
+      assert.isTrue(
+        yield* Effect.isFailure(
+          changeNumberVariable(lower, cmd.bind(space.id, stack.id, property)),
+        ),
+      );
+
+    // A variable that also sets a padding cannot go below zero.
+    const both = yield* changeNumberVariable(file, cmd.bind(space.id, stack.id, "padding"));
+
+    const refused = yield* Effect.flip(changeNumberVariable(both, cmd.edit(space.id, "Space", -1)));
+
+    assert.include(refused.reason, "Only a gap can be negative");
+  }),
+);
+
 it.effect("detaches overridden or stale references while retaining valid links", () =>
   Effect.gen(function* () {
     const bindings = { ...widthLink, ...radiusLink, ...gapLink, lineGap: space.id };
@@ -401,7 +428,16 @@ it.effect(
         { ...base, numberVariables: [space, { id: variableId("d"), name: "space", value: 8 }] },
         { ...base, numberVariables: [{ id: "BadId", name: "Space", value: 8 }] },
         { ...base, numberVariables: [{ id: "space", name: " Space ", value: 8 }] },
-        { ...base, numberVariables: [{ id: "space", name: "Space", value: -1 }] },
+        { ...base, numberVariables: [{ id: "space", name: "Space", value: -10_001 }] },
+        fileOf(
+          [
+            make("p", "Frame", {
+              layout: flow(16, 24, 0),
+              numberBindings: { padding: variableId("low") },
+            }),
+          ],
+          [{ id: variableId("low"), name: "Low", value: -4 }],
+        ),
         fileOf([{ ...card, width: 16, numberBindings: { width: variableId("missing") } }]),
         fileOf([{ ...card, width: 99, numberBindings: widthLink }]),
         fileOf([make("g", "Frame", { group: true, width: 16, numberBindings: widthLink })]),

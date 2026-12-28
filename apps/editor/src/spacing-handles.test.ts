@@ -64,7 +64,7 @@ it("places padding handles on all four edges and gap handles between adjacent fl
   assert.equal(gaps[0]?.y, 70);
 });
 
-it("edits gap and independent padding edges, clamps at zero, and collapses uniform padding", () => {
+it("edits gap and independent padding edges, clamps only padding at zero, and collapses uniform padding", () => {
   const layout = {
     direction: "row" as const,
     gap: 16,
@@ -77,8 +77,13 @@ it("edits gap and independent padding edges, clamps at zero, and collapses unifo
   assert.equal(widerGap.layout.gap, 40);
   assert.equal(widerGap.reading, "Gap · 40px");
 
-  const clampedGap = dragSpacingLayout(layout, "gap", { x: -100, y: 0 });
-  assert.equal(clampedGap.layout.gap, 0);
+  const overlap = dragSpacingLayout(layout, "gap", { x: -14, y: 0 });
+  assert.equal(overlap.layout.gap, -12);
+  assert.equal(overlap.reading, "Gap · -12px");
+  assert.equal(dragSpacingLayout(layout, "gap", { x: -9000, y: 0 }).layout.gap, -10_000);
+
+  const clampedPad = dragSpacingLayout(layout, "padding-top", { x: 0, y: -100 });
+  assert.equal(paddingOf(clampedPad.layout).top, 0);
 
   const leftPad = dragSpacingLayout(layout, "padding-left", { x: 10, y: 0 });
   assert.deepEqual(paddingOf(leftPad.layout), { top: 20, right: 20, bottom: 20, left: 40 });

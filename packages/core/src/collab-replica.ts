@@ -46,7 +46,7 @@ import {
   validComponents,
 } from "./components.ts";
 import {
-  canSize,
+  canDrive,
   clearThemeTokenOverrides,
   layerModes,
   mapThemeTokenMeta,
@@ -3695,7 +3695,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
 
           if (
             variable === undefined ||
-            ((prop === "width" || prop === "height") && !canSize(variable)) ||
+            !canDrive(variable, prop) ||
             numberValue(next, prop) === undefined
           ) {
             continue;

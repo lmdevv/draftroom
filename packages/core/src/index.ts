@@ -412,7 +412,19 @@ export {
 
 export { standInSides, movedLayer, sidesFromPlace, wrapperStyles } from "./flow-styles.ts";
 
-export { effectiveStackGap, negativeGapProperty, stackGapEdits } from "./stack-gap.ts";
+export {
+  cssGap,
+  gapAttribute,
+  leadsOverlap,
+  overlapMargins,
+  overlapPadding,
+  relativeLength,
+  showsOverlap,
+  savedSpacing,
+  stackOverlap,
+  type GapLength,
+  type ReadGap,
+} from "./stack-gap.ts";
 
 export {
   alignSelfValues,
@@ -588,6 +600,7 @@ export {
   ImageFill,
   FillPaint,
   GridDefinition,
+  lowestGap,
   ThemeMode,
   ThemeModeId,
   layerModes,
@@ -796,6 +809,8 @@ export {
   type NamedFills,
 } from "./collab-fills.ts";
 
+export { hasNegativeGap, namesNegativeGap, withoutDeletedNegativeGaps } from "./collab-gaps.ts";
+
 export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 
 export {
@@ -810,6 +825,7 @@ export {
   storesFillNames,
   RoomVersion,
   itemStylesVersion,
+  negativeGapVersion,
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";

@@ -15,7 +15,9 @@ import {
   typeStyleOf,
   type Layer,
   isHollow,
+  leadsOverlap,
 } from "@draftroom/core";
+import { gapVariable, linkedGap, linkedPadding } from "./code-variables.ts";
 import type { Scene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -138,10 +140,14 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
   return blocks;
 }
 
-function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolean): CSSProperties {
+function layerProperties(
+  layer: Layer,
+  parent: Layer | undefined,
+  { hollow, leads }: { readonly hollow: boolean; readonly leads: boolean },
+): CSSProperties {
   const base: CSSProperties = {
     boxSizing: "border-box",
-    ...layerStyle(layer, parent, { hollow }),
+    ...layerStyle(layer, parent, { hollow, overlap: { leads, read: gapVariable(parent) } }),
   };
 
   if (layer.tokenBindings?.opacity !== undefined && base.opacity === undefined) {
@@ -234,7 +240,7 @@ function tokenCss(layer: Layer, property: string, value: string) {
     case "height":
       return cssVar("number", numbers?.height, value);
     case "padding":
-      return boundValue("spacing", tokens?.padding, numbers?.padding, value);
+      return linkedPadding(layer) ?? value;
     case "border-radius": {
       const radius = layer.radius;
 
@@ -248,35 +254,8 @@ function tokenCss(layer: Layer, property: string, value: string) {
         .join(" ");
     }
 
-    case "gap": {
-      const layout = layer.layout;
-
-      if (layout?.direction === "grid")
-        return (
-          boundValue(
-            "spacing",
-            tokens?.lineGap,
-            numbers?.lineGap,
-            String(layout.grid.rowGap) + "px",
-          ) +
-          " " +
-          boundValue("spacing", tokens?.gap, numbers?.gap, String(layout.gap) + "px")
-        );
-
-      if (layout?.wrap?.enabled !== true)
-        return boundValue("spacing", tokens?.gap, numbers?.gap, value);
-      const gap = boundValue("spacing", tokens?.gap, numbers?.gap, String(layout.gap) + "px");
-
-      const line = boundValue(
-        "spacing",
-        tokens?.lineGap,
-        numbers?.lineGap,
-        String(layout.wrap.gap) + "px",
-      );
-
-      return layout.direction === "row" ? line + " " + gap : gap + " " + line;
-    }
-
+    case "gap":
+      return linkedGap(layer) ?? value;
     case "font-family":
       return cssVar("font", tokens?.fontFamily, value);
     case "font-weight":
@@ -322,7 +301,11 @@ export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
   const edge = applyLinkedBorderOverlayCss(layer, borderOverlay(layer));
-  const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
+
+  const properties = layerProperties(layer, parent, {
+    hollow: isHollow(layer, scene.children.get(layer.id)),
+    leads: leadsOverlap(parent, layer, scene.children.get(layer.parent)),
+  });
 
   const hasBreakpoints =
     isBreakpointArtboard(layer) && layer.breakpoints !== undefined && layer.breakpoints.length > 0;

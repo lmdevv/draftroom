@@ -10,6 +10,7 @@ import {
   isHollow,
   hasSizingOtherStyle,
   isShaderFill,
+  leadsOverlap,
   typographyOf,
   visibleStroke,
   type Command,
@@ -97,6 +98,8 @@ type LayerBranchProps = {
   readonly scene: Scene;
   readonly node: Layer;
   readonly container: Layer | undefined;
+  /** The first child of an overlapping stack. A change of its siblings alone can move this. */
+  readonly leads: boolean;
   readonly editor: InlineTextEditor | null;
   readonly dropTarget: boolean;
   readonly insertion: Insertion | undefined;
@@ -108,6 +111,7 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
   if (
     prev.node !== next.node ||
     prev.container !== next.container ||
+    prev.leads !== next.leads ||
     prev.editor !== next.editor ||
     prev.dropTarget !== next.dropTarget ||
     prev.insertion !== next.insertion ||
@@ -137,6 +141,7 @@ const LayerBranch = memo(function LayerBranch({
   scene,
   node: saved,
   container,
+  leads,
   editor,
   dropTarget,
   insertion,
@@ -171,6 +176,7 @@ const LayerBranch = memo(function LayerBranch({
   const style = layerStyle(node, container, {
     liveShader: liveShader !== undefined,
     canvas: true,
+    overlap: { leads },
     hollow: isHollow(node, scene.children.get(node.id)),
     ...(still !== undefined && { pixelRatio: still }),
   });
@@ -308,6 +314,7 @@ function renderChildren(
         scene={scene}
         node={node}
         container={container}
+        leads={leadsOverlap(container, node, siblings)}
         editor={activeEditor}
         dropTarget={dropTarget}
         insertion={insertion}

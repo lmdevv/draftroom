@@ -48,6 +48,7 @@ const attributes = [
   "data-paper-locked",
   "data-final-line",
   "data-draftroom-shader",
+  "data-draftroom-gap",
 ];
 
 function literal(value: string | CSSProperties) {
@@ -71,6 +72,7 @@ const editorOnlyAttributes = new Set([
   "data-content-slot-cleared",
   "data-paper-locked",
   "data-draftroom-shader",
+  "data-draftroom-gap",
 ]);
 
 function cleanComponentIdentifier(name: string): string {

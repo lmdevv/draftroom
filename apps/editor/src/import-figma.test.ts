@@ -439,7 +439,7 @@ it("imports per-fill blend modes from Figma JSON in front-to-back order", () => 
   ]);
 });
 
-it("keeps negative itemSpacing from Figma stacks as negative leading margins on subsequent flow children", () => {
+it("keeps negative itemSpacing from Figma stacks as their gap", () => {
   const source = JSON.stringify({
     nodes: [
       {
@@ -485,14 +485,7 @@ it("keeps negative itemSpacing from Figma stacks as negative leading margins on 
   expect(omissions).toEqual([]);
   const byName = new Map(design.pages[0].layers.map((layer) => [layer.name, layer]));
 
-  expect(byName.get("Avatars")?.layout).toMatchObject({ direction: "row", gap: 0 });
-  expect(byName.get("First")?.otherStyles).toBeUndefined();
-  expect(byName.get("Hidden")?.otherStyles).toBeUndefined();
-  expect(byName.get("Pinned")?.otherStyles).toBeUndefined();
-  expect(byName.get("Second")?.otherStyles).toEqual({ "margin-left": "-12px" });
-  expect(byName.get("Third")?.otherStyles).toEqual({ "margin-left": "-12px" });
-
-  expect(byName.get("Cards")?.layout).toMatchObject({ direction: "column", gap: 0 });
-  expect(byName.get("Top")?.otherStyles).toBeUndefined();
-  expect(byName.get("Bottom")?.otherStyles).toEqual({ "margin-top": "-8px" });
+  expect(byName.get("Avatars")?.layout).toMatchObject({ direction: "row", gap: -12 });
+  expect(byName.get("Cards")?.layout).toMatchObject({ direction: "column", gap: -8 });
+  expect(design.pages[0].layers.every((layer) => layer.otherStyles === undefined)).toBe(true);
 });

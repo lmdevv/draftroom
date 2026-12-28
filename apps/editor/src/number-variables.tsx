@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   numberProperties,
   numberValue,
+  lowestGap,
   NumberVariableId,
   type Layer,
   type NumberVariable,
@@ -77,7 +78,13 @@ export function NumberVariables({
           session.numberVariable("layerId" in command ? { ...command, property } : command)
         }
         renderFields={(value, change) => (
-          <NumberField label="Variable value" caption="Pixels" value={value} onCommit={change} />
+          <NumberField
+            label="Variable value"
+            caption="Pixels"
+            min={property === "gap" || property === "lineGap" ? lowestGap : 0}
+            value={value}
+            onCommit={change}
+          />
         )}
       />
     </section>

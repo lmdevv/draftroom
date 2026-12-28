@@ -217,10 +217,9 @@ test("the handle and the field show and write the same gap where children overla
   await expect(page.getByTestId("spacing-reading")).toHaveText("Gap · -12px");
   await page.mouse.up();
   await expect(field).toHaveValue("-12");
-  const margins = async () => (await savedLayer(page, itemC.id))?.otherStyles;
-  expect(await margins()).toEqual({ "margin-left": "-12px" });
+  expect((await savedLayer(page, rowFrame.id))?.layout?.gap).toBe(-12);
+  expect((await savedLayer(page, itemC.id))?.otherStyles).toBeUndefined();
 
-  // One drag is one step, whether it changes one layer or all of them.
   await page.keyboard.press("Control+z");
   await expect(field).toHaveValue("-20");
   const again = await centerOf(handle);
@@ -229,5 +228,15 @@ test("the handle and the field show and write the same gap where children overla
   await page.mouse.move(again.x + 14, again.y, { steps: 4 });
   await page.mouse.up();
   await expect(field).toHaveValue("8");
-  expect((await margins()) ?? {}).toEqual({});
+
+  // From a gap above zero, the same drag goes below it.
+  const third = await centerOf(handle);
+  await page.mouse.move(third.x, third.y);
+  await page.mouse.down();
+  await page.mouse.move(third.x - 10, third.y, { steps: 4 });
+  await expect(page.getByTestId("spacing-reading")).toHaveText("Gap · -12px");
+  await page.mouse.up();
+  await expect(field).toHaveValue("-12");
+  await field.press("ArrowDown");
+  await expect(field).toHaveValue("-13");
 });

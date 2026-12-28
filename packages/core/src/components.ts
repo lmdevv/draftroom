@@ -1078,7 +1078,7 @@ function defaultGridOf(layout: FrameLayout): typeof GridDefinition.Type {
   return {
     columns: "repeat(2, 1fr)",
     rows: "auto",
-    rowGap: layout.wrap?.gap ?? layout.gap,
+    rowGap: Math.max(0, layout.wrap?.gap ?? layout.gap),
     autoFlow: "row",
   };
 }

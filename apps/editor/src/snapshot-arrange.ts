@@ -135,18 +135,16 @@ function findSpacing(items: readonly Placed[], room: Placed, named: Spacing): Sp
 
   const smallest = Math.min(...gaps, Infinity);
 
-  const even =
+  const mean =
     gaps.length > 0
-      ? Math.max(
-          0,
-          round(
-            (last.start -
-              first.start -
-              items.slice(0, -1).reduce((sum, { size }) => sum + size, 0)) /
-              gaps.length,
-          ),
+      ? round(
+          (last.start - first.start - items.slice(0, -1).reduce((sum, { size }) => sum + size, 0)) /
+            gaps.length,
         )
       : named.gap;
+
+  // Items that only touch overlap by a part of a pixel.
+  const even = mean < 0 && mean >= -tolerance ? 0 : mean;
 
   const wide = smallest > named.gap + tolerance;
 
@@ -161,7 +159,7 @@ function findSpacing(items: readonly Placed[], room: Placed, named: Spacing): Sp
     spread,
   ];
 
-  if (smallest < -tolerance) return undefined;
+  if (smallest < -tolerance && even >= 0) return undefined;
 
   return candidates.find(({ justify, gap }) => reproduces(items, room, justify, gap));
 }
@@ -344,6 +342,11 @@ function arrangeStack(
   const align = findAlignment(placedOf(line, beside), crossRoom, crossNamed);
 
   if (spacing === undefined || align === undefined) return undefined;
+
+  // The later one of two items lies on top. Another order would turn that around.
+  const inOrder = line.every((index, place) => index > (line[place - 1] ?? -1));
+
+  if (spacing.gap < 0 && !inOrder) return undefined;
   const used = placed.reduce((sum, { size }) => sum + size, spacing.gap * (placed.length - 1));
 
   const crossUsed = Math.max(0, ...placedOf(line, beside).map(({ size }) => size));

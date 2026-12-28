@@ -26,7 +26,7 @@ function defaultGrid(current: FrameLayout): typeof GridDefinition.Type {
     current.grid ?? {
       columns: "repeat(2, 1fr)",
       rows: "auto",
-      rowGap: current.wrap?.gap ?? current.gap,
+      rowGap: Math.max(0, current.wrap?.gap ?? current.gap),
       autoFlow: "row",
     }
   );

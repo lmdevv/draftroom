@@ -1,12 +1,16 @@
+import { Predicate } from "effect";
 import {
   automaticLineHeight,
+  cssGap,
   numberProperties,
   numberValue,
+  overlapPadding,
   themeTokenCssPrefix,
   tokenBindingKind,
   typographyOf,
   type Layer,
   type NumberProperty,
+  type ReadGap,
   type TokenBindingProperty,
   type Typography,
 } from "@draftroom/core";
@@ -114,4 +118,62 @@ export function layerVariable(layer: Layer, property: LinkedProperty): string | 
     );
 
   return number === undefined ? undefined : "var(--number-" + number + ", " + fallback + ")";
+}
+
+/** The gaps of a stack for copied code whose children do not show them: along a line, then between. */
+export function writtenGap(stack: Layer): string {
+  const { gap = 0, wrap } = stack.layout ?? {};
+  const along = layerVariable(stack, "gap") ?? pxString(gap);
+
+  return wrap?.enabled === true
+    ? along + "; " + (layerVariable(stack, "lineGap") ?? pxString(wrap.gap))
+    : along;
+}
+
+/** The variables that drive the gaps of a stack, for the margins that draw a gap below zero. */
+export function gapVariable(stack: Layer | undefined): ReadGap | undefined {
+  return stack === undefined ? undefined : (property) => layerVariable(stack, property);
+}
+
+/** The padding of a frame with its variables, or undefined when none of them drives it. */
+export function linkedPadding(layer: Layer): string | undefined {
+  const shared = layerVariable(layer, "padding");
+  const room = overlapPadding(layer, gapVariable(layer), shared);
+
+  return room === undefined
+    ? shared
+    : [room.top, room.right, room.bottom, room.left]
+        .map((side) => (Predicate.isNumber(side) ? pxString(side) : side))
+        .join(" ");
+}
+
+/**
+ * The CSS `gap` of a frame with its variables, or undefined when none drives it. The margins of the
+ * children carry a gap below zero, so it counts as none here.
+ */
+export function linkedGap(layer: Layer): string | undefined {
+  const { layout } = layer;
+
+  if (
+    layout === undefined ||
+    (layerVariable(layer, "gap") === undefined && layerVariable(layer, "lineGap") === undefined)
+  )
+    return undefined;
+
+  const drawn = (property: "gap" | "lineGap", value: number) =>
+    (value < 0 ? undefined : layerVariable(layer, property)) ?? pxString(cssGap(value));
+
+  const gap = drawn("gap", layout.gap);
+
+  const lines =
+    layout.direction === "grid"
+      ? layout.grid.rowGap
+      : layout.wrap?.enabled === true
+        ? layout.wrap.gap
+        : undefined;
+
+  if (lines === undefined) return gap;
+  const line = drawn("lineGap", lines);
+
+  return layout.direction === "column" ? gap + " " + line : line + " " + gap;
 }

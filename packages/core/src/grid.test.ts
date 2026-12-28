@@ -298,7 +298,7 @@ it.effect(
         Struct.omit(grid, ["columns"]),
         Struct.omit(grid, ["rowGap"]),
         Struct.omit(grid, ["autoFlow"]),
-        { ...grid, rowGap: -1 },
+        { ...grid, rowGap: -10_001 },
         { ...grid, autoFlow: "dense row" },
         { ...grid, packColumns: "left" },
         { ...grid, packRows: "none" },

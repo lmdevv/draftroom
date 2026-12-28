@@ -14,8 +14,11 @@ import {
   CONTENT_SLOTS_ROOM_VERSION,
   explicitPatch,
   hasContentSlots,
+  hasNegativeGap,
   hasNewColorLinksInReplica,
   namesContentSlots,
+  namesNegativeGap,
+  negativeGapVersion,
   namesNewColorLinks,
   parseRoomVersion,
   patchForOlderApp,
@@ -28,6 +31,7 @@ import {
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
+  withoutDeletedNegativeGaps,
   withoutDeletedSlots,
   type AccessRole,
   type ClientId,
@@ -264,7 +268,7 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links";
+type UpdateReason = "component slots" | "color token links" | "negative gaps";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -464,25 +468,31 @@ function toPeerPresence(
   };
 }
 
+/** Why an app of `version` cannot read `patch`, or undefined when it can. */
+function updateReasonForPatch(
+  version: RoomVersion,
+  patch: SyncPatch,
+  roomWithPatch: () => Replica | null,
+): UpdateReason | undefined {
+  if (version < CONTENT_SLOTS_ROOM_VERSION && namesContentSlots(patch)) return "component slots";
+
+  if (version < colorLinkVersion && namesNewColorLinks(patch, roomWithPatch))
+    return "color token links";
+
+  if (version < negativeGapVersion && namesNegativeGap(patch)) return "negative gaps";
+
+  return undefined;
+}
+
 /** Why an app of `version` cannot stay in the room after `committed`, or undefined when it can. */
 function updateReasonForCommit(
   version: RoomVersion,
   { confirmed, change }: NewCommit,
 ): UpdateReason | undefined {
-  if (
-    version < CONTENT_SLOTS_ROOM_VERSION &&
-    (namesContentSlots(confirmed.patch) || hasContentSlots(change.after))
-  )
-    return "component slots";
-
-  if (
-    version < colorLinkVersion &&
-    (namesNewColorLinks(confirmed.patch, () => change.after) ||
-      hasNewColorLinksInReplica(change.after))
-  )
-    return "color token links";
-
-  return undefined;
+  return (
+    updateReasonForPatch(version, confirmed.patch, () => change.after) ??
+    updateReasonForReplica(version, change.after)
+  );
 }
 
 /** Why an app of `version` cannot open `replica`, or undefined when it can. */
@@ -490,6 +500,8 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
   if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
 
   if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  if (version < negativeGapVersion && hasNegativeGap(replica)) return "negative gaps";
 
   return undefined;
 }
@@ -604,16 +616,16 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   /**
    * Load a room in the form that an app of this version can read.
    *
-   * @returns The room, or `undefined` when it has content slots that the app cannot read. An older
-   *   app gets a room without its shader color links and without the slots and color links of
-   *   deleted items, as a full copy.
+   * @returns The room, or `undefined` when it has something that the app cannot read. An older app
+   *   gets a room without its shader color links and without the slots, color links and negative
+   *   gaps of deleted items, as a full copy.
    */
   const loadRoomFor = Effect.fn("server.loadRoomFor")(function* (
     version: RoomVersion,
     roomId: RoomId,
     lastSeq: ServerSeq,
   ) {
-    if (version >= colorLinkVersion) return yield* store.loadRoom(roomId, lastSeq);
+    if (version >= negativeGapVersion) return yield* store.loadRoom(roomId, lastSeq);
     const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
 
     if (loaded.snapshot === null) return loaded;
@@ -622,7 +634,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     let endsLinks = false;
 
     for (const { patch, serverSeq } of loaded.patches) {
-      endsLinks ||= explicitPatch(replica, patch) !== patch;
+      endsLinks ||= version < colorLinkVersion && explicitPatch(replica, patch) !== patch;
       replica = applyPatch(replica, patch, serverSeq);
     }
 
@@ -632,8 +644,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (reason !== undefined) return { requiresUpdate: reason } as const;
     const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
-    const unlinked = withoutDeletedColorLinks(plain);
-    const readable = version >= shaderLinkVersion ? unlinked : replicaForOlderApp(unlinked);
+    const unlinked = version >= colorLinkVersion ? plain : withoutDeletedColorLinks(plain);
+    const raised = withoutDeletedNegativeGaps(unlinked);
+    const readable = version >= shaderLinkVersion ? raised : replicaForOlderApp(raised);
 
     if (
       readable === replica &&
@@ -1507,25 +1520,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          if (client.roomVersion < colorLinkVersion) {
+          if (client.roomVersion < negativeGapVersion) {
             const currentRep = await Effect.runPromise(
               Effect.option(store.currentReplica(client.roomId)),
             );
 
-            const reason: UpdateReason | undefined =
-              client.roomVersion < CONTENT_SLOTS_ROOM_VERSION &&
-              (namesContentSlots(patch) ||
-                (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
-                ? "component slots"
-                : namesNewColorLinks(patch, () =>
-                      Option.match(currentRep, {
-                        onNone: () => null,
-                        onSome: (current) => applyPatch(current, patch),
-                      }),
-                    ) ||
-                    (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value))
-                  ? "color token links"
-                  : undefined;
+            const current = Option.getOrNull(currentRep);
+
+            const reason =
+              updateReasonForPatch(client.roomVersion, patch, () =>
+                current === null ? null : applyPatch(current, patch),
+              ) ??
+              (current === null ? undefined : updateReasonForReplica(client.roomVersion, current));
 
             if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent

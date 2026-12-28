@@ -1,5 +1,6 @@
 import {
   CommentAction,
+  namesNegativeGap,
   namesNewColorLinks,
   ROOM_VERSION,
   type PatchOp,
@@ -57,6 +58,8 @@ export function designChangeKinds(
   if (namesNewColorLinks({ ops }, roomWithEdit)) {
     return "color token links";
   }
+
+  if (namesNegativeGap({ ops })) return "negative gaps";
 
   return [...kinds].join(" and ");
 }

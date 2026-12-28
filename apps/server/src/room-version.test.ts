@@ -257,6 +257,14 @@ function sentOps(app: Awaited<ReturnType<typeof join>>): readonly string[] {
     : [];
 }
 
+const stack = (gap: number): Layer => ({
+  ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 240, height: 60 }),
+  layout: { direction: "row", gap, padding: 0, align: "start", justify: "start" },
+});
+
+const withGap = (gap: number) =>
+  setLayers((layers) => [...layers.filter(({ id }) => id !== stack(0).id), stack(gap)]);
+
 describe("apps of different versions in one room", () => {
   let server: CollabServer;
   let room: RoomAccess;
@@ -528,6 +536,47 @@ describe("apps of different versions in one room", () => {
     ).toBe(true);
     expect(lateMessages.some((raw) => raw.includes("Welcome"))).toBe(false);
   });
+
+  for (const version of [7, 9])
+    it(`lets a version ${String(version)} app back in once no gap is below zero`, async () => {
+      const query = `?roomVersion=${String(version)}`;
+      const current = await join(server, room, "current", currentVersion);
+      const older = await join(server, room, "older", query);
+      const push = editor(current, "current");
+      await push(withGap(8));
+      await older.until(() => older.count("PatchAccepted") === 1);
+      await push(withGap(-12));
+      await older.until(() => older.count("ServerError") === 1);
+      expect(older.received.at(-1)?.raw).toContain("negative gaps");
+      expect(older.received.some(({ raw }) => raw.includes("-12"))).toBe(false);
+
+      // A gap above zero again, and a stack that is deleted with its overlap.
+      await push(withGap(4));
+      await current.until(() => current.count("PatchAccepted") === 3);
+      const back = await join(server, room, "back", query);
+      expect(back.count("Welcome")).toBe(1);
+      expect(back.received.some(({ raw }) => raw.includes("-12"))).toBe(false);
+
+      await push(withGap(-12));
+      await current.until(() => current.count("PatchAccepted") === 4);
+      await back.until(() => back.count("ServerError") === 1);
+      const removal = await push(setLayers((layers) => layers.filter(({ id }) => id !== "stack")));
+      await current.until(() => current.count("PatchAccepted") === 5);
+      const late = await join(server, room, "late", query);
+      expect(late.count("Welcome")).toBe(1);
+      expect(late.received.some(({ raw }) => raw.includes("-12"))).toBe(false);
+      await editor(late, "late")(setLayers((layers) => [...layers, note("from-older")]));
+      await current.until(() => current.count("PatchAccepted") === 6);
+      expect(late.count("PatchRejected")).toBe(0);
+
+      // The undo only says that the layer is back.
+      const replica = await Effect.runPromise(server.store.currentReplica(room.roomId));
+      const opId = { clientId: ClientId.make("current"), seq: OperationSeq.make(300) };
+      const { patch } = buildUndoPatch(replica, removal.inverse, opId);
+      current.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+      await late.until(() => late.count("ServerError") === 1);
+      expect(late.received.at(-1)?.raw).toContain("negative gaps");
+    });
 
   it("asks a version 6 app to update once a room uses version 7 color token links", async () => {
     const v6 = await join(server, room, "v6-client", "?roomVersion=6");

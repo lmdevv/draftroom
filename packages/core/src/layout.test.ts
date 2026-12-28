@@ -20,6 +20,7 @@ import {
   readSheet,
   replicaToDesign,
   savedStyles,
+  savedSpacing,
   setLayoutAlign,
   setLayoutDirection,
   stylePatch,
@@ -281,4 +282,33 @@ it.effect(
         assert.strictEqual(error.property, "alignItems");
       }
     }),
+);
+
+it.effect("reads and writes a gap below zero as CSS, except in a grid", () =>
+  Effect.gen(function* () {
+    const layer: Layer = {
+      ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 200, height: 40 }),
+      layout: { direction: "row", gap: 8, padding: 4, align: "start", justify: "start" },
+    };
+
+    const patched = (styles: Parameters<typeof stylePatch>[1]) =>
+      stylePatch(layer, styles, parseCssColor).pipe(Effect.map(({ layout }) => layout));
+
+    assert.strictEqual((yield* patched({ gap: "-12px" }))?.gap, -12);
+    assert.strictEqual((yield* patched({ columnGap: -3 }))?.gap, -3);
+    const lines = yield* patched({ flexWrap: "wrap", gap: "-6px -12px" });
+    assert.strictEqual(lines?.gap, -12);
+    assert.strictEqual(lines?.wrap?.gap, -6);
+    const grid = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "-4px" };
+
+    for (const styles of [{ padding: "-4px" }, { gap: "-10001px" }, grid])
+      assert.instanceOf(yield* Effect.flip(patched(styles)), InvalidStyle);
+
+    assert.deepEqual(savedSpacing(lines ? { layout: lines } : {}), {
+      gap: "-6px -12px",
+      rowGap: "-6px",
+      columnGap: "-12px",
+      padding: "4px",
+    });
+  }),
 );

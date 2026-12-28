@@ -1,7 +1,7 @@
 import { stopActivationKeys } from "./activation-keys.ts";
 import { FrameSizeMenu } from "./frame-size.tsx";
 import { AlignmentGrid } from "./alignment-grid.tsx";
-import { Schema, Struct } from "effect";
+import { Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
@@ -51,18 +51,14 @@ import {
 import {
   activePage,
   editableRoots,
-  effectiveStackGap,
   enclosingInstanceOf,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
-  negativeGapProperty,
-  omitOtherStyles,
-  OtherStyles,
+  lowestGap,
   setLayoutAlign,
   setLayoutDirection,
   sizingLimits,
-  stackGapEdits,
   typographyOf,
   type BasicAlign,
   type DesignFile,
@@ -1171,11 +1167,9 @@ function stackOf(layer: Layer): StackLayout | undefined {
 
 function FrameControls({
   layers,
-  scene,
   themeTokens,
 }: {
   layers: readonly Layer[];
-  scene: Scene;
   themeTokens?: DesignFile["themeTokens"];
 }) {
   const first = layers[0];
@@ -1200,42 +1194,7 @@ function FrameControls({
     const edits = new Map<LayerId, Patch>();
 
     for (const layer of layers) {
-      const current = layer.layout;
-      const nextLayout = setLayoutDirection(current ?? starterLayout, next);
-      edits.set(layer.id, { layout: nextLayout });
-
-      if (
-        (current?.direction === "row" || current?.direction === "column") &&
-        (next === "row" || next === "column") &&
-        current.direction !== next
-      ) {
-        const children = scene.children.get(layer.id) ?? [];
-        const gap = effectiveStackGap(layer, children);
-
-        if (gap < 0) {
-          const oldProp = negativeGapProperty(current.direction);
-          const newProp = negativeGapProperty(next);
-
-          for (const child of children) {
-            if (child.hidden || child.pins != null) continue;
-
-            const oldVal = child.otherStyles?.[oldProp];
-
-            if (oldVal === undefined) continue;
-            const stripped = omitOtherStyles(child, new Set([oldProp]));
-            const nextOther = { ...stripped?.otherStyles, [newProp]: oldVal };
-
-            if (Schema.is(OtherStyles)(nextOther)) {
-              edits.set(child.id, {
-                otherStyles: nextOther,
-                ...(stripped?.otherStylesDisabled !== undefined && {
-                  otherStylesDisabled: stripped.otherStylesDisabled,
-                }),
-              });
-            }
-          }
-        }
-      }
+      edits.set(layer.id, { layout: setLayoutDirection(layer.layout ?? starterLayout, next) });
     }
 
     dispatchEdits(edits);
@@ -1294,7 +1253,7 @@ function FrameControls({
                         ...stack,
                         wrap: {
                           enabled,
-                          gap: wrap?.gap ?? stack.gap,
+                          gap: wrap?.gap ?? Math.max(0, stack.gap),
                           align: wrap?.align ?? "start",
                         },
                       },
@@ -1314,25 +1273,20 @@ function FrameControls({
                       : "Row gap"
                   : "Gap"
               }
-              min={anyWrapped ? 0 : -10000}
-              value={shared(stacks, (layer) =>
-                effectiveStackGap(layer, scene.children.get(layer.id) ?? []),
-              )}
-              onCommit={(gap) => {
-                const edits = new Map<LayerId, Patch>();
+              min={lowestGap}
+              value={shared(stacks, (layer) => stackOf(layer)?.gap)}
+              onCommit={(gap) =>
+                editLayers(stacks, (layer) => {
+                  const stack = stackOf(layer);
 
-                for (const layer of stacks) {
-                  const batch = stackGapEdits(layer, scene.children.get(layer.id) ?? [], gap);
-
-                  for (const [targetId, patch] of batch) edits.set(targetId, patch);
-                }
-
-                dispatchEdits(edits);
-              }}
+                  return stack === undefined ? {} : { layout: { ...stack, gap } };
+                })
+              }
             />
             {anyWrapped ? (
               <NumberField
                 label={stackDirection === undefined ? "Line gap" : row ? "Row gap" : "Column gap"}
+                min={lowestGap}
                 value={shared(wrappedStacks, (layer) => stackOf(layer)?.wrap?.gap)}
                 onCommit={(gap) =>
                   editLayers(wrappedStacks, (layer) => {
@@ -2312,9 +2266,7 @@ export function Inspector({
             </>
           ) : null}
         </section>
-        {frames.length > 0 ? (
-          <FrameControls layers={frames} scene={scene} themeTokens={themeTokens} />
-        ) : null}
+        {frames.length > 0 ? <FrameControls layers={frames} themeTokens={themeTokens} /> : null}
         {layers.length === 1 ? (
           <>
             {isBreakpointArtboard(first) ? (

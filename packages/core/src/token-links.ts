@@ -2,7 +2,7 @@ import { Array as Arr, Equal, Predicate, Schema, Struct } from "effect";
 import { orderedFills } from "./fill-css.ts";
 import {
   canBindTokenProperty,
-  canSize,
+  canDrive,
   hasOlderLink,
   layerModes,
   numberProperties,
@@ -505,7 +505,7 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
       if (
         variable !== undefined &&
         numberValue(result, key) !== undefined &&
-        (canSize(variable) || (key !== "width" && key !== "height")) &&
+        canDrive(variable, key) &&
         !validNumberBinding(result, key, numbers, mode)
       )
         result = assignNumber(result, key, tokenValue(variable, mode));

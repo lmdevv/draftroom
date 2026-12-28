@@ -293,7 +293,7 @@ it.effect("rejects invalid define commands across all families without mutating 
       { kind: "define", id: NumberVariableId.make("fresh"), name: "Space", value: 8 },
       { kind: "define", id: NumberVariableId.make("fresh"), name: "  SPACE  ", value: 8 },
       { kind: "define", id: NumberVariableId.make("fresh"), name: "gutter", value: 8 },
-      ...[-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map(
+      ...[-10_001, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map(
         (value): NumberVariableCommand => ({
           kind: "define",
           id: NumberVariableId.make("fresh"),

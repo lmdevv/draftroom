@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { cssDeclaration } from "@draftroom/core";
+import { cssDeclaration, gapAttribute } from "@draftroom/core";
 import { readTailwindClasses } from "./code-tailwind.ts";
 import {
   codeMarker,
@@ -24,6 +24,17 @@ const attrAliases: ReadonlyMap<string, string> = new Map([
   ...reactAttributes,
 ]);
 
+/** The negative gap of `-space-x-2`, which CSS cannot hold: along a line, then between lines. */
+function classGap(styles: ReadonlyMap<string, string>): string | undefined {
+  const rows = styles.get("row-gap") ?? "";
+  const columns = styles.get("column-gap") ?? "";
+
+  if (!rows.startsWith("-") && !columns.startsWith("-")) return undefined;
+  const row = styles.get("display") === "flex" && styles.get("flex-direction") !== "column";
+
+  return row ? columns + ";" + rows : rows + ";" + columns;
+}
+
 const passthroughAttrs = new Set([
   "id",
   "aria-label",
@@ -39,6 +50,7 @@ const passthroughAttrs = new Set([
   "data-draftroom-border",
   "data-draftroom-contents",
   "data-draftroom-shader",
+  "data-draftroom-gap",
   "data-final-line",
   "href",
   "rel",
@@ -586,6 +598,10 @@ class JsxReader {
     }
 
     for (const [property, value] of inlineStyles) styles.set(property, value);
+
+    const overlap = classGap(styles);
+
+    if (overlap !== undefined) attrs.set(gapAttribute, overlap);
 
     if (styles.size > 0)
       attrs.set("style", Array.from(styles, ([name, value]) => name + ":" + value).join(";"));

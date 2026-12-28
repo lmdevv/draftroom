@@ -18,7 +18,10 @@ import {
   type Layer,
   type LayerId,
   type ShaderSurface,
+  gapAttribute,
+  showsOverlap,
 } from "@draftroom/core";
+import { writtenGap } from "./code-variables.ts";
 import { innerRadius } from "./borders.ts";
 import { exportGradientCss, exportLinkedColor } from "./code-color.ts";
 import {
@@ -808,6 +811,9 @@ function serializeBranch(
       outerAttrs.push(
         formatJsxAttr("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity)),
       );
+
+    if (!showsOverlap(node, scene.children.get(node.id) ?? []))
+      outerAttrs.push(formatJsxAttr(gapAttribute, writtenGap(node)));
     const openOuter = outerAttrs.length > 0 ? "<div " + outerAttrs.join(" ") : "<div";
 
     const liveShaderLine =

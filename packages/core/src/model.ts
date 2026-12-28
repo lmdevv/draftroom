@@ -27,6 +27,14 @@ const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
+/**
+ * Lowest gap of a stack. A negative one draws children over each other. The bound is the one that
+ * the number fields use. It is far past any layer, and keeps sums of gaps exact.
+ */
+export const lowestGap = -10_000;
+
+const gapLength = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(lowestGap));
+
 const sizingBounds = {
   min: Schema.NullOr(dimension),
   max: Schema.NullOr(dimension),
@@ -305,7 +313,8 @@ export const NumberVariable = Schema.Struct({
   id: NumberVariableId,
   alias: Schema.optionalKey(NumberVariableId),
   name: tokenName,
-  ...values(spacing),
+  // Only a gap can follow a negative value. See `canDrive`.
+  ...values(gapLength),
 });
 
 export type NumberVariable = typeof NumberVariable.Type;
@@ -872,11 +881,14 @@ const packing = Schema.Literals([
 
 const lineLayout = Schema.Struct({
   enabled: Schema.Boolean,
-  gap: spacing,
+  gap: gapLength,
   align: packing,
 });
 
-/** Explicit grid tracks and row spacing. The layout gap is column spacing. */
+/**
+ * Explicit grid tracks and row spacing. The layout gap is column spacing. A grid draws a negative
+ * gap as none, and keeps it for when it is a stack again.
+ */
 export const GridDefinition = Schema.Struct({
   columns: GridTracks,
   packColumns: Schema.optionalKey(packing),
@@ -884,7 +896,7 @@ export const GridDefinition = Schema.Struct({
   autoColumns: Schema.optionalKey(GridAutoTracks),
   autoRows: Schema.optionalKey(GridAutoTracks),
   rows: GridTracks,
-  rowGap: spacing,
+  rowGap: gapLength,
   autoFlow: Schema.Literals(["row", "column", "dense", "row dense", "column dense"]),
 });
 
@@ -896,7 +908,7 @@ const rowAlign = Schema.Literals(["start", "center", "end", "baseline", "last ba
 
 const layoutFields = {
   wrap: Schema.optionalKey(lineLayout),
-  gap: spacing,
+  gap: gapLength,
   padding: spacing,
   // With independent edges, padding is the top edge. Older layouts use it for all four.
   paddingSides: Schema.optionalKey(
@@ -1039,7 +1051,7 @@ export type PaddingOverride = typeof paddingOverride.Type;
 export const LayoutOverrides = Schema.Struct({
   direction: Schema.optionalKey(Schema.Literals(["free", "row", "column", "grid"])),
   padding: Schema.optionalKey(paddingOverride),
-  gap: Schema.optionalKey(spacing),
+  gap: Schema.optionalKey(gapLength),
   align: Schema.optionalKey(rowAlign),
   justify: Schema.optionalKey(Schema.Literals(["start", "center", "end", "space-between"])),
   wrap: Schema.optionalKey(Schema.NullOr(lineLayout)),
@@ -1368,13 +1380,21 @@ export function validNumberBinding(
 
   if (!variable) return false;
 
-  if ((property === "width" || property === "height") && !canSize(variable)) return false;
+  if (!canDrive(variable, property)) return false;
 
   return numberValue(layer, property) === tokenValue(variable, mode);
 }
 
-export function canSize(variable: NumberVariable) {
-  return variable.value > 0 && variable.overrides?.some((entry) => entry.value === 0) !== true;
+/**
+ * Whether every value of a variable fits a property. A size is above zero, and only a gap can be
+ * below it.
+ */
+export function canDrive(variable: NumberVariable, property: NumberProperty): boolean {
+  if (property === "gap" || property === "lineGap") return true;
+  const sizes = property === "width" || property === "height";
+  const fits = (value: number) => (sizes ? value > 0 : value >= 0);
+
+  return fits(variable.value) && (variable.overrides ?? []).every(({ value }) => fits(value));
 }
 
 /** Read the current layer value corresponding to a typed token binding property, if active. */

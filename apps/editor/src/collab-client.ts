@@ -11,6 +11,7 @@ import {
   explicitPatch,
   namesContentSlots,
   namesItemStyles,
+  namesNegativeGap,
   namesNewColorLinks,
   normalizeReplica,
   OperationSeq,
@@ -993,7 +994,9 @@ export class CollabClient {
             ? "margins and other placement styles"
             : namesNewColorLinks(patch, this.roomWithEdits)
               ? "color token links"
-              : "linked shader colors and new shader values",
+              : namesNegativeGap(patch)
+                ? "negative gaps"
+                : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

@@ -36,7 +36,11 @@ import {
   type Layer,
   type LayerId,
   isHollow,
+  gapAttribute,
+  leadsOverlap,
+  showsOverlap,
 } from "@draftroom/core";
+import { gapVariable, linkedGap, linkedPadding, writtenGap } from "./code-variables.ts";
 import type { CSSProperties } from "react";
 import { indexScene, type Scene } from "./geometry.ts";
 import {
@@ -452,60 +456,9 @@ function applyTsxTokenVars(
     }
   }
 
-  if (next.padding !== undefined && node.layout !== undefined) {
-    if (tokens?.padding !== undefined)
-      next.padding = cssVarRef("spacing", tokens.padding, String(node.layout.padding) + "px");
-    else if (numbers?.padding !== undefined)
-      next.padding = cssVarRef("number", numbers.padding, String(node.layout.padding) + "px");
-  }
+  if (next.padding !== undefined) next.padding = linkedPadding(node) ?? next.padding;
 
-  if (next.gap !== undefined && node.layout !== undefined) {
-    const layout = node.layout;
-
-    if (layout.direction === "grid") {
-      if (
-        tokens?.gap !== undefined ||
-        tokens?.lineGap !== undefined ||
-        numbers?.gap !== undefined ||
-        numbers?.lineGap !== undefined
-      ) {
-        const rowExpr =
-          tokens?.lineGap !== undefined
-            ? cssVarRef("spacing", tokens.lineGap, String(layout.grid.rowGap) + "px")
-            : cssVarRef("number", numbers?.lineGap, String(layout.grid.rowGap) + "px");
-
-        const colExpr =
-          tokens?.gap !== undefined
-            ? cssVarRef("spacing", tokens.gap, String(layout.gap) + "px")
-            : cssVarRef("number", numbers?.gap, String(layout.gap) + "px");
-
-        next.gap = rowExpr + " " + colExpr;
-      }
-    } else if (layout.wrap?.enabled === true) {
-      if (
-        tokens?.gap !== undefined ||
-        tokens?.lineGap !== undefined ||
-        numbers?.gap !== undefined ||
-        numbers?.lineGap !== undefined
-      ) {
-        const gapExpr =
-          tokens?.gap !== undefined
-            ? cssVarRef("spacing", tokens.gap, String(layout.gap) + "px")
-            : cssVarRef("number", numbers?.gap, String(layout.gap) + "px");
-
-        const lineExpr =
-          tokens?.lineGap !== undefined
-            ? cssVarRef("spacing", tokens.lineGap, String(layout.wrap.gap) + "px")
-            : cssVarRef("number", numbers?.lineGap, String(layout.wrap.gap) + "px");
-
-        next.gap = layout.direction === "row" ? lineExpr + " " + gapExpr : gapExpr + " " + lineExpr;
-      }
-    } else if (tokens?.gap !== undefined) {
-      next.gap = cssVarRef("spacing", tokens.gap, String(layout.gap) + "px");
-    } else if (numbers?.gap !== undefined) {
-      next.gap = cssVarRef("number", numbers.gap, String(layout.gap) + "px");
-    }
-  }
+  if (next.gap !== undefined) next.gap = linkedGap(node) ?? next.gap;
 
   if (tokens?.fontFamily !== undefined && Predicate.isString(next.fontFamily)) {
     next.fontFamily = cssVarRef("font", tokens.fontFamily, next.fontFamily);
@@ -698,6 +651,9 @@ function render(
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
 
+    if (target !== "image" && !showsOverlap(node, activeScene.children.get(node.id) ?? []))
+      element.setAttribute(gapAttribute, writtenGap(node));
+
     const emitLiveShader =
       liveShaders &&
       (target === "jsx" || target === "tsx") &&
@@ -721,6 +677,10 @@ function render(
       hollow: isHollow(node, activeScene.children.get(node.id)),
       roundRelative: target === "image",
       ...(time !== undefined && { time }),
+      overlap: {
+        leads: leadsOverlap(parent, node, activeScene.children.get(node.parent)),
+        ...(target === "tsx" && { read: gapVariable(parent) }),
+      },
     });
 
     const bpTarget = responsive?.targets.get(node.id);

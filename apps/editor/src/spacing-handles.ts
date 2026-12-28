@@ -1,6 +1,6 @@
 import { Struct } from "effect";
-import { effectiveStackGap, type Layer, type Point } from "@draftroom/core";
-import { drawnFlow } from "./flow-insertion.ts";
+import { lowestGap, type Layer, type Point } from "@draftroom/core";
+import { drawnFlow, startsLine } from "./flow-insertion.ts";
 import { paddingBox, type Scene } from "./geometry.ts";
 
 /** Flex layout configuration supporting gap and padding canvas handles. */
@@ -95,21 +95,18 @@ type ChildRect = {
   readonly height: number;
 };
 
-function groupLines(children: readonly ChildRect[], row: boolean, wrapped: boolean): ChildRect[][] {
-  if (children.length === 0) return [];
-
-  if (!wrapped) return [[...children]];
-
+function groupLines(children: readonly ChildRect[], layout: FlexLayout): ChildRect[][] {
   const lines: ChildRect[][] = [];
+  let previous: ChildRect | undefined;
 
   for (const child of children) {
     const current = lines.at(-1);
-    const previous = current?.at(-1);
-    const start = row ? child.x : child.y;
-    const prevStart = previous === undefined ? -Infinity : row ? previous.x : previous.y;
 
-    if (current === undefined || start < prevStart - 0.5) lines.push([child]);
+    if (current === undefined || previous === undefined || startsLine(layout, previous, child))
+      lines.push([child]);
     else current.push(child);
+
+    previous = child;
   }
 
   return lines;
@@ -208,9 +205,7 @@ export function spacingControls(
   }
 
   const row = layout.direction === "row";
-  const wrapped = layout.wrap?.enabled === true;
-  const shownGap = effectiveStackGap(frame, scene.children.get(frame.id) ?? []);
-  const lines = groupLines(flowChildren, row, wrapped);
+  const lines = groupLines(flowChildren, layout);
   let gapIndex = 0;
 
   for (const line of lines) {
@@ -239,7 +234,7 @@ export function spacingControls(
             height: Math.max(0, bottom - top),
           },
           label: "Gap",
-          value: shownGap,
+          value: layout.gap,
         });
       } else {
         const startY = first.y + first.height;
@@ -260,7 +255,7 @@ export function spacingControls(
             height: Math.abs(endY - startY),
           },
           label: "Gap",
-          value: shownGap,
+          value: layout.gap,
         });
       }
     }
@@ -357,8 +352,7 @@ export function dragSpacingLayout(
     Math.max(least, Math.round((from + travel * 2) / step) * step);
 
   if (kind === "gap") {
-    // Children that already overlap can be pulled further over each other.
-    const gap = spaced(layout.gap, row ? localDelta.x : localDelta.y, layout.gap < 0 ? -10_000 : 0);
+    const gap = spaced(layout.gap, row ? localDelta.x : localDelta.y, lowestGap);
 
     return {
       layout: { ...layout, gap },
@@ -369,7 +363,7 @@ export function dragSpacingLayout(
 
   if (kind === "line-gap") {
     if (layout.wrap === undefined) return { layout, value: 0, reading: "Line gap · 0px" };
-    const gap = spaced(layout.wrap.gap, row ? localDelta.y : localDelta.x);
+    const gap = spaced(layout.wrap.gap, row ? localDelta.y : localDelta.x, lowestGap);
 
     return {
       layout: { ...layout, wrap: { ...layout.wrap, gap } },

@@ -163,7 +163,7 @@ export function planComponentDrop(
       (item) => scene.byId.get(item.id) ?? item,
     );
 
-    const before = drawnBefore(children, direction, local);
+    const before = drawnBefore(children, direction, local, parent);
 
     return {
       parent: parent.id,

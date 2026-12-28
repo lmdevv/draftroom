@@ -1,4 +1,4 @@
-import { GridAutoTracks, GridPlacement, GridTracks, type Layer } from "@draftroom/core";
+import { cssGap, GridAutoTracks, GridPlacement, GridTracks, type Layer } from "@draftroom/core";
 import { Schema, Struct } from "effect";
 import { useState } from "react";
 import { NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
@@ -126,12 +126,12 @@ export function GridControls({
       <div className="grid-spacing">
         <NumberField
           label="Column gap"
-          value={layout.gap}
+          value={cssGap(layout.gap)}
           onCommit={(gap) => update(layer.id, { layout: { ...layout, gap } })}
         />
         <NumberField
           label="Row gap"
-          value={grid.rowGap}
+          value={cssGap(grid.rowGap)}
           onCommit={(rowGap) => change({ rowGap })}
         />
       </div>

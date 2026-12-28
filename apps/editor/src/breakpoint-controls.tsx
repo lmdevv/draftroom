@@ -13,6 +13,7 @@ import {
   type LayerId,
   type Sheet,
   isHollow,
+  leadsOverlap,
 } from "@draftroom/core";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { axis, indexScene, type Scene } from "./geometry.ts";
@@ -333,6 +334,9 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
   const baseStyle = layerStyle(node, parent, {
     hollow: isHollow(node, scene.children.get(node.id)),
     roundRelative: true,
+    overlap: {
+      leads: leadsOverlap(parent, node, scene.children.get(node.parent)),
+    },
   });
 
   const edge = borderOverlay(node);

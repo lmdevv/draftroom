@@ -103,6 +103,7 @@ import {
 import { applyUaInlineDefaults, hasInlineBoxLook } from "./import-inline-flow.ts";
 import { importGradient } from "./import-gradient.ts";
 import { cleanMarkup } from "./html-clean.ts";
+import { foldOverlaps, statedGap } from "./html-overlap.ts";
 import { prepareMarkup } from "./html-prepare.ts";
 import {
   extractCssBackgroundUrl,
@@ -352,8 +353,17 @@ function layoutOf(
     (code || children.length > 0) && children.every((child) => child.style.position === "absolute");
 
   const column = flex ? style.flexDirection === "column" : !positioned;
-  const rowGap = Math.max(0, resolveCssPixels(style.rowGap, ctx) ?? 0);
-  const columnGap = Math.max(0, resolveCssPixels(style.columnGap, ctx) ?? 0);
+  const stated = statedGap(element);
+  const inRow = flex && !column;
+
+  const rowGap =
+    (inRow ? stated?.across : stated?.along) ??
+    Math.max(0, resolveCssPixels(style.rowGap, ctx) ?? 0);
+
+  const columnGap =
+    (inRow ? stated?.along : stated?.across) ??
+    Math.max(0, resolveCssPixels(style.columnGap, ctx) ?? 0);
+
   const paddingProps = parsePaddingSides(style, ctx);
   const alignItems = inlineStyleValue(element, "align-items");
 
@@ -1012,6 +1022,9 @@ function parse(
             return picture.getAttribute("src") === null ? undefined : { width: 160, height: 120 };
           },
         });
+
+  // The drawing needed the margins. A layer keeps one gap in their place.
+  foldOverlaps(root === first ? template.content : root);
 
   if (prepared?.split() === true)
     notes.push("Wrapped text around inline boxes was split into editable lines");

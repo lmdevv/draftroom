@@ -793,7 +793,7 @@ test("negative gap from Figma stays overlapping, editable in the Gap field, and 
 
   await page.keyboard.press("Alt+t");
   const tailwindCode = await page.evaluate(() => navigator.clipboard.readText());
-  expect(tailwindCode).toContain("[margin-left:-12px]");
+  expect(tailwindCode).toContain("-ml-3");
 
   // Edit Gap to -6, verify overlap updates, then edit to 8 and undo back in one step each.
   await field(page, "Gap").fill("-6");

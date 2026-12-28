@@ -1,6 +1,7 @@
 import { cssFontFamily } from "./typography.ts";
 import type { Typography } from "@draftroom/core";
 import { isLifted } from "./html-clean.ts";
+import { drawStatedGaps } from "./html-overlap.ts";
 import { importedType } from "./import-type.ts";
 
 /** Style properties that can move or size something. Nothing here can load an address. */
@@ -195,6 +196,7 @@ export function withDrawing<A>(
     to.appendChild(copy);
   }
 
+  drawStatedGaps(copies);
   document.body.append(host);
 
   const element = (from: Element) => {

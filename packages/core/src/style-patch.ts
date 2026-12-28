@@ -16,6 +16,7 @@ import type { Patch } from "./index.ts";
 import { setLayoutAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
   borderStyles,
+  lowestGap,
   type BlendMode,
   type Border,
   type BorderEdge,
@@ -1188,20 +1189,26 @@ function shadowPatch(
   return { shadows: [...drops, ...inner] };
 }
 
-function parseNonNegativePx(value: StyleValue): number | undefined {
+function parsePxFrom(value: StyleValue, lowest: number): number | undefined {
   if (Predicate.isNumber(value))
-    return Number.isFinite(value) && value >= 0 ? normalizeZero(value) : undefined;
+    return Number.isFinite(value) && value >= lowest ? normalizeZero(value) : undefined;
   const trimmed = value.trim();
 
   if (/^[+-]?0(?:\.0+)?$/.test(trimmed)) return 0;
   const px = parsePixel(trimmed);
 
-  return px !== undefined && px >= 0 ? px : undefined;
+  return px !== undefined && px >= lowest ? px : undefined;
 }
 
-function parsePxList(value: StyleValue, max: number): readonly number[] | undefined {
+const parseNonNegativePx = (value: StyleValue) => parsePxFrom(value, 0);
+
+function parsePxList(
+  value: StyleValue,
+  max: number,
+  lowest: number = 0,
+): readonly number[] | undefined {
   if (Predicate.isNumber(value)) {
-    const px = parseNonNegativePx(value);
+    const px = parsePxFrom(value, lowest);
 
     return px === undefined ? undefined : [px];
   }
@@ -1212,7 +1219,7 @@ function parsePxList(value: StyleValue, max: number): readonly number[] | undefi
   const parsed: number[] = [];
 
   for (const part of parts) {
-    const px = parseNonNegativePx(part);
+    const px = parsePxFrom(part, lowest);
 
     if (px === undefined) return undefined;
     parsed.push(px);
@@ -1463,7 +1470,7 @@ function applyLayoutUpdates(
       ...layout,
       wrap: {
         enabled: mode === "wrap",
-        gap: layout.wrap?.gap ?? layout.gap,
+        gap: layout.wrap?.gap ?? Math.max(0, layout.gap),
         align: layout.wrap?.align ?? "start",
       },
     };
@@ -1607,10 +1614,12 @@ function applyLayoutUpdates(
 
   if (padTouched) layout = setFramePadding(layout, padTop, padRight, padBottom, padLeft);
 
+  // A stack may overlap. A grid cannot, in CSS or on the canvas.
+  const lowest = layout.direction === "grid" ? 0 : lowestGap;
   const gapEntry = updates.get("gap");
 
   if (gapEntry !== undefined) {
-    const parts = parsePxList(gapEntry.value, 2);
+    const parts = parsePxList(gapEntry.value, 2, lowest);
 
     if (parts === undefined || parts[0] === undefined)
       return Effect.fail(new InvalidStyle({ property: gapEntry.property }));
@@ -1653,7 +1662,7 @@ function applyLayoutUpdates(
   const rowGapEntry = updates.get("rowGap");
 
   if (rowGapEntry !== undefined) {
-    const px = parseNonNegativePx(rowGapEntry.value);
+    const px = parsePxFrom(rowGapEntry.value, lowest);
 
     if (px === undefined) return Effect.fail(new InvalidStyle({ property: rowGapEntry.property }));
 
@@ -1678,7 +1687,7 @@ function applyLayoutUpdates(
   const colGapEntry = updates.get("columnGap");
 
   if (colGapEntry !== undefined) {
-    const px = parseNonNegativePx(colGapEntry.value);
+    const px = parsePxFrom(colGapEntry.value, lowest);
 
     if (px === undefined) return Effect.fail(new InvalidStyle({ property: colGapEntry.property }));
 
@@ -1759,7 +1768,7 @@ function applyLayoutUpdates(
         ...layout,
         wrap: {
           enabled: layout.wrap?.enabled ?? true,
-          gap: layout.wrap?.gap ?? layout.gap,
+          gap: layout.wrap?.gap ?? Math.max(0, layout.gap),
           align: pack,
         },
       };

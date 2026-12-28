@@ -21,6 +21,8 @@ import {
   getCommentThread,
   listCommentThreadAuthors,
   listCommentThreads,
+  savedSpacing,
+  stackOverlap,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
@@ -66,26 +68,35 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
 ) {}
 
 /**
- * The canvas draws a free layer without its margins and translation, because its place includes
- * them. Report them in pixels, as the exported code has them.
+ * The margins and translation that a layer has itself, where the canvas draws others. The place of
+ * a free layer includes them, and a negative gap draws margins that belong to the stack.
  */
-function freeStyles(layer: Layer | undefined, parent: Layer | undefined) {
-  if (layer === undefined || flowAxis(parent, layer) !== undefined) return {};
-  const styles = freePlacement(layer, parent, "code").styles ?? {};
+function ownPlacement(layer: Layer | undefined, parent: Layer | undefined) {
+  if (layer === undefined) return {};
+  const flows = flowAxis(parent, layer) !== undefined;
+  const overlaps = flows && stackOverlap(parent?.layout) !== undefined;
+
+  if (flows && !overlaps) return {};
+
+  const styles =
+    (overlaps
+      ? activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled)
+      : freePlacement(layer, parent, "code").styles) ?? {};
+
   const side = (name: string) => styles["margin-" + name] ?? "0px";
   const margins = [side("top"), side("right"), side("bottom"), side("left")] as const;
   const [marginTop, marginRight, marginBottom, marginLeft] = margins;
   const { translate } = styles;
 
   return {
-    ...(margins.some((margin) => margin !== "0px") && {
+    ...((overlaps || margins.some((margin) => margin !== "0px")) && {
       margin: margins.join(" "),
       marginTop,
       marginRight,
       marginBottom,
       marginLeft,
     }),
-    ...(translate !== undefined && { translate }),
+    ...(translate !== undefined && !flows && { translate }),
   };
 }
 
@@ -137,7 +148,7 @@ function renderedStyles(
     marginRight: box.marginRight,
     marginBottom: box.marginBottom,
     marginLeft: box.marginLeft,
-    ...freeStyles(layer, parent),
+    ...ownPlacement(layer, parent),
     alignSelf: box.alignSelf,
     justifySelf: box.justifySelf,
     flexGrow: box.flexGrow,
@@ -175,6 +186,7 @@ function renderedStyles(
     justifyContent: inner.justifyContent,
     padding: inner.padding,
     gap: inner.gap,
+    ...(layer && savedSpacing(layer)),
     overflow: inner.overflow,
     fontFamily: inner.fontFamily,
     fontSize: inner.fontSize,

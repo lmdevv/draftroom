@@ -8,6 +8,7 @@ import {
   shownFills,
   type ShownFills,
 } from "./collab-replica.ts";
+import { namesNegativeGap } from "./collab-gaps.ts";
 import { everyFill, firstFill, firstFillFields, paintOf } from "./collab-fills.ts";
 import {
   isShaderFill,
@@ -22,6 +23,7 @@ import {
   CONTENT_SLOTS_ROOM_VERSION,
   colorLinkVersion,
   itemStylesVersion,
+  negativeGapVersion,
   shaderLinkVersion,
   type RoomVersion,
 } from "./room-version.ts";
@@ -341,8 +343,8 @@ export function namesItemStyles(patch: SyncPatch): boolean {
 }
 
 /**
- * Whether a side with this version can read every shader, style, content slot and color token
- * link in the patch.
+ * Whether a side with this version can read every shader, style, content slot, color token link and
+ * gap in the patch.
  *
  * @param roomWithPatch - The room once it has the patch.
  */
@@ -352,6 +354,7 @@ export function canReadPatch(
   roomWithPatch: () => Replica | null,
 ): boolean {
   return (
+    (version >= negativeGapVersion || !namesNegativeGap(patch)) &&
     (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= itemStylesVersion || !namesItemStyles(patch)) &&

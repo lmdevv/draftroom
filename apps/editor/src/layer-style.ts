@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { layerStyle as layerCss, type Layer } from "@draftroom/core";
+import { layerStyle as layerCss, type Layer, type ReadGap } from "@draftroom/core";
 import { shaderSurface } from "./shader-render.ts";
 
 export { contentPerspective, frameStyle } from "@draftroom/core";
@@ -14,6 +14,8 @@ type LayerStyleOptions = {
   readonly hollow?: boolean;
   /** Round relative percentage dimensions to whole pixels. */
   readonly roundRelative?: boolean;
+  /** How to draw a negative gap of the parent. `leads` comes from `leadsOverlap`. */
+  readonly overlap?: { readonly leads: boolean; readonly read?: ReadGap | undefined };
 };
 
 /** Saved layer CSS with shader fills rasterized by this browser. */

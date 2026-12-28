@@ -97,12 +97,20 @@ it.effect("preserves stack settings, rejects invalid frames and keeps prior free
     const updated = { ...doc, layers: [{ ...frame, layout, overflow: "visible" as const }, text] };
     const wrapped = { ...doc, layers: [{ ...frame, layout: { ...layout, wrap } }, text] };
     assert.deepEqual(yield* readSheet(yield* writeSheet(wrapped)), wrapped);
+
+    const overlapping = {
+      ...doc,
+      layers: [{ ...frame, layout: { ...layout, gap: -12.5, wrap: { ...wrap, gap: -6 } } }, text],
+    };
+
+    assert.deepEqual(yield* readSheet(yield* writeSheet(overlapping)), overlapping);
     assert.deepEqual(yield* readSheet(JSON.stringify(doc)), doc);
     assert.deepEqual(yield* readSheet(yield* writeSheet(updated)), updated);
 
     for (const layers of [
-      [{ ...frame, layout: { ...layout, gap: -1 } }],
-      [{ ...frame, layout: { ...layout, wrap: { ...wrap, gap: -1 } } }],
+      [{ ...frame, layout: { ...layout, gap: -10_001 } }],
+      [{ ...frame, layout: { ...layout, padding: -1 } }],
+      [{ ...frame, layout: { ...layout, wrap: { ...wrap, gap: -10_001 } } }],
       [{ ...frame, layout: { ...layout, wrap: { ...wrap, align: "unsupported" } } }],
       [{ ...frame, layout: { ...layout, wrap: { ...wrap, enabled: "yes" } } }],
       [frame, { ...text, layout }],

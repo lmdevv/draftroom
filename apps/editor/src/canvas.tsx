@@ -1318,6 +1318,7 @@ export function Canvas({
               (scene.children.get(parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
               direction,
               origin,
+              parent === null ? undefined : scene.byId.get(parent),
             );
 
       start({ kind: "draw", draft, start: origin, scene, pixels, zoom: camera.zoom, before });
@@ -1418,6 +1419,7 @@ export function Canvas({
             (scene.children.get(hit.parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
             direction,
             hit.id,
+            scene.byId.get(hit.parent),
           ),
         });
 

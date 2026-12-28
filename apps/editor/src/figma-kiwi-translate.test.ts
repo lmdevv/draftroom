@@ -130,7 +130,7 @@ describe("figma kiwi translation through shared converter", () => {
       overflow: "hidden",
       layout: {
         direction: "row",
-        gap: 0,
+        gap: -4,
         padding: 8,
         paddingSides: { right: 14, bottom: 16, left: 10 },
         align: "center",
@@ -152,7 +152,7 @@ describe("figma kiwi translation through shared converter", () => {
     expect(layers[1]).toMatchObject({ kind: "Rectangle", radius: 6, parent: layers[0]?.id });
     expect(layers[2]).toMatchObject({ widthSizing: { mode: "fill" } });
     expect(layers[3]).toMatchObject({ pins: { horizontal: "end", vertical: "start" } });
-    expect(omissions).toContain("negative spacing");
+    expect(omissions).not.toContain("negative spacing");
     expect(omissions).toContain("gradient strokes");
     expect(omissions).toContain("arbitrary dash lengths");
     expect(omissions).toContain("independent strokes excluded from layout");

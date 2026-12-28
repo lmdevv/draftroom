@@ -75,20 +75,46 @@ export function drawnPlace(
   return last === undefined ? undefined : { id: last.id, side: "after" };
 }
 
+type FlowBox = Pick<Layer, "x" | "y" | "width" | "height">;
+
+/**
+ * Whether a child of a stack begins a new line instead of following the one before it. In a stack
+ * with a negative gap a child follows even though it begins before the other one ends.
+ */
+export function startsLine(layout: Layer["layout"], before: FlowBox, box: FlowBox): boolean {
+  const { main, length } = flowSides(layout?.direction === "column" ? "column" : "row");
+  const flex = layout?.direction === "row" || layout?.direction === "column";
+
+  if (flex && layout.wrap?.enabled !== true) return false;
+  const overlap = flex ? Math.min(0, layout.gap) : 0;
+
+  return box[main] < before[main] + before[length] + overlap - tolerance;
+}
+
 /** Find the place in a stack that a point falls in. */
-function flowSlots(items: readonly Layer[], direction: "row" | "column") {
+function flowSlots(
+  items: readonly Layer[],
+  direction: "row" | "column",
+  frame: Pick<Layer, "layout"> | undefined,
+) {
   const { main, cross, length, breadth } = flowSides(direction);
   const flow = drawnFlow(items);
 
   const lines: Line[] = [];
-  let previousEnd = 0;
+  let previous: Layer | undefined;
 
   for (const [index, item] of flow.entries()) {
     const from = item[cross];
     const to = from + item[breadth];
     const last = lines.at(-1);
 
-    if (!last || item[main] < previousEnd - tolerance) {
+    const breaks =
+      previous !== undefined &&
+      (frame === undefined
+        ? item[main] < previous[main] + previous[length] - tolerance
+        : startsLine(frame.layout, previous, item));
+
+    if (!last || breaks) {
       lines.push({ from, to, first: index, end: index + 1 });
     } else {
       last.from = Math.min(last.from, from);
@@ -96,7 +122,7 @@ function flowSlots(items: readonly Layer[], direction: "row" | "column") {
       last.end = index + 1;
     }
 
-    previousEnd = item[main] + item[length];
+    previous = item;
   }
 
   const slotAt = (pointer: Point) => {
@@ -128,13 +154,18 @@ function flowSlots(items: readonly Layer[], direction: "row" | "column") {
   return { flow, slotAt };
 }
 
-/** The child that a new layer drawn at this point goes before, or null for the end. */
+/**
+ * The child that a new layer drawn at this point goes before, or null for the end.
+ *
+ * @param frame - The stack. Without it, a child that begins before the last one ends is on a new line.
+ */
 export function drawnBefore(
   items: readonly Layer[],
   direction: "row" | "column",
   pointer: Point,
+  frame?: Pick<Layer, "layout">,
 ): LayerId | null {
-  const { flow, slotAt } = flowSlots(items, direction);
+  const { flow, slotAt } = flowSlots(items, direction, frame);
 
   return listPlace(items, slotAt(pointer) ?? flow.length, 0).before;
 }
@@ -185,12 +216,21 @@ export function stackDropBefore(
 
   return frame.layout?.direction === "grid"
     ? listPlace(candidates, gridSlot(drawnFlow(candidates), direction, pointer), 0).before
-    : drawnBefore(candidates, direction, pointer);
+    : drawnBefore(candidates, direction, pointer, frame);
 }
 
-/** Measure lines once at pointer down. A preview can reflow the entire stack. */
-export function flowInsertion(items: readonly Layer[], direction: "row" | "column", id: LayerId) {
-  const { flow, slotAt } = flowSlots(items, direction);
+/**
+ * Measure lines once at pointer down. A preview can reflow the entire stack.
+ *
+ * @param frame - The stack, as in {@link drawnBefore}.
+ */
+export function flowInsertion(
+  items: readonly Layer[],
+  direction: "row" | "column",
+  id: LayerId,
+  frame?: Pick<Layer, "layout">,
+) {
+  const { flow, slotAt } = flowSlots(items, direction, frame);
   const original = flow.findIndex((item) => item.id === id);
   const moved = flow[original];
 
