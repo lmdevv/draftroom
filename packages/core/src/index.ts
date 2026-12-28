@@ -733,6 +733,7 @@ export {
   PatchOp,
   PatchRejectReason,
   PeerKind,
+  maxSharedSelection,
   PeerPresence,
   PresencePayload,
   PresenceViewport,
