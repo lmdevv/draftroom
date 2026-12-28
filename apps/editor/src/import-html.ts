@@ -2659,6 +2659,10 @@ export const importHtml = Effect.fn("html.import")(function* (
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
   const { skipped, failedImages, notes, unplaced } = parsed;
+  // Texts are laid out next, and the browser cannot be stopped then.
+  const problem = importProblem(parsed.layers);
+
+  if (problem !== undefined) return yield* new HtmlImportError({ reason: problem });
 
   const layers =
     unplaced.size === 0 ? parsed.layers : yield* placeMeasured(parsed.layers, unplaced);
@@ -2669,10 +2673,6 @@ export const importHtml = Effect.fn("html.import")(function* (
         ? "Invalid or unsupported SVG. No layers changed."
         : "No supported HTML layers",
     });
-
-  const problem = importProblem(layers);
-
-  if (problem !== undefined) return yield* new HtmlImportError({ reason: problem });
 
   return { layers, skipped, failedImages, notes, root: layers[0].id };
 });

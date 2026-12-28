@@ -1191,6 +1191,7 @@ const placeImages = Effect.fn("document.images")(function* (
 
         if (vectorLayers + layers.length > maxImportedLayers)
           return { kind: "failed", reason: tooManyTogether } as const;
+        yield* refuseUnsavable(layers);
         vectorLayers += layers.length;
         const [root, ...children] = layers;
         target.onMeasure?.(index, { width: root.width, height: root.height });
@@ -1218,6 +1219,7 @@ const placeImages = Effect.fn("document.images")(function* (
       Effect.catchTags({
         ImageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
         SvgImportError: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
+        SnapshotImportError: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
         StorageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
       }),
       Effect.tap((result) =>
@@ -1354,7 +1356,7 @@ function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosse
   return { ...next, message: notes.join(" · ") };
 }
 
-/** A page that cannot be saved would be gone after the next reload. */
+/** What cannot be saved would be gone after the next reload. */
 const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
   const problem = importProblem(layers);
 
@@ -1367,8 +1369,8 @@ const refuseUnsavable = Effect.fnUntraced(function* (layers: readonly Layer[]) {
     ? Effect.void
     : new SnapshotImportError({
         reason:
-          "This browser has no room left to save the snapshot. Nothing pasted. " +
-          "Copy a smaller part or delete files you no longer need.",
+          "This browser has no room left to save this. Nothing was added. " +
+          "Use a smaller part or delete files you no longer need.",
       });
 });
 
@@ -1453,6 +1455,7 @@ const paste = Effect.fn("document.paste")(function* (
         { images },
       );
 
+      yield* refuseUnsavable(layers);
       const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
 
@@ -1709,6 +1712,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   const markup = jsxToHtml(input.text) ?? input.text;
   const images = yield* resolveHtmlRemoteImages(markup);
   const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
+  yield* refuseUnsavable(imported.layers);
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)

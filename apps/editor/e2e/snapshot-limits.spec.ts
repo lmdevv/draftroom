@@ -150,6 +150,15 @@ const slow = {
       ).join(""),
     Array.from({ length: 1_500 }, (_, index) => `<p class="n${String(index)}">x</p>`).join(""),
   ),
+  "a page with rules that look around every element":
+    `<style>${Array.from({ length: 40 }, (_, index) => `:has(:is(p:nth-child(${String(index)}n))) ~ * :not(:has(b)) { color: red }`).join("")}</style>` +
+    "<div><p>x</p></div>".repeat(1_200),
+  "thousands of signs for the direction": "a\u202e\u2067".repeat(150_000) + "x",
+  "letters that change their direction": "a\u05d0".repeat(100_000),
+  "a page with letters that change their direction": page(
+    "p { color: red; }",
+    `<p>${"a\u05d0".repeat(100_000)}</p><p>x</p>`,
+  ),
   "a page with 20,000 nested elements": page("", "<div>".repeat(20_000) + "x"),
 } as const;
 
@@ -182,7 +191,7 @@ for (const [name, data] of Object.entries(slow))
       )
       .toBe(true);
     await expect(tab.locator("output.status")).toHaveText(
-      /Saved locally|Nothing pasted|No layers changed/,
+      /Saved locally|Nothing pasted|Nothing was added|No layers changed/,
       { timeout: 5_000 },
     );
   });
@@ -196,7 +205,7 @@ test("refuses markup that is slow to read before it asks for a picture", async (
     `<div style="width:90px;height:90px;color:${mixes}"><img src="${evil}a.png"></div>`,
   );
   await expect(tab.locator("output.status")).toHaveText(
-    "These styles would take too long to read. Nothing pasted.",
+    "These styles would take too long to read. Nothing was added.",
   );
   await expect(tab.locator(".camera [data-id]")).toHaveCount(0);
   expect(requests.filter((url) => url.includes("evil"))).toEqual([]);
@@ -205,17 +214,79 @@ test("refuses markup that is slow to read before it asks for a picture", async (
 const square = '<div style="width:9px;height:9px;background:red"></div>';
 
 for (const [name, data] of Object.entries({
-  "copied markup": `<div style="width:900px;height:900px">${square.repeat(6_100)}</div>`,
-  "an SVG file": svg('<rect width="9" height="9"/>'.repeat(6_100)),
+  "copied markup": `<div style="width:900px;height:900px">${square.repeat(10_100)}</div>`,
+  "an SVG file": svg('<rect width="9" height="9"/>'.repeat(10_100)),
 }))
   test(`says when ${name} would add too many layers`, async ({ page: tab }) => {
     await pasteInNewDocument(tab, data);
     await expect(tab.locator("output.status")).toHaveText(
-      "This has more than 6,000 layers. Nothing pasted. Copy a smaller part.",
+      "This has more than 10,000 layers. Nothing was added. Use a smaller part.",
       { timeout: 15_000 },
     );
     await expect(tab.locator(".camera [data-id]")).toHaveCount(0);
   });
+
+const icon =
+  '<svg width="16" height="16" viewBox="0 0 24 24"><path d="M4 4h9v16H4z" fill="#333"/></svg>';
+
+const rows = (count: number) =>
+  Array.from({ length: count }, (_, index) => `<div><span>row ${String(index)}</span></div>`).join(
+    "",
+  );
+
+const cells = Array.from(
+  { length: 400 },
+  (_, row) => `<tr>${`<td>r${String(row)}</td>`.repeat(6)}</tr>`,
+).join("");
+
+/** Pages and drawings that people really copy, with the layers that they become. */
+const honest = [
+  [
+    "3,000 icons",
+    `<div style="display:flex;flex-wrap:wrap;width:1000px">${icon.repeat(3_000)}</div>`,
+    6_001,
+  ],
+  [
+    "a map with 8,000 shapes",
+    `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900">${'<path d="M1 1l9 3 2 8-9-2z" fill="#9c1"/>'.repeat(8_000)}</svg>`,
+    8_001,
+  ],
+  ["a page with 3,500 rows", page("div { height: 20px; background: #eef; }", rows(3_500)), 7_002],
+  [
+    "a table of 400 rows",
+    page("td { border: 1px solid #ccc; padding: 4px; }", `<table>${cells}</table>`),
+    5_204,
+  ],
+] as const;
+
+for (const [name, data, layers] of honest)
+  test(`large content arrives as a whole and is saved: ${name}`, async ({ page: tab }) => {
+    await pasteInNewDocument(tab, data);
+    await expect(tab.locator(".camera [data-id]")).toHaveCount(layers, { timeout: 25_000 });
+    await expect(tab.locator("output.status")).toHaveText("Saved locally");
+  });
+
+test("a file that this browser cannot save is refused with its reason", async ({ page: tab }) => {
+  await tab.goto("/");
+  await tab.getByRole("button", { name: "New document", exact: true }).click();
+
+  const html =
+    "<!doctype html><title>Big</title>" +
+    rows(4_900).replaceAll(
+      "<div>",
+      '<div style="height:20px;background:#eef;border:1px solid red">',
+    );
+
+  await tab
+    .locator('input[type=file][accept*="html"]')
+    .first()
+    .setInputFiles({ name: "big.html", mimeType: "text/html", buffer: Buffer.from(html) });
+  await expect(tab.locator("output.status")).toContainText(
+    "This browser has no room left to save this. Nothing was added.",
+    { timeout: 15_000 },
+  );
+  await expect(tab.locator(".camera [data-id]")).toHaveCount(0);
+});
 
 test("a page about mixed colors keeps its words", async ({ page: tab }) => {
   await pasteInNewDocument(
@@ -256,14 +327,14 @@ test("several SVG files together stay within the limit", async ({ page: tab }) =
   const files = ["First.svg", "Second.svg"].map((name) => ({
     name,
     mimeType: "image/svg+xml",
-    buffer: Buffer.from(svg('<path d="M0 0H9V9Z"/>'.repeat(3_500))),
+    buffer: Buffer.from(svg('<path d="M0 0H9V9Z"/>'.repeat(5_500))),
   }));
 
   await tab.getByLabel("Image files", { exact: true }).setInputFiles(files);
   await expect(tab.locator("output.status")).toContainText(
-    "Second.svg: These files have more than 6,000 layers together. Add this one on its own.",
+    "Second.svg: These files have more than 10,000 layers together. Add this one on its own.",
     { timeout: 15_000 },
   );
   await expect(tab.locator(".camera [data-id]").first()).toBeAttached();
-  expect(await tab.locator('.camera [data-kind="Path"]').count()).toBeLessThanOrEqual(3_500);
+  expect(await tab.locator('.camera [data-kind="Path"]').count()).toBeLessThanOrEqual(5_500);
 });

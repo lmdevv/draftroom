@@ -245,7 +245,7 @@ test("refuses a snapshot that this browser cannot save", async ({ page }) => {
   );
 
   await paste(page, large);
-  await expect(page.locator("output.status")).toContainText("no room left to save the snapshot");
+  await expect(page.locator("output.status")).toContainText("no room left to save this");
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
   await paste(page, snapshot([text("Small one")]));
   await expect(page.getByText("Small one").last()).toBeVisible();

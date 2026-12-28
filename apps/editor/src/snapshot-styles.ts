@@ -24,14 +24,22 @@ type PageSize = {
   readonly pairs: number;
   /** Pairs of an element with another one around it. */
   readonly nested: number;
+  /** Pairs of an element with one that stands before it, or before anything around it. */
+  readonly earlier: number;
+  /** Most elements with the same parent. */
+  readonly longest: number;
 };
 
 function measureTree(page: Document): PageSize {
   const counts = new Map<string, number>();
   const depths = new Map<Element, number>();
+  const places = new Map<Element, number>();
+  const last = new Map<Element | null, number>();
   let elements = 0;
   let pairs = 0;
   let nested = 0;
+  let earlier = 0;
+  let longest = 0;
 
   const add = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
 
@@ -39,8 +47,14 @@ function measureTree(page: Document): PageSize {
     const parent = element.parentElement;
     const depth = parent === null ? 0 : (depths.get(parent) ?? 0) + 1;
     depths.set(element, depth);
+    const place = last.get(parent) ?? 0;
+    const before = place + (parent === null ? 0 : (places.get(parent) ?? 0));
+    last.set(parent, place + 1);
+    places.set(element, before);
     elements += 1;
     nested += depth;
+    earlier += before;
+    longest = Math.max(longest, element.childElementCount);
     pairs += element.childElementCount ** 2 / 2;
     add(element.localName);
 
@@ -49,74 +63,180 @@ function measureTree(page: Document): PageSize {
     for (const name of element.classList) add("." + name);
   }
 
-  return { elements, counts, pairs, nested };
+  return { elements, counts, pairs, nested, earlier, longest };
 }
 
-const brackets = /[()[\]]/;
+const mark = /\\.|[()[\],>+~\s]/gs;
 
-/** Split a selector at the commas outside its brackets. */
-function splitSelectors(selector: string): readonly string[] {
-  if (!brackets.test(selector)) return selector.split(",");
-  const parts: string[] = [];
+/** One part of a selector without spaces, and what connects it to the part in front of it. */
+type Step = { readonly compound: string; readonly combinator: string };
+
+/** Split a selector at the commas outside its brackets, and every part into its steps. */
+function readSelectors(selector: string): readonly (readonly Step[])[] {
+  const selectors: Step[][] = [];
+  let steps: Step[] = [];
+  let combinator = "";
   let depth = 0;
   let from = 0;
 
-  for (const { 0: character, index } of selector.matchAll(/[()[\],]/g)) {
-    if (character === "(" || character === "[") depth += 1;
-    else if (character !== ",") depth -= 1;
-    else if (depth === 0) {
-      parts.push(selector.slice(from, index));
+  const endStep = (to: number) => {
+    const compound = selector.slice(from, to).trim();
+
+    if (compound !== "") {
+      steps.push({ compound, combinator });
+      combinator = "";
+    }
+  };
+
+  for (const { 0: sign, index } of selector.matchAll(mark)) {
+    if (sign === "(" || sign === "[") depth += 1;
+    else if (sign === ")" || sign === "]") depth -= 1;
+    else if (depth === 0 && !sign.startsWith("\\")) {
+      endStep(index);
       from = index + 1;
+
+      if (sign === ",") {
+        selectors.push(steps);
+        steps = [];
+        combinator = "";
+      } else if (combinator === "" || /\S/.test(sign)) combinator = /\S/.test(sign) ? sign : " ";
     }
   }
 
-  return [...parts, selector.slice(from)];
+  endStep(selector.length);
+
+  return [...selectors, steps];
 }
 
-/** The last simple selectors, outside any brackets. They decide which elements are looked at. */
-function lastCompound(selector: string): string {
-  let plain = selector;
+/** Elements that the names in a part without spaces leave over. */
+function candidates(compound: string, page: PageSize, around: number): number {
+  let plain = compound;
 
   // The innermost brackets go first. A selector that nests deeper than this counts as any element.
-  for (let level = 0; level < 8 && brackets.test(plain); level += 1)
+  for (let level = 0; level < 8 && /[()[\]]/.test(plain); level += 1)
     plain = plain.replace(/\([^()]*\)|\[[^[\]]*\]/g, "");
 
-  return brackets.test(plain)
-    ? "*"
-    : (plain
-        .trim()
-        .split(/[\s>+~]+/)
-        .at(-1) ?? "*");
-}
+  if (/[()[\]]/.test(plain)) return page.elements;
 
-/** Elements that a browser compares with a selector. */
-function candidates(selector: string, page: PageSize, around: number): number {
-  const compound = lastCompound(selector);
-
-  if (compound.includes("&")) return around;
-  const names = compound.replace(/::?[\w-]+/g, "").match(/[.#]?(?:\\.|[^\s.#:*|\\])+/g) ?? [];
+  if (plain.includes("&")) return around;
+  const names = plain.replace(/::?[\w-]+/g, "").match(/[.#]?(?:\\.|[^\s.#:*|\\])+/g) ?? [];
 
   return names.reduce((least, name) => {
     // A letter that is written as a number could be any.
     if (/\\[\da-f]/i.test(name)) return least;
-    const plain = name.replace(/\\(.)/g, "$1");
+    const written = name.replace(/\\(.)/g, "$1");
 
-    return Math.min(least, page.counts.get(plain) ?? page.counts.get(plain.toLowerCase()) ?? 0);
+    return Math.min(least, page.counts.get(written) ?? page.counts.get(written.toLowerCase()) ?? 0);
   }, page.elements);
 }
 
-/** Time for one selector, fitted to measurements of Chromium. */
+type Call = { readonly name: string; readonly argument: string };
+
+/** Pseudo-classes with brackets in one part of a selector, such as `:not(…)`. */
+function readCalls(compound: string): readonly Call[] {
+  const calls: Call[] = [];
+  let depth = 0;
+  let from = 0;
+
+  for (const { 0: sign, index } of compound.matchAll(/\\.|[()]/gs)) {
+    if (sign === "(") {
+      if (depth === 0) from = index + 1;
+      depth += 1;
+    } else if (sign === ")") {
+      depth -= 1;
+
+      if (depth === 0) {
+        const name = /:([\w-]+)$/.exec(compound.slice(0, from - 1))?.[1]?.toLowerCase();
+
+        if (name !== undefined) calls.push({ name, argument: compound.slice(from, index) });
+      }
+    }
+  }
+
+  return calls;
+}
+
+/** A browser remembers what it found inside an element only for names. */
+const isRemembered = (argument: string) => !/[(:]/.test(argument);
+
+const deepestCall = 6;
+
+type Check = {
+  /** Time to compare the selector with one element, on average. */
+  readonly each: number;
+  /** Time that is only spent once for every element of the page. */
+  readonly once: number;
+};
+
+/**
+ * Time to compare a selector with an element, as far as it can get. The numbers come from
+ * measurements of Chromium with a few thousand selectors.
+ */
+function checkWork(steps: readonly Step[], page: PageSize, around: number, level = 0): Check {
+  if (level > deepestCall) return { each: Infinity, once: 0 };
+  const { elements, pairs, nested, earlier, longest } = page;
+  const inside = nested / elements;
+  // Inside of another selector the long lists count, because most of the comparisons are there.
+  const before = level === 0 ? pairs / elements : longest;
+  const beforeAll = level === 0 ? earlier / elements : longest + earlier / elements;
+  let descends = false;
+  let follows = false;
+  let each = 0;
+  let once = 0;
+
+  for (const [index, { compound, combinator }] of steps.toReversed().entries()) {
+    // The parts further left are compared with everything around or before the element.
+    const places = 1 + (follows ? (descends ? beforeAll : before) : 0) + (descends ? inside : 0);
+    const found = candidates(compound, page, around);
+    let calls = 0;
+
+    for (const { name, argument } of readCalls(compound)) {
+      const counted = name.startsWith("nth-");
+      const list = counted ? /\sof\s(.*)/is.exec(argument)?.[1] : argument;
+
+      if (counted) calls += 5;
+
+      if (list === undefined || !(counted || ["is", "where", "not", "has"].includes(name)))
+        continue;
+
+      const inner = readSelectors(list)
+        .map((part) => checkWork(part, page, around, level + 1))
+        .reduce((sum, part) => ({ each: sum.each + part.each, once: sum.once + part.once }));
+
+      once += inner.once;
+
+      if (name !== "has") {
+        calls += inner.each * (counted ? before : 1);
+        continue;
+      }
+
+      const beside = /^\s*~/.test(list) ? beforeAll : 0;
+
+      if (isRemembered(list)) {
+        once += found * (20 + (inside + beside) / 5);
+        calls += 3;
+      } else {
+        once += found * 150;
+        // Without its memory a browser looks through a large element for each one inside it.
+        calls += 3 + ((index === 0 ? inside : elements) + beside) * inner.each;
+      }
+    }
+
+    each += places * (0.17 + (found / elements) * calls);
+    descends ||= combinator === " ";
+    follows ||= combinator === "~";
+  }
+
+  return { each, once };
+}
+
+/** Time for the selectors of a rule, together with finding the elements that they could mean. */
 function selectorWork(selector: string, page: PageSize, around: number): number {
-  const matched = candidates(selector, page, around);
-  const besides = selector.replaceAll("~=", "");
-  const siblings = Math.min(page.pairs, matched * page.elements);
+  return readSelectors(selector).reduce((sum, steps) => {
+    const { each, once } = checkWork(steps, page, around);
 
-  if (/:has\(/i.test(selector))
-    return matched * 11 + (page.nested + (/[~+]/.test(besides) ? page.pairs : 0)) / 5;
-
-  return (
-    matched * (selector.includes(":nth-") ? 2 : 1) + (besides.includes("~") ? siblings / 6 : 0)
-  );
+    return sum + candidates(steps.at(-1)?.compound ?? "*", page, around) * (1 + each) + once;
+  }, 0);
 }
 
 type Realm = Window & typeof globalThis;
@@ -124,27 +244,61 @@ type Realm = Window & typeof globalThis;
 type Limited = {
   /** Some rule had to go. */
   readonly removed: boolean;
-  /** Some rule writes text that only the shown page knows. */
-  readonly generates: boolean;
+  /** Elements with rules that write a text which only their styles know. */
+  readonly writers: ReadonlySet<Element>;
+  /** Elements that could have columns. */
+  readonly columns: ReadonlySet<Element>;
 };
 
+const namesColumns = /(?<![\w-])(?:-webkit-)?column(?:s|-count|-width)\s*:/i;
+
+/** A selector for the elements themselves instead of what is written before and after them. */
+const withoutPseudo = (selector: string) =>
+  readSelectors(selector)
+    .map((steps) =>
+      steps
+        .map(({ compound, combinator }) => {
+          const plain = compound.replace(/::?(?:before|after)\b.*$/is, "");
+
+          return combinator + (plain === "" ? "*" : plain);
+        })
+        .join(""),
+    )
+    .join(",");
+
 /** Take out the rules that would take a browser too long together. The first ones may stay. */
-function limitRules(sheets: readonly CSSStyleSheet[], page: PageSize, view: Realm): Limited {
+function limitRules(sheets: readonly CSSStyleSheet[], page: Document, view: Realm): Limited {
+  const size = measureTree(page);
   let work = mostStyleWork;
   let letters = mostGeneratedLetters;
   let removed = false;
-  let generates = false;
+  const writers = new Set<Element>();
 
-  const visit = (list: CSSStyleSheet | CSSGroupingRule | CSSStyleRule, around: number): void => {
+  const columns = new Set<Element>(
+    Array.from(page.querySelectorAll("[style*=column i]")).filter((element) =>
+      namesColumns.test(element.getAttribute("style") ?? ""),
+    ),
+  );
+
+  const visit = (
+    list: CSSStyleSheet | CSSGroupingRule | CSSStyleRule,
+    around: number,
+    parent = "",
+  ): void => {
     let index = 0;
 
     while (index < list.cssRules.length) {
       const rule = list.cssRules[index];
 
       if (rule instanceof view.CSSStyleRule) {
-        const parts = splitSelectors(rule.selectorText);
-        const matched = parts.reduce((sum, part) => sum + candidates(part, page, around), 0);
-        const cost = parts.reduce((sum, part) => sum + selectorWork(part, page, around), 0);
+        const { selectorText } = rule;
+
+        const matched = readSelectors(selectorText).reduce(
+          (sum, steps) => sum + candidates(steps.at(-1)?.compound ?? "*", size, around),
+          0,
+        );
+
+        const cost = selectorWork(selectorText, size, around);
         const { content } = rule.style;
         const written = content.length * matched;
 
@@ -154,26 +308,38 @@ function limitRules(sheets: readonly CSSStyleSheet[], page: PageSize, view: Real
           continue;
         }
 
-        generates ||= content.includes("var(");
+        const plain = selectorText.includes("&")
+          ? selectorText.replaceAll("&", ":is(" + parent + ")")
+          : parent === ""
+            ? selectorText
+            : ":is(" + parent + ") :is(" + selectorText + ")";
+
+        const add = (found: Set<Element>, selector: string) => {
+          for (const element of page.querySelectorAll(selector)) found.add(element);
+        };
+
+        if (content.includes("var(")) add(writers, withoutPseudo(plain));
+
+        if (namesColumns.test(rule.style.cssText)) add(columns, plain);
         work -= cost;
         letters -= written;
-        visit(rule, matched);
-      } else if (rule instanceof view.CSSGroupingRule) visit(rule, around);
+        visit(rule, matched, plain);
+      } else if (rule instanceof view.CSSGroupingRule) visit(rule, around, parent);
 
       index += 1;
     }
   };
 
-  for (const sheet of sheets) visit(sheet, page.elements);
+  for (const sheet of sheets) visit(sheet, size.elements);
 
-  return { removed, generates };
+  return { removed, writers, columns };
 }
 
 /** Whether variables make the text before and after elements too long. */
-function writesTooMuch(page: Document, view: Realm): boolean {
+function writesTooMuch(writers: ReadonlySet<Element>, view: Realm): boolean {
   let letters = mostGeneratedLetters;
 
-  for (const element of page.querySelectorAll("*"))
+  for (const element of writers)
     for (const place of ["::before", "::after"]) {
       letters -= view.getComputedStyle(element, place).content.length;
 
@@ -183,24 +349,11 @@ function writesTooMuch(page: Document, view: Realm): boolean {
   return false;
 }
 
-/** Lay every element with columns out without them, until their sizes are known. */
-function flattenColumns(page: Document, view: Realm): readonly Element[] {
-  const columns = Array.from(page.querySelectorAll("*")).filter((element) => {
-    const { columnCount, columnWidth } = view.getComputedStyle(element);
-
-    return columnCount !== "auto" || columnWidth !== "auto";
-  });
-
-  for (const element of columns) element.setAttribute(flatAttribute, "");
-
-  return columns;
-}
-
 /** Give the columns back, but not in other columns and not where they would be thousands. */
-function restoreColumns(columns: readonly Element[]): boolean {
+function restoreColumns(columns: ReadonlySet<Element>): boolean {
   const levels = new Map<Element, number>();
 
-  const fitting = columns.filter((element) => {
+  const fitting = Array.from(columns).filter((element) => {
     const outer = element.parentElement?.closest("[" + flatAttribute + "]");
     const level = outer == null ? 1 : (levels.get(outer) ?? 0) + 1;
     levels.set(element, level);
@@ -213,7 +366,7 @@ function restoreColumns(columns: readonly Element[]): boolean {
 
   for (const element of fitting) element.removeAttribute(flatAttribute);
 
-  return fitting.length < columns.length;
+  return fitting.length < columns.size;
 }
 
 /** Sheets that come before those of the page. The first one hides it until its rules are known. */
@@ -235,13 +388,14 @@ export function showPage(page: Document): boolean {
   const [curtain, own, ...sheets] = page.styleSheets;
 
   if (view === null || curtain === undefined || own === undefined) return false;
-  const { removed, generates } = limitRules(sheets, measureTree(page), view);
+  const { removed, writers, columns } = limitRules(sheets, page, view);
 
   for (const sheet of sheets) sheet.media.mediaText = "all";
 
+  // Columns stay away until the sizes without them are known.
+  for (const element of columns) element.setAttribute(flatAttribute, "");
   // Styles can be read while the page is hidden, and nothing is laid out for them.
-  const columns = flattenColumns(page, view);
-  const long = generates && writesTooMuch(page, view);
+  const long = writesTooMuch(writers, view);
 
   if (long)
     own.insertRule("*::before, *::after { content: none !important; }", own.cssRules.length);

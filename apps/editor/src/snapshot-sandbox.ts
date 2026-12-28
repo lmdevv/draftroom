@@ -22,6 +22,7 @@ import {
   type CleanCss,
 } from "@draftroom/page-snapshot";
 import { Effect, Schema } from "effect";
+import { calmDirections } from "./direction-work.ts";
 import { readsSlowly, slowStyles } from "./import-limits.ts";
 import { SnapshotImportError } from "./snapshot-convert.ts";
 import { ownSheets, showPage, waitingMedia } from "./snapshot-styles.ts";
@@ -215,6 +216,19 @@ export function prepareSnapshotDocument(source: string): PreparedSnapshotDocumen
   }
 
   limitTree(parsed.body, omissions);
+  const words = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
+
+  while (words.nextNode() !== null) {
+    const { currentNode: text } = words;
+    const written = text.nodeValue ?? "";
+    // A line of a page can have breaks in its source.
+    const calm = calmDirections(written.replaceAll("\n", " "));
+
+    if (calm === written.replaceAll("\n", " ")) continue;
+    text.nodeValue = calm ?? "";
+
+    if (calm === undefined) omissions.add("the part beyond the size limit");
+  }
 
   for (const element of Array.from(parsed.querySelectorAll("*"))) {
     const tag = element.localName.toUpperCase();
