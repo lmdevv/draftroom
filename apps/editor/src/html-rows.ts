@@ -1,4 +1,4 @@
-import { round, textLines, upright } from "@draftroom/page-snapshot";
+import { round, textLines, textRange, upright } from "@draftroom/page-snapshot";
 import { isInlineLevel, isLifted } from "./html-clean.ts";
 import type { Drawing } from "./html-drawing.ts";
 import { hasOwnBoxLook } from "./import-inline-flow.ts";
@@ -76,8 +76,7 @@ function isBoxed(element: HTMLElement, drawing: Drawing): boolean {
 }
 
 function rangeOf(first: Leaf, last: Leaf): Range {
-  const owner = first.kind === "text" ? first.node : first.element;
-  const range = owner.ownerDocument.createRange();
+  const range = textRange();
 
   if (first.kind === "text") range.setStart(first.node, first.from);
   else range.setStartBefore(first.element);
@@ -147,7 +146,7 @@ function apart(leaves: readonly Leaf[], drawing: Drawing): readonly Leaf[] | und
 
     if (leaf.kind !== "text" || copy === undefined) return [leaf];
     const parts: TextLeaf[] = [];
-    const range = new Range();
+    const range = textRange();
     let before: DOMRect | undefined;
 
     const close = (to: number) => {
@@ -236,7 +235,7 @@ function readRows(nodes: readonly Node[], drawing: Drawing, mirrored: boolean) {
       let rect = box;
 
       if (from !== start || to !== end) {
-        const range = new Range();
+        const range = textRange();
         range.setStart(copy, from);
         range.setEnd(copy, to);
         rect = range.getBoundingClientRect();
@@ -317,7 +316,7 @@ function readRows(nodes: readonly Node[], drawing: Drawing, mirrored: boolean) {
       leaves.pop();
 
       if (kept === 0) continue;
-      const range = new Range();
+      const range = textRange();
       range.setStart(copy, from);
       range.setEnd(copy, from + kept);
       leaves.push({ ...last, to: from + kept, rect: range.getBoundingClientRect() });

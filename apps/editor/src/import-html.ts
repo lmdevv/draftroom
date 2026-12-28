@@ -649,7 +649,14 @@ function shrinkPercents(
 ): readonly Layer[] {
   let sheet: Sheet = { version: 1, name: "", layers };
 
+  const shared = new Set(
+    layers.flatMap(({ parent, widthSizing, heightSizing }) =>
+      widthSizing?.mode === "relative" || heightSizing?.mode === "relative" ? [parent] : [],
+    ),
+  );
+
   for (const [id, shrinkable] of stacks) {
+    if (!shared.has(id)) continue;
     const stack = sheet.layers.find((layer) => layer.id === id);
     const direction = stack?.layout?.direction;
 

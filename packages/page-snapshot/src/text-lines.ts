@@ -31,12 +31,24 @@ function joinLines(rects: Iterable<DOMRect>, turn: Linear): DOMRect[] {
   return lines.map(({ box }) => box);
 }
 
+let shared: Range | undefined;
+
+/**
+ * The one range that measures and copies texts. A browser updates every range that exists on each
+ * change of its document, so a new one for each text makes a long page slow.
+ */
+export function textRange(): Range {
+  shared ??= new Range();
+
+  return shared;
+}
+
 /** Width of the space in front of the first letter. At the start of a line it has none. */
 export function leadingSpace(node: Text, from: number, to: number): number {
   const spaces = /^\s*/.exec(node.data.slice(from, to))?.[0].length ?? 0;
 
   if (spaces === 0 || spaces === to - from) return 0;
-  const range = new Range();
+  const range = textRange();
   range.setStart(node, from);
   range.setEnd(node, from + spaces);
 
@@ -48,7 +60,7 @@ export function trailingSpace(node: Text, from: number, to: number): number {
   const spaces = /\s*$/.exec(node.data.slice(from, to))?.[0].length ?? 0;
 
   if (spaces === 0 || spaces === to - from) return 0;
-  const range = new Range();
+  const range = textRange();
   range.setStart(node, to - spaces);
   range.setEnd(node, to);
 
@@ -61,7 +73,7 @@ export function trailingSpace(node: Text, from: number, to: number): number {
  * reaches past the next line, which keeps a long text fast.
  */
 export function textLines(node: Text, length: number, turn: Linear): readonly TextLine[] {
-  const range = new Range();
+  const range = textRange();
 
   const linesOf = (from: number, to: number) => {
     range.setStart(node, from);

@@ -16,4 +16,4 @@ export { drawSvg } from "./pictures.ts";
 
 export { bulletBox, readMarker, type ListNumbers, type Marker } from "./markers.ts";
 
-export { textLines } from "./text-lines.ts";
+export { textLines, textRange } from "./text-lines.ts";
