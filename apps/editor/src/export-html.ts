@@ -33,7 +33,6 @@ import {
   isHollow,
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
-import { currentDesktopFonts } from "./desktop-access.ts";
 import { indexScene, type Scene } from "./geometry.ts";
 import {
   embedGoogleFaces,
@@ -41,6 +40,12 @@ import {
   type GoogleExportFace,
 } from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
+import {
+  embedLocalFaces,
+  trackLocalFace,
+  type LocalFaceUse,
+  type LocalFontUse,
+} from "./local-faces.ts";
 import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
 
@@ -589,7 +594,7 @@ function render(
   doc.body.style.margin = "0";
   const styles = new Set<FaceLoader>();
   const googleFaces = new Map<string, GoogleExportFace & { text: string }>();
-  const localFamilies = new Set<string>();
+  const localFaces = new Map<string, LocalFaceUse>();
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
@@ -832,7 +837,12 @@ function render(
           text: node.text,
         });
       } else if (!isBundled && type.family.startsWith("local:")) {
-        localFamilies.add(type.family);
+        trackLocalFace(localFaces, {
+          family: type.family,
+          italic: type.italic === true,
+          weight: type.weight,
+          text: node.text,
+        });
       }
 
       const textStyles: CSSProperties = {
@@ -878,6 +888,13 @@ function render(
                 text: run.text,
               });
             }
+          } else if (!isBundled && type.family.startsWith("local:")) {
+            trackLocalFace(localFaces, {
+              family: type.family,
+              italic: run.italic ?? type.italic === true,
+              weight: run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400),
+              text: run.text,
+            });
           }
 
           if (target === "html") {
@@ -1002,7 +1019,7 @@ function render(
     doc,
     styles,
     googleFaces,
-    localFamilies,
+    localFaces,
     selected,
     props,
     bindings,
@@ -1013,84 +1030,6 @@ function render(
   };
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  const parts: string[] = [];
-
-  for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
-    const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
-    let chunk = "";
-
-    for (const byte of slice) {
-      chunk += String.fromCharCode(byte);
-    }
-
-    parts.push(chunk);
-  }
-
-  return btoa(parts.join(""));
-}
-
-function localFontFormat(bytes: Uint8Array) {
-  if (bytes.byteLength >= 4) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const sig = view.getUint32(0, false);
-
-    if (sig === 0x774f4632) return { mime: "font/woff2", format: "woff2" } as const;
-
-    if (sig === 0x774f4646) return { mime: "font/woff", format: "woff" } as const;
-
-    if (sig === 0x4f54544f) return { mime: "font/otf", format: "opentype" } as const;
-  }
-
-  return { mime: "font/ttf", format: "truetype" } as const;
-}
-
-const emptyLocalFonts: readonly { readonly css: string; readonly license: string }[] = [];
-
-const embedLocalDesktopFonts = Effect.fn("html.embedLocalDesktopFonts")(function* (
-  families: ReadonlySet<string>,
-) {
-  if (families.size === 0) return emptyLocalFonts;
-  const faces = currentDesktopFonts().filter((font) => families.has(font.family));
-
-  if (faces.length === 0) return emptyLocalFonts;
-
-  const loaded = yield* Effect.forEach(
-    faces,
-    (font) =>
-      Effect.tryPromise({
-        try: async () => {
-          const response = await fetch("/fonts/" + font.id);
-
-          if (!response.ok) return undefined;
-          const bytes = new Uint8Array(await response.arrayBuffer());
-
-          if (bytes.byteLength === 0) return undefined;
-          const { mime, format } = localFontFormat(bytes);
-          const escaped = font.family.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-          const dataUri = "data:" + mime + ";base64," + bytesToBase64(bytes);
-
-          return {
-            license: "",
-            css: [
-              "@font-face {",
-              '  font-family: "' + escaped + '";',
-              "  font-style: " + (font.italic ? "italic" : "normal") + ";",
-              "  font-weight: " + String(font.weight) + ";",
-              '  src: url("' + dataUri + '") format("' + format + '");',
-              "}",
-            ].join("\n"),
-          };
-        },
-        catch: () => undefined,
-      }).pipe(Effect.orElseSucceed(() => undefined)),
-    { concurrency: 4 },
-  );
-
-  return loaded.filter((item) => item !== undefined);
-});
-
 type RenderOptions = {
   readonly definitions?: readonly ComponentProp[];
   readonly pixelRatio?: number;
@@ -1098,7 +1037,8 @@ type RenderOptions = {
   readonly liveShaders?: boolean;
   readonly time?: number;
   readonly skipAssetPrepare?: boolean;
-  readonly embedLocalFonts?: boolean;
+  /** Where installed fonts go. Code names them only, and never holds font files. */
+  readonly localFonts?: LocalFontUse;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -1148,7 +1088,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
     doc,
     styles,
     googleFaces,
-    localFamilies,
+    localFaces,
     selected,
     props,
     bindings,
@@ -1170,12 +1110,19 @@ export const standalone = Effect.fn("html.standalone")(function* (
     { concurrency: 2 },
   );
 
-  const { fonts: googleEmbedded, missing: missingFonts } = yield* embedGoogleFaces(googleFaces);
+  const google = yield* embedGoogleFaces(googleFaces);
 
-  const localEmbedded =
-    options.embedLocalFonts === false ? [] : yield* embedLocalDesktopFonts(localFamilies);
+  const local =
+    target === "tsx"
+      ? undefined
+      : yield* embedLocalFaces(
+          localFaces,
+          options.localFonts ?? (target === "html" ? "file" : "picture"),
+        );
 
-  const allFonts = [...fonts, ...googleEmbedded, ...localEmbedded];
+  const allFonts = [...fonts, ...google.fonts, ...(local?.fonts ?? [])];
+  const missingFonts = [...google.missing, ...(local?.missing ?? [])];
+  const embeddedFonts = local?.embedded ?? [];
 
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
@@ -1185,11 +1132,26 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, slotBindings, linked, liveShaders, missingFonts };
+  return {
+    doc,
+    selected,
+    css,
+    props,
+    bindings,
+    slotBindings,
+    linked,
+    liveShaders,
+    missingFonts,
+    embeddedFonts,
+  };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
-  const { doc, missingFonts } = yield* standalone(scene, root, "html");
+  const { doc, missingFonts, embeddedFonts } = yield* standalone(scene, root, "html");
 
-  return { html: "<!doctype html>\n" + doc.documentElement.outerHTML, missingFonts };
+  return {
+    html: "<!doctype html>\n" + doc.documentElement.outerHTML,
+    missingFonts,
+    embeddedFonts,
+  };
 });

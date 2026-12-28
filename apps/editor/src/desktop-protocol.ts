@@ -418,6 +418,8 @@ export const DesktopEvent = Schema.TaggedUnion({
   Ready: {
     recent: Schema.Array(Schema.String),
     fonts: Schema.Array(DesktopFont),
+    /** The app still lists the installed fonts and sends them later. */
+    fontsPending: Schema.optionalKey(Schema.Boolean),
     activeCollabOrigin: Schema.optionalKey(Schema.NonEmptyString),
   },
   Fonts: {

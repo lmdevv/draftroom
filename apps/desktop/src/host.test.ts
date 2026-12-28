@@ -1,9 +1,9 @@
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { Effect, Exit, Predicate, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, Option, Predicate, Redacted, Schema, Scope } from "effect";
 import { expect, it, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, type RawData } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/desktop-protocol";
@@ -33,11 +33,35 @@ function connect(url: URL, path = "/desktop") {
   return new WebSocket("ws://" + url.host + path, url.hash.slice(1), { origin: url.origin });
 }
 
+const parseFontList = Schema.decodeOption(Schema.fromJsonString(Schema.TaggedStruct("Fonts", {})));
+
+/** The next text frame. The list of fonts can come at any time, so it does not count. */
 function message(socket: WebSocket) {
   return new Promise<string>((done, reject) => {
-    socket.once("message", (data) => {
+    const receive = (data: RawData) => {
+      if (Buffer.isBuffer(data) && Option.isSome(parseFontList(data.toString("utf8")))) return;
+      socket.off("message", receive);
+
       if (Buffer.isBuffer(data)) done(data.toString("utf8"));
       else reject(new Error("Expected a text frame"));
+    };
+
+    socket.on("message", receive);
+  });
+}
+
+/** The first complete list of fonts that a new window gets. */
+function installedFonts(socket: WebSocket) {
+  return new Promise<(typeof DesktopEvent.cases.Fonts.Type)["fonts"]>((done) => {
+    socket.on("message", (data) => {
+      if (!Buffer.isBuffer(data)) return;
+      const event = parseEvent(data.toString("utf8"));
+
+      if (
+        DesktopEvent.guards.Fonts(event) ||
+        (DesktopEvent.guards.Ready(event) && event.fontsPending !== true)
+      )
+        done(event.fonts);
     });
   });
 }
@@ -179,10 +203,7 @@ it("serves offline assets and installed fonts by opaque ID, authorizes MCP and c
     });
 
     const ws = connect(url);
-    const ready = parseEvent(await message(ws));
-
-    if (!DesktopEvent.guards.Ready(ready)) throw new Error("No catalog");
-    const font = ready.fonts.at(0);
+    const font = (await installedFonts(ws)).at(0);
 
     if (!font) throw new Error("Expected an installed system font");
     expect(font.family.startsWith("local:")).toBe(true);
@@ -1088,20 +1109,18 @@ it("lists and serves individual faces from a .ttc font collection while skipping
 
   try {
     const ws = connect(app.url);
-    const ready = parseEvent(await message(ws));
-
-    if (!DesktopEvent.guards.Ready(ready)) throw new Error("Expected Ready event");
-    expect(ready.fonts.map((font) => [font.family, font.weight, font.italic])).toEqual([
+    const fonts = await installedFonts(ws);
+    expect(fonts.map((font) => [font.family, font.weight, font.italic])).toEqual([
       ["local:Repo Companion", 700, false],
       ["local:Repo Duo", 400, false],
       ["local:Repo Duo", 800, true],
     ]);
 
-    const companion = ready.fonts.find((font) => font.family === "local:Repo Companion");
-    const duoItalic = ready.fonts.find((font) => font.family === "local:Repo Duo" && font.italic);
+    const companion = fonts.find((font) => font.family === "local:Repo Companion");
+    const duoItalic = fonts.find((font) => font.family === "local:Repo Duo" && font.italic);
 
     if (companion === undefined || duoItalic === undefined) {
-      throw new Error("Expected TTC faces in Ready event");
+      throw new Error("Expected TTC faces");
     }
 
     const [companionRes, duoItalicRes] = await Promise.all([
@@ -1123,6 +1142,32 @@ it("lists and serves individual faces from a .ttc font collection while skipping
     expect(Buffer.from(companionBytes).equals(Buffer.from(duoItalicBytes))).toBe(false);
     ws.close();
   } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("starts before the installed fonts are listed and sends them afterwards", async () => {
+  const temp = await fixture();
+  const fontDir = join(temp.root, "custom-fonts");
+  await makeDir(fontDir);
+  await writeFixture(join(fontDir, "repo-duo.ttc"), (await buildRepoTtcFixture()).ttc);
+  const slow = Promise.withResolvers<string>();
+  const app = await start(temp.root, temp.dist, { localFonts: { fontconfig: () => slow.promise } });
+
+  try {
+    const ws = connect(app.url);
+    const fonts = installedFonts(ws);
+    expect(parseEvent(await message(ws))).toMatchObject({
+      _tag: "Ready",
+      fonts: [],
+      fontsPending: true,
+    });
+    slow.resolve(`Repo Duo\tRegular\t${join(fontDir, "repo-duo.ttc")}\t0`);
+    expect((await fonts).map((font) => font.family)).toEqual(["local:Repo Duo"]);
+    ws.close();
+  } finally {
+    slow.resolve("");
     await app.close();
     await temp.remove();
   }

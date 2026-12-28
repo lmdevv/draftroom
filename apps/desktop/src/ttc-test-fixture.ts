@@ -419,7 +419,11 @@ function tableCheckSum(bytes: Uint8Array): number {
   return sum;
 }
 
-function buildSfnt(sfntVersion: number, tables: ReadonlyMap<string, Uint8Array>): Uint8Array {
+/** Write tables into a font, with checksums. */
+export function buildSfnt(
+  sfntVersion: number,
+  tables: ReadonlyMap<string, Uint8Array>,
+): Uint8Array {
   const sorted = Array.from(tables.entries()).toSorted(([a], [b]) => tagToInt(a) - tagToInt(b));
 
   const numTables = sorted.length;
@@ -624,7 +628,7 @@ function buildNameTable(family: string, style: string, postScriptName: string): 
 }
 
 /** Read an SFNT's tables into a mutable map so tests can customize a face's name/weight/italic. */
-function unpackSfnt(sfnt: Uint8Array) {
+export function unpackSfnt(sfnt: Uint8Array) {
   const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
   const sfntVersion = view.getUint32(0, false);
   const numTables = view.getUint16(4, false);
@@ -691,7 +695,7 @@ function stampTtfMetadata(
 }
 
 /** Pack multiple standalone SFNT fonts into a valid TrueType Collection (`.ttc`) binary. */
-function packTtc(faces: readonly Uint8Array[]): Uint8Array {
+export function packTtc(faces: readonly Uint8Array[]): Uint8Array {
   const unpacked = faces.map(unpackSfnt);
   const ttcHeaderSize = 12 + unpacked.length * 4;
 
@@ -781,6 +785,32 @@ const paperMono800Path = resolve(
   repoRoot,
   "apps/editor/node_modules/@fontsource/paper-mono/files/paper-mono-latin-800-normal.woff2",
 );
+
+/** A `.ttf` file with a family name of its own, and what its license allows (`fsType`). */
+export async function buildNamedTtf(family: string, rights = 0): Promise<Uint8Array> {
+  const font = stampTtfMetadata(woff2ToTtf(new Uint8Array(await readFile(paperMono400Path))), {
+    family,
+    style: "Regular",
+    postScriptName: family.replaceAll(" ", "") + "-Regular",
+    weight: 400,
+    italic: false,
+  });
+
+  const { sfntVersion, tables } = unpackSfnt(font);
+  tables.get("OS/2")?.set([rights >> 8, rights & 255], 8);
+
+  return buildSfnt(sfntVersion, tables);
+}
+
+/** A variable font of this repository with an optical size and a weight axis, as a `.ttf` file. */
+export async function readVariableTtf(): Promise<Uint8Array> {
+  const path = resolve(
+    repoRoot,
+    "apps/editor/node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-normal.woff2",
+  );
+
+  return woff2ToTtf(new Uint8Array(await readFile(path)));
+}
 
 /**
  * Build a genuine multi-face `.ttc` collection from the repository's bundled `@fontsource/paper-mono`

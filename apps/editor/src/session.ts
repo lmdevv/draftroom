@@ -286,15 +286,21 @@ const download = Effect.fn("document.download")(function* (blob: Blob, name: str
   });
 });
 
+/** Say which installed fonts went into a file, and which fonts are not there. */
+function formatFonts(missing: readonly string[], embedded: readonly string[] = []): string {
+  return (
+    (embedded.length > 0 ? " (fonts included: " + embedded.join(", ") + ")" : "") +
+    (missing.length > 0 ? " (missing fonts: " + missing.join(", ") + ")" : "")
+  );
+}
+
 function formatDownloadSummary(
   name: string,
   missingFonts: readonly string[],
   warnings?: readonly string[],
+  embeddedFonts?: readonly string[],
 ): string {
-  const base =
-    missingFonts.length > 0
-      ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
-      : "Downloaded " + name;
+  const base = "Downloaded " + name + formatFonts(missingFonts, embeddedFonts);
 
   return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 }
@@ -344,8 +350,9 @@ const sendLayer = Effect.fn("layer.send")(function* (
   const exported = yield* exportLayer(scene, layer, request, fileName, context);
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
+  const embedded = "embeddedFonts" in exported ? exported.embeddedFonts : undefined;
 
-  return formatDownloadSummary(exported.name, exported.missingFonts, warnings);
+  return formatDownloadSummary(exported.name, exported.missingFonts, warnings, embedded);
 });
 
 const initial = desktopKey
@@ -2950,6 +2957,7 @@ export const session = {
         const succeeded: {
           readonly name: string;
           readonly missingFonts: readonly string[];
+          readonly embeddedFonts: readonly string[];
           readonly warnings: readonly string[];
         }[] = [];
 
@@ -2971,6 +2979,7 @@ export const session = {
                   ok: true as const,
                   name: exported.name,
                   missingFonts: exported.missingFonts,
+                  embeddedFonts: "embeddedFonts" in exported ? exported.embeddedFonts : [],
                   warnings: "warnings" in exported ? exported.warnings : [],
                 }),
               ),
@@ -3007,6 +3016,7 @@ export const session = {
             succeeded.push({
               name: outcome.name,
               missingFonts: outcome.missingFonts,
+              embeddedFonts: outcome.embeddedFonts,
               warnings: outcome.warnings,
             });
           } else {
@@ -3020,8 +3030,8 @@ export const session = {
         const warnings = Array.from(new Set(succeeded.flatMap((item) => item.warnings)));
         const failedText = failed.map((item) => item.name + " (" + item.reason + ")").join(", ");
 
-        const fonts =
-          missingFonts.length > 0 ? " (missing fonts: " + missingFonts.join(", ") + ")" : "";
+        const embedded = Array.from(new Set(succeeded.flatMap((item) => item.embeddedFonts)));
+        const fonts = formatFonts(missingFonts, embedded);
 
         const notes = [...warnings];
 
@@ -3072,15 +3082,7 @@ export const session = {
           exportVideo(scene, scene.byId.get(layer.id) ?? layer, options).pipe(
             Effect.flatMap((result) =>
               download(result.blob, result.name).pipe(
-                Effect.as(
-                  result.missingFonts.length > 0
-                    ? "Downloaded " +
-                        result.name +
-                        " (missing fonts: " +
-                        result.missingFonts.join(", ") +
-                        ")"
-                    : "Downloaded " + result.name,
-                ),
+                Effect.as(formatDownloadSummary(result.name, result.missingFonts)),
               ),
             ),
             Effect.flatMap(report),

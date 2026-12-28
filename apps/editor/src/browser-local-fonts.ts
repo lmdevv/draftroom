@@ -1,5 +1,7 @@
-import { LocalFamily } from "@draftroom/core";
+import { LocalFamily, type DesignFile } from "@draftroom/core";
 import { Option, Predicate, Schema } from "effect";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { missingLocalFonts, setLocalFaces, type LocalFace } from "./local-faces.ts";
 
 type BrowserFontData = {
   readonly family?: unknown;
@@ -18,7 +20,11 @@ type BrowserLocalFontResult =
 
 const parseLocalFamily = Schema.decodeOption(LocalFamily);
 
-let registeredFaces: FontFace[] = [];
+/** Fonts this page draws with, by the exact font they stand for. */
+let registeredFaces: ReadonlyMap<string, FontFace> = new Map();
+
+/** Counts the times the installed fonts were listed. A file may have changed in between. */
+let listings = 0;
 
 function weightFromStyle(style: string): string {
   if (/thin/i.test(style)) return "100";
@@ -51,8 +57,26 @@ export function hasBrowserLocalFontAccess(): boolean {
   return Predicate.isFunction(browser.queryLocalFonts);
 }
 
+type FontPermissions = {
+  query(descriptor: { readonly name: string }): Promise<{ readonly state: string }>;
+};
+
+/** Whether the person already allowed this page to read local fonts, so that no question appears. */
+async function mayReadLocalFonts(): Promise<boolean> {
+  if (!hasBrowserLocalFontAccess()) return false;
+
+  try {
+    const permissions: FontPermissions = navigator.permissions;
+
+    return (await permissions.query({ name: "local-fonts" })).state === "granted";
+  } catch {
+    // A browser that does not know this permission would have to ask.
+    return false;
+  }
+}
+
 /** Query installed local fonts via the browser's Local Font Access API and register them for canvas use. */
-export async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
+async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
   const browser: BrowserFontWindow = window;
 
   if (!Predicate.isFunction(browser.queryLocalFonts)) {
@@ -73,7 +97,9 @@ export async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
     };
   }
 
-  const nextFaces: FontFace[] = [];
+  listings += 1;
+  const nextFaces = new Map<string, FontFace>();
+  const readable: LocalFace[] = [];
   const seenKeys = new Set<string>();
   const families = new Set<typeof LocalFamily.Type>();
 
@@ -98,6 +124,29 @@ export async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
         ? entry.postscriptName.trim()
         : trimmed;
 
+    const { blob } = entry;
+
+    readable.push({
+      id: "browser:" + String(listings) + ":" + faceKey + ":" + sourceName,
+      family: parsed.value,
+      weight: Number(weight),
+      italic,
+      postScriptName: sourceName,
+      read: async () => {
+        if (blob === undefined) throw new Error("Font data unavailable");
+
+        return await (await blob.call(entry)).arrayBuffer();
+      },
+    });
+
+    const registeredKey = faceKey + ":" + sourceName;
+    const present = registeredFaces.get(registeredKey);
+
+    if (present !== undefined) {
+      nextFaces.set(registeredKey, present);
+      continue;
+    }
+
     try {
       const face = new FontFace(parsed.value, 'local("' + escapeCssFontName(sourceName) + '")', {
         weight,
@@ -105,17 +154,74 @@ export async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
       });
 
       document.fonts.add(face);
-      nextFaces.push(face);
+      nextFaces.set(registeredKey, face);
     } catch {
       // Ignore faces whose descriptor the browser declines to register.
     }
   }
 
-  for (const oldFace of registeredFaces) document.fonts.delete(oldFace);
+  for (const [key, face] of registeredFaces) if (!nextFaces.has(key)) document.fonts.delete(face);
   registeredFaces = nextFaces;
+  setLocalFaces(readable);
 
   return {
     ok: true,
     families: Array.from(families).toSorted((a, b) => a.localeCompare(b)),
+  };
+}
+
+const noFamilies: readonly (typeof LocalFamily.Type)[] = [];
+
+/**
+ * Local fonts of a browser tab. A file that uses some gets them at the start when the person
+ * allowed that before. Nobody is asked without a click.
+ */
+export function useBrowserLocalFonts(pages: DesignFile["pages"], enabled: boolean) {
+  const [families, setFamilies] = useState(noFamilies);
+  const [checked, setChecked] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const started = useRef(false);
+
+  const missing = useMemo(
+    () => (enabled ? missingLocalFonts(pages, families) : []),
+    [enabled, pages, families],
+  );
+
+  const reload = useCallback(async () => {
+    const result = await loadBrowserLocalFonts();
+    setChecked(true);
+
+    if (!result.ok) {
+      setProblem(result.reason);
+
+      return result;
+    }
+
+    setProblem(undefined);
+    setFamilies(result.families);
+
+    return { ok: true, count: result.families.length } as const;
+  }, []);
+
+  const needed = missing.length > 0;
+
+  useEffect(() => {
+    if (!needed || started.current) return;
+    started.current = true;
+
+    const load = async () => {
+      if (await mayReadLocalFonts()) await reload();
+      else setChecked(true);
+    };
+
+    void load();
+  }, [needed, reload]);
+
+  return {
+    families,
+    /** Fonts of the file that are not here, once it is known. */
+    missing: checked ? missing : [],
+    problem,
+    reload: hasBrowserLocalFontAccess() ? reload : undefined,
   };
 }

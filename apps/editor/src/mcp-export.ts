@@ -208,7 +208,12 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
 
   const attach = Effect.fn("mcp.export.attach")(function* (
     { node, pageId }: ExportTarget,
-    file: { readonly name: string; readonly blob: Blob; readonly missingFonts: readonly string[] },
+    file: {
+      readonly name: string;
+      readonly blob: Blob;
+      readonly missingFonts: readonly string[];
+      readonly embeddedFonts?: readonly string[];
+    },
     format: LayerExportFormat | ExportFormat,
     mimeType: ExportMimeType,
     details: Readonly<Record<string, Schema.Json>>,
@@ -226,6 +231,8 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
       byteLength: file.blob.size,
       ...details,
       ...(file.missingFonts.length > 0 && { missingFonts: [...file.missingFonts] }),
+      ...(file.embeddedFonts !== undefined &&
+        file.embeddedFonts.length > 0 && { embeddedFonts: [...file.embeddedFonts] }),
     });
   });
 

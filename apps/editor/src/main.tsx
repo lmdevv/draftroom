@@ -109,7 +109,6 @@ import {
   type FillRenames,
   type LayerId,
   type LayerOrder,
-  type LocalFamily,
   type PageCommand,
   type PageId,
   type Patch,
@@ -220,15 +219,11 @@ import { sizeLabel } from "./export-size.ts";
 import { useExportSettings } from "./export-settings.ts";
 import type { ExportSectionRequest } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
+import { AxisPreviewsShown } from "./axis-preview.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
-import {
-  DesktopFonts,
-  ReloadLocalFonts,
-  useDesktop,
-  type ReloadLocalFontsResult,
-} from "./desktop-bridge.ts";
-import { hasBrowserLocalFontAccess, loadBrowserLocalFonts } from "./browser-local-fonts.ts";
+import { DesktopFonts, ReloadLocalFonts, useDesktop } from "./desktop-bridge.ts";
+import { useBrowserLocalFonts } from "./browser-local-fonts.ts";
 import {
   buildOpenInDesktopUrl,
   openDesktopUrl,
@@ -540,19 +535,6 @@ function Editor() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
-
-  const [browserLocalFamilies, setBrowserLocalFamilies] = useState<
-    readonly (typeof LocalFamily.Type)[]
-  >([]);
-
-  const reloadBrowserFonts = useCallback(async (): Promise<ReloadLocalFontsResult> => {
-    const result = await loadBrowserLocalFonts();
-
-    if (!result.ok) return result;
-    setBrowserLocalFamilies(result.families);
-
-    return { ok: true, count: result.families.length };
-  }, []);
 
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
 
@@ -2588,6 +2570,8 @@ function Editor() {
           onReleaseUnusedCollabOrigin: desktop.releaseUnusedCollabOrigin,
         };
 
+  const browserFonts = useBrowserLocalFonts(design.pages, desktop === null);
+
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
     desktopFamilies: desktop?.families ?? noDesktopFamilies,
@@ -3736,15 +3720,28 @@ function Editor() {
           </button>
         )}
       </header>
-      {pageFonts.missing.length > 0 ? (
+      {pageFonts.missing.length > 0 || browserFonts.missing.length > 0 ? (
         <div className="font-notices">
           <output>
-            Missing font · {pageFonts.missing.join(", ")}.
+            Missing font · {[...pageFonts.missing, ...browserFonts.missing].join(", ")}.
             {pageFonts.disabled ? " Google Fonts disabled in preferences." : " Using fallback."}
+            {browserFonts.problem === undefined ? null : " " + browserFonts.problem}
           </output>
-          <button type="button" onClick={pageFonts.retry}>
-            Retry
-          </button>
+          {pageFonts.missing.length > 0 ? (
+            <button type="button" onClick={pageFonts.retry}>
+              Retry
+            </button>
+          ) : null}
+          {browserFonts.missing.length > 0 && browserFonts.reload !== undefined ? (
+            <button
+              type="button"
+              onClick={() => {
+                void browserFonts.reload?.();
+              }}
+            >
+              Reload fonts
+            </button>
+          ) : null}
         </div>
       ) : null}
       <LeftPanel
@@ -4202,85 +4199,79 @@ function Editor() {
         />
       ) : !viewer && tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => selectTool("Select")} />
-      ) : interfaceMode !== "full" && interfaceMode !== "minimal" ? null : (
-        <DesktopFonts value={desktop?.families ?? browserLocalFamilies}>
-          <ReloadLocalFonts
-            value={
-              desktop !== null
-                ? desktop.refreshFonts
-                : hasBrowserLocalFontAccess()
-                  ? reloadBrowserFonts
-                  : undefined
-            }
-          >
-            <Inspector
-              readOnly={viewer}
-              focusLayer={focusLayer}
-              selectLayers={(ids) => setSelection(new Set(ids))}
-              design={design}
-              cssHostRef={setCssHost}
-              paintMode={{
-                active: gradientEditing,
-                toggle: toggleGradient,
-                index: fillIndex,
-                ...(fillName !== undefined && { id: fillName }),
-                ids: fillNames,
-                onMoveFill: noteFillMove,
-                select: focusPaint,
-              }}
-              guides={{ shown: showGuides, setShown: setShowGuides }}
-              stage={main}
-              resizeSelection={resizeSelection}
-              sample={beginSample}
-              styles={(action) => {
-                void transfer(action);
-              }}
-              swap={swapSelectionPaints}
-              exportControls={{
-                ...exportSettings,
-                onExport: exportSelection,
-                onExportSaved: exportSavedRowsSelection,
-                savedFiles: savedRows.length,
-                selectedArtboards: selectedRoots.filter(
-                  (layer) =>
-                    layer.parent === null && layer.kind === "Frame" && layer.group !== true,
-                ).length,
-                onExportVideo: exportVideoSelection,
-                saved:
-                  exportTargets.length === 1 && exportTargets[0] !== undefined
-                    ? exportMemory.find(exportTargets[0].id)
-                    : undefined,
-                save: (settings) =>
-                  exportMemory.save(
-                    exportTargets.map((layer) => layer.id),
-                    settings,
-                  ),
-                request: exportRequest,
-                answer: () => setExportRequest(null),
-              }}
-              breakpointPreview={breakpointPreview}
-              toggleBreakpointPreview={toggleBreakpointPreview}
-              nudge={nudge}
-              deepSelection={deepSelection}
-              wheel={wheel}
-              googleFonts={googleFonts}
-              order={order}
-              arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
-              wrap={canWrap ? wrap : undefined}
-              addsFlex={canAddLayout}
-              removeLayout={canRemoveLayout ? removeLayout : undefined}
-              group={canGroup ? () => wrap("group") : undefined}
-              ungroup={canUngroup ? ungroup : undefined}
-              setAbsolute={setAbsolute}
-              setSizing={setSizing}
-              setSize={setSize}
-              previewSize={previewSize}
-              scene={tree}
-              layers={members}
-              selection={selection}
-              duplicate={duplicate}
-              remove={remove}
-            />
+      ) : (
+        <DesktopFonts value={desktop?.families ?? browserFonts.families}>
+          <ReloadLocalFonts value={desktop !== null ? desktop.refreshFonts : browserFonts.reload}>
+            <AxisPreviewsShown value={interfaceMode === "full" || interfaceMode === "minimal"}>
+              <Inspector
+                readOnly={viewer}
+                focusLayer={focusLayer}
+                selectLayers={(ids) => setSelection(new Set(ids))}
+                design={design}
+                cssHostRef={setCssHost}
+                paintMode={{
+                  active: gradientEditing,
+                  toggle: toggleGradient,
+                  index: fillIndex,
+                  ...(fillName !== undefined && { id: fillName }),
+                  ids: fillNames,
+                  onMoveFill: noteFillMove,
+                  select: focusPaint,
+                }}
+                guides={{ shown: showGuides, setShown: setShowGuides }}
+                stage={main}
+                resizeSelection={resizeSelection}
+                sample={beginSample}
+                styles={(action) => {
+                  void transfer(action);
+                }}
+                swap={swapSelectionPaints}
+                exportControls={{
+                  ...exportSettings,
+                  onExport: exportSelection,
+                  onExportSaved: exportSavedRowsSelection,
+                  savedFiles: savedRows.length,
+                  selectedArtboards: selectedRoots.filter(
+                    (layer) =>
+                      layer.parent === null && layer.kind === "Frame" && layer.group !== true,
+                  ).length,
+                  onExportVideo: exportVideoSelection,
+                  saved:
+                    exportTargets.length === 1 && exportTargets[0] !== undefined
+                      ? exportMemory.find(exportTargets[0].id)
+                      : undefined,
+                  save: (settings) =>
+                    exportMemory.save(
+                      exportTargets.map((layer) => layer.id),
+                      settings,
+                    ),
+                  request: exportRequest,
+                  answer: () => setExportRequest(null),
+                }}
+                breakpointPreview={breakpointPreview}
+                toggleBreakpointPreview={toggleBreakpointPreview}
+                nudge={nudge}
+                deepSelection={deepSelection}
+                wheel={wheel}
+                googleFonts={googleFonts}
+                order={order}
+                arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
+                wrap={canWrap ? wrap : undefined}
+                addsFlex={canAddLayout}
+                removeLayout={canRemoveLayout ? removeLayout : undefined}
+                group={canGroup ? () => wrap("group") : undefined}
+                ungroup={canUngroup ? ungroup : undefined}
+                setAbsolute={setAbsolute}
+                setSizing={setSizing}
+                setSize={setSize}
+                previewSize={previewSize}
+                scene={tree}
+                layers={members}
+                selection={selection}
+                duplicate={duplicate}
+                remove={remove}
+              />
+            </AxisPreviewsShown>
           </ReloadLocalFonts>
         </DesktopFonts>
       )}

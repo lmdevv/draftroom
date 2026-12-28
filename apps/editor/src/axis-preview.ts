@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { createContext, type CSSProperties } from "react";
 import type { Typography } from "@draftroom/core";
 import type { InspectorAxis } from "./font-inspector.ts";
 import { cssFontFamily } from "./typography.ts";
@@ -7,6 +7,12 @@ const fallbackSample = "Ag";
 
 const maxSampleChars = 3;
 
+/** False while the panels are hidden, so closed panels do not lay out preview text. */
+export const AxisPreviewsShown = createContext(true);
+
+// Splitting by code point would cut a flag, an accent or a joined emoji in half.
+const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** Choose a short preview string from the selected text, or fall back to "Ag". */
 export function axisPreviewSample(text: string | undefined): string {
   if (text === undefined) return fallbackSample;
@@ -14,7 +20,17 @@ export function axisPreviewSample(text: string | undefined): string {
 
   if (normalized.length === 0) return fallbackSample;
 
-  return Array.from(normalized).slice(0, maxSampleChars).join("");
+  let sample = "";
+  let count = 0;
+
+  for (const { segment } of characters.segment(normalized)) {
+    sample += segment;
+    count += 1;
+
+    if (count === maxSampleChars) break;
+  }
+
+  return sample;
 }
 
 /** Build inline typography styles for one endpoint (min or max) of a variable font axis slider. */

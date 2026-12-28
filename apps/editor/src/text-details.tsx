@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
 import { Schema, Struct } from "effect";
 import {
@@ -16,7 +16,7 @@ import {
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
-import { axisPreviewSample, axisPreviewStyle } from "./axis-preview.ts";
+import { AxisPreviewsShown, axisPreviewSample, axisPreviewStyle } from "./axis-preview.ts";
 import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelChange } from "./color-panel-target.ts";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
@@ -66,8 +66,20 @@ function AxisSlider({
   const [draft, setDraft] = useState<number | null>(null);
   const displayed = draft ?? value;
   const step = axisStep(axis);
-  const minStyle = axisPreviewStyle(typography, axis, axis.min);
-  const maxStyle = axisPreviewStyle(typography, axis, axis.max);
+  const shown = useContext(AxisPreviewsShown) && axis.drawn;
+
+  const preview = (end: "min" | "max") =>
+    shown ? (
+      <span
+        className="axis-preview"
+        data-testid={"axis-preview-" + axis.tag + "-" + end}
+        title={axis.label + ": " + String(Number(axis[end].toFixed(2)))}
+        aria-hidden="true"
+        style={axisPreviewStyle(typography, axis, axis[end])}
+      >
+        {sample}
+      </span>
+    ) : null;
 
   return (
     <div className="axis-slider">
@@ -78,15 +90,7 @@ function AxisSlider({
         </span>
       </div>
       <div className="axis-slider-control">
-        <span
-          className="axis-preview axis-preview-min"
-          data-testid={"axis-preview-" + axis.tag + "-min"}
-          title={axis.label + ": " + String(Number(axis.min.toFixed(2)))}
-          aria-hidden="true"
-          style={minStyle}
-        >
-          {sample}
-        </span>
+        {preview("min")}
         <input
           id={inputId}
           type="range"
@@ -123,15 +127,7 @@ function AxisSlider({
             setDraft(null);
           }}
         />
-        <span
-          className="axis-preview axis-preview-max"
-          data-testid={"axis-preview-" + axis.tag + "-max"}
-          title={axis.label + ": " + String(Number(axis.max.toFixed(2)))}
-          aria-hidden="true"
-          style={maxStyle}
-        >
-          {sample}
-        </span>
+        {preview("max")}
       </div>
     </div>
   );

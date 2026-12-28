@@ -21,7 +21,7 @@ import { commentStore } from "./comment-store.ts";
 import { collab } from "./collab-client.ts";
 import type { RoomConfig } from "./collab-config.ts";
 import { packTabFiles, unpackTabFiles } from "./desktop-files.ts";
-import { desktopKey, desktopPreload, desktopTabId, setDesktopFonts } from "./desktop-access.ts";
+import { desktopKey, desktopPreload, desktopTabId } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
@@ -45,6 +45,7 @@ import {
   type DiskCopy,
 } from "./disk-copies.ts";
 import type { Directory, FileId } from "./file-directory.ts";
+import { setLocalFaces } from "./local-faces.ts";
 import { saveOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
@@ -81,25 +82,42 @@ export const ReloadLocalFonts = createContext<(() => Promise<ReloadLocalFontsRes
   undefined,
 );
 
-function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
-  setDesktopFonts(fonts);
+const registeredFonts = new Map<string, FontFace>();
 
-  const faces = fonts.map((font) => {
+/** Draw with these installed fonts. A font that stays is left alone, so its text does not flash. */
+function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  setLocalFaces(
+    fonts.map((font) => ({
+      ...font,
+      read: async () => {
+        const response = await fetch("/fonts/" + font.id);
+
+        if (!response.ok) throw new Error("Font unavailable");
+
+        return await response.arrayBuffer();
+      },
+    })),
+  );
+
+  for (const font of fonts) {
+    if (registeredFonts.has(font.id)) continue;
+
     const face = new FontFace(font.family, 'url("/fonts/' + font.id + '")', {
       style: font.italic ? "italic" : "normal",
       weight: String(font.weight),
     });
 
     document.fonts.add(face);
+    registeredFonts.set(font.id, face);
+  }
 
-    return face;
-  });
+  const current = new Set<string>(fonts.map((font) => font.id));
 
-  return () => {
-    setDesktopFonts([]);
-
-    for (const face of faces) document.fonts.delete(face);
-  };
+  for (const [id, face] of registeredFonts) {
+    if (current.has(id)) continue;
+    document.fonts.delete(face);
+    registeredFonts.delete(id);
+  }
 }
 
 type RoomLink = typeof IpcRoomLink.Type;
@@ -292,6 +310,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
+  const [fontsPending, setFontsPending] = useState(false);
   const pendingComments = useRef(commentStore.getThreadsForExport());
   const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
   const [activeCollabOrigin, setActiveCollabOrigin] = useState<string | undefined>(undefined);
@@ -686,6 +705,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     DesktopEvent.match(message, {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
+        setFontsPending(next.fontsPending === true);
         setRecent(next.recent);
         setActiveCollabOrigin(next.activeCollabOrigin);
         setReady(true);
@@ -693,6 +713,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       Fonts: (next) => {
         const nextFamilies = [...new Set(next.fonts.map((font) => font.family))];
         setFamilies(nextFamilies);
+        setFontsPending(false);
         const waiters = fontRefreshWaiters.current;
         fontRefreshWaiters.current = [];
 
@@ -989,8 +1010,6 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     );
 
     socket.current = ws;
-    let unregister = () => {};
-
     let last = "";
 
     function bounds() {
@@ -1020,8 +1039,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       if (Option.isNone(parsed)) return ws.close();
 
       if (DesktopEvent.guards.Ready(parsed.value) || DesktopEvent.guards.Fonts(parsed.value)) {
-        unregister();
-        unregister = registerFonts(parsed.value.fonts);
+        registerFonts(parsed.value.fonts);
 
         if (DesktopEvent.guards.Ready(parsed.value)) bounds();
       }
@@ -1061,7 +1079,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
-      unregister();
+      registerFonts([]);
       ws.removeEventListener("close", disconnected);
       ws.close();
     };
@@ -1309,6 +1327,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     path,
     recent,
     families,
+    fontsPending,
     refreshFonts,
     error,
     conflict,

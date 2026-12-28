@@ -1,3 +1,7 @@
+import { writeSfnt, type SfntTable } from "@draftroom/editor/sfnt";
+import { Effect } from "effect";
+import { FontFileError, type FontFile } from "./font-file.ts";
+
 const ttcTag = 0x74746366; // "ttcf"
 
 const sfntTrueType = 0x00010000;
@@ -6,9 +10,16 @@ const sfntCff = 0x4f54544f; // "OTTO"
 
 const sfntMacTrueType = 0x74727565; // "true"
 
-const maxTtcFaces = 4096;
+/** The largest known collections hold a few hundred faces. */
+const maxTtcFaces = 1024;
 
-const headCheckSumMagic = 0xb1b0afba;
+/** Real faces have about 30 tables. */
+const maxFaceTables = 128;
+
+const maxNameBytes = 256 * 1024;
+
+/** Bytes to read from one collection while listing it. Its outlines are never needed for that. */
+const maxInspectBytes = 8 * 1024 * 1024;
 
 /** Metadata for one face discovered inside a TrueType/OpenType Collection (`.ttc`/`.otc`). */
 export type TtcFaceInfo = {
@@ -20,16 +31,8 @@ export type TtcFaceInfo = {
   readonly contentType: "font/ttf" | "font/otf";
 };
 
-/** Standalone SFNT font binary extracted from one face of a `.ttc`/`.otc` collection. */
-type ExtractedTtcFace = {
-  readonly bytes: Uint8Array;
-  readonly contentType: "font/ttf" | "font/otf";
-};
-
 type TableRecord = {
   readonly tag: string;
-  readonly tagInt: number;
-  readonly checkSum: number;
   readonly offset: number;
   readonly length: number;
 };
@@ -37,7 +40,7 @@ type TableRecord = {
 type ParsedFaceDirectory = {
   readonly sfntVersion: number;
   readonly contentType: "font/ttf" | "font/otf";
-  readonly tables: readonly TableRecord[];
+  readonly tables: ReadonlyMap<string, TableRecord>;
 };
 
 /** Map a font style string to a CSS numeric weight. */
@@ -61,72 +64,61 @@ export function weightOfStyle(style: string): number {
   return 400;
 }
 
-function isSupportedSfnt(version: number): boolean {
-  return version === sfntTrueType || version === sfntCff || version === sfntMacTrueType;
+function viewOf(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function readTag(bytes: Uint8Array, offset: number): string {
-  return String.fromCharCode(
-    bytes[offset] ?? 0,
-    bytes[offset + 1] ?? 0,
-    bytes[offset + 2] ?? 0,
-    bytes[offset + 3] ?? 0,
-  );
-}
+const damaged = new FontFileError({ reason: "Damaged font collection" });
 
-function readTtcOffsets(bytes: Uint8Array): readonly number[] | undefined {
-  if (bytes.byteLength < 12) return undefined;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+const readTtcOffsets = Effect.fn("ttc.offsets")(function* (file: FontFile) {
+  const header = viewOf(yield* file.read(0, 12));
+  const majorVersion = header.getUint16(4, false);
 
-  if (view.getUint32(0, false) !== ttcTag) return undefined;
-  const majorVersion = view.getUint16(4, false);
+  if (header.getUint32(0, false) !== ttcTag || (majorVersion !== 1 && majorVersion !== 2))
+    return yield* damaged;
 
-  if (majorVersion !== 1 && majorVersion !== 2) return undefined;
-  const numFonts = view.getUint32(8, false);
+  const count = header.getUint32(8, false);
 
-  if (numFonts === 0 || numFonts > maxTtcFaces) return undefined;
+  if (count === 0 || count > maxTtcFaces) return yield* damaged;
+  const offsets = viewOf(yield* file.read(12, count * 4));
 
-  if (12 + numFonts * 4 > bytes.byteLength) return undefined;
+  return Array.from({ length: count }, (_, index) => offsets.getUint32(index * 4, false));
+});
 
-  const offsets: number[] = [];
+/** Read which tables a face has. Tables can be shared by faces, but one face cannot outgrow the file. */
+const readFaceDirectory = Effect.fn("ttc.directory")(function* (file: FontFile, start: number) {
+  const header = viewOf(yield* file.read(start, 12));
+  const sfntVersion = header.getUint32(0, false);
 
-  for (let index = 0; index < numFonts; index += 1) {
-    offsets.push(view.getUint32(12 + index * 4, false));
-  }
+  if (sfntVersion !== sfntTrueType && sfntVersion !== sfntCff && sfntVersion !== sfntMacTrueType)
+    return yield* damaged;
 
-  return offsets;
-}
+  const count = header.getUint16(4, false);
 
-function readFaceDirectory(bytes: Uint8Array, faceOffset: number): ParsedFaceDirectory | undefined {
-  if (faceOffset + 12 > bytes.byteLength) return undefined;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const sfntVersion = view.getUint32(faceOffset, false);
+  if (count === 0 || count > maxFaceTables) return yield* damaged;
+  const bytes = yield* file.read(start + 12, count * 16);
+  const view = viewOf(bytes);
+  const tables = new Map<string, TableRecord>();
+  let total = 0;
 
-  if (!isSupportedSfnt(sfntVersion)) return undefined;
-  const numTables = view.getUint16(faceOffset + 4, false);
-
-  if (numTables === 0 || faceOffset + 12 + numTables * 16 > bytes.byteLength) return undefined;
-
-  const tables: TableRecord[] = [];
-
-  for (let index = 0; index < numTables; index += 1) {
-    const base = faceOffset + 12 + index * 16;
-    const tagInt = view.getUint32(base, false);
-    const tag = readTag(bytes, base);
-    const checkSum = view.getUint32(base + 4, false);
+  for (let base = 0; base < bytes.byteLength; base += 16) {
+    const tag = String.fromCharCode(...bytes.subarray(base, base + 4));
     const offset = view.getUint32(base + 8, false);
     const length = view.getUint32(base + 12, false);
+    total += length;
 
-    if (offset + length > bytes.byteLength) return undefined;
-    tables.push({ tag, tagInt, checkSum, offset, length });
+    if (tables.has(tag) || offset + length > file.size || total > file.size) return yield* damaged;
+    tables.set(tag, { tag, offset, length });
   }
 
-  return {
+  const directory: ParsedFaceDirectory = {
     sfntVersion,
     contentType: sfntVersion === sfntCff ? "font/otf" : "font/ttf",
     tables,
   };
-}
+
+  return directory;
+});
 
 function decodeUtf16Be(slice: Uint8Array): string {
   const codeUnits: number[] = [];
@@ -206,32 +198,28 @@ function parseNameStrings(table: Uint8Array): ReadonlyMap<number, string> {
   return result;
 }
 
-function parseFaceMetadata(
-  bytes: Uint8Array,
+const readFaceMetadata = Effect.fn("ttc.metadata")(function* (
+  file: FontFile,
   faceIndex: number,
-  directory: ParsedFaceDirectory,
-): TtcFaceInfo | undefined {
-  const byTag = new Map(directory.tables.map((table) => [table.tag, table]));
-  const nameRecord = byTag.get("name");
+  start: number,
+) {
+  const directory = yield* readFaceDirectory(file, start);
+  const nameRecord = directory.tables.get("name");
 
-  if (nameRecord === undefined) return undefined;
-
-  const names = parseNameStrings(
-    bytes.subarray(nameRecord.offset, nameRecord.offset + nameRecord.length),
-  );
-
+  if (nameRecord === undefined || nameRecord.length > maxNameBytes) return yield* damaged;
+  const names = parseNameStrings(yield* file.read(nameRecord.offset, nameRecord.length));
   const family = names.get(16) ?? names.get(1);
 
-  if (family === undefined || family.length === 0) return undefined;
+  if (family === undefined || family.length === 0) return yield* damaged;
   const style = names.get(17) ?? names.get(2) ?? "Regular";
 
   let weight: number | undefined;
   let italic: boolean | undefined;
 
-  const os2Record = byTag.get("OS/2");
+  const os2Record = directory.tables.get("OS/2");
 
   if (os2Record !== undefined && os2Record.length >= 64) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset + os2Record.offset, os2Record.length);
+    const view = viewOf(yield* file.read(os2Record.offset, 64));
     const weightClass = view.getUint16(4, false);
 
     if (weightClass >= 1 && weightClass <= 1000) weight = weightClass;
@@ -239,23 +227,17 @@ function parseFaceMetadata(
     italic = (fsSelection & 0x0001) !== 0 || (fsSelection & 0x0200) !== 0;
   }
 
-  const headRecord = byTag.get("head");
+  const headRecord = directory.tables.get("head");
 
   if (headRecord !== undefined && headRecord.length >= 46) {
-    const view = new DataView(
-      bytes.buffer,
-      bytes.byteOffset + headRecord.offset,
-      headRecord.length,
-    );
-
-    const macStyle = view.getUint16(44, false);
+    const macStyle = viewOf(yield* file.read(headRecord.offset, 46)).getUint16(44, false);
 
     if (italic === undefined && (macStyle & 0x0002) !== 0) italic = true;
 
     if (weight === undefined && (macStyle & 0x0001) !== 0) weight = 700;
   }
 
-  return {
+  const info: TtcFaceInfo = {
     faceIndex,
     family,
     style,
@@ -263,119 +245,56 @@ function parseFaceMetadata(
     italic: italic ?? /italic|oblique/i.test(style),
     contentType: directory.contentType,
   };
+
+  return info;
+});
+
+/** Fail every read after `limit` bytes, however the tables of a file point at each other. */
+function limited(file: FontFile, limit: number): FontFile {
+  let left = limit;
+
+  return {
+    size: file.size,
+    read: (offset, length) =>
+      Effect.suspend(() => {
+        left -= length;
+
+        return left < 0 ? Effect.fail(damaged) : file.read(offset, length);
+      }),
+  };
 }
 
 /**
- * Inspect all faces stored inside a TrueType/OpenType Collection (`.ttc`/`.otc`).
- * Returns `undefined` when the collection header or any table record is corrupt or truncated.
+ * List the faces of a TrueType/OpenType Collection (`.ttc`/`.otc`) from its headers and names.
+ * A damaged face is left out, and a damaged header leaves no faces.
  */
-export function inspectTtc(bytes: Uint8Array): readonly TtcFaceInfo[] | undefined {
-  const offsets = readTtcOffsets(bytes);
+export const inspectTtc = Effect.fn("ttc.inspect")(function* (source: FontFile) {
+  const file = limited(source, maxInspectBytes);
+  const offsets = yield* readTtcOffsets(file).pipe(Effect.orElseSucceed((): number[] => []));
 
-  if (offsets === undefined) return undefined;
+  const faces = yield* Effect.forEach(offsets, (offset, faceIndex) =>
+    readFaceMetadata(file, faceIndex, offset).pipe(Effect.orElseSucceed(() => undefined)),
+  );
 
-  const faces: TtcFaceInfo[] = [];
+  return faces.filter((face) => face !== undefined);
+});
 
-  for (let faceIndex = 0; faceIndex < offsets.length; faceIndex += 1) {
-    const offset = offsets[faceIndex];
+/** Copy one face of a `.ttc`/`.otc` collection into a standalone `.ttf`/`.otf` file. */
+export const extractTtcFace = Effect.fn("ttc.extract")(function* (
+  file: FontFile,
+  faceIndex: number,
+) {
+  const start = (yield* readTtcOffsets(file))[faceIndex];
 
-    if (offset === undefined) return undefined;
-    const directory = readFaceDirectory(bytes, offset);
+  if (start === undefined) return yield* damaged;
+  const directory = yield* readFaceDirectory(file, start);
 
-    if (directory === undefined) return undefined;
-    const metadata = parseFaceMetadata(bytes, faceIndex, directory);
+  const tables = yield* Effect.forEach(directory.tables.values(), ({ tag, offset, length }) =>
+    file.read(offset, length).pipe(Effect.map((bytes): SfntTable => ({ tag, bytes }))),
+  );
 
-    if (metadata !== undefined) faces.push(metadata);
-  }
-
-  return faces.length > 0 ? faces : undefined;
-}
-
-function sumUint32Be(bytes: Uint8Array): number {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let sum = 0;
-
-  for (let offset = 0; offset + 4 <= bytes.byteLength; offset += 4) {
-    sum = (sum + view.getUint32(offset, false)) >>> 0;
-  }
-
-  return sum;
-}
-
-/**
- * Extract one face from a `.ttc`/`.otc` collection into a standalone `.ttf`/`.otf` binary
- * with recomputed table offsets and `head.checkSumAdjustment`.
- */
-export function extractTtcFace(bytes: Uint8Array, faceIndex: number): ExtractedTtcFace | undefined {
-  if (!Number.isInteger(faceIndex) || faceIndex < 0) return undefined;
-  const offsets = readTtcOffsets(bytes);
-
-  if (offsets === undefined) return undefined;
-  const faceOffset = offsets[faceIndex];
-
-  if (faceOffset === undefined) return undefined;
-  const directory = readFaceDirectory(bytes, faceOffset);
-
-  if (directory === undefined) return undefined;
-
-  const sortedTables = directory.tables.toSorted((a, b) => a.tagInt - b.tagInt);
-  const numTables = sortedTables.length;
-
-  let maxPow2 = 1;
-  let entrySelector = 0;
-
-  while (maxPow2 * 2 <= numTables) {
-    maxPow2 *= 2;
-    entrySelector += 1;
-  }
-
-  const searchRange = maxPow2 * 16;
-  const rangeShift = numTables * 16 - searchRange;
-  const headerSize = 12 + numTables * 16;
-
-  let totalSize = headerSize;
-
-  for (const table of sortedTables) {
-    totalSize += (table.length + 3) & ~3;
-  }
-
-  const output = new Uint8Array(totalSize);
-  const outView = new DataView(output.buffer, output.byteOffset, output.byteLength);
-  outView.setUint32(0, directory.sfntVersion, false);
-  outView.setUint16(4, numTables, false);
-  outView.setUint16(6, searchRange, false);
-  outView.setUint16(8, entrySelector, false);
-  outView.setUint16(10, rangeShift, false);
-
-  let writeOffset = headerSize;
-  let headOutOffset: number | undefined;
-  let headLength = 0;
-
-  for (let index = 0; index < numTables; index += 1) {
-    const table = sortedTables[index];
-
-    if (table === undefined) continue;
-    const recordOffset = 12 + index * 16;
-    outView.setUint32(recordOffset, table.tagInt, false);
-    outView.setUint32(recordOffset + 4, table.checkSum, false);
-    outView.setUint32(recordOffset + 8, writeOffset, false);
-    outView.setUint32(recordOffset + 12, table.length, false);
-
-    output.set(bytes.subarray(table.offset, table.offset + table.length), writeOffset);
-
-    if (table.tag === "head") {
-      headOutOffset = writeOffset;
-      headLength = table.length;
-    }
-
-    writeOffset += (table.length + 3) & ~3;
-  }
-
-  if (headOutOffset !== undefined && headLength >= 12) {
-    outView.setUint32(headOutOffset + 8, 0, false);
-    const adjustment = (headCheckSumMagic - sumUint32Be(output)) >>> 0;
-    outView.setUint32(headOutOffset + 8, adjustment, false);
-  }
-
-  return { bytes: output, contentType: directory.contentType };
-}
+  return {
+    bytes: writeSfnt(directory.sfntVersion, tables),
+    contentType: directory.contentType,
+  };
+});

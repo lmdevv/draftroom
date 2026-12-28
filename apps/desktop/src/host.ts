@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
-import { Effect, Option, Redacted, Schema, Predicate } from "effect";
+import { Effect, Option, Redacted, Schema, Predicate, Semaphore } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
 import {
   createRemoteImageHandler,
@@ -38,7 +38,13 @@ import { figmaTokenStore } from "./figma-token.ts";
 import { thumbnailStore, type ThumbnailStore } from "./thumbnails.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
-import { localFonts, type LocalFontAsset, type LocalFontScanOptions } from "./local-fonts.ts";
+import { withFontFile } from "./font-file.ts";
+import {
+  emptyFontCatalog,
+  localFonts,
+  type LocalFontAsset,
+  type LocalFontScanOptions,
+} from "./local-fonts.ts";
 import { extractTtcFace } from "./ttc.ts";
 import { createRecoveryStore, otherFilesDirty, type RecoveryRecord } from "./recovery.ts";
 import { createMcpRelayHub } from "./mcp-relay-hub.ts";
@@ -151,21 +157,13 @@ function respondFont(res: ServerResponse, asset: LocalFontAsset | undefined) {
   }
 
   Effect.runFork(
-    disk("Font unavailable.", () => bytes(asset.path)).pipe(
+    withFontFile(asset.path, (file) => extractTtcFace(file, asset.faceIndex)).pipe(
       Effect.match({
         onFailure: () => {
           res.writeHead(404).end();
         },
-        onSuccess: (data) => {
-          const extracted = extractTtcFace(data, asset.faceIndex);
-
-          if (extracted === undefined) {
-            res.writeHead(404).end();
-
-            return;
-          }
-
-          res.writeHead(200, { "Content-Type": extracted.contentType }).end(extracted.bytes);
+        onSuccess: ({ bytes: face, contentType }) => {
+          res.writeHead(200, { "Content-Type": contentType }).end(face);
         },
       }),
     ),
@@ -275,7 +273,6 @@ function createHost(
   dist: string,
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
-  catalog: Effect.Success<ReturnType<typeof localFonts>>,
   recovery: ReturnType<typeof createRecoveryStore>,
   thumbnails: ThumbnailStore,
   options?: DesktopHostOptions,
@@ -316,7 +313,9 @@ function createHost(
     authorize: authorizeDesktop,
   });
 
-  let activeCatalog = catalog;
+  let activeCatalog = emptyFontCatalog;
+  let fontsPending = true;
+  const oneScan = Semaphore.makeUnsafe(1);
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
@@ -461,6 +460,20 @@ function createHost(
 
     return entry;
   }
+
+  /** List the installed fonts again and tell every window. */
+  const scanFonts = Effect.fn("desktop.scanFonts")(
+    function* () {
+      activeCatalog = yield* localFonts(options?.localFonts, activeCatalog);
+      fontsPending = false;
+      const payload = JSON.stringify(DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts }));
+
+      for (const { socket } of sessions.values()) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(payload);
+      }
+    },
+    (scan) => oneScan.withPermit(scan),
+  );
 
   function setTabFiles(entry: TabDocumentSession, tabFiles: TabFiles | undefined) {
     entry.tabFiles = tabFiles;
@@ -869,29 +882,7 @@ function createHost(
           }
 
           if (DesktopRequest.guards.RefreshFonts(parsed.value)) {
-            const refresh = async () => {
-              try {
-                activeCatalog = await Effect.runPromise(localFonts(options?.localFonts));
-
-                const payload = JSON.stringify(
-                  DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts }),
-                );
-
-                for (const sessionEntry of sessions.values()) {
-                  if (sessionEntry.socket?.readyState === WebSocket.OPEN) {
-                    sessionEntry.socket.send(payload);
-                  }
-                }
-              } catch {
-                if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(
-                    JSON.stringify(DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts })),
-                  );
-                }
-              }
-            };
-
-            void refresh();
+            Effect.runFork(scanFonts());
 
             return;
           }
@@ -910,6 +901,7 @@ function createHost(
         JSON.stringify(
           DesktopEvent.cases.Ready.make({
             fonts: activeCatalog.fonts,
+            ...(fontsPending && { fontsPending }),
             recent: settings.current().recent,
             ...(activeOrigin !== undefined && { activeCollabOrigin: activeOrigin.httpOrigin }),
           }),
@@ -985,6 +977,7 @@ function createHost(
   });
 
   return {
+    scanFonts,
     start: Effect.gen(function* () {
       const preferredPort = options?.preferredPort ?? settings.preferredPort();
       const bound = yield* listen(server, preferredPort);
@@ -1097,12 +1090,12 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
     .toString("utf8")
     .replace("<head>", '<head><meta name="draftroom-desktop" content="1">');
 
-  const fonts = yield* localFonts(options?.localFonts);
   const recovery = createRecoveryStore(directory);
   const thumbnails = yield* thumbnailStore(directory);
-
-  const host = createHost(directory, dist, html, settings, fonts, recovery, thumbnails, options);
+  const host = createHost(directory, dist, html, settings, recovery, thumbnails, options);
   yield* Effect.addFinalizer(host.close);
+  // Listing every installed font can take seconds. The windows get the list when it is there.
+  yield* Effect.forkScoped(host.scanFonts());
 
   return yield* host.start;
 });

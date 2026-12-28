@@ -3,8 +3,46 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { removeTree, tempDir, writeFixture } from "./host-fixture.ts";
 import { localFonts } from "./local-fonts.ts";
+import { FontFileError, type FontFile } from "./font-file.ts";
 import { extractTtcFace, inspectTtc } from "./ttc.ts";
 import { buildRepoTtcFixture } from "./ttc-test-fixture.ts";
+
+/** A font in memory that remembers how much of it was read. */
+function fontFile(bytes: Uint8Array): FontFile & { readonly bytesRead: () => number } {
+  let total = 0;
+
+  return {
+    size: bytes.byteLength,
+    bytesRead: () => total,
+    read: (offset, length) =>
+      Effect.suspend(() => {
+        if (offset + length > bytes.byteLength)
+          return Effect.fail(new FontFileError({ reason: "Outside the file" }));
+        total += length;
+
+        return Effect.succeed(bytes.slice(offset, offset + length));
+      }),
+  };
+}
+
+const inspect = (bytes: Uint8Array) => Effect.runPromise(inspectTtc(fontFile(bytes)));
+
+const extract = (bytes: Uint8Array, face: number) =>
+  Effect.runPromise(extractTtcFace(fontFile(bytes), face));
+
+/** Where a face of a collection keeps the record of one table. */
+function tableRecord(ttc: Uint8Array, face: number, tag: string): number {
+  const view = new DataView(ttc.buffer, ttc.byteOffset, ttc.byteLength);
+  const start = view.getUint32(12 + face * 4, false);
+
+  for (let index = 0; index < view.getUint16(start + 4, false); index += 1) {
+    const record = start + 12 + index * 16;
+
+    if (String.fromCharCode(...ttc.subarray(record, record + 4)) === tag) return record;
+  }
+
+  throw new Error("No " + tag + " table");
+}
 
 function readExtractedNameAndWeight(sfnt: Uint8Array) {
   const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
@@ -56,7 +94,7 @@ function readExtractedNameAndWeight(sfnt: Uint8Array) {
 describe("TrueType Collection (.ttc) support", () => {
   it("lists every face with family/style/weight/italic and extracts each face cleanly", async () => {
     const { ttc, faces } = await buildRepoTtcFixture();
-    const inspected = inspectTtc(ttc);
+    const inspected = await inspect(ttc);
     expect(inspected).toEqual([
       {
         faceIndex: 0,
@@ -84,14 +122,12 @@ describe("TrueType Collection (.ttc) support", () => {
       },
     ]);
 
-    for (let index = 0; index < faces.length; index += 1) {
+    const extractedFaces = await Promise.all(faces.map((_, index) => extract(ttc, index)));
+
+    for (const [index, extracted] of extractedFaces.entries()) {
       const expected = faces[index];
 
       if (expected === undefined) continue;
-      const extracted = extractTtcFace(ttc, index);
-      expect(extracted).toBeDefined();
-
-      if (extracted === undefined) continue;
       expect(extracted.contentType).toBe("font/ttf");
       const meta = readExtractedNameAndWeight(extracted.bytes);
       expect(meta.postScriptName).toBe(expected.postScriptName);
@@ -113,17 +149,109 @@ describe("TrueType Collection (.ttc) support", () => {
       expect(total).toBe(0xb1b0afba);
     }
 
-    expect(extractTtcFace(ttc, -1)).toBeUndefined();
-    expect(extractTtcFace(ttc, 3)).toBeUndefined();
+    await expect(extract(ttc, -1)).rejects.toThrow();
+    await expect(extract(ttc, 3)).rejects.toThrow();
   });
 
-  it("rejects corrupt or truncated .ttc files without throwing", async () => {
+  it("lists no faces of corrupt or truncated .ttc files", async () => {
     const { ttc } = await buildRepoTtcFixture();
-    expect(inspectTtc(new Uint8Array(0))).toBeUndefined();
-    expect(inspectTtc(new TextEncoder().encode("not a font collection"))).toBeUndefined();
-    expect(inspectTtc(ttc.subarray(0, 24))).toBeUndefined();
-    expect(inspectTtc(ttc.subarray(0, Math.floor(ttc.byteLength / 2)))).toBeUndefined();
-    expect(extractTtcFace(ttc.subarray(0, 24), 0)).toBeUndefined();
+    expect(await inspect(new Uint8Array(0))).toEqual([]);
+    expect(await inspect(new TextEncoder().encode("not a font collection"))).toEqual([]);
+    expect(await inspect(ttc.subarray(0, 24))).toEqual([]);
+    await expect(extract(ttc.subarray(0, 24), 0)).rejects.toThrow();
+  });
+
+  it("leaves out only the damaged face of a collection", async () => {
+    const { ttc } = await buildRepoTtcFixture();
+    const damaged = ttc.slice();
+    const view = new DataView(damaged.buffer);
+    view.setUint32(tableRecord(damaged, 1, "glyf") + 12, 0xfffffff0, false);
+
+    expect((await inspect(damaged)).map((face) => face.faceIndex)).toEqual([0, 2]);
+    await expect(extract(damaged, 1)).rejects.toThrow();
+    expect((await extract(damaged, 2)).contentType).toBe("font/ttf");
+  });
+
+  it("refuses a face whose tables add up to more than the file", async () => {
+    const { ttc } = await buildRepoTtcFixture();
+    const hostile = ttc.slice();
+    const view = new DataView(hostile.buffer);
+
+    // Each table fits into the file. Together they would need twice its size.
+    for (const tag of ["glyf", "loca"]) {
+      const record = tableRecord(hostile, 0, tag);
+      view.setUint32(record + 8, 0, false);
+      view.setUint32(record + 12, hostile.byteLength, false);
+    }
+
+    expect((await inspect(hostile)).map((face) => face.faceIndex)).toEqual([1, 2]);
+    await expect(extract(hostile, 0)).rejects.toThrow();
+  });
+
+  it("refuses a face with more tables than any real font", async () => {
+    const { ttc } = await buildRepoTtcFixture();
+    const hostile = ttc.slice();
+    const view = new DataView(hostile.buffer);
+    view.setUint16(view.getUint32(12, false) + 4, 5000, false);
+
+    expect((await inspect(hostile)).map((face) => face.faceIndex)).toEqual([1, 2]);
+  });
+
+  it("lists a collection from its headers and names without reading outlines", async () => {
+    const { ttc } = await buildRepoTtcFixture();
+    const file = fontFile(ttc);
+    await Effect.runPromise(inspectTtc(file));
+    expect(file.bytesRead()).toBeLessThan(8 * 1024);
+    expect(file.bytesRead()).toBeLessThan(ttc.byteLength / 10);
+  });
+
+  it("stops reading a collection that repeats one large face a thousand times", async () => {
+    const faces = 1024;
+    const nameLength = 200 * 1024;
+    const start = 12 + faces * 4;
+    const nameStart = start + 12 + 16;
+    const hostile = new Uint8Array(nameStart + nameLength);
+    const view = new DataView(hostile.buffer);
+    hostile.set(new TextEncoder().encode("ttcf"));
+    view.setUint16(4, 1, false);
+    view.setUint32(8, faces, false);
+
+    for (let face = 0; face < faces; face += 1) view.setUint32(12 + face * 4, start, false);
+    view.setUint32(start, 0x00010000, false);
+    view.setUint16(start + 4, 1, false);
+    hostile.set(new TextEncoder().encode("name"), start + 12);
+    view.setUint32(start + 20, nameStart, false);
+    view.setUint32(start + 24, nameLength, false);
+
+    const file = fontFile(hostile);
+    expect(await Effect.runPromise(inspectTtc(file))).toEqual([]);
+    expect(file.bytesRead()).toBeLessThanOrEqual(8 * 1024 * 1024);
+  });
+
+  it("keeps the IDs of unchanged fonts when the installed fonts are listed again", async () => {
+    const dir = await tempDir("draftroom-ttc-ids-");
+
+    try {
+      const { ttc } = await buildRepoTtcFixture();
+      await writeFixture(join(dir, "repo-duo.ttc"), ttc);
+      await writeFixture(join(dir, "Changing-Regular.ttf"), "first version");
+      const first = await Effect.runPromise(localFonts({ roots: [dir] }));
+
+      const idsOf = (catalog: typeof first) =>
+        new Map(catalog.fonts.map((font) => [font.family + String(font.weight), font.id]));
+
+      const before = idsOf(first);
+      expect(before.size).toBe(4);
+      expect(idsOf(await Effect.runPromise(localFonts({ roots: [dir] }, first)))).toEqual(before);
+
+      await writeFixture(join(dir, "Changing-Regular.ttf"), "a second, longer version");
+      const after = idsOf(await Effect.runPromise(localFonts({ roots: [dir] }, first)));
+      expect(after.get("local:Changing400")).not.toBe(before.get("local:Changing400"));
+      expect(after.get("local:Repo Duo400")).toBe(before.get("local:Repo Duo400"));
+      expect(after.get("local:Repo Duo800")).toBe(before.get("local:Repo Duo800"));
+    } finally {
+      await removeTree(dir);
+    }
   });
 
   it("discovers .ttc faces in directory-walk fallback (Windows/macOS) and skips broken collections", async () => {

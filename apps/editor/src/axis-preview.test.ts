@@ -13,6 +13,12 @@ describe("font axis previews", () => {
     expect(axisPreviewSample("Äöüxyz")).toBe("Äöü");
   });
 
+  it("counts flags, joined emoji and accents as one character", () => {
+    expect(axisPreviewSample("🇩🇪🇫🇷🇮🇹🇪🇸")).toBe("🇩🇪🇫🇷🇮🇹");
+    expect(axisPreviewSample("👨‍👩‍👧‍👦Family")).toBe("👨‍👩‍👧‍👦Fa");
+    expect(axisPreviewSample("e\u0301te\u0301s")).toBe("e\u0301te\u0301");
+  });
+
   it("applies the layer font and variation settings for optical size and custom axes", () => {
     const opsz: InspectorAxis = {
       tag: FontAxisTag.make("opsz"),
@@ -20,6 +26,7 @@ describe("font axis previews", () => {
       min: 8,
       max: 60,
       defaultValue: 14,
+      drawn: true,
     };
 
     const custom: InspectorAxis = {
@@ -28,6 +35,7 @@ describe("font axis previews", () => {
       min: 0,
       max: 1,
       defaultValue: 0,
+      drawn: true,
     };
 
     const typography = {
