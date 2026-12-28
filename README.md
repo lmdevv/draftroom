@@ -99,6 +99,8 @@ Use the pencil to edit the shared style and **Save token** to apply it across pa
 
 The inspector's typography applies to the whole text layer. While you edit a text, selected characters can have their own weight, italics, lines, color and link. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
+Each axis of a variable font shows its lowest and highest look beside the slider. If a font you just installed is missing, search for it in the font menu and choose **Reload local fonts**.
+
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
 Drag a layer or selection into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Loose layers, free-frame children and flow children from another stack join a target stack’s flow at the slot under the pointer in layer order (with Alt or Option copies following the same rule); an absolute child dragged from one stack to another stays absolute at its screen position. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
@@ -232,6 +234,8 @@ Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. B
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
+Exports include only the installed fonts and characters they use. HTML and SVG leave out fonts whose license forbids embedding or that are over 4 MB, and the export message says so.
+
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
 ### Comments
@@ -319,7 +323,7 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_image` for a layer's original full-resolution embedded image fill, `get_jsx` / `get_jsx_component` for editing-oriented React markup with internal IDs, or `export_jsx` / `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
 
-Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
+Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, `mp4`, or `webm`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB). WebM needs a browser that can encode it. With editing allowed, `switch_page` shows another page in the open tab, without an undo step.
 
 To use the export rows saved on a layer in the inspector or with `set_exports`, pass `"savedExports": true` instead of a `format`. Each row keeps its own format, size, suffix and options. Leave out `nodeId` and `nodeIds` to export every visible layer in the file that has saved rows. The call fails with `NoSavedExports` if a requested layer, or the whole file, has none. Cancelling an `export` call or closing the client stops the work in the tab.
 
@@ -448,6 +452,8 @@ pnpm desktop
 ```
 
 Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP. Press **Ctrl/Command + L** to copy a link to the open file or shared room. The link holds no credentials.
+
+The desktop app also reads font collections (`.ttc`) and remembers the thumbnail you choose for each file. When you load missing Figma pictures, you can keep the Figma token in the system keyring and remove it there again.
 
 ### Sharing and multiplayer in the desktop app
 

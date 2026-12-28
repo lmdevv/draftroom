@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,14 +10,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Effect } from "effect";
-import { ChevronDown, Search, Star } from "lucide-react";
+import { ChevronDown, RefreshCw, Search, Star } from "lucide-react";
 import type { LocalFamily, Typography, TypographyToken, TypographyTokenId } from "@draftroom/core";
+import { hasBrowserLocalFontAccess } from "./browser-local-fonts.ts";
+import { desktopKey } from "./desktop-access.ts";
+import { ReloadLocalFonts } from "./desktop-bridge.ts";
 import { loadGoogleFontCatalog, type GoogleFontCatalog } from "./google-fonts-catalog.ts";
 import { loadGooglePreview } from "./google-fonts-loader.ts";
 import { useFontFavourites } from "./font-favourites.ts";
 import {
   buildFontMenuRows,
   fontFamilyLabel,
+  fontMenuEmptyHint,
   fontMenuRowHeight,
   fontMenuViewportHeight,
   moveActiveRow,
@@ -60,6 +65,7 @@ export function FontMenu({
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const reloadLocalFonts = useContext(ReloadLocalFonts);
   const { favourites, isFavourite, toggleFavourite } = useFontFavourites();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -67,6 +73,13 @@ export function FontMenu({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [catalog, setCatalog] = useState<GoogleFontCatalog | null>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [reloadingFonts, setReloadingFonts] = useState(false);
+  const [reloadStatus, setReloadStatus] = useState<string | null>(null);
+
+  const emptyHint = fontMenuEmptyHint({
+    isDesktop: desktopKey !== undefined,
+    hasLocalFontAccess: hasBrowserLocalFontAccess(),
+  });
 
   const localSet = useMemo(() => new Set<string>(localFamilies), [localFamilies]);
   const isMissingLocal = value?.startsWith("local:") === true && !localSet.has(value);
@@ -350,6 +363,7 @@ export function FontMenu({
                   value={query}
                   onChange={(event) => {
                     setQuery(event.currentTarget.value);
+                    setReloadStatus(null);
                     setScrollTop(0);
                     setActiveIndex(-1);
 
@@ -369,7 +383,49 @@ export function FontMenu({
                 onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
               >
                 {rows.length === 0 ? (
-                  <div className="font-menu-empty">No matching fonts</div>
+                  <div className="font-menu-empty" data-testid="font-menu-empty">
+                    <p className="font-menu-empty-title">No matching fonts</p>
+                    <p className="font-menu-empty-hint">{emptyHint.message}</p>
+                    {emptyHint.canReload && reloadLocalFonts !== undefined ? (
+                      <button
+                        type="button"
+                        className="font-menu-reload"
+                        disabled={reloadingFonts}
+                        onClick={() => {
+                          if (reloadingFonts) return;
+                          setReloadingFonts(true);
+                          setReloadStatus(null);
+
+                          const runReload = async () => {
+                            const result = await reloadLocalFonts();
+                            setReloadingFonts(false);
+
+                            if (!result.ok) {
+                              setReloadStatus(result.reason);
+                            } else {
+                              setReloadStatus(
+                                "Scanned " +
+                                  String(result.count) +
+                                  (result.count === 1 ? " local font." : " local fonts."),
+                              );
+                            }
+                          };
+
+                          void runReload();
+                        }}
+                      >
+                        <RefreshCw aria-hidden="true" />
+                        <span>
+                          {reloadingFonts
+                            ? "Reloading…"
+                            : (emptyHint.buttonLabel ?? "Reload local fonts")}
+                        </span>
+                      </button>
+                    ) : null}
+                    {reloadStatus !== null ? (
+                      <output className="font-menu-empty-status">{reloadStatus}</output>
+                    ) : null}
+                  </div>
                 ) : (
                   <div
                     className="font-menu-spacer"

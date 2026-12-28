@@ -161,6 +161,51 @@ test("export returns playable MP4 and AVIF files", async ({ page }) => {
 
     expect(clip).toMatchObject({ width: 120, height: 80 });
     expect(clip.duration).toBeCloseTo(0.5, 1);
+
+    const webm = await client.callTool({
+      name: "export",
+      arguments: { nodeId: "board", format: "webm", durationSeconds: 0.5, fps: 10 },
+    });
+
+    expect(webm.isError, JSON.stringify(webm.structuredContent)).toBe(false);
+    expect(webm.structuredContent).toMatchObject({
+      format: "webm",
+      exports: [
+        {
+          name: "Board.webm",
+          mimeType: "video/webm",
+          width: 120,
+          height: 80,
+          fps: 10,
+          frameCount: 5,
+        },
+      ],
+    });
+    const [{ resource: webmResource }] = resourceBlock(webm.content);
+    expect(webmResource.mimeType).toBe("video/webm");
+
+    const webmClip = await page.evaluate(async (data) => {
+      const video = document.createElement("video");
+      video.src = "data:video/webm;base64," + data;
+      await new Promise((loaded, failed) => {
+        video.addEventListener("loadeddata", loaded);
+        video.addEventListener("error", failed);
+      });
+
+      return { width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+    }, webmResource.blob);
+
+    expect(webmClip).toMatchObject({ width: 120, height: 80 });
+    expect(webmClip.duration).toBeCloseTo(0.5, 1);
+
+    // Same duration and dimension limits apply to WebM as MP4.
+    const tooLong = await client.callTool({
+      name: "export",
+      arguments: { nodeId: "board", format: "webm", durationSeconds: 120, fps: 10 },
+    });
+
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.structuredContent).toMatchObject({ code: "InvalidArguments" });
   } finally {
     await client.close();
   }

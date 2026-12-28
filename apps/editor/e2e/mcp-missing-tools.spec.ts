@@ -335,15 +335,15 @@ test("read-only connection serves get_guide, batch get_font_family_info, get_fil
     expect(multiExport.isError).toBe(false);
     expect(multiExport.content).toHaveLength(2);
 
-    const webmRefusal = await client.callTool({
+    const webmExport = await client.callTool({
       name: "export",
-      arguments: { nodeId: "board", format: "webm" },
+      arguments: { nodeId: "board", format: "webm", durationSeconds: 0.5, fps: 10 },
     });
 
-    expect(webmRefusal.isError).toBe(true);
-    expect(webmRefusal.structuredContent).toMatchObject({
-      code: "UnsupportedFormat",
+    expect(webmExport.isError, JSON.stringify(webmExport.structuredContent)).toBe(false);
+    expect(webmExport.structuredContent).toMatchObject({
       format: "webm",
+      mimeType: "video/webm",
     });
 
     const pathRefusal = await client.callTool({

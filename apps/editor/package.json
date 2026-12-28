@@ -11,7 +11,8 @@
     "./mcp-manifest": "./src/mcp-manifest.ts",
     "./mcp-protocol": "./src/mcp-protocol.ts",
     "./mcp-relay-protocol": "./src/mcp-relay-protocol.ts",
-    "./pdf-pages": "./src/pdf-pages.ts"
+    "./pdf-pages": "./src/pdf-pages.ts",
+    "./sfnt": "./src/sfnt.ts"
   },
   "scripts": {
     "dev": "vite",

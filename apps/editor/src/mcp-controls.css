@@ -318,6 +318,34 @@
   user-select: text;
 }
 
+.mcp-install-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  margin-top: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: white;
+  color: #242429;
+  font-size: 12px;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mcp-install-link:hover {
+  background: #ececf2;
+}
+
+.mcp-install-link svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
 .mcp-peer {
   display: inline-flex;
   align-items: center;
