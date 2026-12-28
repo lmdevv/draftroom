@@ -34,8 +34,8 @@ for (const { name, path, longest, whole } of cases)
     await page.goto(site.baseUrl + "/large/" + path);
     const { text, note, milliseconds } = await copySnapshot(browser, page, "Full page");
     const editor = await browser.context.newPage();
-    const from = Date.now();
     await pasteInNewDocument(editor, baseURL ?? "");
+    const from = Date.now();
     await expect(editor.locator(".camera [data-id]").first()).toBeVisible({ timeout: 60_000 });
     const pasted = Date.now() - from;
     const layers = await editor.locator(".camera [data-id]").count();

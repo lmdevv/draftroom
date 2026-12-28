@@ -24,6 +24,7 @@ const cases = [
   { name: "icons", limit: 0.01 },
   { name: "transforms", limit: 0.01 },
   { name: "pictures", limit: 0.01 },
+  { name: "zoomed", limit: 0.01 },
   { name: "special", limit: 0.09, loss: "skewed, stretched or 3D transforms" },
   { name: "one-line", limit: 0.15 },
 ] as const;

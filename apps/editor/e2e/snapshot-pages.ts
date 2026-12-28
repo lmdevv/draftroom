@@ -223,6 +223,16 @@ const oneLine = page(
 <p style="font-family:'Made Up Mono',ui-monospace,Menlo,monospace">A monospace at the end</p></div>`,
 );
 
+const zoomed = page(
+  "Larger print",
+  `body { zoom: 1.25; }
+#root { width: 640px; }
+.pair { display: flex; gap: 12px; } .pair div { border: 2px solid #6366f1; padding: 12px; font-size: 18px; }
+iframe { border: 2px solid #334155; margin-top: 14px; }`,
+  `<div id="root"><h2>A page in larger print</h2><div class="pair"><div>One</div><div>Two</div></div><p>${longText}</p>
+<iframe width="400" height="130" srcdoc="<body style='margin:10px;font:16px sans-serif;background:#ecfeff'><b>Text in a frame</b><img src='/photo.png' width='120' height='60' style='display:block;margin-top:8px' alt=''></body>"></iframe></div>`,
+);
+
 const sticky = page(
   "Long reading",
   `header { position: sticky; top: 0; background: #1e3a8a; color: #ffffff; padding: 14px 28px; }
@@ -275,6 +285,7 @@ export const snapshotPages = {
   pictures,
   special,
   "one-line": oneLine,
+  zoomed,
   sticky,
 } as const;
 
