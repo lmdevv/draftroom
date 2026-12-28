@@ -320,7 +320,12 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     // A page that has just loaded knows nothing yet. The host may have files to give back.
     if (filesUnreadable.current) return undefined;
 
-    if (!filesSent.current && files.files.length === 0 && files.folders.length === 0)
+    if (
+      !filesSent.current &&
+      files.files.length === 0 &&
+      files.folders.length === 0 &&
+      files.current.cover === undefined
+    )
       return undefined;
 
     return Option.getOrUndefined(

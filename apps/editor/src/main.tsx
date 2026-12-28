@@ -2712,13 +2712,9 @@ function Editor() {
         if (first === undefined) return;
         session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
       }),
-      // Only My files has thumbnails.
+      // Both browser and desktop dashboards show file thumbnails; shared rooms stay without it.
       shown: () =>
-        single() &&
-        first !== undefined &&
-        isVisibleArtboard(first) &&
-        desktop === null &&
-        !collab.isCollaborative(),
+        single() && first !== undefined && isVisibleArtboard(first) && !collab.isCollaborative(),
     },
     "next-page": { run: idle(() => turnPage(1)) },
     "previous-page": { run: idle(() => turnPage(-1)) },
