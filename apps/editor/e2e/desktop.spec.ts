@@ -2718,7 +2718,9 @@ test("Desktop asks once for the folder of a batch export and never replaces a fi
     await expect(page.locator(".export-batch-action")).toBeEnabled();
     await queueFolder(electronApp, folder);
     await page.locator(".export-batch-action").click();
-    await expect(status).toHaveText("Exported 2 files");
+    // The font of this file is not installed, and every export says so.
+    const missing = " (missing fonts: Absent Mill Type)";
+    await expect(status).toHaveText("Exported 2 files" + missing);
     await expect
       .poll(async () => (await readdir(folder)).toSorted())
       .toEqual(["Sign (2).svg", "Sign.html", "Sign.svg"]);
@@ -2727,7 +2729,7 @@ test("Desktop asks once for the folder of a batch export and never replaces a fi
     // The next single file asks for its own location again.
     await button(page, "Remove export 1").click();
     await page.locator(".export-batch-action").click();
-    await expect(status).toHaveText("Downloaded Sign.svg");
+    await expect(status).toHaveText("Downloaded Sign.svg" + missing);
     await expect
       .poll(() => readFile(resolve(profile, "download-Sign.svg"), "utf8").catch(() => ""))
       .toContain("<svg");
