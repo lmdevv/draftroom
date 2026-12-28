@@ -4,7 +4,14 @@
  *
  *   pnpm --filter @draftroom/editor build
  *   pnpm --filter @draftroom/editor measure:edits [--count 5000] [--tree flat] [--edit move]
- *     [--runs 5] [--room] [--profile <folder>] [--linked]
+ *     [--runs 5] [--room] [--profile <folder>] [--linked] [--instances 300 [--detached]]
+ *     [--variables]
+ *
+ * `--instances` turns the end of the page into that many component instances, a third of them with
+ * another instance inside, and adds edits of an instance and of a main component. `--detached`
+ * builds the same layers without the links, which is what the instances have to be compared with.
+ * `--variables` binds radii to a number variable with a second value in a theme mode, which one
+ * frame uses.
  *
  * `--linked` gives every rectangle the same color token and also measures token edits and the
  * nudge after them. In a room it reads a second person's page for each edit as well.
@@ -18,9 +25,13 @@ import { chromium, type Browser, type CDPSession, type Page } from "@playwright/
 import { Effect, Redacted } from "effect";
 import {
   ColorTokenId,
+  ComponentId,
   fromSheet,
   LayerId,
   newLayer,
+  NumberVariableId,
+  propagateComponents,
+  ThemeModeId,
   writeDesign,
   type DesignFile,
   type Layer,
@@ -38,11 +49,16 @@ const trees = ["flat", "nested"] as const;
 type Tree = (typeof trees)[number];
 
 // Moving comes last, because a dropped layer may cover one that a later edit has to click.
-const editNames = ["nudge", "resize", "color", "text", "move"] as const;
+const editNames = ["nudge", "undo", "type", "resize", "color", "text", "move"] as const;
+
+const componentEditNames = ["instance", "main"] as const;
 
 const tokenEditNames = ["nudge", "recolor", "recolor-nudge", "delete", "delete-nudge"] as const;
 
-type EditName = (typeof editNames)[number] | (typeof tokenEditNames)[number];
+type EditName =
+  | (typeof editNames)[number]
+  | (typeof componentEditNames)[number]
+  | (typeof tokenEditNames)[number];
 
 const { values: options } = parseArgs({
   // pnpm passes the separator on.
@@ -54,6 +70,9 @@ const { values: options } = parseArgs({
     runs: { type: "string", default: "5" },
     room: { type: "boolean", default: false },
     linked: { type: "boolean", default: false },
+    instances: { type: "string", default: "0" },
+    detached: { type: "boolean", default: false },
+    variables: { type: "boolean", default: false },
     profile: { type: "string" },
   },
 });
@@ -132,10 +151,123 @@ function nested(count: number): Layer[] {
   return layers.slice(0, count);
 }
 
-function file(tree: Tree, count: number): DesignFile {
-  const layers = tree === "flat" ? flat(count) : nested(count);
+const badge = ComponentId.make("badge");
 
-  const plain = fromSheet({ version: 1, name: tree + " " + String(count), layers });
+const card = ComponentId.make("card");
+
+const named = (id: string) => LayerId.make(id);
+
+const boxOf = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+
+/** A badge of two layers, and a card of six that holds a badge. */
+function mains(): Layer[] {
+  const top = -200;
+
+  return [
+    {
+      ...newLayer(named("badge"), "Frame", boxOf(0, top, 40, 20)),
+      componentId: badge,
+      fill: "#dcfce7",
+    },
+    { ...newLayer(named("badge-dot"), "Ellipse", boxOf(6, 6, 8, 8), named("badge")) },
+    { ...newLayer(named("card"), "Frame", boxOf(80, top, 90, 60)), componentId: card },
+    { ...newLayer(named("card-picture"), "Rectangle", boxOf(6, 6, 30, 30), named("card")) },
+    {
+      ...newLayer(named("card-title"), "Text", boxOf(42, 6, 40, 16), named("card")),
+      text: "Card",
+      fontSize: 12,
+    },
+    {
+      ...newLayer(named("card-badge"), "Frame", boxOf(42, 30, 40, 20), named("card")),
+      instanceOf: badge,
+    },
+  ];
+}
+
+/** Add instances under a page and give each its layers. Every third one is a card. */
+function withInstances(layers: readonly Layer[], amount: number): Layer[] {
+  const bottom = Math.max(...layers.map((layer) => layer.y + layer.height)) + 40;
+
+  const instances = Array.from({ length: amount }, (_, index) => {
+    const size = { width: 90, height: 60 };
+    const at = { x: (index % 24) * 100, y: bottom + Math.floor(index / 24) * 70, ...size };
+    const id = LayerId.make("instance-" + String(index));
+
+    return { ...newLayer(id, "Frame", at), instanceOf: index % 3 === 0 ? card : badge };
+  });
+
+  const bare = fromSheet({ version: 1, name: "", layers: [...mains(), ...layers, ...instances] });
+  const [{ layers: settled }] = propagateComponents(bare, bare).pages;
+
+  if (settled.length < layers.length + amount * 2) throw new Error("The instances stayed empty");
+
+  return [...settled];
+}
+
+/** The same layers with nothing that ties them to a component. */
+function detached({
+  componentId: _component,
+  instanceOf: _instance,
+  sourceNodeId: _source,
+  overrides: _overrides,
+  ...layer
+}: Layer): Layer {
+  return layer;
+}
+
+function pageLayers(tree: Tree, count: number): readonly Layer[] {
+  const amount = Number(options.instances);
+  const build = tree === "flat" ? flat : nested;
+
+  if (amount === 0) return build(count);
+  const added = withInstances(build(10), amount).length - 10;
+  const layers = withInstances(build(count - added), amount);
+
+  return options.detached ? layers.map(detached) : layers;
+}
+
+/** The layer to edit. Layers 3, 13, 23 and so on are the texts. */
+function targetOf(name: EditName, run: number): string {
+  if (name === "instance") return "instance-" + String(1 + run * 3);
+
+  if (name === "main") return "badge-dot";
+
+  return "layer-" + String((name === "text" || name === "type" ? 3 : 5) + run * 10);
+}
+
+/** Bind the radius of every rectangle, and show one frame in the other mode. */
+function withVariables(design: DesignFile): DesignFile {
+  const radius = NumberVariableId.make("radius");
+  const dark = ThemeModeId.make("dark");
+  const [page] = design.pages;
+  const frame = page.layers.findLast((layer) => layer.kind === "Frame" && layer.parent === null);
+
+  const bound = page.layers.map((layer) => {
+    const isBound = layer.kind === "Rectangle" && layer.sourceNodeId === undefined;
+
+    return {
+      ...layer,
+      ...(isBound && { radius: 4, numberBindings: { radius } }),
+      ...(layer.id === frame?.id && { themeMode: dark }),
+    };
+  });
+
+  const next: DesignFile = {
+    ...design,
+    pages: [{ ...page, layers: bound }],
+    numberVariables: [
+      { id: radius, name: "Radius", value: 4, overrides: [{ modeId: dark, value: 8 }] },
+    ],
+    themeModes: [{ id: dark, name: "Dark" }],
+  };
+
+  return propagateComponents(next, next);
+}
+
+function file(tree: Tree, count: number): DesignFile {
+  const layers = pageLayers(tree, count);
+  const bare = fromSheet({ version: 1, name: tree + " " + String(count), layers });
+  const plain = options.variables ? withVariables(bare) : bare;
 
   if (!options.linked) return plain;
   const brand = ColorTokenId.make("brand");
@@ -183,13 +315,15 @@ async function center(page: Page, id: string) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-/** Select a layer by a click, also inside frames. */
-async function select(page: Page, id: string) {
+/** Select a layer by a click, also inside frames unless `outer` asks for the frame itself. */
+async function select(page: Page, id: string, outer = false) {
   const at = await center(page, id);
   await page.keyboard.press("Escape");
-  await page.keyboard.down("Control");
+
+  if (!outer) await page.keyboard.down("Control");
   await page.mouse.click(at.x, at.y);
-  await page.keyboard.up("Control");
+
+  if (!outer) await page.keyboard.up("Control");
 }
 
 async function openToken(page: Page) {
@@ -209,13 +343,12 @@ async function recolor(page: Page, run: number) {
  * @returns The last step, which is the one to measure.
  */
 async function prepare(page: Page, name: EditName, run: number): Promise<() => Promise<void>> {
-  // Layers 3, 13, 23 and so on are the texts.
-  const id = "layer-" + String(name === "text" ? 3 + run * 10 : 5 + run * 10);
+  const id = targetOf(name, run);
 
   const pick = () =>
     options.linked
       ? page.getByRole("button", { name: "Layer " + String(4 + run), exact: true }).click()
-      : select(page, id);
+      : select(page, id, name === "instance");
 
   await pick();
 
@@ -232,7 +365,23 @@ async function prepare(page: Page, name: EditName, run: number): Promise<() => P
       return () => page.mouse.up();
     }
 
+    case "undo": {
+      await page.keyboard.press("ArrowRight");
+
+      return () => page.keyboard.press("Control+z");
+    }
+
+    case "type": {
+      const { x, y } = await center(page, id);
+      await page.mouse.dblclick(x, y);
+      await page.keyboard.type("B");
+
+      return () => page.keyboard.type("c");
+    }
+
     case "nudge":
+    case "instance":
+    case "main":
       return () => page.keyboard.press("ArrowRight");
     case "resize": {
       await page.getByLabel("width", { exact: true }).fill(String(20 + run));
@@ -324,7 +473,13 @@ async function measureOnce(
   const peerAfter = peer === undefined ? undefined : await settle(peer.page, peer.cdp);
   const undo = page.getByLabel("Undo", { exact: true });
 
-  if (await undo.isDisabled()) throw new Error(name + " did not change the document");
+  if (name === "type") {
+    await page.keyboard.press("Escape");
+    await settle(page, cdp);
+  }
+
+  if (name !== "undo" && (await undo.isDisabled()))
+    throw new Error(name + " did not change the document");
 
   if (name === "delete" || name === "delete-nudge") {
     await undo.click();
@@ -351,8 +506,8 @@ function report(label: string, name: string, readings: readonly Reading[]) {
 
   console.log(
     [
-      label.padEnd(18),
-      name.padEnd(options.linked ? 20 : 7),
+      label.padEnd(options.instances === "0" ? 18 : 34),
+      name.padEnd(options.linked ? 20 : 8),
       "busy " + median(busy).toFixed(0).padStart(5) + " ms",
       "script " + median(script).toFixed(0).padStart(5) + " ms",
       "(busy " + Math.min(...busy).toFixed(0) + "–" + Math.max(...busy).toFixed(0) + ")",
@@ -468,7 +623,12 @@ async function main() {
 
   const names: readonly EditName[] = options.linked
     ? chosen(tokenEditNames, options.edit)
-    : chosen(editNames, options.edit);
+    : chosen(
+        Number(options.instances) === 0 || options.detached
+          ? editNames
+          : [...editNames, ...componentEditNames],
+        options.edit,
+      );
 
   const editor = await startStaticEditorServer();
   const db = await createE2eDb();
@@ -491,7 +651,15 @@ async function main() {
 
       await page.locator('[data-testid="canvas"] [data-id="layer-5"]').waitFor();
       await page.keyboard.press("Shift+1");
-      const label = [tree, String(count), ...(options.room ? ["room"] : [])].join(" ");
+
+      const label = [
+        tree,
+        String(count),
+        ...(options.instances === "0" ? [] : [options.detached ? "detached" : "instances"]),
+        ...(options.variables ? ["variables"] : []),
+        ...(options.room ? ["room"] : []),
+      ].join(" ");
+
       await measure(page, { label, names, runs, peerPage });
       await peerPage?.close();
       await page.close();
