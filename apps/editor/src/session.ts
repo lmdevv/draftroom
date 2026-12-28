@@ -142,7 +142,14 @@ import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
 import { fileAtStart } from "./address-sync.ts";
 import { readPageStart } from "./address-storage.ts";
-import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
+import {
+  FileId,
+  changeFile,
+  firstFile,
+  inArchive,
+  type Directory,
+  type FileEntry,
+} from "./file-directory.ts";
 import {
   changesList,
   loadFiles,
@@ -251,6 +258,8 @@ type State = {
   readonly designFile: FileId | null;
   /** The open design is the stored file that `directory` names. A design from a room is not. */
   readonly localFileOpen: boolean;
+  /** The file that was open when this tab went into its room, or null when it started in a room. */
+  readonly fileBeforeRoom: FileId | null;
   readonly past: readonly HistoryEntry[];
   readonly future: readonly HistoryEntry[];
 };
@@ -373,6 +382,7 @@ const state = Effect.runSync(
     autosave: initial.readable ? "ready" : "paused",
     designFile: collab.isCollaborative() ? null : initial.directory.current.id,
     localFileOpen: desktopKey === undefined && !collab.isCollaborative() && initial.readable,
+    fileBeforeRoom: null,
     past: [],
     future: [],
   }),
@@ -1726,16 +1736,39 @@ const pasteTokens = Effect.fn("session.pasteTokens")(function* (text: string) {
   );
 });
 
-/** Save what a room left behind, and tell where it is and how to get back to the file before it. */
+type LoadedFiles = Effect.Success<ReturnType<typeof loadFiles>>;
+
+/** The notice about the file that was open before a room, for when it is not the room's own. */
+function fileBeforeNotice({ design, directory }: LoadedFiles, kept: FileEntry): string {
+  if (directory.current.id === kept.id) return "";
+  const name = "“" + design.name + "”";
+
+  return design.name === kept.design.name
+    ? " The file that was open before is also named " +
+        name +
+        ". It is unchanged. Open it from My files."
+    : " " + name + " is unchanged. Open it from My files.";
+}
+
+/**
+ * Save what a room left behind, and tell where it is and how to get back to the file before it.
+ *
+ * @param before - The files with the one that was open before the room.
+ */
 const keepRoomContent = Effect.fn("session.keepRoomContent")(function* (
   current: State,
-  stored: Effect.Success<ReturnType<typeof loadFiles>>,
+  before: LoadedFiles,
   content: DesignFile,
   own: FileEntry | undefined,
 ) {
+  // Opening the room's own file first lets this save and any later one compare with what it replaces.
+  const stored =
+    own === undefined || own.id === before.directory.current.id
+      ? before
+      : yield* Effect.orElseSucceed(loadFiles(own.id), () => before);
+
   const { directory, design } = stored;
   const now = Date.now();
-  const before = { ...directory.current, design };
 
   const target: FileEntry =
     own === undefined
@@ -1748,7 +1781,7 @@ const keepRoomContent = Effect.fn("session.keepRoomContent")(function* (
             ...content,
             name: freeFileName(
               content.name,
-              [before, ...directory.files].map((file) => file.design.name),
+              [{ design }, ...directory.files].map((file) => file.design.name),
             ),
           },
         }
@@ -1769,8 +1802,7 @@ const keepRoomContent = Effect.fn("session.keepRoomContent")(function* (
     localFileOpen: false,
   };
 
-  const others =
-    before.id === target.id ? "" : " “" + design.name + "” is unchanged. Open it from My files.";
+  const others = fileBeforeNotice(before, target);
 
   return yield* saveFiles(stored, next).pipe(
     Effect.match({
@@ -1802,14 +1834,20 @@ const closeRoom = Effect.fn("session.closeRoom")(function* () {
 
   const kept = yield* SubscriptionRef.modifyEffect(state, (shown) =>
     Effect.gen(function* () {
-      const current: State = { ...shown, replica: null, past: [], future: [] };
+      const current: State = {
+        ...shown,
+        replica: null,
+        fileBeforeRoom: null,
+        past: [],
+        future: [],
+      };
 
       const address: RoomAddress | undefined =
         room.roomId === null || room.wsUrl === null
           ? undefined
           : { roomId: room.roomId, wsUrl: room.wsUrl };
 
-      const stored = yield* Effect.option(loadFiles());
+      const stored = yield* Effect.option(loadFiles(shown.fileBeforeRoom ?? undefined));
 
       if (Option.isNone(stored) || !stored.value.readable) {
         const content = contentToKeep(room, current.design, false);
@@ -1978,12 +2016,23 @@ export const session = {
             replica,
             designFile: null,
             localFileOpen: false,
+            fileBeforeRoom: current.designFile,
             past: converted.past,
             future: converted.future,
             message: "",
           },
         ] as const;
       }),
+    ),
+  /** Go into a room of someone else. Undo steps belong to the document that was open before it. */
+  joinRoom: () =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        fileBeforeRoom: current.designFile ?? current.fileBeforeRoom,
+        past: [],
+        future: [],
+      })),
     ),
   /**
    * Leave the room in a browser tab. Its content goes into the local file that the room started
@@ -2581,11 +2630,7 @@ export const session = {
 
       if (open.id === file.id) return Effect.succeed(current);
 
-      if (
-        stored !== undefined &&
-        (stored.archived === true ||
-          (stored.folder !== null && archivedFolders(folders).has(stored.folder)))
-      )
+      if (stored !== undefined && inArchive(stored, folders))
         return Effect.fail(
           new StorageFailure({ reason: "“" + stored.design.name + "” is in the archive now." }),
         );

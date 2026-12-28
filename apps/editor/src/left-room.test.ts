@@ -1,6 +1,15 @@
-import { fromSheet, LayerId, newLayer } from "@draftroom/core";
-import { describe, expect, it } from "vitest";
-import { contentToKeep, freeFileName, type RoomAtExit } from "./left-room.ts";
+import { fromSheet, LayerId, newLayer, RoomId } from "@draftroom/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FileId, type Directory } from "./file-directory.ts";
+import { FolderId } from "./file-folders.ts";
+import {
+  contentToKeep,
+  freeFileName,
+  rememberRoomOrigin,
+  roomOriginFile,
+  type RoomAtExit,
+} from "./left-room.ts";
+import { SharedStorage } from "./local-files-fixture.ts";
 
 const shown = fromSheet({
   version: 1,
@@ -57,5 +66,33 @@ describe("freeFileName", () => {
     expect(freeFileName("Harbor", ["Pier"])).toBe("Harbor");
     expect(freeFileName("Harbor", ["HARBOR", "harbor 2"])).toBe("Harbor 3");
     expect(freeFileName("  ", ["Pier"])).toBe("Untitled");
+  });
+});
+
+describe("roomOriginFile", () => {
+  const room = { roomId: RoomId.make("room"), wsUrl: "wss://one.example/ws" };
+  const work = { id: FolderId.make("work"), name: "Work", parent: null };
+  const inner = { id: FolderId.make("inner"), name: "Inner", parent: work.id };
+  const current = { id: FileId.make("mine"), folder: inner.id };
+  const directory: Directory = { current, files: [], folders: [work, inner] };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function shareMine() {
+    vi.stubGlobal("localStorage", new SharedStorage());
+    rememberRoomOrigin(room, current.id, shown, []);
+  }
+
+  it("finds the file only for the room on the same server", () => {
+    shareMine();
+    expect(roomOriginFile(room, shown, directory)?.id).toBe("mine");
+    const copy = { ...room, wsUrl: "wss://two.example/ws" };
+    expect(roomOriginFile(copy, shown, directory)).toBe(undefined);
+  });
+
+  it("does not count a file whose folder is in the archive", () => {
+    shareMine();
+    const folders = [{ ...work, archived: true as const }, inner];
+    expect(roomOriginFile(room, shown, { ...directory, folders })).toBe(undefined);
   });
 });

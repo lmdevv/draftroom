@@ -9,7 +9,7 @@ import {
   row,
   status,
 } from "./file-library.ts";
-import { addPage, openFiles, pick } from "./menu.ts";
+import { addPage, openFiles, pick, savedText } from "./menu.ts";
 
 test("a reload opens the file that the tab's address names", async ({ page, context }) => {
   await page.goto("/");
@@ -127,6 +127,67 @@ test("a file that another tab archives keeps its edits and stays in the archive"
   await fileButton(page, "Second").click();
   await expect(row(page, "s1")).toBeVisible();
   await expect(row(page, "s2")).toHaveCount(0);
+});
+
+test("the address of an archived file says that it is in the archive", async ({ page }) => {
+  const other = await twoTabs(page);
+  const link = page.url();
+  const notice = "“Second” is in the archive. “First” is open instead.";
+  await openFiles(other);
+  await fileButton(other, "Second").click({ button: "right" });
+  await pick(other, "Archive");
+  await other.keyboard.press("Escape");
+  const visit = await page.context().newPage();
+  await visit.goto(link);
+  await expect(status(visit)).toHaveText(notice);
+  await expect(row(visit, "f1")).toBeVisible();
+
+  // The same link in a tab that is already open.
+  await addPage(other);
+  await expect(status(other)).toHaveText("Saved locally");
+  await other.evaluate((url) => (location.hash = new URL(url).hash), link);
+  await expect(status(other)).toHaveText(notice);
+});
+
+test("a link to a file in an archived folder says so", async ({ page }) => {
+  const other = await twoTabs(page);
+  const link = page.url();
+  await openFiles(other);
+  await fileButton(other, "Second").click({ button: "right" });
+  await pick(other, "Move to…");
+  await other.getByRole("button", { name: "New destination" }).click();
+  await other.getByLabel("Folder name").fill("Work");
+  await other.getByRole("button", { name: "Create and move" }).click();
+  await expect(fileButton(other, "Second")).toBeVisible();
+  await other.getByRole("button", { name: "All files", exact: true }).click();
+  await expect(other.getByRole("button", { name: "Work", exact: true })).toBeVisible();
+  await other.getByRole("button", { name: "Work", exact: true }).click({ button: "right" });
+  await pick(other, "Archive");
+  await other.keyboard.press("Escape");
+  await other.evaluate((url) => (location.hash = new URL(url).hash), link);
+  await expect(status(other)).toHaveText("“Second” is in the archive. “First” is open instead.");
+});
+
+test("a tab keeps working after another one opened a page of its file and edited it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openFromDisk(page, "Shared", [board("a"), board("b", 1)]);
+  await addPage(page);
+  await page.getByRole("button", { name: "Switch to Canvas" }).click();
+  await row(page, "b").click();
+  await page.keyboard.press("Delete");
+  await expect(status(page)).toHaveText("Saved locally");
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Switch to Page 2" }).click();
+  await addPage(other);
+  await expect(status(other)).toHaveText("Saved locally");
+  await expect.poll(async () => (await savedText(page))?.includes("Page 3")).toBe(true);
+  await openFromLibrary(page, "Forma • Poster study");
+  await expect(status(page)).not.toContainText("another tab");
+  await openFromLibrary(page, "Shared");
+  await expect(page.getByRole("button", { name: "Switch to Page 3" })).toBeVisible();
 });
 
 test("two tabs that change the same file keep both versions", async ({ page }) => {

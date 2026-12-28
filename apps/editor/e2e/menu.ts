@@ -49,6 +49,13 @@ export function savedFiles(page: Page): Promise<(readonly [string, string])[]> {
   );
 }
 
+/** Let the page store files again after {@link fillStorage}. */
+export function freeStorage(page: Page) {
+  return page.evaluate(() => {
+    document.documentElement.dataset.storage = "free";
+  });
+}
+
 /** Refuse to store files from now on, as a browser does when its storage is full. */
 export function fillStorage(page: Page, part = "") {
   return page.evaluate((text) => {
@@ -56,7 +63,9 @@ export function fillStorage(page: Page, part = "") {
     Storage.prototype.setItem = function (key, value) {
       const file = key === "draftroom.document.v1" || key.startsWith("draftroom.files.");
 
-      if (file && key.includes(text)) throw new DOMException("Full", "QuotaExceededError");
+      const free = document.documentElement.dataset.storage === "free";
+
+      if (file && !free && key.includes(text)) throw new DOMException("Full", "QuotaExceededError");
       save(key, value);
     };
   }, part);

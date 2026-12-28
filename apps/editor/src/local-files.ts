@@ -1,13 +1,18 @@
 import { designWriter, fromSheet, readDesign, writeDesign, type DesignFile } from "@draftroom/core";
 import { Effect, Schema, Struct } from "effect";
-import { firstFile, type Directory, type FileEntry, type FileId } from "./file-directory.ts";
-import { archivedFolders, type Folder } from "./file-folders.ts";
+import {
+  firstFile,
+  inArchive,
+  type Directory,
+  type FileEntry,
+  type FileId,
+} from "./file-directory.ts";
+import type { Folder } from "./file-folders.ts";
 import { sample } from "./sample.ts";
 import {
   createStoredFiles,
   designKey,
   folderPut,
-  holdsDesign,
   lastUsed,
   listPut,
   noPlace,
@@ -120,8 +125,13 @@ function byId({ design, directory }: OpenFiles): ReadonlyMap<FileId, FileEntry> 
   return new Map(all.map((file) => [file.id, file]));
 }
 
-function reachable(stored: StoredFiles, { archived, folder }: FileEntry): boolean {
-  return archived !== true && (folder === null || !archivedFolders(stored.folders).has(folder));
+function reachable(stored: StoredFiles, file: FileEntry): boolean {
+  return !inArchive(file, stored.folders);
+}
+
+/** Why another file than the wanted one is open. */
+export function archivedNotice(name: string, open: string): string {
+  return "“" + name + "” is in the archive. “" + open + "” is open instead.";
 }
 
 /** The files as a tab sees them that has `id` open. */
@@ -131,7 +141,7 @@ function directoryFor(stored: StoredFiles, id: FileId): Directory {
   return {
     current:
       open === undefined
-        ? { ...Struct.omit(stored.list.home, ["id"]), id }
+        ? { ...Struct.omit(stored.list.home, ["id", "order"]), id }
         : Struct.omit(open.entry, ["design", "archived"]),
     files: [...stored.files.values()]
       .filter((file) => file.entry.id !== id)
@@ -272,17 +282,22 @@ export function createLocalFiles(storage: () => Storage) {
   /** Drop the designs from the old list that have a place of their own. Their copies there are old. */
   const shrinkList = Effect.fnUntraced(function* () {
     const list = yield* store.readList();
-    const files: FileEntry[] = [];
+    const files: StoredList["files"][number][] = [];
+    const order = (id: FileId) => list.places.get(id)?.order ?? 0;
 
     for (const file of list.files) {
       const moved =
         (yield* store.get(designKey(list, file.id))) !== null &&
         (yield* store.get(recordKey(file.id))) !== null;
 
-      if (!moved) files.push(file);
+      if (!moved) files.push({ ...file, order: order(file.id) });
     }
 
-    if (files.length < list.files.length) yield* write([yield* listPut({ ...list, files })]);
+    if (files.length === list.files.length) return;
+    const rest = { ...list, home: { ...list.home, order: order(list.home.id) }, files };
+    const put = yield* listPut(rest);
+    yield* write([put]);
+    store.keepList(put.text, rest);
   });
 
   /** Older versions of the app must stop writing before there is anything they do not know. */
@@ -304,9 +319,8 @@ export function createLocalFiles(storage: () => Storage) {
     const listed = list.files.some((item) => item.id === id);
     const last = lastUsed(id);
 
-    /** Without these, a reload would not show the edit. */
-    const needed =
-      listed || list.interrupted || (own !== undefined && design.name !== file.design.name);
+    /** Without these, a reload would not show the edit, or another tab would undo a new name. */
+    const needed = listed || list.interrupted || design.name !== file.design.name;
 
     const recordIsOld =
       updatedAt !== undefined &&
@@ -366,6 +380,9 @@ export function createLocalFiles(storage: () => Storage) {
       const known = stored.files.get(id);
       // The content of a room that did not fit is shown before it is stored for the first time.
       const unstored = id === before.directory.current.id && !isOpen;
+
+      // This tab never read the stored version, so it cannot know what it would replace.
+      if (unstored && known !== undefined) return yield* new FilesChanged();
       const shown = unstored ? undefined : earlier.get(id);
 
       const prior =
@@ -486,7 +503,7 @@ export function createLocalFiles(storage: () => Storage) {
     const message =
       named === undefined || named.id === id
         ? "Local file"
-        : "“" + named.design.name + "” is in the archive. “" + design.name + "” is open instead.";
+        : archivedNotice(named.design.name, design.name);
 
     return { design, directory, readable: true, message };
   });
@@ -530,9 +547,18 @@ export function createLocalFiles(storage: () => Storage) {
      */
     replaced: Effect.fn("files.replaced")(
       function* (key: string | null, before: string | null) {
-        if (open?.mine !== true || !holdsDesign(key, open.id)) return false;
+        if (open?.mine !== true) return false;
+        const list = yield* store.readList();
 
-        if (yield* asStored(yield* store.readList(), open)) return false;
+        if (key !== designKey(list, open.id)) return false;
+
+        if (yield* asStored(list, open)) {
+          // Another tab opened a page or changed the name. Its next edit builds on this text.
+          open = { ...open, text: yield* storedText(list, open.id) };
+
+          return false;
+        }
+
         open = before === open.text ? { ...open, mine: false } : { ...open, lost: true };
 
         return open.lost === true;

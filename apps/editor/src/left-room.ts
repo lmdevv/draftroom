@@ -3,7 +3,7 @@ import { Effect, Option, Schema } from "effect";
 import type { CollabAccessError } from "./collab-client.ts";
 import { wsUrlToHttpUrl } from "./collab-config.ts";
 import { commentsText, loadLocalFileComments } from "./comment-storage.ts";
-import { FileId, type Directory, type FileEntry } from "./file-directory.ts";
+import { FileId, inArchive, type Directory, type FileEntry } from "./file-directory.ts";
 
 /** A room on its server. The same ID on two servers means two rooms. */
 export type RoomAddress = { readonly roomId: RoomId; readonly wsUrl: string };
@@ -88,7 +88,7 @@ function readRoomOrigin(room: RoomAddress): RoomOrigin | undefined {
 export function roomOriginFile(
   room: RoomAddress,
   design: DesignFile,
-  { current, files }: Directory,
+  { current, files, folders }: Directory,
 ): FileEntry | undefined {
   const origin = readRoomOrigin(room);
 
@@ -97,7 +97,7 @@ export function roomOriginFile(
   const file = all.find((item) => item.id === origin.fileId);
 
   return file !== undefined &&
-    file.archived !== true &&
+    !inArchive(file, folders) &&
     contentOf(file.design, loadLocalFileComments(file.id)) === origin.content
     ? file
     : undefined;

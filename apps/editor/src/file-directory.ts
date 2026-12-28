@@ -51,6 +51,14 @@ export function everyFileReachable({
   return current.folder === null || !archivedFolders(folders).has(current.folder);
 }
 
+/** Whether a file is in the archive, on its own or with one of the folders around it. */
+export function inArchive(
+  { archived: own, folder }: Pick<FileEntry, "archived" | "folder">,
+  folders: typeof Folders.Type,
+): boolean {
+  return own === true || (folder !== null && archivedFolders(folders).has(folder));
+}
+
 /** The files and folders of the dashboard. */
 export const directory = Schema.Struct({
   current: fileLocation,

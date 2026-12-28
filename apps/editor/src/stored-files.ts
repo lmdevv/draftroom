@@ -59,11 +59,14 @@ const firstList = Schema.Struct({
   switching: Schema.optionalKey(Schema.Struct({ previous: FileId, target: designSchema })),
 });
 
+/** Files keep their place when the ones around them move out of the list. */
+const keptOrder = { order: Schema.optionalKey(order) };
+
 /** Older versions of the app refuse this one, so they cannot write over files they do not know. */
 const secondList = Schema.Struct({
   version: Schema.Literal(2),
-  home: fileLocation,
-  files: Schema.Array(fileEntry),
+  home: Schema.Struct({ ...fileLocation.fields, ...keptOrder }),
+  files: Schema.Array(Schema.Struct({ ...fileEntry.fields, ...keptOrder })),
   folders: Folders,
 });
 
@@ -77,11 +80,7 @@ const decodeList = Schema.decodeUnknownEffect(
 const encodeList = Schema.encodeEffect(Schema.fromJsonString(secondList));
 
 /** The list in the second layout. It is a little shorter than the first, so there is always room. */
-export const listPut = Effect.fnUntraced(function* ({
-  home,
-  files,
-  folders,
-}: Pick<StoredList, "home" | "files" | "folders">) {
+export const listPut = Effect.fnUntraced(function* ({ home, files, folders }: ListContent) {
   return { key: listKey, text: yield* encodeList({ version: 2, home, files, folders }) };
 });
 
@@ -135,11 +134,11 @@ function listOf(
   state: Pick<StoredList, "second" | "interrupted">,
 ): StoredList {
   const places = new Map<FileId, Place>([
-    [home.id, { ...Struct.omit(home, ["id"]), order: files.length + 1 }],
+    [home.id, { order: files.length + 1, ...Struct.omit(home, ["id"]) }],
   ]);
 
   for (const [index, file] of files.entries())
-    places.set(file.id, { ...Struct.omit(file, ["id", "design"]), order: files.length - index });
+    places.set(file.id, { order: files.length - index, ...Struct.omit(file, ["id", "design"]) });
 
   return { raw, home, files, folders, places, ...state };
 }
@@ -194,11 +193,6 @@ export function changesList(key: string | null): boolean {
   return (
     key === null || key === listKey || key.startsWith(recordKeys) || key.startsWith(folderKeys)
   );
-}
-
-/** Whether `key` holds the design of `id`. */
-export function holdsDesign(key: string | null, id: FileId): boolean {
-  return key === homeKey || key === designKeys + id;
 }
 
 /** Remember the last result for the same text, so that unchanged files keep their objects. */
@@ -397,5 +391,10 @@ export function createStoredFiles(open: () => Storage) {
     return home === null ? undefined : yield* readDesign(home);
   });
 
-  return { read, readList, readOneDesign, get, ownRecord, designs };
+  /** Remember a list that was just written, because reading the designs in it takes long. */
+  function keepList(raw: string, content: ListContent) {
+    lastList = listOf(raw, content, { second: true, interrupted: false });
+  }
+
+  return { read, readList, keepList, readOneDesign, get, ownRecord, designs };
 }

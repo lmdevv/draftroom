@@ -1,6 +1,6 @@
-import { fromSheet, LayerId, newLayer, writeDesign, type DesignFile } from "@draftroom/core";
+import type { DesignFile } from "@draftroom/core";
 import { Effect, Exit, Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   changeFile,
   directory as oldDirectory,
@@ -9,94 +9,18 @@ import {
   type FileEntry,
 } from "./file-directory.ts";
 import { FolderId } from "./file-folders.ts";
-import { createLocalFiles, FilesChanged, StorageFailure } from "./local-files.ts";
-import { planLibrary } from "./mcp-files.ts";
-import type { FileCall } from "./mcp-protocol.ts";
+import { design, entry, layersOf, SharedStorage, Tab, textOf } from "./local-files-fixture.ts";
+import { FilesChanged, StorageFailure } from "./local-files.ts";
 
 const homeKey = "draftroom.document.v1";
 
 const listKey = "draftroom.files.v1";
-
-/** Storage that two tabs share. It can be full, and it can tell what a stopped browser leaves. */
-class SharedStorage implements Storage {
-  readonly items: Map<string, string>;
-  limit = Number.POSITIVE_INFINITY;
-  afterWrite: () => void = () => undefined;
-
-  constructor(items: Iterable<readonly [string, string]> = []) {
-    this.items = new Map(items);
-  }
-
-  get length() {
-    return this.items.size;
-  }
-
-  get used() {
-    let size = 0;
-
-    for (const [key, text] of this.items) size += key.length + text.length;
-
-    return size;
-  }
-
-  key(index: number) {
-    return [...this.items.keys()][index] ?? null;
-  }
-
-  getItem(key: string) {
-    return this.items.get(key) ?? null;
-  }
-
-  setItem(key: string, text: string) {
-    const before = this.items.get(key);
-
-    const grows =
-      key.length + text.length - (before === undefined ? 0 : key.length + before.length);
-
-    if (grows > 0 && this.used + grows > this.limit) throw new Error("QuotaExceededError");
-    this.items.set(key, text);
-    this.afterWrite();
-  }
-
-  removeItem(key: string) {
-    this.items.delete(key);
-  }
-
-  clear() {
-    this.items.clear();
-  }
-}
-
-function design(name: string, ...layers: readonly string[]): DesignFile {
-  return fromSheet({
-    version: 1,
-    name,
-    layers: layers.map((id) =>
-      newLayer(LayerId.make(id), "Frame", { x: 0, y: 0, width: 10, height: 10 }),
-    ),
-  });
-}
-
-function layersOf({ pages }: DesignFile): string {
-  return pages
-    .flatMap((page) => page.layers)
-    .map((layer) => layer.id)
-    .join(",");
-}
-
-function textOf(file: DesignFile): string {
-  return Effect.runSync(writeDesign(file));
-}
 
 function oldList(contents: {
   readonly directory: Directory;
   readonly switching?: { readonly previous: FileId; readonly target: DesignFile };
 }): string {
   return JSON.stringify(contents);
-}
-
-function entry(id: string, file: DesignFile): FileEntry {
-  return { id: FileId.make(id), folder: null, createdAt: 1, updatedAt: 1, design: file };
 }
 
 /** What earlier versions of the app accept as their list of files. */
@@ -109,96 +33,6 @@ const oldVersion = Schema.decodeUnknownExit(
   ),
   { onExcessProperty: "error" },
 );
-
-/** One browser tab. Its changes go the same way as in the editor. */
-class Tab {
-  readonly files;
-  design: DesignFile;
-  directory: Directory;
-  message: string;
-  readable: boolean;
-
-  constructor(storage: Storage, wanted?: string) {
-    this.files = createLocalFiles(() => storage);
-    const loaded = Effect.runSync(this.files.load(wanted));
-    this.design = loaded.design;
-    this.directory = loaded.directory;
-    this.message = loaded.message;
-    this.readable = loaded.readable;
-  }
-
-  get shown() {
-    return { design: this.design, directory: this.directory };
-  }
-
-  get id() {
-    return this.directory.current.id;
-  }
-
-  save(next: { readonly design: DesignFile; readonly directory: Directory }, before = this.shown) {
-    const saved = Effect.runSyncExit(this.files.save(before, next));
-
-    if (Exit.isSuccess(saved)) {
-      this.design = next.design;
-      this.directory = saved.value;
-    }
-
-    return Exit.isSuccess(saved);
-  }
-
-  refresh() {
-    const news = Effect.runSync(this.files.refresh(this.shown));
-    this.directory = news.directory;
-    this.design = { ...this.design, name: news.name };
-
-    return news;
-  }
-
-  /** Add a layer. A refused edit stays on the canvas, as in the editor. */
-  draw(id: string, now = 2) {
-    const [page] = this.design.pages;
-    const layer = newLayer(LayerId.make(id), "Frame", { x: 0, y: 0, width: 10, height: 10 });
-
-    const next = {
-      ...this.design,
-      pages: [{ ...page, layers: [...page.layers, layer] }, ...this.design.pages.slice(1)],
-    } as const;
-
-    const directory = { ...this.directory, current: { ...this.directory.current, updatedAt: now } };
-    const saved = this.save({ design: next, directory });
-    this.design = next;
-
-    return saved;
-  }
-
-  create(id: string, file: DesignFile) {
-    this.refresh();
-
-    return this.save({
-      design: file,
-      directory: changeFile(this.directory, this.design, entry(id, file)),
-    });
-  }
-
-  open(id: string) {
-    this.refresh();
-    const target = this.directory.files.find((file) => file.id === id);
-
-    if (target === undefined) return false;
-
-    return this.save({
-      design: target.design,
-      directory: changeFile(this.directory, this.design, target),
-    });
-  }
-
-  library(call: FileCall) {
-    this.refresh();
-    const plan = Effect.runSyncExit(planLibrary(call, this.directory, this.design, 5));
-
-    return Exit.isSuccess(plan) && this.save(plan.value);
-  }
-}
 
 /** Every file that a new tab finds, with its name, its layers and where it is. */
 function stored(storage: Storage): Readonly<Record<string, string>> {
@@ -297,6 +131,44 @@ describe("files from an earlier version", () => {
     expect(tab.open("b")).toBe(true);
     expect(Exit.isFailure(oldVersion(storage.getItem(listKey)))).toBe(true);
     expect(storage.getItem(homeKey)).toBe(textOf(design("Mine", "m1")));
+  });
+
+  it("reads the rest of the old list only once after a file left it", () => {
+    const storage = earlier();
+    const tab = new Tab(storage, "b");
+    expect(tab.draw("b2")).toBe(true);
+    const list = storage.getItem(listKey);
+    const parse = vi.spyOn(JSON, "parse");
+    expect(tab.draw("b3")).toBe(true);
+    const texts = parse.mock.calls.map(([text]) => text);
+    parse.mockRestore();
+    expect(storage.getItem(listKey)).toBe(list);
+    expect(texts).not.toContain(list);
+  });
+
+  it("keeps a new name of a file that has no record yet", () => {
+    const storage = earlier();
+    const tab = new Tab(storage);
+    const other = new Tab(storage);
+    expect(tab.rename("Renamed")).toBe(true);
+    expect(other.draw("m2")).toBe(true);
+    expect(stored(storage)).toMatchObject({ mine: "Renamed:m1,m2" });
+  });
+
+  it("keeps the order of the files while they leave the old list", () => {
+    const files = ["z", "y", "a", "x"].map((id) => entry(id, design(id.toUpperCase(), id)));
+    const storage = earlier(oldList({ directory: { ...directory, files } }));
+
+    const order = (open: string) =>
+      new Tab(storage, open).directory.files.map((file) => file.id).join(" ");
+
+    expect(order("mine")).toBe("z y a x");
+
+    for (const id of ["a", "z", "x", "y"]) {
+      expect(new Tab(storage, id).draw("more")).toBe(true);
+      expect(order("mine")).toBe("z y a x");
+      expect(order("x")).toBe("mine z y a");
+    }
   });
 
   it("does not need more room for the new list than for the old one", () => {
@@ -418,6 +290,35 @@ describe("files in several tabs", () => {
     expect(Effect.runSync(other.files.replaced(key, before))).toBe(false);
   });
 
+  it("keeps saving after another tab opened a page or renamed the file, and then edited it", () => {
+    const { storage, tab } = twoFiles();
+    const key = "draftroom.files.v2.design:second-file";
+    const text = () => storage.getItem(key);
+    expect(tab.draw("mine")).toBe(true);
+    const other = new Tab(storage);
+    const mine = text();
+    expect(other.rename("Renamed")).toBe(true);
+    const renamed = text();
+    expect(Effect.runSync(tab.files.replaced(key, mine))).toBe(false);
+    expect(other.draw("theirs")).toBe(true);
+    expect(Effect.runSync(tab.files.replaced(key, renamed))).toBe(false);
+    expect(tab.refresh().replaced).toBe(false);
+    expect(tab.open("first-file")).toBe(true);
+    expect(stored(storage)["second-file"]).toBe("Renamed:s1,mine,theirs");
+  });
+
+  it("does not take a change to the home file for one to its own file", () => {
+    const { storage, tab } = twoFiles();
+    const key = "draftroom.files.v2.design:second-file";
+    expect(tab.draw("mine")).toBe(true);
+    const mine = storage.getItem(key);
+    expect(new Tab(storage).draw("theirs")).toBe(true);
+    // The browser can tell about two changes in any order.
+    expect(Effect.runSync(tab.files.replaced(homeKey, "earlier text"))).toBe(false);
+    expect(Effect.runSync(tab.files.replaced(key, mine))).toBe(false);
+    expect(tab.refresh().replaced).toBe(false);
+  });
+
   it("does not count another page or an unchanged first design as a change", () => {
     const storage = new SharedStorage();
     const tab = new Tab(storage);
@@ -459,6 +360,24 @@ describe("files in several tabs", () => {
     expect(tab.refresh().name).toBe("New name");
     expect(tab.draw("after")).toBe(true);
     expect(stored(storage)["second-file"]).toBe("New name:s1,before,after");
+  });
+
+  it("keeps a new name or refuses it, however little room there is", () => {
+    const start: readonly (readonly [string, string])[] = [[homeKey, textOf(design("Mine", "m1"))]];
+
+    for (let room = 0; ; room += 7) {
+      const shared = new SharedStorage(start);
+      shared.limit = shared.used + room;
+      const tab = new Tab(shared);
+      const other = new Tab(shared);
+      const renamed = tab.rename("Renamed");
+      const recorded = shared.items.has("draftroom.files.v2.last");
+      shared.limit = Number.POSITIVE_INFINITY;
+      expect(other.draw("m2")).toBe(true);
+      expect(stored(shared)).toEqual({ first: (renamed ? "Renamed" : "Mine") + ":m1,m2" });
+
+      if (recorded) break;
+    }
   });
 
   it("keeps saving a file that another tab archived, without bringing it back", () => {
@@ -549,6 +468,24 @@ describe("full storage and a browser that stops", () => {
     expect(stored(storage)).toMatchObject({ room: "Room:r1,r2,r3", "second-file": "Second:s1" });
   });
 
+  it("never says that it saved a stored file whose shown content it could not compare", () => {
+    const { storage, tab } = twoFiles();
+    const before = tab.shown;
+    const own = entry("first-file", design("First", "f1", "from the room"));
+
+    const shown = {
+      design: own.design,
+      directory: changeFile(before.directory, before.design, own),
+    };
+
+    storage.limit = storage.used;
+    expect(tab.save(shown)).toBe(false);
+    storage.limit = Number.POSITIVE_INFINITY;
+    const edited = { ...shown, design: design("First", "f1", "from the room", "edit") };
+    expect(tab.save(edited, shown)).toBe(false);
+    expect(stored(storage)).toMatchObject({ "first-file": "First:f1", "second-file": "Second:s1" });
+  });
+
   it("says that a full storage is the reason", () => {
     const { storage, tab } = twoFiles();
     storage.limit = storage.used;
@@ -584,6 +521,10 @@ describe("full storage and a browser that stops", () => {
 
       for (const items of stops) {
         const found = stored(new SharedStorage(items));
+
+        // An older version that is still open must stop before there is a file it does not know.
+        if ([...items.keys()].some((key) => key.startsWith("draftroom.files.v2.")))
+          expect(Exit.isFailure(oldVersion(items.get(listKey)))).toBe(true);
 
         for (const [id, file] of Object.entries(from)) expect([file, to[id]]).toContain(found[id]);
       }

@@ -646,6 +646,9 @@ function Editor() {
 
   useEffect(() => {
     const handlers = {
+      onJoin: () => {
+        session.joinRoom();
+      },
       onRemoteReplica: (
         replica: Parameters<typeof session.applyRemoteReplica>[0],
         notice?: string,
