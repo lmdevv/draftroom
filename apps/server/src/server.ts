@@ -14,9 +14,12 @@ import {
   CONTENT_SLOTS_ROOM_VERSION,
   explicitPatch,
   hasContentSlots,
+  hasInstanceSizeOverrides,
   hasNewColorLinksInReplica,
   hasSvgGroupStylesInReplica,
+  instanceSizeVersion,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesNewColorLinks,
   namesSvgGroupStyles,
   parseRoomVersion,
@@ -31,6 +34,7 @@ import {
   svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
+  withoutDeletedInstanceSizeOverrides,
   withoutDeletedSlots,
   type AccessRole,
   type ClientId,
@@ -267,7 +271,11 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links" | "SVG styles";
+type UpdateReason =
+  | "component slots"
+  | "color token links"
+  | "instance size overrides"
+  | "SVG styles";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -486,6 +494,12 @@ function updateReasonForCommit(
     return "color token links";
 
   if (
+    version < instanceSizeVersion &&
+    (namesInstanceSizeOverrides(confirmed.patch) || hasInstanceSizeOverrides(change.after))
+  )
+    return "instance size overrides";
+
+  if (
     version < svgPanelsVersion &&
     (namesSvgGroupStyles(confirmed.patch, () => change.after) ||
       hasSvgGroupStylesInReplica(change.after))
@@ -500,6 +514,9 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
   if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
 
   if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  if (version < instanceSizeVersion && hasInstanceSizeOverrides(replica))
+    return "instance size overrides";
 
   if (version < svgPanelsVersion && hasSvgGroupStylesInReplica(replica)) return "SVG styles";
 
@@ -643,8 +660,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const reason = updateReasonForReplica(version, replica);
 
     if (reason !== undefined) return { requiresUpdate: reason } as const;
-    const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
-    const unlinked = withoutDeletedColorLinks(plain);
+    const withoutSizes = withoutDeletedInstanceSizeOverrides(replica);
+
+    const plain =
+      version >= CONTENT_SLOTS_ROOM_VERSION ? withoutSizes : withoutDeletedSlots(withoutSizes);
+
+    const unlinked = version >= colorLinkVersion ? plain : withoutDeletedColorLinks(plain);
     const readable = version >= shaderLinkVersion ? unlinked : replicaForOlderApp(unlinked);
 
     if (
@@ -1539,10 +1560,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
                     (namesNewColorLinks(patch, afterPatch) ||
                       (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value)))
                   ? "color token links"
-                  : namesSvgGroupStyles(patch, afterPatch) ||
-                      (Option.isSome(currentRep) && hasSvgGroupStylesInReplica(currentRep.value))
-                    ? "SVG styles"
-                    : undefined;
+                  : client.roomVersion < instanceSizeVersion &&
+                      (namesInstanceSizeOverrides(patch) ||
+                        (Option.isSome(currentRep) && hasInstanceSizeOverrides(currentRep.value)))
+                    ? "instance size overrides"
+                    : namesSvgGroupStyles(patch, afterPatch) ||
+                        (Option.isSome(currentRep) && hasSvgGroupStylesInReplica(currentRep.value))
+                      ? "SVG styles"
+                      : undefined;
 
             if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent

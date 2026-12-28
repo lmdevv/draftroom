@@ -5,6 +5,7 @@ import {
   canReadCommentAction,
   colorLinkVersion,
   CONTENT_SLOTS_ROOM_VERSION,
+  instanceSizeVersion,
   parseRoomVersion,
   ROOM_VERSION,
   RoomVersion,
@@ -25,6 +26,7 @@ describe("room version", () => {
     assert.strictEqual(parseRoomVersion("9"), ROOM_VERSION);
     assert.strictEqual(CONTENT_SLOTS_ROOM_VERSION, RoomVersion.make(6));
     assert.strictEqual(colorLinkVersion, RoomVersion.make(7));
+    assert.strictEqual(instanceSizeVersion, RoomVersion.make(8));
     assert.strictEqual(svgPanelsVersion, RoomVersion.make(9));
     assert.strictEqual(parseRoomVersion("99"), RoomVersion.make(99));
   });

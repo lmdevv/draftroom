@@ -1,10 +1,21 @@
 import { Effect } from "effect";
 import { assert, it } from "vitest";
-import { commit, LayerId, newLayer, type Layer, type Point, type Sheet } from "@draftroom/core";
+import {
+  activePage,
+  changeComponent,
+  commit,
+  fromSheet,
+  LayerId,
+  newLayer,
+  type Layer,
+  type Point,
+  type Sheet,
+} from "@draftroom/core";
 import { indexScene, type Scene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
 import { selectionBounds } from "./viewport.ts";
 import { fitFrame } from "./fit-frame.ts";
+import { canResize, resizeEdits } from "./resize-selection.ts";
 
 function documentWith(layers: readonly Layer[]): Sheet {
   return { version: 1, name: "Fit Frame", layers };
@@ -619,4 +630,55 @@ it("keeps an in-flow flex child frame's slot and raw coordinates while moving a 
   assert.isDefined(pinnedAfter);
   assert.closeTo(pinnedAfter.x, pinnedBefore.x, 1e-9);
   assert.closeTo(pinnedAfter.y, pinnedBefore.y, 1e-9);
+});
+
+it("leaves an instance alone, because its layers cannot move", () => {
+  const main = newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 200, height: 120 });
+
+  const inner = newLayer(
+    LayerId.make("inner"),
+    "Frame",
+    { x: 20, y: 20, width: 100, height: 60 },
+    main.id,
+  );
+
+  const dot = newLayer(
+    LayerId.make("dot"),
+    "Rectangle",
+    { x: 30, y: 10, width: 20, height: 20 },
+    inner.id,
+  );
+
+  const copy = LayerId.make("copy");
+
+  const file = Effect.runSync(
+    changeComponent(fromSheet(documentWith([main, inner, dot])), {
+      kind: "promote",
+      id: main.id,
+    }).pipe(
+      Effect.flatMap((promoted) =>
+        changeComponent(promoted, {
+          kind: "instantiate",
+          id: copy,
+          source: main.id,
+          parent: null,
+          x: 300,
+          y: 0,
+        }),
+      ),
+    ),
+  );
+
+  const doc = { ...documentWith([]), layers: activePage(file).layers };
+  const scene = indexScene(doc);
+  const nested = doc.layers.find((layer) => layer.parent === copy);
+  assert.isDefined(nested);
+
+  for (const frame of [layerById(doc, copy), nested]) {
+    assert.isFalse(canResize(scene, frame, "fit"));
+    assert.isEmpty(resizeEdits(scene, [frame], "fit"));
+    assert.isEmpty(fitFrame(scene, frame, "width"));
+  }
+
+  assert.isTrue(canResize(scene, layerById(doc, main.id), "fit"));
 });

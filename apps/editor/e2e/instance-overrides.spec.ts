@@ -177,12 +177,15 @@ test("a variable bound on an instance's child is followed until it is reset", as
   await button(page, "Save variable").click();
   await expect(layer(page, one + "/dot")).toHaveCSS("border-radius", "16px");
 
-  // Its size always comes from the main component, and the person is told so.
+  // Its width can follow a variable of its own too, without affecting the sibling instance.
   await field(page, "Property").selectOption("width");
   await field(page, "Number variable").selectOption(round);
-  await expect(page.getByText("A component instance cannot store this change.")).toBeVisible();
+  await expect(layer(page, one + "/dot")).toHaveCSS("width", "16px");
+  await expect(layer(page, two + "/dot")).toHaveCSS("width", "60px");
 
   await page.getByRole("tab", { name: "Components", exact: true }).click();
+  await page.getByRole("button", { name: /Reset width/ }).click();
+  await expect(layer(page, one + "/dot")).toHaveCSS("width", "60px");
   await page.getByRole("button", { name: /Reset radius/ }).click();
   await expect(layer(page, one + "/dot")).toHaveCSS("border-radius", "5px");
   expect((await instance(page))?.overrides).toBeUndefined();

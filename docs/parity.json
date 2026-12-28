@@ -1555,7 +1555,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27. Text typed in a nested component inside a variant survives when that component is deleted or detached (packages/core/src/component-removal.test.ts)."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27. Text typed in a nested component inside a variant survives when that component is deleted or detached (packages/core/src/component-removal.test.ts). Instances and their inner layers can override width, height, sizing mode and limits. Resizing an instance matches resizing the same detached frame, during the drag and after it. Tests: packages/core/src/instance-own-size.test.ts and apps/editor/e2e/instance-own-size.spec.ts. Needs room version 8. A direct Paper comparison is pending."
     },
     {
       "id": "components.variants-and-props",

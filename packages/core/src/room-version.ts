@@ -22,7 +22,11 @@ export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
  */
 export const colorLinkVersion = RoomVersion.make(7);
 
-// Version 8 is reserved for instances with their own size (`feat/instance-size`).
+/**
+ * First version that understands component instance size overrides (`width`, `height`,
+ * `widthSizing`, `heightSizing`, `offsetX`, `offsetY`, and size variable/token links in `overrides`).
+ */
+export const instanceSizeVersion = RoomVersion.make(8);
 
 /**
  * First version that understands Fill, Border, Outline, Shadow, Corners, and token bindings on

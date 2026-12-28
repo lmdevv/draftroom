@@ -1,4 +1,9 @@
-import { validComponents, dropLostOverrideTokens, propagateComponents } from "./components.ts";
+import {
+  dropLostOverrideTokens,
+  previewComponents,
+  propagateComponents,
+  validComponents,
+} from "./components.ts";
 import { validAliases } from "./aliases.ts";
 import { PageFill, samePageFill } from "./page-fill.ts";
 import { Array as Arr, Effect, Exit, Predicate, Schema, Struct } from "effect";
@@ -503,6 +508,17 @@ export function withSheet(file: DesignFile, sheet: Sheet, shown?: Shown): Design
   );
 
   return propagateComponents({ ...file, name: sheet.name, pages }, file, shown);
+}
+
+/** The open page during an edit, with its instances as {@link withSheet} will store them. */
+export function previewSheet(file: DesignFile, sheet: Sheet, shown?: Shown): Sheet {
+  const pages = Arr.map(file.pages, (item) =>
+    item.id === file.activePageId ? { ...item, layers: sheet.layers } : item,
+  );
+
+  const { layers } = activePage(previewComponents({ ...file, pages }, file, shown));
+
+  return layers === sheet.layers ? sheet : { ...sheet, layers };
 }
 
 type Page = typeof page.Type;

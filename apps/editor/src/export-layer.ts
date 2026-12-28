@@ -14,7 +14,7 @@ import { exportIdiomaticComponent } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
-import { collectVisibleSubtree, exportHtml } from "./export-html.ts";
+import { collectVisibleSubtree, linkedSizeWarnings, exportHtml } from "./export-html.ts";
 import { encodePdf, PdfFailure } from "./pdf.ts";
 import {
   buildPrintablePage,
@@ -140,6 +140,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
         name: outputName,
         blob: new Blob([component], { type: "text/plain;charset=utf-8" }),
         missingFonts,
+        warnings: linkedSizeWarnings(scene, layer, context?.linkedComponents),
       };
     }
 

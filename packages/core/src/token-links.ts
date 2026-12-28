@@ -322,6 +322,7 @@ export function followThemeTokens(
   layer: Layer,
   tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
   mode: ThemeModeId | null,
+  keepMissing = false,
   svgGroups?: ReadonlySet<LayerId>,
 ): Layer {
   let next = layer;
@@ -332,6 +333,8 @@ export function followThemeTokens(
 
     if (id === undefined) continue;
     const token = tokens.get(id);
+
+    if (keepMissing && token === undefined) continue;
 
     if (
       token?.kind !== tokenBindingKind[property] ||
@@ -465,7 +468,7 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
             result = detachTokenBinding(result, key);
         }
 
-        result = followThemeTokens(result, typed, mode, svgGroups);
+        result = followThemeTokens(result, typed, mode, false, svgGroups);
       }
 
       return result;
@@ -529,7 +532,7 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
 
     return result.tokenBindings === undefined
       ? result
-      : followThemeTokens(result, typed, mode, svgGroups);
+      : followThemeTokens(result, typed, mode, true, svgGroups);
   });
 
   return pages === file.pages ? file : { ...file, pages };

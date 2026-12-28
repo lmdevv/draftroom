@@ -150,8 +150,8 @@ import { MIN_SIDEBAR_WIDTH, clampSidebarWidth, maxSidebarWidth } from "./panel-s
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { selectionChrome } from "./selection-chrome.ts";
-import type { Side } from "./fit-frame.ts";
-import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
+import { holdsInstanceParts, type Side } from "./fit-frame.ts";
+import { canResize, resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
 import { sizeEdits } from "./size-edits.ts";
 import { holdFilledStacks } from "./stack-size.ts";
@@ -237,7 +237,7 @@ import {
 import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { parseUrlFragment, type DeepLinkContext, type LinkTarget } from "./deep-link.ts";
-import { session, type OpacityEntry } from "./session.ts";
+import { session, STRUCTURE_NOTICE, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
 import { CommentDeleteDialog } from "./comment-delete-dialog.tsx";
@@ -1506,6 +1506,10 @@ function Editor() {
     const edits = holdFilledStacks(scene, resizeEdits(scene, members, action, side));
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    else if (
+      members.some((layer) => !canResize(scene, layer, action) && holdsInstanceParts(scene, layer))
+    )
+      session.reportNotice(STRUCTURE_NOTICE);
   }
 
   function setSizing(

@@ -49,6 +49,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  ownsAxis,
   activePage,
   editableRoots,
   enclosingInstanceOf,
@@ -2036,6 +2037,19 @@ export function Inspector({
           .flatMap((page) => page.layers)
           .find((node) => node.componentId === instanceRoot.instanceOf);
 
+  const instanceSlot =
+    instanceRoot === undefined || instanceMain === undefined
+      ? undefined
+      : (first.sourceNodeId ?? instanceMain.id);
+
+  const instanceEdits =
+    instanceRoot === undefined || instanceSlot === undefined
+      ? undefined
+      : instanceRoot.overrides?.[instanceSlot];
+
+  const widthOverridden = ownsAxis(instanceEdits, "horizontal");
+  const heightOverridden = ownsAxis(instanceEdits, "vertical");
+
   return (
     <aside className="right" key={id}>
       {instanceRoot !== undefined && instanceMain !== undefined ? (
@@ -2173,6 +2187,7 @@ export function Inspector({
               field="width"
               scene={scene}
               nudge={nudge.steps}
+              overridden={widthOverridden}
               layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
               onPreview={previewSize}
               onCommit={setSize}
@@ -2182,6 +2197,7 @@ export function Inspector({
               field="height"
               scene={scene}
               nudge={nudge.steps}
+              overridden={heightOverridden}
               layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
               onPreview={previewSize}
               onCommit={setSize}
@@ -2189,6 +2205,7 @@ export function Inspector({
             <SelectField
               label="Width sizing"
               value={shownWidth}
+              overridden={widthOverridden}
               options={withFlex(sizingChoices, shownWidth)}
               onChange={(mode) => {
                 if (mode !== "flex") size("widthSizing", mode);
@@ -2197,6 +2214,7 @@ export function Inspector({
             <SelectField
               label="Height sizing"
               value={shownHeight}
+              overridden={heightOverridden}
               options={withFlex(sizingChoices, shownHeight)}
               onChange={(mode) => {
                 if (mode !== "flex") size("heightSizing", mode);
