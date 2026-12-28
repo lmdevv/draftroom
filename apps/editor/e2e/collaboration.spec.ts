@@ -811,6 +811,49 @@ test.describe("multiplayer collaboration and live presence", () => {
     }
   });
 
+  test("selecting and moving hundreds of layers works in a room", async ({ browser }) => {
+    const layers = Array.from({ length: 300 }, (_, index) => ({
+      ...newLayer(LayerId.make("tile-" + String(index)), "Rectangle", {
+        x: (index % 20) * 30,
+        y: Math.floor(index / 20) * 30,
+        width: 20,
+        height: 20,
+      }),
+      name: "Tile " + String(index),
+    }));
+
+    const room = await server.createRoom({
+      design: fromSheet({ version: 1, name: "Tiles", layers }),
+    });
+
+    const token = Redacted.value(room.editorToken);
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+    const errors: string[] = [];
+    pageA.on("pageerror", (error) => errors.push(error.message));
+
+    try {
+      await Promise.all([
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, token, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, token, "Bob", "#e04f5f")),
+      ]);
+
+      await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
+      await expect(pageA.locator('.camera [data-name="Tile 299"]')).toBeAttached();
+      const last = pageB.locator('.camera [data-name="Tile 299"]');
+      const before = await box(last);
+      await pageA.keyboard.press("Control+a");
+      await pageA.keyboard.press("Shift+ArrowRight");
+      await expect.poll(async () => (await box(last)).x - before.x).toBeCloseTo(8, 0);
+      await waitSynced(pageA);
+      expect(errors).toEqual([]);
+    } finally {
+      await Promise.all([ctxA.close(), ctxB.close()]);
+    }
+  });
+
   test("syncs a multi-MiB image edit between two clients", async ({ browser }) => {
     const room = await server.createRoom({ design: starterDoc() });
     const editorToken = Redacted.value(room.editorToken);

@@ -1199,6 +1199,9 @@ export const PeerKind = Schema.Literals(["user", "mcp"]);
 
 export type PeerKind = typeof PeerKind.Type;
 
+/** Most selected layers that others in a room are told about. */
+export const maxSharedSelection = 256;
+
 /** Ephemeral presence payload sent by a client (~30 Hz coalesced). */
 export const PresencePayload = Schema.Struct({
   name: Schema.NonEmptyString.check(Schema.isMaxLength(80)),
@@ -1206,7 +1209,7 @@ export const PresencePayload = Schema.Struct({
   kind: PeerKind,
   pageId: PageId,
   cursor: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
-  selection: Schema.Array(LayerId).check(Schema.isMaxLength(256)),
+  selection: Schema.Array(LayerId).check(Schema.isMaxLength(maxSharedSelection)),
   viewport: Schema.optionalKey(PresenceViewport),
   chat: Schema.optionalKey(Schema.NullOr(CursorChat)),
 });
