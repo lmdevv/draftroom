@@ -48,6 +48,7 @@ import {
 } from "./model.ts";
 import { styleShift } from "./flow-styles.ts";
 import { visibleOutline } from "./outline.ts";
+import { canStyleLayer, isFillEnabled, settleGroupFill, svgGroupIds } from "./svg-group.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import type { DesignFile } from "./pages.ts";
 import { textStrokeOrderOf, visibleStroke } from "./paints.ts";
@@ -944,7 +945,13 @@ const defaultFreeLayout: FrameLayout = {
 };
 
 /** Check that a new override applies to its slot now. Stored overrides may wait for a fitting slot. */
-function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
+function validSlotOverride(
+  target: Layer,
+  value: SlotOverrides,
+  svgGroups: ReadonlySet<LayerId>,
+): boolean {
+  const styled = canStyleLayer(target, svgGroups);
+
   if (
     target.kind !== "Text" &&
     (value.text !== undefined || value.typography !== undefined || value.textStroke !== undefined)
@@ -957,7 +964,7 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
   if (
     value.radius !== undefined &&
     !Predicate.isNumber(value.radius) &&
-    (target.group === true || (target.kind !== "Frame" && target.kind !== "Rectangle"))
+    (!styled || (target.kind !== "Frame" && target.kind !== "Rectangle"))
   )
     return false;
 
@@ -968,7 +975,7 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
     return false;
 
   if (
-    target.group === true &&
+    !styled &&
     (value.fill !== undefined ||
       value.border !== undefined ||
       value.outline !== undefined ||
@@ -1023,7 +1030,7 @@ function normalizedStack(stack: Layer["fillStack"]) {
 function sameFill(a: Layer, b: Layer): boolean {
   return (
     Equal.equals(a.fill, b.fill) &&
-    (a.fillEnabled ?? true) === (b.fillEnabled ?? true) &&
+    isFillEnabled(a) === isFillEnabled(b) &&
     (a.fillOpacity ?? 1) === (b.fillOpacity ?? 1) &&
     (a.fillBlendMode ?? "normal") === (b.fillBlendMode ?? "normal") &&
     a.fillToken === b.fillToken &&
@@ -1643,9 +1650,8 @@ function capture(
   const fill = Struct.pick(node, paints);
 
   if (
-    node.group !== true &&
-    (!Equal.equals(Struct.pick(before, paints), Struct.pick(current, paints)) ||
-      !sameLinks(before, node, ["fillOpacity"]))
+    !Equal.equals(Struct.pick(before, paints), Struct.pick(current, paints)) ||
+    !sameLinks(before, node, ["fillOpacity"])
   ) {
     const inherited =
       source !== undefined && sameLinks(node, source, ["fillOpacity"]) && sameFill(own, source);
@@ -1683,7 +1689,7 @@ function capture(
         : { ...result, exports: node.exports ?? [] };
   }
 
-  if (node.group !== true && !Equal.equals(before.border, current.border)) {
+  if (!Equal.equals(before.border, current.border)) {
     result =
       source !== undefined && sameBorder(own.border, source.border)
         ? Struct.omit(result, ["border"])
@@ -1713,7 +1719,7 @@ function capture(
     );
   }
 
-  if (node.group !== true && !Equal.equals(before.outline, current.outline)) {
+  if (!Equal.equals(before.outline, current.outline)) {
     result =
       source !== undefined && sameOutline(own.outline, source.outline)
         ? Struct.omit(result, ["outline"])
@@ -1721,9 +1727,8 @@ function capture(
   }
 
   if (
-    node.group !== true &&
-    (!Equal.equals(before.shadows ?? [], current.shadows ?? []) ||
-      (before.shadowType ?? "box") !== (node.shadowType ?? "box"))
+    !Equal.equals(before.shadows ?? [], current.shadows ?? []) ||
+    (before.shadowType ?? "box") !== (node.shadowType ?? "box")
   ) {
     result =
       source !== undefined && sameShadows(own, source)
@@ -1737,14 +1742,14 @@ function capture(
           };
   }
 
-  if (node.group !== true && !Equal.equals(before.filters ?? [], node.filters ?? [])) {
+  if (!Equal.equals(before.filters ?? [], node.filters ?? [])) {
     result =
       source !== undefined && Equal.equals(node.filters ?? [], source.filters ?? [])
         ? Struct.omit(result, ["filters"])
         : { ...result, filters: node.filters ?? [] };
   }
 
-  if (node.group !== true && !sameOtherStyles(before, node)) {
+  if (!sameOtherStyles(before, node)) {
     if (source !== undefined && sameOtherStyles(node, source)) {
       result = Struct.omit(result, ["otherStyles"]);
     } else {
@@ -1863,18 +1868,7 @@ const heldFields = [
   "tokenBindings",
 ] as const satisfies readonly (keyof Layer)[];
 
-const heldGroupFields = [
-  "hidden",
-  "opacity",
-  "width",
-  "height",
-  "widthSizing",
-  "heightSizing",
-  "exports",
-  "radius",
-  "numberBindings",
-  "tokenBindings",
-] as const satisfies readonly (keyof Layer)[];
+const heldGroupFields = [...heldFields.filter((field) => field !== "layout"), "drawing" as const];
 
 /**
  * Add the changes made to an independent layer to the overrides it gets when it is linked again.
@@ -1975,8 +1969,12 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   }
 
   // The opacity link belongs to the overridden fill. Without one it would drive the main fill.
-  if (fill && node.group !== true)
-    result = overrideLinks({ ...Struct.omit(result, paints), ...fill }, override, ["fillOpacity"]);
+  if (fill)
+    result = overrideLinks(
+      settleGroupFill(node, { ...Struct.omit(result, paints), ...fill }),
+      override,
+      ["fillOpacity"],
+    );
 
   if (typography && node.kind === "Text")
     result = { ...Struct.omit(result, typeFields), ...typography };
@@ -1996,7 +1994,7 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (exports !== undefined) result = { ...result, exports };
 
-  if (border !== undefined && result.group !== true) {
+  if (border !== undefined) {
     result = border === null ? Struct.omit(result, ["border"]) : { ...result, border };
   }
 
@@ -2004,18 +2002,18 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = textStroke === null ? Struct.omit(result, ["textStroke"]) : { ...result, textStroke };
   }
 
-  const fits = result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle");
+  const fits = result.kind === "Frame" || result.kind === "Rectangle";
 
   if (radius !== undefined && (fits || Predicate.isNumber(radius))) result = { ...result, radius };
 
   if (radius !== undefined || radiusLinks.some((key) => hasLink(override, key)))
     result = overrideLinks(result, override, radiusLinks);
 
-  if (outline !== undefined && result.group !== true) {
+  if (outline !== undefined) {
     result = outline === null ? Struct.omit(result, ["outline"]) : { ...result, outline };
   }
 
-  if (shadows !== undefined && result.group !== true) {
+  if (shadows !== undefined) {
     const withoutShadows = Struct.omit(result, ["shadows", "shadowType"]);
 
     result =
@@ -2024,11 +2022,11 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
         : { ...withoutShadows, shadows: shadows.shadows, shadowType: shadows.shadowType };
   }
 
-  if (filters !== undefined && result.group !== true) {
+  if (filters !== undefined) {
     result = { ...result, filters };
   }
 
-  if (otherStyles !== undefined && result.group !== true) {
+  if (otherStyles !== undefined) {
     const withoutExtra = Struct.omit(result, ["otherStyles", "otherStylesDisabled"]);
 
     if (Object.keys(otherStyles.otherStyles).length === 0) {
@@ -3925,17 +3923,13 @@ function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverride
   const { fill, border, outline, textStroke, shadows, typography, runs } = value;
   let next = value;
 
-  if (fill !== undefined && layer.group !== true && lostFillColorLinks(fill, layer))
+  if (fill !== undefined && lostFillColorLinks(fill, layer))
     next = { ...next, fill: Struct.pick(layer, paints) };
 
-  if (border != null && layer.group !== true && lostBorderColorLinks(border, layer.border))
+  if (border != null && lostBorderColorLinks(border, layer.border))
     next = { ...next, border: layer.border ?? null };
 
-  if (
-    outline?.colorToken !== undefined &&
-    layer.group !== true &&
-    layer.outline?.colorToken !== outline.colorToken
-  )
+  if (outline?.colorToken !== undefined && layer.outline?.colorToken !== outline.colorToken)
     next = { ...next, outline: layer.outline ?? null };
 
   if (
@@ -3945,11 +3939,7 @@ function withoutLostColorLinks(value: SlotOverrides, layer: Layer): SlotOverride
   )
     next = { ...next, textStroke: layer.textStroke ?? null };
 
-  if (
-    shadows !== undefined &&
-    layer.group !== true &&
-    lostShadowColorLinks(shadows.shadows, layer.shadows)
-  )
+  if (shadows !== undefined && lostShadowColorLinks(shadows.shadows, layer.shadows))
     next = {
       ...next,
       shadows: {
@@ -4705,7 +4695,7 @@ function edit(
             ? undefined
             : instanceStructure(branch).find((child) => child.sourceNodeId === slot);
 
-      if (!target || !validSlotOverride(target, value)) return undefined;
+      if (!target || !validSlotOverride(target, value, svgGroupIds(branch ?? []))) return undefined;
       const next = resolve(target, value);
       const variables = new Map(file.numberVariables?.map((variable) => [variable.id, variable]));
       const tokens = new Map(file.themeTokens?.map((token) => [token.id, token.kind]));

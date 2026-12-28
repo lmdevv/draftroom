@@ -1,0 +1,109 @@
+{
+  "version": 2,
+  "name": "Ivory canyon",
+  "activePageId": "canvas",
+  "pages": [
+    {
+      "id": "canvas",
+      "name": "Canvas",
+      "layers": [
+        {
+          "group": true,
+          "pins": null,
+          "overflow": "visible",
+          "id": "b9db3d9c-4632-4cf9-af2a-0b691509f092",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Group",
+          "x": -230,
+          "y": -261,
+          "width": 300,
+          "height": 120,
+          "rotation": 0,
+          "fill": "#ffffff",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Text",
+          "fontSize": 28,
+          "bold": false,
+          "hidden": false,
+          "locked": false
+        },
+        {
+          "fillEnabled": false,
+          "group": true,
+          "overflow": "visible",
+          "id": "054e8b3e-8003-4508-b087-e7e1110fe318",
+          "parent": "b9db3d9c-4632-4cf9-af2a-0b691509f092",
+          "kind": "Frame",
+          "name": "SVG",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 120,
+          "rotation": 0,
+          "fill": "#ffffff",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Text",
+          "fontSize": 28,
+          "bold": false,
+          "hidden": false,
+          "locked": false
+        },
+        {
+          "fillEnabled": false,
+          "border": { "width": 1, "color": "#000000", "placement": "center" },
+          "id": "2f5d6f6d-3905-4a82-a24e-dff34a074925",
+          "parent": "054e8b3e-8003-4508-b087-e7e1110fe318",
+          "path": {
+            "width": 100,
+            "height": 120,
+            "closed": false,
+            "nodes": [
+              { "x": 0, "y": 0 },
+              { "x": 100, "y": 80 },
+              { "x": 20, "y": 120 }
+            ],
+            "lineCap": "butt",
+            "lineJoin": "miter"
+          },
+          "kind": "Path",
+          "name": "Path",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 120,
+          "rotation": 0,
+          "fill": "#9d9bff",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Text",
+          "fontSize": 28,
+          "bold": false,
+          "hidden": false,
+          "locked": false
+        },
+        {
+          "id": "a38779c5-c145-420f-9204-3a769a98986c",
+          "parent": "b9db3d9c-4632-4cf9-af2a-0b691509f092",
+          "kind": "Rectangle",
+          "name": "Rectangle",
+          "x": 200,
+          "y": 0,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#dddddd",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Text",
+          "fontSize": 28,
+          "bold": false,
+          "hidden": false,
+          "locked": false
+        }
+      ]
+    }
+  ]
+}

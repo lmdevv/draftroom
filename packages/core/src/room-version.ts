@@ -29,9 +29,12 @@ export const colorLinkVersion = RoomVersion.make(7);
 export const instanceSizeVersion = RoomVersion.make(8);
 
 /**
- * First version that reads a gap below zero. Version 9 is `feat/svg-panels`, which merges before
- * this one, so keep the number.
+ * First version that understands Fill, Border, Outline, Shadow, Corners, and token bindings on
+ * parent SVG groups (`group: true` frames containing only paths and groups of paths).
  */
+export const svgPanelsVersion = RoomVersion.make(9);
+
+/** First version that reads a gap below zero. */
 export const negativeGapVersion = RoomVersion.make(10);
 
 /**

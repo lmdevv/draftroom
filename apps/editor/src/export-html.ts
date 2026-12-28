@@ -18,6 +18,7 @@ import {
   freePlacement,
   googleFamilyName,
   isBreakpointArtboard,
+  isFillEnabled,
   isGoogleFamily,
   isInstanceContentSlot,
   isOwnContentSlot,
@@ -40,10 +41,11 @@ import {
   gapAttribute,
   leadsOverlap,
   showsOverlap,
+  drawnLayer,
 } from "@draftroom/core";
 import { gapVariable, linkedGap, linkedPadding, writtenGap } from "./code-variables.ts";
 import type { CSSProperties } from "react";
-import { indexScene, type Scene } from "./geometry.ts";
+import { indexScene, type Scene, drawnScene } from "./geometry.ts";
 import {
   embedGoogleFaces,
   trackGoogleExportFace,
@@ -96,7 +98,7 @@ function safeComment(label: string): string {
   return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
 }
 
-/** Collect `root` and its visible descendants in document order for export and asset preparation. */
+/** Collect `root` and its visible descendants, as they are drawn, in document order for export and asset preparation. */
 export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
   const result: Layer[] = [];
   const stack: Layer[] = [root];
@@ -105,7 +107,7 @@ export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
     const current = stack.pop();
 
     if (current === undefined) break;
-    result.push(current);
+    result.push(drawnLayer(current, scene.svgGroups));
     const children = scene.children.get(current.id);
 
     if (children === undefined) continue;
@@ -424,6 +426,7 @@ function applyTsxTokenVars(
   time?: number,
 ): CSSProperties {
   const next: CSSProperties = applyLinkedColorCss(node, styles, shaderSurface(pixelRatio, time));
+
   const tokens = node.tokenBindings;
   const numbers = node.numberBindings;
 
@@ -654,19 +657,14 @@ function render(
       element.setAttribute("data-draftroom-kind", node.kind);
 
       if (hasStack(node)) element.setAttribute("data-draftroom-fills", stackMetadata(node));
-      else if (
-        node.fillEnabled !== false &&
-        !Predicate.isString(node.fill) &&
-        node.fill.kind === "image"
-      )
+      else if (isFillEnabled(node) && !Predicate.isString(node.fill) && node.fill.kind === "image")
         element.setAttribute("data-draftroom-image", imageMetadata(node.fill, node.fillOpacity));
     }
 
     if (
       (target === "html" || target === "jsx" || target === "tsx") &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
       isShaderFill(node.fill)
     )
       element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
@@ -692,8 +690,7 @@ function render(
       !node.path &&
       !text &&
       !hasStack(node) &&
-      node.fillEnabled !== false &&
-      node.group !== true &&
+      isFillEnabled(node) &&
       isShaderFill(node.fill);
 
     if (emitLiveShader && isShaderFill(node.fill))
@@ -1062,15 +1059,18 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
   target: Target,
   options: RenderOptions = {},
 ) {
+  const drawn = drawnScene(scene);
+  const root = "camera" in source ? source : drawnLayer(source, scene.svgGroups);
+
   const skipShaderRaster =
     options.skipAssetPrepare === true ||
     (options.liveShaders === true && (target === "jsx" || target === "tsx"));
 
   if (!skipShaderRaster) {
     const layers =
-      "camera" in source
-        ? Array.from(scene.byId.values()).filter((layer) => !layer.hidden)
-        : collectVisibleSubtree(scene, source);
+      "camera" in root
+        ? Array.from(drawn.byId.values()).filter((layer) => !layer.hidden)
+        : collectVisibleSubtree(drawn, root);
 
     yield* prepareShaderAssets(layers);
   }
@@ -1078,8 +1078,8 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
   return yield* Effect.try({
     try: () =>
       render(
-        scene,
-        source,
+        drawn,
+        root,
         target,
         options.definitions ?? [],
         options.pixelRatio ?? 1,

@@ -13,6 +13,7 @@ import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from 
 import { parseGradientCss } from "./gradient-css.ts";
 import { GridAutoTracks, GridTracks } from "./grid.ts";
 import type { Patch } from "./index.ts";
+import { isFillEnabled } from "./svg-group.ts";
 import { setLayoutAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
   borderStyles,
@@ -828,13 +829,15 @@ function propertyPatch(
   key: StyleProperty,
   value: StyleValue,
   parseColor: (value: string) => ParsedCssColor | undefined,
+  svgGroup = false,
 ): Patch | undefined {
+  const plainGroup = layer.group === true && !svgGroup;
+
   if (key === "color" || key === "backgroundColor") {
-    if ((key === "color") !== (layer.kind === "Text") || layer.group === true) return undefined;
+    if ((key === "color") !== (layer.kind === "Text") || plainGroup) return undefined;
     const fill = parsePaint(value);
 
-    if (fill !== undefined)
-      return layer.fillEnabled === false ? { fill, fillEnabled: true } : { fill };
+    if (fill !== undefined) return !isFillEnabled(layer) ? { fill, fillEnabled: true } : { fill };
 
     if (!Predicate.isString(value)) return undefined;
     const tokenColor = parseColor(value);
@@ -845,7 +848,7 @@ function propertyPatch(
       fill: tokenColor.color,
       fillToken: tokenColor.colorToken,
       ...(tokenColor.opacity < 1 && { fillOpacity: tokenColor.opacity }),
-      ...(layer.fillEnabled === false && { fillEnabled: true }),
+      ...(!isFillEnabled(layer) && { fillEnabled: true }),
     };
   }
 
@@ -1859,7 +1862,9 @@ export function stylePatch(
   styles: Readonly<Record<string, StyleValue>>,
   parseColor: (value: string) => ParsedCssColor | undefined,
   parent?: Layer,
+  svgGroup = false,
 ): Effect.Effect<Patch, InvalidStyle> {
+  const plainGroup = layer.group === true && !svgGroup;
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
@@ -1886,14 +1891,14 @@ export function stylePatch(
     const raw = settledPlacement(property, given, lengths);
 
     if (backgroundImageNames.has(property)) {
-      if (layer.group === true || backgroundImage !== undefined || Predicate.isNumber(raw))
+      if (plainGroup || backgroundImage !== undefined || Predicate.isNumber(raw))
         return Effect.fail(new InvalidStyle({ property }));
       backgroundImage = { property, value: raw };
       continue;
     }
 
     if (backgroundBlendModeNames.has(property)) {
-      if (layer.group === true || backgroundBlendMode !== undefined || Predicate.isNumber(raw))
+      if (plainGroup || backgroundBlendMode !== undefined || Predicate.isNumber(raw))
         return Effect.fail(new InvalidStyle({ property }));
       backgroundBlendMode = { property, value: raw };
       continue;
@@ -1905,7 +1910,7 @@ export function stylePatch(
       const isSide = Object.hasOwn(borderSideOf, borderProp);
 
       if (
-        layer.group === true ||
+        plainGroup ||
         layer.kind === "Text" ||
         borderPropsSeen.has(borderProp) ||
         (isSide && layer.kind === "Path") ||
@@ -1935,7 +1940,7 @@ export function stylePatch(
     const outlineProp = outlineProperties.get(property);
 
     if (outlineProp !== undefined) {
-      if (layer.group === true || outlinePropsSeen.has(outlineProp))
+      if (plainGroup || outlinePropsSeen.has(outlineProp))
         return Effect.fail(new InvalidStyle({ property }));
       const current = patch.outline ?? outlineOf(layer.outline);
 
@@ -1998,7 +2003,7 @@ export function stylePatch(
       // A path has no box to outline.
       if (
         parsed === undefined ||
-        layer.group === true ||
+        plainGroup ||
         shadowUpdate.boxShadow !== undefined ||
         (layer.kind === "Path" && parsed.length > 0)
       )
@@ -2010,7 +2015,7 @@ export function stylePatch(
     const filterInput = filterProperties.get(property);
 
     if (filterInput !== undefined) {
-      if (layer.group === true || filterTargetsSeen.has(filterInput.target))
+      if (plainGroup || filterTargetsSeen.has(filterInput.target))
         return Effect.fail(new InvalidStyle({ property }));
       let value = raw;
 
@@ -2044,7 +2049,7 @@ export function stylePatch(
         layer.kind === "Path" ||
         layer.kind === "Ellipse" ||
         layer.kind === "Text" ||
-        layer.group === true ||
+        plainGroup ||
         corners.has("all") ||
         corners.has(corner) ||
         radius === undefined
@@ -2222,7 +2227,7 @@ export function stylePatch(
     if (key === "transform" && Predicate.isString(raw))
       leadingTranslate = splitTransformCss(raw)?.before;
 
-    const change = propertyPatch({ ...layer, ...patch }, key, raw, parseColor);
+    const change = propertyPatch({ ...layer, ...patch }, key, raw, parseColor, svgGroup);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);
@@ -2311,7 +2316,7 @@ export function stylePatch(
       const mode = parsedBlendModes?.[0];
       Object.assign(
         patch,
-        layer.fillEnabled === false ? { fill: parsed, fillEnabled: true } : { fill: parsed },
+        !isFillEnabled(layer) ? { fill: parsed, fillEnabled: true } : { fill: parsed },
       );
 
       if (mode !== undefined) Object.assign(patch, { fillBlendMode: mode });

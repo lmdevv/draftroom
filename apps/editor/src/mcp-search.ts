@@ -3,10 +3,12 @@ import {
   LayerId,
   pageList,
   savedStyles,
+  svgGroupIds,
   tokenValue,
   type ComponentId,
   type DesignFile,
   type Layer,
+  drawnLayer,
 } from "@draftroom/core";
 import { bindingReader } from "./mcp-bindings.ts";
 import { cssFontFamily } from "./typography.ts";
@@ -153,6 +155,7 @@ function searchPage(
 ) {
   const byId = new Map(page.layers.map((item) => [item.id, item]));
   const children = Map.groupBy(page.layers, (item) => item.parent);
+  const svgGroups = svgGroupIds(page.layers);
   const branch = new Set<LayerId>();
   const results: Schema.JsonObject[] = [];
 
@@ -225,7 +228,7 @@ function searchPage(
     const styles =
       query.filters === undefined
         ? []
-        : matchingStyles(query.filters, item, parent, children.get(item.id));
+        : matchingStyles(query.filters, drawnLayer(item, svgGroups), parent, children.get(item.id));
 
     if (styles === undefined) continue;
     const location: string[] = [];

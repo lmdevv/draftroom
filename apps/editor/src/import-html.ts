@@ -1171,8 +1171,8 @@ function parse(
       const path = code ? singlePath(imported) : undefined;
       const painted = placed.fillEnabled !== false;
 
-      // Only a path can hold a background, and only copied code clips one to its outline.
-      if (placed.border !== undefined || (painted && path === undefined)) skipped = true;
+      // Only a path cannot hold a box border; an SVG group keeps its box styles.
+      if (path !== undefined && placed.border !== undefined) skipped = true;
       const { name: _name, fill: _fill, fillEnabled: _enabled, ...place } = placed;
 
       const label =
@@ -1182,13 +1182,28 @@ function parse(
         ...(path === undefined
           ? svgRoot
           : { ...Struct.omit(svgRoot, ["group", "overflow"]), ...path }),
-        ...Struct.omit(place, ["id", "kind", "radius", "fillOpacity", "border", "layout"]),
+        ...Struct.omit(
+          place,
+          path === undefined
+            ? ["id", "kind", "fillOpacity", "layout"]
+            : ["id", "kind", "radius", "fillOpacity", "border", "layout"],
+        ),
         opacity: placed.opacity * svgRoot.opacity,
         hidden: placed.hidden || svgRoot.hidden,
         ...(label.trim() !== "" && { name: label }),
-        ...(painted &&
-          path !== undefined &&
-          Struct.pick(placed, ["fill", "fillEnabled", "fillOpacity", "fillStack", "fillToken"])),
+        ...(painted
+          ? {
+              ...Struct.pick(placed, [
+                "fill",
+                "fillEnabled",
+                "fillOpacity",
+                "fillBlendMode",
+                "fillStack",
+                "fillToken",
+              ]),
+              ...(path === undefined && { fillEnabled: true }),
+            }
+          : path === undefined && { fillEnabled: false }),
       };
 
       layers.push(whole);

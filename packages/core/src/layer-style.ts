@@ -34,6 +34,7 @@ import { edgeVisible, visibleStroke } from "./paints.ts";
 import { formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
 import type { ShaderFill } from "./shaders.ts";
+import { isFillEnabled } from "./svg-group.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
 
@@ -254,7 +255,11 @@ type LayerStyleOptions = {
 
 const noShift = { x: 0, y: 0 };
 
-/** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
+/**
+ * Keep positioning, paint and layout consistent between the stage and standalone HTML.
+ *
+ * @param node - The layer as `drawnLayer` gives it.
+ */
 export function layerStyle(
   node: Layer,
   parent: Layer | undefined,
@@ -334,7 +339,7 @@ export function layerStyle(
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
   const stacked = hasStack(node);
-  const fill = stacked || node.fillEnabled === false || node.group === true ? undefined : node.fill;
+  const fill = stacked || !isFillEnabled(node) ? undefined : node.fill;
 
   const gradient =
     fill !== undefined && isGradient(fill) ? gradientCss(fill, node.fillOpacity) : undefined;
@@ -463,6 +468,8 @@ export type StyleHost = {
  *
  * Centered and outside borders paint on an overlay, so the search reports the painted border
  * instead of the transparent space reserved on the layer.
+ *
+ * @param node - The layer as `drawnLayer` gives it.
  */
 export function savedStyles(
   node: Layer,

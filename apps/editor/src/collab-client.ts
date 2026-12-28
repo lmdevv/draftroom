@@ -14,6 +14,7 @@ import {
   namesItemStyles,
   namesNegativeGap,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   normalizeReplica,
   OperationSeq,
   PageId,
@@ -989,17 +990,19 @@ export class CollabClient {
       from: patch.opId,
       serverVersion,
       warning: cannotShare(
-        namesContentSlots(patch)
-          ? "component slots"
-          : namesItemStyles(patch)
-            ? "margins and other placement styles"
-            : namesNewColorLinks(patch, this.roomWithEdits)
-              ? "color token links"
-              : namesInstanceSizeOverrides(patch)
-                ? "instance size overrides"
-                : namesNegativeGap(patch)
-                  ? "negative gaps"
-                  : "linked shader colors and new shader values",
+        namesSvgGroupStyles(patch, this.roomWithEdits)
+          ? "SVG styles"
+          : namesNegativeGap(patch)
+            ? "negative gaps"
+            : namesInstanceSizeOverrides(patch)
+              ? "instance size overrides"
+              : namesContentSlots(patch)
+                ? "component slots"
+                : namesItemStyles(patch)
+                  ? "margins and other placement styles"
+                  : namesNewColorLinks(patch, this.roomWithEdits)
+                    ? "color token links"
+                    : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

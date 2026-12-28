@@ -224,7 +224,7 @@ function assignThemeTokenProperty(
         ? { ...layer, opacity: opacityFromPercent(value) }
         : undefined;
     case "fillOpacity":
-      return layer.group !== true && Predicate.isNumber(value)
+      return Predicate.isNumber(value)
         ? { ...layer, fillOpacity: opacityFromPercent(value) }
         : undefined;
     case "radius":

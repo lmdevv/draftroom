@@ -1388,7 +1388,7 @@
         "productTest": "apps/editor/e2e/svg-export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Reef checks native XML, rotated geometry, independent radii, clipping, gradients, stroke bounds, hidden layers and reopening. CSS-only artwork uses foreignObject and needs a browser. Reopened strokes can be separate paths. Direct comparison pending."
+      "notes": "Reef checks native XML, rotated geometry, independent radii, clipping, gradients, stroke bounds, hidden layers and reopening. CSS-only artwork uses foreignObject and needs a browser. Reopened strokes can be separate paths. Direct comparison pending. Copy as SVG restores a styled SVG exactly, or names the style that prevents it. See svg-copy.spec.ts."
     },
     {
       "id": "output.css-copy-inspect",
@@ -1710,7 +1710,7 @@
         "productTest": "apps/editor/e2e/svg-import.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending. Partly compared with Paper on 2026-12-27."
+      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending. Partly compared with Paper on 2026-12-27. Drop shadows and a single blur are read when a layer shows them exactly. Other filters are refused. A whole SVG has Fill, Border, Outline, Corners and Shadow panels. See svg-panels.spec.ts, svg-hidden-styles.spec.ts, svg-commands.spec.ts and svg-tools.spec.ts."
     },
     {
       "id": "import.generate-images",

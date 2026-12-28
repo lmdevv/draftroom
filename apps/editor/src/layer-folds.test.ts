@@ -124,7 +124,13 @@ describe("foldLayers", () => {
     children.set(empty.id, []);
     children.set(orphan, [child]);
 
-    const synthetic: Scene = { byId: base.byId, children, scroll: base.scroll };
+    const synthetic: Scene = {
+      byId: base.byId,
+      children,
+      scroll: base.scroll,
+      svgGroups: base.svgGroups,
+    };
+
     const collapsed = foldLayers(new Map(), { kind: "collapse", page: pageA, scene: synthetic });
     assert.deepEqual(collapsed.get(pageA), new Set([real.id]));
   });

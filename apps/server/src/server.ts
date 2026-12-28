@@ -17,12 +17,14 @@ import {
   hasInstanceSizeOverrides,
   hasNegativeGap,
   hasNewColorLinksInReplica,
+  hasSvgGroupStylesInReplica,
   instanceSizeVersion,
   namesContentSlots,
   namesInstanceSizeOverrides,
   namesNegativeGap,
   negativeGapVersion,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   parseRoomVersion,
   patchForOlderApp,
   replicaForOlderApp,
@@ -32,6 +34,7 @@ import {
   ServerMessage,
   ServerSeq,
   shaderLinkVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
   withoutDeletedInstanceSizeOverrides,
@@ -276,6 +279,7 @@ type UpdateReason =
   | "component slots"
   | "color token links"
   | "instance size overrides"
+  | "SVG styles"
   | "negative gaps";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
@@ -490,6 +494,8 @@ function updateReasonForPatch(
   if (version < instanceSizeVersion && namesInstanceSizeOverrides(patch))
     return "instance size overrides";
 
+  if (version < svgPanelsVersion && namesSvgGroupStyles(patch, roomWithPatch)) return "SVG styles";
+
   if (version < negativeGapVersion && namesNegativeGap(patch)) return "negative gaps";
 
   return undefined;
@@ -514,6 +520,8 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
 
   if (version < instanceSizeVersion && hasInstanceSizeOverrides(replica))
     return "instance size overrides";
+
+  if (version < svgPanelsVersion && hasSvgGroupStylesInReplica(replica)) return "SVG styles";
 
   if (version < negativeGapVersion && hasNegativeGap(replica)) return "negative gaps";
 

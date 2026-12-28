@@ -3,6 +3,7 @@ import {
   namesInstanceSizeOverrides,
   namesNegativeGap,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   ROOM_VERSION,
   type PatchOp,
   type Replica,
@@ -65,6 +66,10 @@ export function designChangeKinds(
   }
 
   if (namesNegativeGap({ ops })) return "negative gaps";
+
+  if (namesSvgGroupStyles({ ops }, roomWithEdit)) {
+    return "SVG styles";
+  }
 
   return [...kinds].join(" and ");
 }

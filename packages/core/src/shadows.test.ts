@@ -17,6 +17,8 @@ import {
   writeSheet,
   type Layer,
   type Sheet,
+  drawnLayer,
+  svgGroupIds,
 } from "./index.ts";
 
 type Shadow = NonNullable<Layer["shadows"]>[number];
@@ -81,20 +83,20 @@ it.effect("decodes legacy documents without inserting an empty stack", () =>
   }),
 );
 
-it.effect("rejects a painted group at the document and command boundaries", () =>
+it.effect("keeps the shadows of a group that is no SVG without drawing them", () =>
   Effect.gen(function* () {
     const group = make("group", "Frame", { group: true });
-    const bad = { ...group, shadows: stack };
+    const shaded = { ...group, shadows: stack };
 
-    const edit = commit(sheetOf([group]), {
+    const edited = yield* commit(sheetOf([group]), {
       kind: "change",
       edits: new Map([[group.id, { shadows: stack }]]),
     });
 
-    assert.isTrue(Schema.isSchemaError(yield* Effect.flip(edit)));
-    assert.isTrue(
-      Schema.isSchemaError(yield* Effect.flip(readSheet(JSON.stringify(sheetOf([bad]))))),
-    );
+    assert.deepStrictEqual(edited.layers, [shaded]);
+    const read = yield* readSheet(JSON.stringify(edited));
+    assert.deepStrictEqual(read.layers, [shaded]);
+    assert.isUndefined(drawnLayer(shaded, svgGroupIds(read.layers)).shadows);
   }),
 );
 

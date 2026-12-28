@@ -137,6 +137,8 @@ A copy holds up to 5,000 elements and texts, and a message says what is missing.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
+Select a whole SVG to give it a fill, border, outline, corners and shadows. These styles show while the SVG holds only paths. Add another kind of layer and they hide. They come back when only paths are left.
+
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
 Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. If some of the pictures cannot be read, Draftroom places the others and names the ones it left out. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
@@ -217,7 +219,7 @@ Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, o
 
 Use **Add export** to save a list of exports with a layer. Each row has a format, a size and an optional file suffix. **Export** or Shift+Command+E writes every row of the selected layers. The desktop app asks once for a folder and never replaces a file that is already there.
 
-Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout.
+Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout. An SVG that you copy from Draftroom and paste back keeps its layers and styles. If a style cannot come back, the message names it.
 
 For text, bitmap fills, stacked paints, conic gradients and CSS effects, Draftroom embeds the selection as HTML in the SVG. These files need a viewer that supports `foreignObject` and cannot be reopened as editable vectors.
 

@@ -11,7 +11,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
-import { axis, type Scene } from "./geometry.ts";
+import { axis, type Scene, drawnScene } from "./geometry.ts";
 import { pinLines } from "./pin-lines.ts";
 import { usePreviewedLayer } from "./color-preview.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
@@ -224,7 +224,7 @@ function renderBranch(
  * while following ancestor transforms, borders and scroll offsets. Frames clip only the guides.
  */
 export function SelectionProjection({
-  scene,
+  scene: source,
   selected,
   guided,
   spacingTarget,
@@ -242,6 +242,7 @@ export function SelectionProjection({
   readonly handles: Handles;
   readonly clipped: boolean;
 }): ReactNode {
+  const scene = drawnScene(source);
   const ancestors = new Set<LayerId>();
 
   const targets =

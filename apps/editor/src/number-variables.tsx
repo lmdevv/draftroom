@@ -5,8 +5,10 @@ import {
   lowestGap,
   NumberVariableId,
   type Layer,
+  type LayerId,
   type NumberVariable,
   type NumberProperty,
+  canStyleLayer,
 } from "@draftroom/core";
 import { NumberField, SelectField } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -34,14 +36,17 @@ function propertyNames(layer: Layer): Record<NumberProperty, string> {
 export function NumberVariables({
   layer,
   variables,
+  svgGroups,
 }: {
   layer: Layer;
   variables: readonly NumberVariable[];
+  svgGroups?: ReadonlySet<LayerId>;
 }) {
   const [selected, select] = useState<NumberProperty | undefined>(() =>
     numberProperties.find((key) => layer.numberBindings?.[key] !== undefined),
   );
 
+  if (!canStyleLayer(layer, svgGroups)) return null;
   const names = propertyNames(layer);
 
   const options = numberProperties.flatMap((key) => {

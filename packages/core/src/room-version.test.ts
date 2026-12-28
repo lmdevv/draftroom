@@ -10,6 +10,7 @@ import {
   parseRoomVersion,
   ROOM_VERSION,
   RoomVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
 
@@ -27,7 +28,7 @@ describe("room version", () => {
     assert.strictEqual(CONTENT_SLOTS_ROOM_VERSION, RoomVersion.make(6));
     assert.strictEqual(colorLinkVersion, RoomVersion.make(7));
     assert.strictEqual(instanceSizeVersion, RoomVersion.make(8));
-    // Version 9 belongs to SVG panels.
+    assert.strictEqual(svgPanelsVersion, RoomVersion.make(9));
     assert.strictEqual(negativeGapVersion, RoomVersion.make(10));
     assert.strictEqual(parseRoomVersion("99"), RoomVersion.make(99));
   });

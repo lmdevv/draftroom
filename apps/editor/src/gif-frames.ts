@@ -1,6 +1,6 @@
 import { Predicate, Result } from "effect";
 import { decode } from "effect/encoding/Base64";
-import type { FillPaint, ImageFill, Layer } from "@draftroom/core";
+import { isFillEnabled, type FillPaint, type ImageFill, type Layer } from "@draftroom/core";
 import { encodePngDataUrl } from "./shader-render.ts";
 
 /** One decoded frame of an animated GIF with its start/end presentation interval in milliseconds. */
@@ -463,7 +463,7 @@ function collectLayerGifs(layer: Layer, urls: Set<string>): void {
     }
   };
 
-  if (layer.fillEnabled !== false) checkFill(layer.fill);
+  if (isFillEnabled(layer)) checkFill(layer.fill);
 
   if (layer.fillStack !== undefined) {
     for (const row of layer.fillStack.above) {

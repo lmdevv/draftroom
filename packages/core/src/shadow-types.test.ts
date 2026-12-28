@@ -68,17 +68,15 @@ it.effect("keeps the shadow type and unused spread in documents and copied style
   }),
 );
 
-it.effect("rejects a shadow type on groups and unknown types", () =>
+it.effect("keeps a shadow type on groups and rejects unknown types", () =>
   Effect.gen(function* () {
-    const group = { ...newLayer(LayerId.make("group"), "Frame", box), group: true };
+    const group: Layer = { ...newLayer(LayerId.make("group"), "Frame", box), group: true };
 
-    for (const layer of [
-      { ...group, shadowType: "drop" },
-      { ...dropped, shadowType: "glow" },
-    ]) {
-      const data = JSON.stringify({ ...sheetOf([]), layers: [layer] });
-      assert.isTrue(Schema.isSchemaError(yield* Effect.flip(readSheet(data))));
-    }
+    const kept = yield* readSheet(JSON.stringify(sheetOf([{ ...group, shadowType: "drop" }])));
+    assert.strictEqual(kept.layers[0]?.shadowType, "drop");
+    const glowing = { ...sheetOf([]), layers: [{ ...dropped, shadowType: "glow" }] };
+    const unknown = yield* Effect.flip(readSheet(JSON.stringify(glowing)));
+    assert.isTrue(Schema.isSchemaError(unknown));
   }),
 );
 

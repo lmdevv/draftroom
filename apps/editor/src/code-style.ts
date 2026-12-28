@@ -15,6 +15,7 @@ import {
   hasFlexItemSizing,
   hasStack,
   imageStyle,
+  isFillEnabled,
   isGradient,
   isHollow,
   isShaderFill,
@@ -1430,6 +1431,7 @@ export function buildLayerPresentation(
   const isEllipse = node.kind === "Ellipse";
 
   const cornerVariables = isEllipse ? undefined : linkedCorners(node);
+
   const radiusVariable = isEllipse ? undefined : layerVariable(node, "radius");
 
   if (radiusVariable !== undefined) {
@@ -1487,7 +1489,8 @@ export function buildLayerPresentation(
 
   // Fills
   const stacked = hasStack(node);
-  const fill = stacked || node.fillEnabled === false || node.group === true ? undefined : node.fill;
+
+  const fill = stacked || !isFillEnabled(node) ? undefined : node.fill;
 
   if (stacked) {
     const surface = exportStackSurface(node, shader);

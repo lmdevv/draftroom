@@ -944,6 +944,12 @@ Known gaps: skewed boxes stay straight, repeating gradients become one color and
 
 Tests: [pictures](../apps/editor/e2e/snapshot-pages.spec.ts), [safety](../apps/editor/e2e/snapshot-safety.spec.ts), [clipboard](../apps/editor/e2e/snapshot-clipboard.spec.ts), [sizes](../apps/editor/e2e/snapshot-size.spec.ts), [the extension](../apps/editor/e2e/snapshot-extension.spec.ts), [privacy](../apps/editor/e2e/snapshot-privacy.spec.ts), [cancelling](../apps/editor/e2e/snapshot-cancel.spec.ts), [limits](../apps/editor/e2e/snapshot-limits.spec.ts), [random input](../apps/editor/e2e/snapshot-fuzz.spec.ts) and [the desktop app](../apps/editor/e2e/desktop-snapshot.spec.ts).
 
+## Styles for a whole SVG
+
+An SVG is a group with at least one path and nothing but paths and groups. It has its own fill, border, outline, corners and shadows. Any other group stores these styles without drawing them, and the status line says so when an edit hides them. One rule serves the canvas, exports, code, agents, components and rooms.
+
+Random tests compare rooms, local files and undo, and run the editing commands in a styled and a plain SVG. Older versions refuse files where a group has shadows, separate corners, gradients or `drawing: false`. Next: keep token links in Copy as SVG.
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

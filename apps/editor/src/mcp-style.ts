@@ -49,6 +49,7 @@ export function stylePatch(
   parent?: Layer,
   file?: DesignFile,
   mode: ThemeModeId | null = file?.themeMode ?? null,
+  svgGroup = false,
 ): Effect.Effect<Patch, InvalidStyle> {
-  return patchStyles(layer, styles, makeColorParser(file, mode), parent);
+  return patchStyles(layer, styles, makeColorParser(file, mode), parent, svgGroup);
 }

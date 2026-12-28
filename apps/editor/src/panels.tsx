@@ -2295,11 +2295,15 @@ export function Inspector({
                 onTogglePreview={() => toggleBreakpointPreview(id)}
               />
             ) : null}
-            <NumberVariables layer={first} variables={numberVariables ?? []} />
+            <NumberVariables
+              layer={first}
+              variables={numberVariables ?? []}
+              svgGroups={scene.svgGroups}
+            />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
         ) : null}
-        <CornerControls layers={layers} themeTokens={themeTokens} />
+        <CornerControls layers={layers} themeTokens={themeTokens} svgGroups={scene.svgGroups} />
         <PaintControls
           visibility={<LayerVisibility scene={scene} selection={selection} />}
           design={design}
@@ -2311,6 +2315,7 @@ export function Inspector({
           swap={swap}
           focusLayer={focusLayer}
           rendered={scene.byId}
+          svgGroups={scene.svgGroups}
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
         />

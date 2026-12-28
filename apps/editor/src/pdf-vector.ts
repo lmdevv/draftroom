@@ -5,6 +5,7 @@ import {
   flattenGradientStops,
   formatFilterCss,
   gradientMixOf,
+  isFillEnabled,
   isGradient,
   layerFilterCss,
   toSrgbHex,
@@ -13,12 +14,13 @@ import {
   type ImageFill,
   type Layer,
   type LayerId,
+  drawnLayer,
 } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { desktopPreload } from "./desktop-access.ts";
 import type { IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
 import { standalone } from "./export-html.ts";
-import type { Scene } from "./geometry.ts";
+import { type Scene, drawnScene } from "./geometry.ts";
 import { omitMix } from "./gradients.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
@@ -231,7 +233,7 @@ function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
 }
 
 function hasEmbeddedImage(layer: Layer): boolean {
-  if (layer.fillEnabled !== false && isImageFill(layer.fill)) return true;
+  if (isFillEnabled(layer) && isImageFill(layer.fill)) return true;
 
   if (layer.fillStack === undefined) return false;
 
@@ -250,7 +252,7 @@ async function downsampleLayerImages(
   if (!hasEmbeddedImage(layer)) return layer;
 
   const primary =
-    layer.fillEnabled !== false && isImageFill(layer.fill)
+    isFillEnabled(layer) && isImageFill(layer.fill)
       ? await downsampleImageFill(layer.fill, pageWidth, quality, cache)
       : layer.fill;
 
@@ -290,7 +292,7 @@ function replaceLayersInScene(scene: Scene, root: Layer, updates: ReadonlyMap<La
     );
   }
 
-  const nextScene: Scene = { byId, children, scroll: scene.scroll };
+  const nextScene: Scene = { byId, children, scroll: scene.scroll, svgGroups: scene.svgGroups };
 
   return { scene: nextScene, root: updates.get(root.id) ?? root };
 }
@@ -557,7 +559,7 @@ function buildSceneBehindLayer(
   }
 
   return {
-    scene: { byId, children, scroll: scene.scroll },
+    scene: { byId, children, scroll: scene.scroll, svgGroups: scene.svgGroups },
     root: byId.get(root.id) ?? root,
   };
 }
@@ -810,11 +812,13 @@ export function dropShadowWarningText(layerName: string): string {
 
 /** Render one artboard or layer into a standalone printable HTML page sized to its CSS box. */
 export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* (
-  scene: Scene,
-  layer: Layer,
+  source: Scene,
+  selected: Layer,
   quality: PdfQualityValue,
   resample: boolean = true,
 ) {
+  const scene = drawnScene(source);
+  const layer = drawnLayer(selected, source.svgGroups);
   const bounds = exportBounds(layer, scene);
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);

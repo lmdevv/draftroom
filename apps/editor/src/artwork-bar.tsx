@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -14,6 +15,7 @@ import { Effect, Schema, Predicate } from "effect";
 import { ArrowUp, Ellipsis, KeyRound, WandSparkles, X } from "lucide-react";
 import {
   flowAxis,
+  svgGroupIds,
   type ImageFill,
   type Layer,
   type LayerId,
@@ -173,6 +175,7 @@ export function ArtworkBar({
   const chosenRatio = ratios.includes(ratio) ? ratio : ratios[0];
 
   const active = target !== undefined || !Predicate.isString(tool) ? tool : "create";
+  const svgGroups = useMemo(() => svgGroupIds(sheet.layers), [sheet.layers]);
 
   const removing = active === "cutout";
 
@@ -537,6 +540,7 @@ export function ArtworkBar({
                   colors={active}
                   layer={members.length === 1 ? members[0] : undefined}
                   index={index}
+                  svgGroups={svgGroups}
                 />
               ) : (
                 <form

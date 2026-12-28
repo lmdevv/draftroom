@@ -17,6 +17,7 @@ import { applyTextEdit } from "./rich-text.ts";
 import { settleFlowStyles } from "./flow-styles.ts";
 import { axis, flowAxis } from "./layer-style.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
+import { settleGroupFill } from "./svg-group.ts";
 
 export { randomFileName } from "./file-names.ts";
 
@@ -835,8 +836,13 @@ export {
   itemStylesVersion,
   negativeGapVersion,
   shaderLinkVersion,
+  svgPanelsVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export { drawnLayer, hasGroupStyles } from "./drawn-layer.ts";
+
+export { canStyleLayer, isFillEnabled, svgGroupIds } from "./svg-group.ts";
 
 export {
   changeShaderColor,
@@ -847,7 +853,9 @@ export {
 
 export {
   canReadPatch,
+  hasSvgGroupStylesInReplica,
   namesItemStyles,
+  namesSvgGroupStyles,
   patchForOlderApp,
   patchFromOlderApp,
   replicaForOlderApp,
@@ -1559,7 +1567,7 @@ function followText(layer: Layer, edit: Patch): Patch {
 /** One layer with a change applied, as a `change` command does for each of its layers. */
 export function patchLayer(layer: Layer, patch: Patch): Layer {
   const edit = followText(layer, patch);
-  let next: Layer = { ...detachRemovedFill(layer, edit), ...edit };
+  let next = settleGroupFill(layer, { ...detachRemovedFill(layer, edit), ...edit });
 
   if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
     next = { ...next, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
