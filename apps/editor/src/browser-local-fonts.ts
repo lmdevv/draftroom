@@ -125,6 +125,7 @@ async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
         : trimmed;
 
     const { blob } = entry;
+    const address = 'local("' + escapeCssFontName(sourceName) + '")';
 
     readable.push({
       id: "browser:" + String(listings) + ":" + faceKey + ":" + sourceName,
@@ -132,6 +133,7 @@ async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
       weight: Number(weight),
       italic,
       postScriptName: sourceName,
+      address,
       read: async () => {
         if (blob === undefined) throw new Error("Font data unavailable");
 
@@ -148,7 +150,7 @@ async function loadBrowserLocalFonts(): Promise<BrowserLocalFontResult> {
     }
 
     try {
-      const face = new FontFace(parsed.value, 'local("' + escapeCssFontName(sourceName) + '")', {
+      const face = new FontFace(parsed.value, address, {
         weight,
         style: italic ? "italic" : "normal",
       });

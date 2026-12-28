@@ -139,4 +139,25 @@ describe("thumbnailStore", () => {
       await temp.remove();
     }
   });
+
+  it("leaves a list from a newer version alone and does not call it damaged", async () => {
+    const temp = await fixture();
+    const harbor = inside(temp.root, "Harbor.draftroom");
+    const path = join(temp.root, "thumbnails.json");
+    const newer = JSON.stringify({ version: 2, files: [{ path: harbor, cover: "pier", zoom: 2 }] });
+
+    try {
+      await atomicWrite(path, newer);
+      const store = await open(temp.root);
+      expect(store.problem).toContain("newer version of Draftroom");
+      expect(store.problem).not.toContain("damaged");
+      const failed = await runPromise(Effect.flip(store.choose(harbor, quay)));
+      expect(failed.message).toContain("newer version of Draftroom");
+      expect(store.peek(harbor)).toBe(quay);
+      expect(await readText(path)).toBe(newer);
+      expect((await temp.entries()).filter((name) => name.includes("damaged"))).toEqual([]);
+    } finally {
+      await temp.remove();
+    }
+  });
 });

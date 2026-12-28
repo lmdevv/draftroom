@@ -6,13 +6,17 @@ import {
   typographyOf,
   type DesignFile,
 } from "@draftroom/core";
-import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
-import { buildSfnt, unpackSfnt, readVariableTtf } from "../../desktop/src/ttc-test-fixture.ts";
+import { Effect, Predicate } from "effect";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildSfnt,
+  packWoff,
+  readVariableTtf,
+  unpackSfnt,
+} from "../../desktop/src/ttc-test-fixture.ts";
 import {
   embedLocalFaces,
   missingLocalFonts,
-  neededCharacters,
   setLocalFaces,
   trackLocalFace,
   type LocalFace,
@@ -60,6 +64,49 @@ function embed(
 
   return Effect.runPromise(embedLocalFaces(tracked, destination));
 }
+
+/** Accepts what Chromium accepts in these tests: font files whose table of glyph places is there. */
+class CheckingFontFace {
+  private readonly source: string | Uint8Array;
+
+  constructor(_family: string, source: string | Uint8Array) {
+    this.source = source;
+  }
+
+  load(): Promise<void> {
+    const damaged = Predicate.isString(this.source)
+      ? this.source.includes("gone")
+      : !isWoff(this.source) && unpackSfnt(this.source).tables.get("loca")?.byteLength === 40;
+
+    return damaged ? Promise.reject(new Error("Invalid font data")) : Promise.resolve();
+  }
+}
+
+const isWoff = (bytes: Uint8Array) => Buffer.from(bytes.subarray(0, 3)).toString() === "wOF";
+
+const packed = (sfnt: ArrayBuffer): ArrayBuffer => packWoff(new Uint8Array(sfnt)).buffer;
+
+const damagedFont = () => font((tables) => tables.set("loca", new Uint8Array(40)));
+
+const largeFont = () => font(padded(21));
+
+/** A compressed font whose table with the license is damaged. */
+async function fontWithUnreadableLicense(): Promise<ArrayBuffer> {
+  const bytes = Buffer.from(packed(await font()));
+  const record = bytes.indexOf("OS/2");
+  const start = bytes.readUInt32BE(record + 4);
+  bytes.fill(0xff, start, start + 20);
+
+  return new Uint8Array(bytes).buffer;
+}
+
+beforeEach(() => {
+  vi.stubGlobal("FontFace", CheckingFontFace);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("installed fonts in pictures and files", () => {
   it("reads only the faces that text is drawn with", async () => {
@@ -169,6 +216,50 @@ describe("installed fonts in pictures and files", () => {
     expect((await embed([{ text: "Harbor" }], "picture")).fonts).toHaveLength(1);
   });
 
+  it("reports a font that the browser does not accept, and never calls it included", async () => {
+    const results = await Promise.all(
+      (["picture", "print", "file"] as const).map(async (destination) => {
+        setLocalFaces([face({ read: damagedFont })]);
+
+        return embed([{ text: "Harbor" }], destination);
+      }),
+    );
+
+    for (const result of results) {
+      expect(result.fonts).toEqual([]);
+      expect(result.embedded).toEqual([]);
+      expect(result.missing).toEqual(["Mill (is damaged)"]);
+    }
+  });
+
+  it("follows the license of a compressed font, and leaves it out when that cannot be read", async () => {
+    setLocalFaces([face({ read: async () => packed(await font(license(0x0002))) })]);
+    const locked = await embed([{ text: "Harbor" }], "file");
+    expect(locked.missing).toEqual(["Mill (its license does not allow embedding)"]);
+    expect((await embed([{ text: "Harbor" }], "picture")).fonts).toHaveLength(1);
+
+    setLocalFaces([face({ read: async () => packed(await font(license(0))) })]);
+    expect((await embed([{ text: "Harbor" }], "file")).embedded).toHaveLength(1);
+
+    setLocalFaces([face({ read: fontWithUnreadableLicense })]);
+    const unknown = await embed([{ text: "Harbor" }], "file");
+    expect(unknown.fonts).toEqual([]);
+    expect(unknown.missing).toEqual(["Mill (its license could not be read)"]);
+  });
+
+  it("prints a large font that must stay whole by its address", async () => {
+    setLocalFaces([face({ read: largeFont, address: 'url("/fonts/mill")' })]);
+    const printed = await embed([{ text: "Harbor" }], "print");
+    expect(printed.missing).toEqual([]);
+    expect(printed.fonts[0]?.css).toContain('src: url("/fonts/mill");');
+    // Pictures cannot load anything by address.
+    const picture = await embed([{ text: "Harbor" }], "picture");
+    expect(picture.missing[0]).toMatch(/too large to include/);
+
+    setLocalFaces([face({ read: largeFont, address: 'url("/fonts/gone")' })]);
+    expect((await embed([{ text: "Harbor" }], "print")).missing).toEqual(["Mill (is damaged)"]);
+  });
+
   it("lists the installed fonts that a file uses and this window does not have", () => {
     const layer = newLayer(LayerId.make("title"), "Text", { x: 0, y: 0, width: 10, height: 10 });
 
@@ -187,22 +278,5 @@ describe("installed fonts in pictures and files", () => {
 
     expect(missingLocalFonts(pages, ["local:Mill"])).toEqual(["Harbor"]);
     expect(missingLocalFonts(pages, ["local:Mill", "local:Harbor"])).toEqual([]);
-  });
-});
-
-describe("neededCharacters", () => {
-  // Without these, a subset drew 43 of the 47 fonts on the test machine differently than the whole font.
-  it.each([
-    ["other letter cases", "ß", ["SS"]],
-    ["a letter without one of its two accents", "\u1ebf \u1ed9", ["\u00ea", "\u1ecd", "\u0301"]],
-    ["letters composed from typed accents", "e\u0301", ["\u00e9", "\u00c9"]],
-    ["both parts of the Thai and Lao vowel am", "\u0e33 \u0eb3", ["\u0e4d\u0e32", "\u0ecd\u0eb2"]],
-    ["the first part of Khmer vowels", "\u1780\u17be", ["\u17c1"]],
-    ["joined Arabic letters", "\u0644\u0627", ["\ufefb", "\ufedf"]],
-    ["ready-made Hebrew letters", "\u05e9\u05c1", ["\ufb2a"]],
-  ])("includes %s", (_name, text, expected) => {
-    const characters = neededCharacters(text);
-
-    for (const character of expected.join("")) expect(characters).toContain(character);
   });
 });

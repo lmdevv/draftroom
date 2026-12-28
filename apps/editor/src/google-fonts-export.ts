@@ -112,14 +112,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
   const parts: string[] = [];
 
   for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
-    const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
-    let chunk = "";
-
-    for (const byte of slice) {
-      chunk += String.fromCharCode(byte);
-    }
-
-    parts.push(chunk);
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
   }
 
   return btoa(parts.join(""));

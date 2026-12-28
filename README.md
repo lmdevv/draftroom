@@ -133,7 +133,7 @@ Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appea
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
-Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. If some of the pictures cannot be read, Draftroom places the others and names the ones it left out. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
 
@@ -234,7 +234,7 @@ Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. B
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
-Exports include only the installed fonts and characters they use. HTML and SVG leave out fonts whose license forbids embedding or that are over 4 MB, and the export message says so.
+Exports include only the installed fonts and characters they use. HTML and SVG leave out fonts that are damaged, whose license forbids embedding or cannot be read, or that are over 4 MB, and the export message names them. A PDF can use installed fonts of any size.
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 

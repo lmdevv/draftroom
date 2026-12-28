@@ -15,6 +15,7 @@ import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import {
   arrangeArtwork,
+  failPlaceholder,
   prunePlaceholderBatches,
   removePlaceholderBatch,
   resolvePlaceholders,
@@ -2006,6 +2007,9 @@ function Editor() {
         fresh,
         onMeasure: (index, size) => {
           setUploadPlaceholders((current) => updatePlaceholderSize(current, batchId, index, size));
+        },
+        onFail: (index) => {
+          setUploadPlaceholders((current) => failPlaceholder(current, batchId, index));
         },
       });
 

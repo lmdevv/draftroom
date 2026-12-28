@@ -10,6 +10,7 @@ import { measureImageFile } from "./image-placeholders.ts";
 import {
   Duration,
   Effect,
+  Equal,
   Fiber,
   Option,
   Predicate,
@@ -1024,10 +1025,24 @@ type ImageTarget =
         index: number,
         size: { readonly width: number; readonly height: number },
       ) => void;
+      /** The file at `index` cannot be read, so its place in the row goes to the next one. */
+      onFail?: (index: number) => void;
     }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
-/** Decode the batch before writing. A delayed file read must never land on a different revision. */
+/** Say which files of a batch could not be read, or why when it was the only one. */
+function unreadableImages(failures: readonly { readonly file: string; readonly reason: string }[]) {
+  const [first] = failures;
+
+  return failures.length === 1 && first !== undefined
+    ? first.file + ": " + first.reason
+    : "Could not read " + failures.map(({ file }) => file).join(", ");
+}
+
+/**
+ * Decode the batch before writing. The pictures land on the page they were given to, whatever
+ * another person changed there meanwhile, and never on another page or file.
+ */
 const placeImages = Effect.fn("document.images")(function* (
   files: readonly File[],
   target: ImageTarget,
@@ -1065,7 +1080,9 @@ const placeImages = Effect.fn("document.images")(function* (
     );
   }
 
-  const images = yield* Effect.forEach(files, (file, index) =>
+  const failures: { readonly file: string; readonly reason: string }[] = [];
+
+  const read = yield* Effect.forEach(files, (file, index) =>
     Effect.gen(function* () {
       const name = file.name.replace(/\.[^.]+$/, "") || "Image";
 
@@ -1093,16 +1110,43 @@ const placeImages = Effect.fn("document.images")(function* (
         fill,
         name,
       } as const;
-    }),
+    }).pipe(
+      Effect.catchTags({
+        ImageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
+        SvgImportError: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
+        StorageFailure: ({ reason }) => Effect.succeed({ kind: "failed", reason } as const),
+      }),
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result.kind !== "failed") return;
+          failures.push({ file: file.name, reason: result.reason });
+
+          if (target.kind === "add") target.onFail?.(index);
+        }),
+      ),
+    ),
   );
+
+  const images = read.filter((image) => image.kind !== "failed");
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      if (current.design !== before.design || current.file !== before.file)
+      if (
+        current.file !== before.file ||
+        current.design.activePageId !== before.design.activePageId
+      )
         return yield* new StaleDocument();
       const first = images[0];
 
-      if (!first) return [[], current] as const;
+      if (!first) {
+        const [only] = failures;
+
+        if (only === undefined) return [[], current] as const;
+        const message = files.length === 1 ? only.reason : unreadableImages(failures);
+
+        return [[], { ...current, message }] as const;
+      }
+
       let command: Command;
       let ids: readonly LayerId[];
 
@@ -1113,7 +1157,8 @@ const placeImages = Effect.fn("document.images")(function* (
           first.kind !== "raster" ||
           layers.length !== target.ids.length ||
           layers.some((layer) => layer.group === true) ||
-          images.length !== 1
+          images.length !== 1 ||
+          !sameTargetFills(before.sheet.layers, layers, target.index)
         )
           return yield* new StaleDocument();
 
@@ -1164,10 +1209,29 @@ const placeImages = Effect.fn("document.images")(function* (
         command = { kind: "add", layers };
       }
 
-      return [ids, yield* runCommand(current, command)] as const;
+      const next = yield* runCommand(current, command);
+
+      if (failures.length === 0 || saveRefused(next)) return [ids, next] as const;
+      const placed = next.message === "" ? "" : next.message + " · ";
+
+      return [ids, { ...next, message: placed + unreadableImages(failures) }] as const;
     }),
   );
 });
+
+/** Whether the fills to replace are still the ones the person saw when they chose the picture. */
+function sameTargetFills(before: readonly Layer[], now: readonly Layer[], index: number): boolean {
+  const seen = new Map(before.map((layer) => [layer.id, layer]));
+
+  return now.every((layer) => {
+    const earlier = seen.get(layer.id);
+
+    return (
+      earlier !== undefined &&
+      Equal.equals(paintLayer(earlier, index).fill, paintLayer(layer, index).fill)
+    );
+  });
+}
 
 function withSnapshotOmissions(next: State, omissions: readonly string[]): State {
   if (omissions.length === 0 || next.autosave !== "ready") return next;
@@ -2644,9 +2708,6 @@ export const session = {
       placeImages(files, target).pipe(
         Effect.catchTags({
           StaleDocument: () => report("Document changed. Import the image again."),
-          ImageFailure: (error) => report(error.reason),
-          SvgImportError: (error) => report(error.reason),
-          StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid image. No layers changed."),
         }),
       ),
