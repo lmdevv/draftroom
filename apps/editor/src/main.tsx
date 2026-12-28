@@ -4168,7 +4168,7 @@ function Editor() {
         />
       ) : !viewer && tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => selectTool("Select")} />
-      ) : (
+      ) : interfaceMode !== "full" && interfaceMode !== "minimal" ? null : (
         <DesktopFonts value={desktop?.families ?? browserLocalFamilies}>
           <ReloadLocalFonts
             value={

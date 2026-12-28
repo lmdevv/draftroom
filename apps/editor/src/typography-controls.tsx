@@ -292,6 +292,7 @@ function TypeFields({
           read={read}
           typography={typography}
           fontSize={value.fontSize}
+          previewText={layers === undefined ? undefined : shared(layers, (item) => item.text)}
           capabilities={capabilities}
           change={change}
         />
