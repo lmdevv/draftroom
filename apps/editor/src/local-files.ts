@@ -326,6 +326,7 @@ export function createLocalFiles(storage: () => Storage) {
       updatedAt !== undefined &&
       (file.edited === undefined || Math.abs(updatedAt - file.edited) > editTimeStepMs);
 
+    const layout = needed || recordIsOld ? yield* newLayout(list) : [];
     const facts: Put[] = [];
 
     if (needed || recordIsOld) {
@@ -333,7 +334,7 @@ export function createLocalFiles(storage: () => Storage) {
       const record = own ?? { name: design.name, ...(list.places.get(id) ?? noPlace) };
 
       facts.push(
-        ...(yield* newLayout(list)),
+        ...layout,
         yield* recordPut(id, mergeRecord(before, { ...directory.current, design }, record)),
         last,
       );
@@ -344,6 +345,8 @@ export function createLocalFiles(storage: () => Storage) {
 
     // The edit itself is stored now. Its time can wait for the next one.
     if (!needed) yield* Effect.ignore(write(facts));
+
+    for (const { text: written } of layout) store.keepList(written, list);
 
     if (listed) yield* Effect.ignore(shrinkList());
 
@@ -455,13 +458,10 @@ export function createLocalFiles(storage: () => Storage) {
       );
     }
 
-    yield* write([
-      ...(yield* newLayout(list)),
-      ...folders,
-      ...designs,
-      ...records,
-      lastUsed(current.id),
-    ]);
+    const layout = yield* newLayout(list);
+    yield* write([...layout, ...folders, ...designs, ...records, lastUsed(current.id)]);
+
+    for (const { text } of layout) store.keepList(text, list);
 
     for (const { key, text, design } of designs) store.designs.set(key, text, design);
     yield* Effect.ignore(shrinkList());

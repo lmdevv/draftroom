@@ -391,7 +391,10 @@ export function createStoredFiles(open: () => Storage) {
     return home === null ? undefined : yield* readDesign(home);
   });
 
-  /** Remember a list that was just written, because reading the designs in it takes long. */
+  /**
+   * Remember a list that was just written, because reading the designs in it takes long. If storage
+   * has another one after all, that one is read.
+   */
   function keepList(raw: string, content: ListContent) {
     lastList = listOf(raw, content, { second: true, interrupted: false });
   }

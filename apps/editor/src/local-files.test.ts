@@ -133,17 +133,17 @@ describe("files from an earlier version", () => {
     expect(storage.getItem(homeKey)).toBe(textOf(design("Mine", "m1")));
   });
 
-  it("reads the rest of the old list only once after a file left it", () => {
+  it("never reads a list back that it just wrote", () => {
     const storage = earlier();
     const tab = new Tab(storage, "b");
-    expect(tab.draw("b2")).toBe(true);
-    const list = storage.getItem(listKey);
     const parse = vi.spyOn(JSON, "parse");
+    expect(tab.draw("b2")).toBe(true);
     expect(tab.draw("b3")).toBe(true);
     const texts = parse.mock.calls.map(([text]) => text);
     parse.mockRestore();
-    expect(storage.getItem(listKey)).toBe(list);
-    expect(texts).not.toContain(list);
+    expect(storage.getItem(listKey)).toContain('{"version":2');
+    expect(texts.filter((text) => text.startsWith('{"version":2'))).toEqual([]);
+    expect(stored(storage)).toEqual({ mine: "Mine:m1", b: "B:b1,b2,b3", c: "C:c1" });
   });
 
   it("keeps a new name of a file that has no record yet", () => {
