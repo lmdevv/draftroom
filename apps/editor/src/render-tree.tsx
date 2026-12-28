@@ -7,12 +7,13 @@ import { memo, useContext, useMemo, type ReactNode } from "react";
 import { usePreviewedLayer } from "./color-preview.ts";
 import {
   dropShadows,
+  isHollow,
   isShaderFill,
   typographyOf,
+  visibleStroke,
   type Command,
   type Layer,
   type LayerId,
-  isHollow,
 } from "@draftroom/core";
 import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -118,6 +119,18 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
   return true;
 }
 
+function isTransparentVectorGroup(scene: Scene, node: Layer): boolean {
+  if (node.group !== true || node.fillEnabled !== false || visibleStroke(node.border) !== undefined)
+    return false;
+  const children = scene.children.get(node.id);
+
+  return (
+    children !== undefined &&
+    children.length > 0 &&
+    children.every((child) => child.path !== undefined)
+  );
+}
+
 const LayerBranch = memo(function LayerBranch({
   scene,
   node: saved,
@@ -189,7 +202,8 @@ const LayerBranch = memo(function LayerBranch({
       style={{
         ...paint,
         ...(dropShadows(node).length > 0 && plainArtboard),
-        pointerEvents: node.locked || node.path ? "none" : undefined,
+        pointerEvents:
+          node.locked || node.path || isTransparentVectorGroup(scene, node) ? "none" : undefined,
         fontSize: node.fontSize,
         fontWeight: node.bold ? 800 : 400,
       }}

@@ -880,3 +880,129 @@ test.describe("color fields accept loose text", () => {
     );
   });
 });
+
+test.describe("path editing with P, M, half-pixel snapping, and SVG wrapper", () => {
+  test("wraps a new empty-canvas path in an SVG, edits with P and M without leaving, and snaps to half pixels", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await page.goto("/");
+    await button(page, "New document").click();
+    await page.keyboard.press("Control+0");
+
+    // Draw an open path on empty canvas -> creates an SVG wrapper holding the Path in one undo step.
+    await page.keyboard.press("p");
+    await page.mouse.click(520, 420);
+    await page.mouse.click(620, 420);
+    await page.keyboard.press("Enter");
+
+    const svgGroup = page.locator('[data-name="SVG"][data-group="true"]');
+    const pathLayer = svgGroup.locator('[data-kind="Path"]');
+    await expect(svgGroup).toHaveCount(1);
+    await expect(pathLayer).toHaveCount(1);
+
+    // Undo removes both SVG and Path together; Redo restores them.
+    await page.keyboard.press("Control+z");
+    await expect(svgGroup).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+z");
+    await expect(pathLayer).toHaveCount(1);
+
+    // Enter path edit mode (starts in Move tool), then press P to switch to Pen without leaving.
+    await page.keyboard.press("Enter");
+    const overlay = page.locator(".pen-overlay");
+    await expect(overlay).toHaveAttribute("data-pen-tool", "move");
+    const nodes = page.locator('[data-pen="node"]');
+    await expect(nodes).toHaveCount(2);
+
+    await page.keyboard.press("p");
+    await expect(overlay).toHaveAttribute("data-pen-tool", "pen");
+    await expect(nodes).toHaveCount(2);
+
+    // Continue the open path from the end point by clicking empty canvas.
+    await page.mouse.click(720, 480);
+    await expect(nodes).toHaveCount(3);
+    await expect(overlay).toHaveAttribute("data-pen-tool", "pen");
+
+    // Add a point on the first segment by clicking it in Pen mode.
+    await page.mouse.click(570, 420);
+    await expect(nodes).toHaveCount(4);
+
+    // Drag an interior point in Pen mode to give it smooth curve handles without moving its anchor.
+    const midBox = await nodes.nth(1).boundingBox();
+
+    if (midBox === null) throw new Error("Missing middle node box");
+    const midX = midBox.x + midBox.width / 2;
+    const midY = midBox.y + midBox.height / 2;
+    await page.mouse.move(midX, midY);
+    await page.mouse.down();
+    await page.mouse.move(midX + 24, midY - 18, { steps: 5 });
+    await page.mouse.up();
+    await expect(pathLayer.locator("svg path")).toHaveAttribute("d", /C/);
+    await page.screenshot({ path: info.outputPath("path-edit-pen-mode.png") });
+
+    // Clicking that interior point without dragging removes it in Pen mode.
+    await page.mouse.click(midX, midY);
+    await expect(nodes).toHaveCount(3);
+
+    // Press M to switch back to Move tool without leaving edit mode, and drag a point.
+    await page.keyboard.press("m");
+    await expect(overlay).toHaveAttribute("data-pen-tool", "move");
+    const lastBox = await nodes.nth(2).boundingBox();
+
+    if (lastBox === null) throw new Error("Missing last node box");
+    const lastX = lastBox.x + lastBox.width / 2;
+    const lastY = lastBox.y + lastBox.height / 2;
+    await page.mouse.move(lastX, lastY);
+    await page.mouse.down();
+    await page.mouse.move(lastX + 20, lastY + 10, { steps: 4 });
+    await page.mouse.up();
+
+    const movedBox = await nodes.nth(2).boundingBox();
+
+    if (movedBox === null) throw new Error("Missing moved node box");
+    expect(movedBox.x + movedBox.width / 2).toBeCloseTo(lastX + 20, 1);
+    expect(movedBox.y + movedBox.height / 2).toBeCloseTo(lastY + 10, 1);
+
+    // Zoom in to 200% and verify points snap to half pixels (0.5) when pixel snapping is enabled.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+=");
+    await page.keyboard.press("Control+=");
+    await page.keyboard.press("p");
+    await page.mouse.click(500, 300);
+    await page.mouse.click(541, 300);
+    await page.keyboard.press("Enter");
+
+    const secondPath = page.locator('[data-kind="Path"]').last().locator("svg path");
+    const snappedD = await secondPath.getAttribute("d");
+    expect(snappedD).toMatch(/\.5\b/);
+  });
+
+  test("keeps old standalone Path layers unchanged without wrapping them", async ({ page }) => {
+    const legacy: Sheet = {
+      version: 1,
+      name: "LegacyPath",
+      layers: [
+        {
+          ...newLayer(LayerId.make("old-path"), "Path", { x: 100, y: 100, width: 120, height: 60 }),
+          name: "Legacy",
+          fillEnabled: false,
+          border: { color: "#111111", width: 2, placement: "center" },
+          path: {
+            width: 120,
+            height: 60,
+            closed: false,
+            nodes: [
+              { x: 0, y: 0 },
+              { x: 120, y: 60 },
+            ],
+          },
+        },
+      ],
+    };
+
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, legacy, "legacy-path.json");
+    await expect(page.locator(".camera > [data-id='old-path'][data-kind='Path']")).toHaveCount(1);
+    await expect(page.locator('[data-name="SVG"]')).toHaveCount(0);
+  });
+});

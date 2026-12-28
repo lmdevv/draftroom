@@ -1,5 +1,6 @@
 import { Predicate, Struct } from "effect";
 import { usePen } from "./pen.tsx";
+import { isSvgContainer, svgAt } from "./pen-motion.ts";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
@@ -1232,7 +1233,14 @@ export function Canvas({
             deep || deepSelection || tool !== "Select" ? "deep" : "shallow",
           );
 
-    if (pen.begin(scene, hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null), at, target)) {
+    const hitParent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
+
+    const penParent =
+      tool === "Path" && !isSvgContainer(scene, hitParent)
+        ? (svgAt(scene, doc.layers, at) ?? hitParent)
+        : hitParent;
+
+    if (pen.begin(scene, penParent, at, target)) {
       lastPress.current = null;
       e.preventDefault();
 
