@@ -15,7 +15,7 @@ import {
   isHollow,
 } from "@draftroom/core";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
-import { axis, indexScene, type Scene } from "./geometry.ts";
+import { axis, indexScene, type Scene, drawnScene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { PathArt } from "./path-art.tsx";
 import { session } from "./session.ts";
@@ -333,7 +333,6 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
   const baseStyle = layerStyle(node, parent, {
     hollow: isHollow(node, scene.children.get(node.id)),
     roundRelative: true,
-    svgGroup: scene.svgGroups.has(node.id),
   });
 
   const edge = borderOverlay(node);
@@ -423,7 +422,7 @@ export function BreakpointPreviewStrip({
     >
       {breakpoints.map((breakpoint) => {
         const previewSheet = resizeArtboardToWidth(doc, artboard.id, breakpoint.width);
-        const previewScene = indexScene(previewSheet);
+        const previewScene = drawnScene(indexScene(previewSheet));
         const root = previewScene.byId.get(artboard.id);
 
         if (root === undefined) return null;

@@ -26,6 +26,7 @@ import {
   type Sheet,
   standInSides,
   wrapperStyles,
+  drawnLayer,
 } from "@draftroom/core";
 import { borderInsets, borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
@@ -234,7 +235,7 @@ export function moveRows(
 
 /** How far the strokes of a drawing's paths reach beyond the box around their points. */
 function drawingOutsets(node: Layer, scene: Scene | undefined) {
-  const paths = isDrawing(node, scene?.byId)
+  const paths = isDrawing(node)
     ? (scene?.children.get(node.id) ?? []).filter((child) => !child.hidden)
     : [];
 
@@ -290,7 +291,8 @@ function expandForShadows(
  *
  * @param scene - Holds the paths of a drawing, whose strokes belong to the picture too.
  */
-export function exportBounds(node: Layer, scene?: Scene): Box {
+export function exportBounds(source: Layer, scene?: Scene): Box {
+  const node = scene === undefined ? source : drawnLayer(source, scene.svgGroups);
   const extra = outlineOutset(node.outline);
 
   if (node.path) {
@@ -312,23 +314,20 @@ export function exportBounds(node: Layer, scene?: Scene): Box {
   const baseRight = Math.max(border.right, strokes.right, extra);
   const baseBottom = Math.max(border.bottom, strokes.bottom, extra);
 
-  const includeShadows =
-    node.group === true &&
-    (scene === undefined || scene.svgGroups.has(node.id) || isDrawing(node, scene.byId));
-
-  const painted = includeShadows
-    ? expandForShadows(node, {
-        left: -baseLeft,
-        top: -baseTop,
-        right: node.width + baseRight,
-        bottom: node.height + baseBottom,
-      })
-    : {
-        left: -baseLeft,
-        top: -baseTop,
-        right: node.width + baseRight,
-        bottom: node.height + baseBottom,
-      };
+  const painted =
+    node.group === true
+      ? expandForShadows(node, {
+          left: -baseLeft,
+          top: -baseTop,
+          right: node.width + baseRight,
+          bottom: node.height + baseBottom,
+        })
+      : {
+          left: -baseLeft,
+          top: -baseTop,
+          right: node.width + baseRight,
+          bottom: node.height + baseBottom,
+        };
 
   const top = Math.max(0, -painted.top);
   const right = Math.max(0, painted.right - node.width);

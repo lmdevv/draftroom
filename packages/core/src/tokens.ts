@@ -158,8 +158,8 @@ export function removeOverride<Value, Item extends ModeValue<Value>>(
 }
 
 type TokenTarget<Id extends string, Value> = {
-  readonly accepts: (layer: Layer, svgGroups?: ReadonlySet<LayerId>) => boolean;
-  readonly read: (layer: Layer, svgGroups?: ReadonlySet<LayerId>) => Value | undefined;
+  readonly accepts: (layer: Layer, svgGroups: ReadonlySet<LayerId>) => boolean;
+  readonly read: (layer: Layer) => Value | undefined;
   readonly bound: (layer: Layer) => Id | undefined;
   readonly apply: (layer: Layer, token: Token<Id, Value>) => Layer;
   readonly detach: (layer: Layer) => Layer;
@@ -176,7 +176,6 @@ type TokenFamily<Id extends string, Value> = {
     layer: Layer,
     tokens: ReadonlyMap<Id, Token<Id, Value>>,
     mode: ThemeModeId | null,
-    svgGroups?: ReadonlySet<LayerId>,
   ) => Layer;
   /** Bring along page-level links (such as a page background fill). */
   readonly followPage?: (
@@ -212,7 +211,7 @@ function saveFamily<Id extends string, Value>(
   const before = new Map(family.items.map((item) => [item.id, item]));
   const after = new Map(resolved.map((item) => [item.id, item]));
 
-  const updatedPages = mapPages(file, (layer, mode, svgGroups) => {
+  const updatedPages = mapPages(file, (layer, mode) => {
     let updated = layer;
 
     for (const target of family.targets) {
@@ -227,7 +226,7 @@ function saveFamily<Id extends string, Value>(
         updated = target.apply(updated, { ...token, value: tokenValue(token, mode) });
     }
 
-    return family.follow?.(updated, after, mode, svgGroups) ?? updated;
+    return family.follow?.(updated, after, mode) ?? updated;
   });
 
   const { followPage } = family;
@@ -325,7 +324,7 @@ function updateToken<Id extends string, Value>(
         if (items.some((item) => item.id === command.id))
           return yield* Effect.fail("Token ID already exists.");
 
-        const value = target.read(layer, svgGroups);
+        const value = target.read(layer);
 
         if (value === undefined) return yield* Effect.fail(family.targetError);
         const token = { id: command.id, name: command.name.trim(), value };
@@ -427,7 +426,7 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     items: file.colorTokens ?? [],
     targets: [
       {
-        accepts: (layer, svgGroups) => canStyleLayer(layer, svgGroups),
+        accepts: canStyleLayer,
         read: (layer) => (Predicate.isString(layer.fill) ? layer.fill.toLowerCase() : undefined),
         bound: (layer) => layer.fillToken,
         apply: (layer, token) => ({ ...layer, fill: token.value, fillToken: token.id }),
@@ -438,8 +437,7 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     valid: Schema.is(ColorToken.fields.value),
     save: (colorTokens) =>
       colorTokens.length > 0 ? { ...file, colorTokens } : Struct.omit(file, ["colorTokens"]),
-    follow: (layer, tokens, mode, svgGroups) =>
-      followColorTokens(layer, tokens, mode, undefined, svgGroups),
+    follow: followColorTokens,
     followPage: followPageColorToken,
     targetError: "Select a layer with a solid fill.",
   };
@@ -494,8 +492,9 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
 
 function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, number> {
   return {
-    accepts: (layer, svgGroups) => numberValue(layer, property, svgGroups) !== undefined,
-    read: (layer, svgGroups) => numberValue(layer, property, svgGroups),
+    accepts: (layer, svgGroups) =>
+      canStyleLayer(layer, svgGroups) && numberValue(layer, property) !== undefined,
+    read: (layer) => numberValue(layer, property),
     bound: (layer) => layer.numberBindings?.[property],
     apply: (layer, variable) => {
       const cleaned = property === "height" ? layer : detachTokenBinding(layer, property);
@@ -771,7 +770,10 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
     const target =
       command.kind === "bind" && property === "width" ? endRelativeWidth(layer) : layer;
 
-    if (!canBindTokenProperty(target, property, svgGroups))
+    if (
+      !canBindTokenProperty(target, property) ||
+      (property !== "opacity" && !canStyleLayer(target, svgGroups))
+    )
       return yield* fail("This layer does not support that token binding.");
 
     const current = layer.tokenBindings?.[property];
@@ -795,7 +797,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       )
         return yield* fail("A token with that name already exists.");
 
-      const raw = tokenBindingValue(layer, property, svgGroups);
+      const raw = tokenBindingValue(layer, property);
 
       if (raw === undefined) return yield* fail("This property has no concrete value to save.");
 
@@ -809,7 +811,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       );
 
       if (created === undefined) return yield* fail(invalidValueMessage(kind));
-      const applied = assignTokenValues(layer, new Map([[property, created.value]]), svgGroups);
+      const applied = assignTokenValues(layer, new Map([[property, created.value]]));
 
       if (applied === undefined) return yield* fail("Could not bind token to this layer.");
       next = {
@@ -831,7 +833,6 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       const applied = assignTokenValues(
         target,
         new Map([[property, themeTokenValue(token, mode)]]),
-        svgGroups,
       );
 
       if (applied === undefined) {

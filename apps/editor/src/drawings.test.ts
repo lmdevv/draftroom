@@ -30,7 +30,7 @@ const drawing = {
 
 function path(id: LayerId, x: number, y: number, width: number, height: number): Layer {
   return {
-    ...newLayer(id, "Rectangle", { x, y, width, height }, svgId),
+    ...newLayer(id, "Path", { x, y, width, height }, svgId),
     path: {
       width,
       height,
@@ -253,9 +253,8 @@ describe("filled and bordered pen drawings", () => {
   it("keeps a drawing as a drawing when a fill is enabled, refits, and removes with last path", () => {
     const filled: Layer = { ...drawing, fillEnabled: true, fill: "#e0f2fe" };
     const sheet = sheetOf(filled, path(lineId, 0, 0, 80, 40));
-    const scene = indexScene(sheet);
 
-    expect(isDrawing(filled, scene.byId)).toBe(true);
+    expect(isDrawing(filled)).toBe(true);
 
     // Refits when its path grows.
     const grown = edited(sheet, change(lineId, { x: -10, width: 100 }));

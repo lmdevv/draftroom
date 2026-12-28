@@ -31,6 +31,7 @@ import {
   type Gradient,
   type Layer,
   type Sheet,
+  isFillEnabled,
 } from "./index.ts";
 import { srgbChannelsOf } from "./color.ts";
 
@@ -178,7 +179,7 @@ it.effect(
     }),
 );
 
-it.effect("rejects gradients on groups across commands, files and clipboard", () =>
+it.effect("keeps a gradient on a group across commands, files and clipboard", () =>
   Effect.gen(function* () {
     const empty = sheetOf([]);
     const group = make("group", "Frame", { group: true });
@@ -186,32 +187,33 @@ it.effect("rejects gradients on groups across commands, files and clipboard", ()
     const memberB = make("member-b", "Ellipse");
 
     for (const fill of [linear, radialCircle, conic]) {
-      const badGroup: Layer = { ...group, fill };
+      const painted: Layer = { ...group, fill };
+      const file = JSON.stringify(sheetOf([painted]));
 
-      yield* expectSchemaFailure(commit(empty, { kind: "add", layers: [badGroup] }));
-      yield* expectSchemaFailure(setFill(sheetOf([group]), group.id, fill));
-      yield* expectSchemaFailure(
-        commit(sheetOf([make("frame", "Frame", { fill })]), {
-          kind: "change",
-          edits: new Map([[LayerId.make("frame"), { group: true }]]),
-        }),
-      );
-      yield* expectSchemaFailure(
-        commit(sheetOf([memberA, memberB]), {
-          kind: "wrap",
-          frame: badGroup,
-          members: new Map([
-            [memberA.id, { x: 0, y: 0 }],
-            [memberB.id, { x: 20, y: 20 }],
-          ]),
-        }),
-      );
-      yield* expectSchemaFailure(readSheet(JSON.stringify(sheetOf([badGroup]))));
-      yield* expectSchemaFailure(readDesign(JSON.stringify(sheetOf([badGroup]))));
-      yield* expectSchemaFailure(encodeLayers([badGroup]));
-      yield* expectSchemaFailure(
-        decodeLayers(layerClipboardMarker + "1\n" + JSON.stringify([badGroup])),
-      );
+      const wrapped = yield* commit(sheetOf([memberA, memberB]), {
+        kind: "wrap",
+        frame: painted,
+        members: new Map([
+          [memberA.id, { x: 0, y: 0 }],
+          [memberB.id, { x: 20, y: 20 }],
+        ]),
+      });
+
+      const kept = [
+        ...(yield* commit(empty, { kind: "add", layers: [painted] })).layers,
+        ...(yield* setFill(sheetOf([group]), group.id, fill)).layers,
+        ...wrapped.layers.filter((layer) => layer.id === group.id),
+        ...(yield* readSheet(file)).layers,
+        ...(yield* readDesign(file)).pages[0].layers,
+        ...(yield* decodeLayers(yield* encodeLayers([painted]))),
+      ];
+
+      assert.strictEqual(kept.length, 6);
+
+      for (const layer of kept) {
+        assert.deepStrictEqual(layer.fill, fill);
+        assert.isFalse(isFillEnabled(layer));
+      }
     }
   }),
 );

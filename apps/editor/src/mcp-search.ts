@@ -8,6 +8,7 @@ import {
   type ComponentId,
   type DesignFile,
   type Layer,
+  drawnLayer,
 } from "@draftroom/core";
 import { bindingReader } from "./mcp-bindings.ts";
 import { cssFontFamily } from "./typography.ts";
@@ -111,18 +112,11 @@ function matchingStyles(
   node: Layer,
   parent: Layer | undefined,
   children: readonly Layer[] | undefined,
-  svgGroup: boolean,
 ) {
-  const candidates = savedStyles(
-    node,
-    parent,
-    children,
-    {
-      shader: shaderSurface(),
-      fontFamily: cssFontFamily,
-    },
-    svgGroup,
-  );
+  const candidates = savedStyles(node, parent, children, {
+    shader: shaderSurface(),
+    fontFamily: cssFontFamily,
+  });
 
   const found = new Map<string, string>();
 
@@ -234,13 +228,7 @@ function searchPage(
     const styles =
       query.filters === undefined
         ? []
-        : matchingStyles(
-            query.filters,
-            item,
-            parent,
-            children.get(item.id),
-            svgGroups.has(item.id),
-          );
+        : matchingStyles(query.filters, drawnLayer(item, svgGroups), parent, children.get(item.id));
 
     if (styles === undefined) continue;
     const location: string[] = [];

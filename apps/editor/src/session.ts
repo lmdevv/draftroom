@@ -109,6 +109,7 @@ import {
 } from "@draftroom/core";
 import { saveOpenEdit, saveOpenPageEdit } from "./open-edit.ts";
 import { tokenId } from "./token-id.ts";
+import { hiddenStyles } from "./hidden-styles.ts";
 import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
@@ -620,7 +621,20 @@ function openNewFile(current: State, design: DesignFile) {
   );
 }
 
-function record(
+/** Save an edit as one step of the history. */
+function record(...edit: Parameters<typeof store>) {
+  const [current] = edit;
+
+  return store(...edit).pipe(
+    Effect.map((next) => {
+      const notice = saveRefused(next) ? undefined : hiddenStyles(current.sheet, next.sheet);
+
+      return notice === undefined ? next : { ...next, message: notice };
+    }),
+  );
+}
+
+function store(
   current: State,
   design: DesignFile,
   fileChange = false,

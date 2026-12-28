@@ -3,7 +3,6 @@ import {
   activeOtherStyles,
   axis,
   borderInsets,
-  canStyleLayer,
   contentPerspective,
   edgeVisible,
   expandedCorners,
@@ -41,7 +40,6 @@ import {
   type BorderEdge,
   type FillPaint,
   type Layer,
-  type LayerId,
   type OtherStyles,
   type ShaderSurface,
   type TextRun,
@@ -315,14 +313,11 @@ export function exportStackSurface(node: Layer, shader: ShaderSurface) {
 type Length = number | string;
 
 /** Emit one CSS property from the variables that drive the four corners, or undefined without any. */
-function linkedCorners(
-  { radius, ...node }: Layer,
-  svgGroups?: ReadonlySet<LayerId>,
-): readonly Length[] | undefined {
+function linkedCorners({ radius, ...node }: Layer): readonly Length[] | undefined {
   if (Predicate.isNumber(radius)) return undefined;
 
   const corners = cornerOrder.map(
-    (corner) => layerVariable({ ...node, radius }, corner, svgGroups) ?? radius[corner],
+    (corner) => layerVariable({ ...node, radius }, corner) ?? radius[corner],
   );
 
   return corners.some((corner) => Predicate.isString(corner)) ? corners : undefined;
@@ -1357,11 +1352,9 @@ export function buildLayerPresentation(
   // Border radius (omit 0)
   const isEllipse = node.kind === "Ellipse";
 
-  const cornerVariables = isEllipse ? undefined : linkedCorners(node, context.scene.svgGroups);
+  const cornerVariables = isEllipse ? undefined : linkedCorners(node);
 
-  const radiusVariable = isEllipse
-    ? undefined
-    : layerVariable(node, "radius", context.scene.svgGroups);
+  const radiusVariable = isEllipse ? undefined : layerVariable(node, "radius");
 
   if (radiusVariable !== undefined) {
     if (styleMode === "tailwind") classes.push(twLength("rounded", radiusVariable));
@@ -1419,10 +1412,7 @@ export function buildLayerPresentation(
   // Fills
   const stacked = hasStack(node);
 
-  const fill =
-    stacked || !isFillEnabled(node) || !canStyleLayer(node, context.scene.svgGroups)
-      ? undefined
-      : node.fill;
+  const fill = stacked || !isFillEnabled(node) ? undefined : node.fill;
 
   if (stacked) {
     const surface = exportStackSurface(node, shader);

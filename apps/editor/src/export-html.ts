@@ -13,7 +13,6 @@ import {
 } from "./color-token-css.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
-  canStyleLayer,
   ownsAxis,
   cssDeclarations,
   freePlacement,
@@ -39,9 +38,10 @@ import {
   type Layer,
   type LayerId,
   isHollow,
+  drawnLayer,
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
-import { indexScene, type Scene } from "./geometry.ts";
+import { indexScene, type Scene, drawnScene } from "./geometry.ts";
 import {
   embedGoogleFaces,
   trackGoogleExportFace,
@@ -94,7 +94,7 @@ function safeComment(label: string): string {
   return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
 }
 
-/** Collect `root` and its visible descendants in document order for export and asset preparation. */
+/** Collect `root` and its visible descendants, as they are drawn, in document order for export and asset preparation. */
 export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
   const result: Layer[] = [];
   const stack: Layer[] = [root];
@@ -103,7 +103,7 @@ export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
     const current = stack.pop();
 
     if (current === undefined) break;
-    result.push(current);
+    result.push(drawnLayer(current, scene.svgGroups));
     const children = scene.children.get(current.id);
 
     if (children === undefined) continue;
@@ -420,14 +420,8 @@ function applyTsxTokenVars(
   styles: CSSProperties,
   pixelRatio = 1,
   time?: number,
-  svgGroups?: ReadonlySet<LayerId>,
 ): CSSProperties {
-  const next: CSSProperties = applyLinkedColorCss(
-    node,
-    styles,
-    shaderSurface(pixelRatio, time),
-    svgGroups,
-  );
+  const next: CSSProperties = applyLinkedColorCss(node, styles, shaderSurface(pixelRatio, time));
 
   const tokens = node.tokenBindings;
   const numbers = node.numberBindings;
@@ -650,16 +644,10 @@ function render(
   }
 
   function styleForTarget(node: Layer, properties: CSSProperties): CSSProperties {
-    if (target === "tsx")
-      return applyTsxTokenVars(node, properties, pixelRatio, time, activeScene.svgGroups);
+    if (target === "tsx") return applyTsxTokenVars(node, properties, pixelRatio, time);
 
     if (target === "html")
-      return applyLinkedColorCss(
-        node,
-        properties,
-        shaderSurface(pixelRatio, time),
-        activeScene.svgGroups,
-      );
+      return applyLinkedColorCss(node, properties, shaderSurface(pixelRatio, time));
 
     return properties;
   }
@@ -724,7 +712,6 @@ function render(
       (target === "html" || target === "jsx" || target === "tsx") &&
       !hasStack(node) &&
       isFillEnabled(node) &&
-      canStyleLayer(node, activeScene.svgGroups) &&
       isShaderFill(node.fill)
     )
       element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
@@ -748,7 +735,6 @@ function render(
       !text &&
       !hasStack(node) &&
       isFillEnabled(node) &&
-      canStyleLayer(node, activeScene.svgGroups) &&
       isShaderFill(node.fill);
 
     if (emitLiveShader && isShaderFill(node.fill))
@@ -762,7 +748,6 @@ function render(
       pixelRatio,
       liveShader: emitLiveShader,
       hollow: isHollow(node, activeScene.children.get(node.id)),
-      svgGroup: activeScene.svgGroups.has(node.id),
       roundRelative: target === "image",
       ...(time !== undefined && { time }),
     });
@@ -1114,15 +1099,18 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
   target: Target,
   options: RenderOptions = {},
 ) {
+  const drawn = drawnScene(scene);
+  const root = "camera" in source ? source : drawnLayer(source, scene.svgGroups);
+
   const skipShaderRaster =
     options.skipAssetPrepare === true ||
     (options.liveShaders === true && (target === "jsx" || target === "tsx"));
 
   if (!skipShaderRaster) {
     const layers =
-      "camera" in source
-        ? Array.from(scene.byId.values()).filter((layer) => !layer.hidden)
-        : collectVisibleSubtree(scene, source);
+      "camera" in root
+        ? Array.from(drawn.byId.values()).filter((layer) => !layer.hidden)
+        : collectVisibleSubtree(drawn, root);
 
     yield* prepareShaderAssets(layers);
   }
@@ -1130,8 +1118,8 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
   return yield* Effect.try({
     try: () =>
       render(
-        scene,
-        source,
+        drawn,
+        root,
         target,
         options.definitions ?? [],
         options.pixelRatio ?? 1,

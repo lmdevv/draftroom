@@ -21,13 +21,13 @@ import {
   deleteTokens,
   designToReplica,
   diffReplica,
+  drawnLayer,
   encodeStyles,
   explicitPatch,
   fromSheet,
   hasSvgGroupStylesInReplica,
   isDesign,
   isFillEnabled,
-  isSvgGroup,
   LayerId,
   layerStyle,
   namesSvgGroupStyles,
@@ -172,7 +172,7 @@ function nextOp(client = "alice") {
   return { clientId: ClientId.make(client), seq: OperationSeq.make(seq) };
 }
 
-describe("svgGroupIds and isSvgGroup", () => {
+describe("which groups are SVGs", () => {
   it("identifies groups whose descendants are exclusively paths and nested groups of paths", () => {
     const flatSvg = svgGroup("flat");
     const flatPath = pathLayer("flat-p", flatSvg.id);
@@ -193,6 +193,8 @@ describe("svgGroupIds and isSvgGroup", () => {
 
     const nestedEmptyGroup = svgGroup("with-empty");
     const childEmpty = svgGroup("child-empty", nestedEmptyGroup.id);
+    const emptyInSvg = svgGroup("empty-in-svg", outerSvg.id);
+    const emptyInMixed = svgGroup("empty-in-mixed", mixedGroup.id);
 
     // Intentionally shuffled order (children before parents) to verify order-independence.
     const layers: readonly Layer[] = [
@@ -210,6 +212,8 @@ describe("svgGroupIds and isSvgGroup", () => {
       nestedPlainFrameGroup,
       childEmpty,
       nestedEmptyGroup,
+      emptyInSvg,
+      emptyInMixed,
     ];
 
     const ids = svgGroupIds(layers);
@@ -222,10 +226,8 @@ describe("svgGroupIds and isSvgGroup", () => {
     assert.isFalse(ids.has(nestedEmptyGroup.id));
     assert.isFalse(ids.has(childEmpty.id));
 
-    assert.isTrue(isSvgGroup(flatSvg, layers));
-    assert.isTrue(isSvgGroup(outerSvg, layers));
-    assert.isFalse(isSvgGroup(emptyGroup, layers));
-    assert.isFalse(isSvgGroup(mixedGroup, layers));
+    assert.isFalse(ids.has(emptyInSvg.id));
+    assert.isFalse(ids.has(emptyInMixed.id));
     assert.isTrue(canStyleLayer(flatSvg, ids));
     assert.isFalse(canStyleLayer(mixedGroup, ids));
   });
@@ -306,7 +308,7 @@ describe("legacy files and rooms from main (eb63f17) and 2c4352ae", () => {
         assert.isFalse(isFillEnabled(legacyClip));
         assert.isFalse(isFillEnabled(ordinaryGroup));
 
-        const rootCss = layerStyle(legacyRoot, undefined, noShader, { svgGroup: true });
+        const rootCss = layerStyle(legacyRoot, undefined, noShader);
         assert.isUndefined("backgroundColor" in rootCss ? rootCss.backgroundColor : undefined);
         assert.isUndefined("backgroundImage" in rootCss ? rootCss.backgroundImage : undefined);
 
@@ -314,9 +316,8 @@ describe("legacy files and rooms from main (eb63f17) and 2c4352ae", () => {
         const baseReplica = designToReplica(decoded);
         assert.isFalse(hasSvgGroupStylesInReplica(baseReplica));
 
-        // Even if a saved room from an older version carries leftover replica fields on an ordinary
-        // group (e.g. object radius, numberBindings, placeholder fill, dangling binding), older
-        // apps must NOT be asked to update and normalization must keep stripping them.
+        // Leftover bindings that no older app reads on a group, and a hidden border, ask nobody to
+        // update. Normalization keeps stripping the bindings and keeps the border.
         const ordinaryRecord = baseReplica.layers[ordinaryGroup.id];
         const legacyRecord = baseReplica.layers[legacyRoot.id];
         assert.isDefined(ordinaryRecord);
@@ -331,7 +332,7 @@ describe("legacy files and rooms from main (eb63f17) and 2c4352ae", () => {
               ...ordinaryRecord,
               fields: {
                 ...ordinaryRecord.fields,
-                radius: { topLeft: 4, topRight: 4, bottomRight: 4, bottomLeft: 4 },
+                border: { width: 2, color: "#cc3300", enabled: true },
                 numberBindings: { width: legacyVar },
                 fill: "#ffffff",
               },
@@ -364,11 +365,50 @@ describe("legacy files and rooms from main (eb63f17) and 2c4352ae", () => {
         );
 
         const normLegacy = findLayer(normalized.pages[0].layers, (l) => l.id === legacyRoot.id);
-        assert.strictEqual(normOrdinary.radius, 0);
+        assert.strictEqual(normOrdinary.border?.color, "#cc3300");
         assert.isUndefined(normOrdinary.numberBindings);
         assert.isFalse(isFillEnabled(normLegacy));
       }),
   );
+});
+
+/** A group with a path, and with a rectangle unless it is an SVG. */
+function mixedFile(extra: Partial<Layer>, child: "Rectangle" | "Path" = "Rectangle") {
+  const group = svgGroup("mixed", null, extra);
+  const last = newLayer(id("last"), "Rectangle", box, group.id);
+
+  return designOf([group, pathLayer("glyph", group.id), ...(child === "Path" ? [] : [last])]);
+}
+
+describe("hidden styles and older apps", () => {
+  const older = RoomVersion.make(8);
+
+  it("lets them stay while a border, an outline or a fill that they keep is hidden", () => {
+    for (const extra of [
+      { border: sampleBorder },
+      { outline: sampleOutline },
+      { fill: "#ffeecc", fillEnabled: true },
+    ]) {
+      const room = designToReplica(mixedFile(extra));
+      assert.isFalse(hasSvgGroupStylesInReplica(room));
+
+      // Removing the last other layer makes the style show, and they would draw the SVG without it.
+      const patch = diffReplica(room, mixedFile(extra, "Path"), nextOp());
+      const after = applyPatch(room, patch);
+      assert.isTrue(hasSvgGroupStylesInReplica(after));
+      assert.isFalse(canReadPatch(older, patch, () => after));
+    }
+  });
+
+  it("asks them to update for hidden styles that they would take off", () => {
+    for (const extra of [
+      { shadows: [sampleShadow] },
+      { radius: { topLeft: 1, topRight: 2, bottomRight: 3, bottomLeft: 4 } },
+      { fill: defaultShaderFill("mesh-gradient") },
+      { drawing: false as const },
+    ])
+      assert.isTrue(hasSvgGroupStylesInReplica(designToReplica(mixedFile(extra))));
+  });
 });
 
 describe("SVG group styling, tools, tokens, components, and MCP", () => {
@@ -439,20 +479,15 @@ describe("SVG group styling, tools, tokens, components, and MCP", () => {
         const roundTripped = yield* readDesign(yield* writeDesign(design));
         assert.deepStrictEqual(roundTripped, design);
 
-        // Removing the last path converts the SVG group to an empty ordinary group and strips
-        // SVG-only styles so the resulting sheet stays valid.
+        // A group keeps its styles while they are hidden, and shows them again as an SVG.
         const emptied = yield* commit(sheetOf([root, child]), {
           kind: "remove",
           ids: new Set([child.id]),
         });
 
-        const remaining = emptied.layers[0];
-        assert.isDefined(remaining);
-        assert.isUndefined(remaining.fillStack);
-        assert.isUndefined(remaining.shadows);
-        assert.strictEqual(remaining.radius, 0);
+        assert.deepStrictEqual(emptied.layers, [root]);
+        assert.isFalse(canStyleLayer(root, svgGroupIds(emptied.layers)));
 
-        // Reparenting a Rectangle into a styled SVG group also strips SVG-only styles cleanly.
         const strayRect = newLayer(id("stray"), "Rectangle", box);
 
         const mixed = yield* commit(sheetOf([root, child, strayRect]), {
@@ -461,9 +496,15 @@ describe("SVG group styling, tools, tokens, components, and MCP", () => {
           placements: new Map([[strayRect.id, { x: 0, y: 0, width: 20, height: 20, rotation: 0 }]]),
         });
 
-        const converted = findLayer(mixed.layers, (l) => l.id === root.id);
-        assert.isUndefined(converted.fillStack);
-        assert.strictEqual(converted.radius, 0);
+        assert.deepStrictEqual(
+          findLayer(mixed.layers, (l) => l.id === root.id),
+          root,
+        );
+        assert.isFalse(canStyleLayer(root, svgGroupIds(mixed.layers)));
+
+        const again = yield* commit(mixed, { kind: "remove", ids: new Set([strayRect.id]) });
+        assert.isTrue(canStyleLayer(root, svgGroupIds(again.layers)));
+        assert.strictEqual(drawnLayer(root, svgGroupIds(again.layers)), root);
       }),
   );
 
@@ -577,13 +618,10 @@ describe("SVG group styling, tools, tokens, components, and MCP", () => {
         assert.strictEqual(styledViaMcp.fillEnabled, true);
         assert.strictEqual(styledViaMcp.fill, "#334455");
 
-        const readBack = savedStyles(
-          styledViaMcp,
-          undefined,
-          undefined,
-          { shader: noShader, fontFamily: (name) => name },
-          true,
-        );
+        const readBack = savedStyles(styledViaMcp, undefined, undefined, {
+          shader: noShader,
+          fontFamily: (name) => name,
+        });
 
         assert.strictEqual(readBack.get("background-color"), "#334455");
 

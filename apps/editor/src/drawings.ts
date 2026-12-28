@@ -84,10 +84,9 @@ function fitted(drawing: Layer, paths: readonly Layer[]): readonly Layer[] | und
  */
 export function tidyDrawings(before: Sheet, after: Sheet): Sheet {
   if (before.layers === after.layers) return after;
-  const byId = new Map(after.layers.map((layer) => [layer.id, layer]));
 
   const drawings = after.layers.filter(
-    (layer) => isDrawing(layer, byId) && layer.sourceNodeId === undefined,
+    (layer) => isDrawing(layer) && layer.sourceNodeId === undefined,
   );
 
   if (drawings.length === 0) return after;
@@ -142,7 +141,7 @@ export function staysInDrawing(scene: Scene, path: LayerId, world: Point, zoom: 
   const parent = scene.byId.get(path)?.parent ?? null;
   const drawing = parent === null ? undefined : scene.byId.get(parent);
 
-  if (drawing === undefined || !isDrawing(drawing, scene.byId)) return false;
+  if (drawing === undefined || !isDrawing(drawing)) return false;
   const at = insideParent(scene, drawing.id, world);
 
   const beyond = Math.max(-at.x, at.x - drawing.width, -at.y, at.y - drawing.height);
@@ -152,12 +151,12 @@ export function staysInDrawing(scene: Scene, path: LayerId, world: Point, zoom: 
 
 /** The nearest frame that takes other layers. A drawing holds only its own paths. */
 export function outsideDrawing(scene: Scene, id: LayerId | null): LayerId | null {
-  return ancestry(scene, id).find((frame) => !isDrawing(frame, scene.byId))?.id ?? null;
+  return ancestry(scene, id).find((frame) => !isDrawing(frame))?.id ?? null;
 }
 
 /** The path that Enter opens for a selected drawing. With several, the person chooses one first. */
 export function onlyPath(scene: Scene, drawing: Layer): Layer | undefined {
-  if (!isDrawing(drawing, scene.byId)) return undefined;
+  if (!isDrawing(drawing)) return undefined;
   const [path, second] = (scene.children.get(drawing.id) ?? []).filter((child) => !child.hidden);
 
   return second === undefined && path?.path !== undefined ? path : undefined;
@@ -170,7 +169,7 @@ function takesPaths(scene: Scene, layer: Layer) {
   const children = scene.children.get(layer.id) ?? [];
 
   return (
-    isDrawing(layer, scene.byId) ||
+    isDrawing(layer) ||
     layer.name === "SVG" ||
     scene.svgGroups.has(layer.id) ||
     (children.length > 0 && children.every((child) => child.path !== undefined))

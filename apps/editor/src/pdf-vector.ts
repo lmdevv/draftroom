@@ -14,12 +14,13 @@ import {
   type ImageFill,
   type Layer,
   type LayerId,
+  drawnLayer,
 } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { desktopPreload } from "./desktop-access.ts";
 import type { IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
 import { standalone } from "./export-html.ts";
-import type { Scene } from "./geometry.ts";
+import { type Scene, drawnScene } from "./geometry.ts";
 import { omitMix } from "./gradients.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
@@ -811,11 +812,13 @@ export function dropShadowWarningText(layerName: string): string {
 
 /** Render one artboard or layer into a standalone printable HTML page sized to its CSS box. */
 export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* (
-  scene: Scene,
-  layer: Layer,
+  source: Scene,
+  selected: Layer,
   quality: PdfQualityValue,
   resample: boolean = true,
 ) {
+  const scene = drawnScene(source);
+  const layer = drawnLayer(selected, source.svgGroups);
   const bounds = exportBounds(layer, scene);
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);

@@ -41,6 +41,7 @@ import {
   type LegacyShaderFill,
   type ShaderKind,
   type Sheet,
+  isFillEnabled,
 } from "./index.ts";
 import oldDocument from "./fixtures/shaders-before-presets.json" with { type: "json" };
 
@@ -357,8 +358,11 @@ it.effect("keeps group constraints and backward compatibility with existing fill
       fill: meshFill,
     };
 
-    const invalidGroupSheet = { version: 1, name: "Invalid", layers: [group] };
-    assert.isTrue(yield* Effect.isFailure(readDesign(JSON.stringify(invalidGroupSheet))));
+    // A group that is no SVG keeps a shader without drawing it.
+    const groupSheet = { version: 1, name: "Group", layers: [group] };
+    const kept = yield* readDesign(JSON.stringify(groupSheet));
+    assert.deepStrictEqual(kept.pages[0].layers[0]?.fill, meshFill);
+    assert.isFalse(isFillEnabled(group));
 
     const legacy = {
       version: 1,

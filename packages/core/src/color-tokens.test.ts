@@ -349,12 +349,6 @@ it.effect("preserves legacy files and rejects invalid persisted color token data
           },
         ],
       },
-      // Token on group layer.
-      {
-        ...legacyV2,
-        colorTokens: [legacyToken],
-        pages: [{ ...legacyV2.pages[0], layers: [{ ...group, fillToken: legacyToken.id }] }],
-      },
       // Token on gradient layer.
       {
         ...legacyV2,
@@ -366,5 +360,18 @@ it.effect("preserves legacy files and rejects invalid persisted color token data
     for (const input of invalidInputs) {
       assert.isTrue(yield* Effect.isFailure(readDesign(JSON.stringify(input))));
     }
+
+    // A group keeps its token, also while its fill is hidden.
+    const linkedGroup = { ...group, fill: legacyToken.value, fillToken: legacyToken.id };
+
+    const grouped = yield* readDesign(
+      JSON.stringify({
+        ...legacyV2,
+        colorTokens: [legacyToken],
+        pages: [{ ...legacyV2.pages[0], layers: [linkedGroup] }],
+      }),
+    );
+
+    assert.strictEqual(grouped.pages[0].layers[0]?.fillToken, legacyToken.id);
   }),
 );

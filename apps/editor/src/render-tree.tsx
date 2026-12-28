@@ -6,7 +6,6 @@ import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, useContext, useMemo, type ReactNode } from "react";
 import { usePreviewedLayer } from "./color-preview.ts";
 import {
-  canStyleLayer,
   dropShadows,
   isFillEnabled,
   isHollow,
@@ -19,7 +18,7 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
-import { axis, flowAxis, isDrawing, paddingBox, type Scene } from "./geometry.ts";
+import { axis, flowAxis, isDrawing, paddingBox, type Scene, drawnScene } from "./geometry.ts";
 import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { drawnPlace } from "./flow-insertion.ts";
 import { StillPixelRatio } from "./still-pictures.ts";
@@ -126,7 +125,7 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
 
 function isTransparentVectorGroup(scene: Scene, node: Layer): boolean {
   if (
-    !isDrawing(node, scene.byId) ||
+    !isDrawing(node) ||
     !scene.svgGroups.has(node.id) ||
     visibleStroke(node.border) !== undefined ||
     orderedFills(node).some((row) => row.fillEnabled && row.fillOpacity !== 0)
@@ -162,12 +161,7 @@ const LayerBranch = memo(function LayerBranch({
   const direction = axis(node);
 
   const liveShader =
-    !node.path &&
-    !text &&
-    !hasStack(node) &&
-    isFillEnabled(node) &&
-    canStyleLayer(node, scene.svgGroups) &&
-    isShaderFill(node.fill)
+    !node.path && !text && !hasStack(node) && isFillEnabled(node) && isShaderFill(node.fill)
       ? node.fill
       : undefined;
 
@@ -175,7 +169,6 @@ const LayerBranch = memo(function LayerBranch({
     liveShader: liveShader !== undefined,
     canvas: true,
     hollow: isHollow(node, scene.children.get(node.id)),
-    svgGroup: scene.svgGroups.has(node.id),
     ...(still !== undefined && { pixelRatio: still }),
   });
 
@@ -338,7 +331,8 @@ export function renderTree(
   pending: Command | null,
   visibleRoots?: ReadonlySet<LayerId>,
 ): ReactNode {
-  const ancestors = ancestorFlags(scene, editor, pending);
+  const drawn = drawnScene(scene);
+  const ancestors = ancestorFlags(drawn, editor, pending);
 
-  return renderChildren(scene, parent, editor, pending, ancestors, visibleRoots);
+  return renderChildren(drawn, parent, editor, pending, ancestors, visibleRoots);
 }

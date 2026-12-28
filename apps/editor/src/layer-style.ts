@@ -14,8 +14,6 @@ type LayerStyleOptions = {
   readonly hollow?: boolean;
   /** Round relative percentage dimensions to whole pixels. */
   readonly roundRelative?: boolean;
-  /** Whether this `group: true` layer is an SVG group whose own surface styles paint. */
-  readonly svgGroup?: boolean;
 };
 
 /** Saved layer CSS with shader fills rasterized by this browser. */

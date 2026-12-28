@@ -27,8 +27,8 @@ import {
   releaseRecordOnce,
   shownModes,
 } from "./collab-lost-links.ts";
+import { svgGroupsAmong, svgGroupTokenProperties } from "./svg-group.ts";
 import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
-import { svgGroupIds, svgGroupTokenProperties } from "./svg-group.ts";
 import {
   applyStyleOp,
   captureStyleDelta,
@@ -896,6 +896,7 @@ const layerFieldReaders: LayerFieldReaders = {
   blendMode: (f) =>
     f.blendMode === undefined ? undefined : { field: "blendMode", value: f.blendMode },
   group: (f) => (f.group === undefined ? undefined : { field: "group", value: f.group }),
+  drawing: (f) => (f.drawing === undefined ? undefined : { field: "drawing", value: f.drawing }),
   pins: (f) => (f.pins === undefined ? undefined : { field: "pins", value: f.pins }),
   layout: (f) => (f.layout === undefined ? undefined : { field: "layout", value: f.layout }),
   gridCell: (f) =>
@@ -1037,6 +1038,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, blendMode: set.value };
     case "group":
       return { ...fields, group: set.value };
+    case "drawing":
+      return { ...fields, drawing: set.value };
     case "pins":
       return { ...fields, pins: set.value };
     case "layout":
@@ -1600,11 +1603,7 @@ function overrideFromSet(set: LayerOverrideFieldSet): SlotOverrides | undefined 
 export function shownFills(after: DesignFile, layers: readonly Layer[]): ShownFills {
   let context:
     | {
-        readonly follow: (
-          item: ColorLinkFields,
-          mode: ThemeModeId | null,
-          allowGroup?: boolean,
-        ) => ColorLinkFields;
+        readonly follow: (item: ColorLinkFields, mode: ThemeModeId | null) => ColorLinkFields;
         readonly followOverride: (
           override: SlotOverrides,
           mode: ThemeModeId | null,
@@ -1612,7 +1611,6 @@ export function shownFills(after: DesignFile, layers: readonly Layer[]): ShownFi
         readonly modes: ReadonlyMap<LayerId, ThemeModeId | null>;
         /** The mode of each layer inside an instance, by the ID an override uses for it. */
         readonly slots: ReadonlyMap<string, ThemeModeId | null>;
-        readonly svgGroups: ReadonlySet<LayerId>;
       }
     | undefined;
 
@@ -1635,15 +1633,11 @@ export function shownFills(after: DesignFile, layers: readonly Layer[]): ShownFi
         slots.set(slotKey(instance, layer.sourceNodeId), modes.get(layer.id) ?? null);
     }
 
-    const svgGroups = svgGroupIds(layers);
-
     context = {
-      follow: (item, mode, allowGroup) =>
-        followColorLinkFields(item, tokens, mode, undefined, allowGroup),
+      follow: (item, mode) => followColorLinkFields(item, tokens, mode),
       followOverride: (override, mode) => followOverrideColorTokens(override, tokens, mode),
       modes,
       slots,
-      svgGroups,
     };
 
     return context;
@@ -1652,13 +1646,8 @@ export function shownFills(after: DesignFile, layers: readonly Layer[]): ShownFi
   return {
     onLayer: (record) => {
       if (!hasColorLinks(record.fields)) return record;
-      const { follow, modes, svgGroups } = read();
-
-      const next = follow(
-        record.fields,
-        modes.get(record.id) ?? null,
-        record.fields.group !== true || svgGroups.has(record.id),
-      );
+      const { follow, modes } = read();
+      const next = follow(record.fields, modes.get(record.id) ?? null);
 
       if (next === record.fields) return record;
 
@@ -2102,65 +2091,15 @@ function withLostTokens(replica: Replica): DesignFile {
   return normalizeReplica({ ...replica, colorTokens });
 }
 
-const emptyReplicaSvgGroups: ReadonlySet<LayerId> = new Set();
+const recordFields = (record: LayerRecord) => record.fields;
 
-/** O(N) SVG group detection over alive records in a replica. */
+/** The SVGs among the live layers of a room. */
 export function replicaSvgGroupIds(replica: Replica): ReadonlySet<LayerId> {
-  const byParent = new Map<LayerId, LayerRecord[]>();
-  const groups: LayerRecord[] = [];
+  const live = Object.values(replica.layers).filter(
+    (record) => record.alive && replica.pages[record.pageId]?.alive === true,
+  );
 
-  for (const record of Object.values(replica.layers)) {
-    if (!record.alive || replica.pages[record.pageId]?.alive !== true) continue;
-
-    if (record.fields.kind === "Frame" && record.fields.group === true) groups.push(record);
-
-    if (record.parent !== null) {
-      const parent = replica.layers[record.parent];
-
-      if (parent?.alive === true && parent.pageId === record.pageId) {
-        const siblings = byParent.get(record.parent);
-
-        if (siblings === undefined) byParent.set(record.parent, [record]);
-        else siblings.push(record);
-      }
-    }
-  }
-
-  if (groups.length === 0) return emptyReplicaSvgGroups;
-  const memo = new Map<LayerId, boolean>();
-  const visiting = new Set<LayerId>();
-
-  const check = (id: LayerId): boolean => {
-    const cached = memo.get(id);
-
-    if (cached !== undefined) return cached;
-
-    if (visiting.has(id)) return false;
-    visiting.add(id);
-    const children = byParent.get(id);
-
-    const ok =
-      children !== undefined &&
-      children.length > 0 &&
-      children.every(
-        (child) =>
-          child.fields.kind === "Path" ||
-          (child.fields.kind === "Frame" && child.fields.group === true && check(child.id)),
-      );
-
-    visiting.delete(id);
-    memo.set(id, ok);
-
-    return ok;
-  };
-
-  const result = new Set<LayerId>();
-
-  for (const group of groups) {
-    if (check(group.id)) result.add(group.id);
-  }
-
-  return result;
+  return svgGroupsAmong(live, recordFields);
 }
 
 /**
@@ -2176,13 +2115,7 @@ function endLostLinks(replica: Replica, touched?: ReadonlySet<LayerId>): Replica
       ? Object.values(replica.layers)
       : [...touched].flatMap((id) => replica.layers[id] ?? []);
 
-  const svgGroups = candidates.some((record) => record.fields.group === true)
-    ? replicaSvgGroupIds(replica)
-    : emptyReplicaSvgGroups;
-
-  const linked = candidates.filter((record) =>
-    hasEndedLink(record, ends, svgGroups.has(record.id)),
-  );
+  const linked = candidates.filter((record) => hasEndedLink(record, ends));
 
   const linkedPages = Object.values(replica.pages).filter(
     ({ fill }) => fill?.colorToken !== undefined && ends(fill.colorToken),
@@ -2218,8 +2151,7 @@ function endLostLinks(replica: Replica, touched?: ReadonlySet<LayerId>): Replica
   const modes = design === undefined ? noModes : shownModes(replica, design);
   const layers: Record<LayerId, LayerRecord> = { ...replica.layers };
 
-  for (const record of linked)
-    layers[record.id] = releaseRecordOnce(record, modes, releaseIn, svgGroups.has(record.id));
+  for (const record of linked) layers[record.id] = releaseRecordOnce(record, modes, releaseIn);
 
   if (design !== undefined) {
     for (const [id, overrides] of keptColors(design, lost)) {
@@ -2396,13 +2328,7 @@ export function explicitPatch(before: Replica, patch: SyncPatch): SyncPatch {
  */
 export function settleSavedLinks(replica: Replica): Replica {
   const ends = (id: ColorTokenId) => replica.colorTokens[id]?.alive !== true;
-  const records = Object.values(replica.layers);
-
-  const svgGroups = records.some((record) => record.fields.group === true)
-    ? replicaSvgGroupIds(replica)
-    : emptyReplicaSvgGroups;
-
-  const linked = records.filter((record) => hasEndedLink(record, ends, svgGroups.has(record.id)));
+  const linked = Object.values(replica.layers).filter((record) => hasEndedLink(record, ends));
 
   const linkedPages = Object.values(replica.pages).filter(
     ({ fill }) => fill?.colorToken !== undefined && ends(fill.colorToken),
@@ -2427,11 +2353,8 @@ export function settleSavedLinks(replica: Replica): Replica {
   const pages: Record<PageId, PageRecord> = { ...replica.pages };
 
   for (const record of linked)
-    layers[record.id] = releaseRecord(
-      record,
-      releaseIn(modes.onLayer(record)),
-      (slot) => releaseIn(modes.inSlot(record, slot)),
-      svgGroups.has(record.id),
+    layers[record.id] = releaseRecord(record, releaseIn(modes.onLayer(record)), (slot) =>
+      releaseIn(modes.inSlot(record, slot)),
     );
 
   for (const page of linkedPages) pages[page.id] = releasePageColorLink(page, releaseIn(null));
@@ -3154,6 +3077,7 @@ const nonFrameKeys = [
   "layoutGuides",
   "overflow",
   "group",
+  "drawing",
   "themeMode",
   "breakpoints",
   "activeBreakpoint",
@@ -3179,7 +3103,7 @@ const nonTextKeys = [
   "verticalAlign",
 ] as const;
 
-const svgGroupDisallowedKeys = [
+const groupKeys = [
   "themeMode",
   "breakpoints",
   "activeBreakpoint",
@@ -3193,15 +3117,6 @@ const svgGroupDisallowedKeys = [
   "contentSlotCleared",
   "instanceOf",
   "overrides",
-] as const;
-
-const groupKeys = [
-  "fillToken",
-  "fillBlendMode",
-  "fillStack",
-  "shadows",
-  "shadowType",
-  ...svgGroupDisallowedKeys,
 ] as const;
 
 const nonComponentKeys = [
@@ -3220,7 +3135,6 @@ function sanitizeLayerFields(
   parent: LayerId | null,
   rawFields: LayerFieldsRecord,
   validModeIds: ReadonlySet<ThemeModeId>,
-  isSvgGroup = false,
 ): Layer {
   let layer: Layer = fieldsToLayer(id, parent, rawFields);
 
@@ -3263,38 +3177,21 @@ function sanitizeLayerFields(
   }
 
   if (layer.group === true) {
-    if (isSvgGroup) {
-      layer = omitLayerKeys(layer, svgGroupDisallowedKeys);
+    layer = omitLayerKeys(layer, groupKeys);
 
-      if (layer.tokenBindings !== undefined) {
-        const cleaned: Partial<Record<TokenBindingProperty, ThemeTokenId>> = {};
+    if (layer.tokenBindings !== undefined) {
+      const cleaned = { ...layer.tokenBindings };
 
-        for (const prop of tokenBindingProperties) {
-          if (svgGroupTokenProperties.has(prop) && layer.tokenBindings[prop] !== undefined)
-            cleaned[prop] = layer.tokenBindings[prop];
-        }
+      for (const prop of tokenBindingProperties)
+        if (!svgGroupTokenProperties.has(prop)) delete cleaned[prop];
 
-        layer =
-          Object.keys(cleaned).length === 0
-            ? Struct.omit(layer, ["tokenBindings"])
-            : { ...layer, tokenBindings: cleaned };
-      }
-    } else {
-      layer = omitLayerKeys(layer, groupKeys);
-
-      if (layer.tokenBindings !== undefined) {
-        const opacityBinding = layer.tokenBindings.opacity;
-
-        layer =
-          opacityBinding === undefined
-            ? Struct.omit(layer, ["tokenBindings"])
-            : { ...layer, tokenBindings: { opacity: opacityBinding } };
-      }
-
-      if (!Predicate.isString(layer.fill)) layer = { ...layer, fill: "#000000" };
-
-      if (!Predicate.isNumber(layer.radius)) layer = { ...layer, radius: 0 };
+      layer =
+        Object.keys(cleaned).length === 0
+          ? Struct.omit(layer, ["tokenBindings"])
+          : { ...layer, tokenBindings: cleaned };
     }
+  } else if (layer.drawing !== undefined) {
+    layer = Struct.omit(layer, ["drawing"]);
   }
 
   if (!Predicate.isNumber(layer.radius) && layer.kind !== "Frame" && layer.kind !== "Rectangle") {
@@ -3393,11 +3290,7 @@ function sanitizeLayerFields(
   return layer;
 }
 
-type Sanitized = {
-  readonly layer: Layer;
-  readonly knowsMode: boolean;
-  readonly isSvgGroup: boolean;
-};
+type Sanitized = { readonly layer: Layer; readonly knowsMode: boolean };
 
 const sanitizedLayers = new WeakMap<LayerFieldsRecord, Sanitized>();
 
@@ -3410,22 +3303,16 @@ function layerFromFields(
   parent: LayerId | null,
   fields: LayerFieldsRecord,
   validModeIds: ReadonlySet<ThemeModeId>,
-  isSvgGroup = false,
 ): Layer {
   const { themeMode } = fields;
   const knowsMode = themeMode != null && validModeIds.has(themeMode);
   const known = sanitizedLayers.get(fields);
 
-  if (
-    known?.knowsMode === knowsMode &&
-    known.isSvgGroup === isSvgGroup &&
-    known.layer.id === id &&
-    known.layer.parent === parent
-  )
+  if (known?.knowsMode === knowsMode && known.layer.id === id && known.layer.parent === parent)
     return known.layer;
 
-  const layer = sanitizeLayerFields(id, parent, fields, validModeIds, isSvgGroup);
-  sanitizedLayers.set(fields, { layer, knowsMode, isSvgGroup });
+  const layer = sanitizeLayerFields(id, parent, fields, validModeIds);
+  sanitizedLayers.set(fields, { layer, knowsMode });
 
   return layer;
 }
@@ -3784,11 +3671,7 @@ function variantSignature(main: Layer, frame: Layer): string {
     .join("|");
 }
 
-type Followed = {
-  readonly colors: string;
-  readonly isSvgGroup: boolean;
-  readonly layer: Layer;
-};
+type Followed = { readonly colors: string; readonly layer: Layer };
 
 const followedLayers = new WeakMap<Layer, Followed>();
 
@@ -3803,15 +3686,13 @@ function followOnce(
   tokens: ReadonlyMap<ColorTokenId, ColorToken>,
   mode: ThemeModeId | null,
   colors: string,
-  svgGroups: ReadonlySet<LayerId>,
 ): Layer {
-  const isSvgGroup = layer.group === true && svgGroups.has(layer.id);
   const known = followedLayers.get(layer);
 
-  if (known?.colors === colors && known.isSvgGroup === isSvgGroup) return known.layer;
-  const next = followColorTokens(layer, tokens, mode, undefined, svgGroups);
+  if (known?.colors === colors) return known.layer;
+  const next = followColorTokens(layer, tokens, mode);
 
-  if (next !== layer) followedLayers.set(layer, { colors, isSvgGroup, layer: next });
+  if (next !== layer) followedLayers.set(layer, { colors, layer: next });
 
   return next;
 }
@@ -3860,11 +3741,10 @@ function reconcileAllTokens(
 
   const pages = Arr.map(file.pages, (page) => {
     const modes = layerModes(page.layers, file.themeMode, validModes);
-    const svgGroups = svgGroupIds(page.layers);
 
     const layers = updateLayers(page.layers, (layer) => {
       const mode = modes.get(layer.id) ?? null;
-      let next = followOnce(layer, colors, mode, colorsIn(mode), svgGroups);
+      let next = followOnce(layer, colors, mode, colorsIn(mode));
 
       if (next.typographyToken !== undefined) {
         const token = types.get(next.typographyToken);
@@ -3915,20 +3795,20 @@ function reconcileAllTokens(
 
           if (
             ((prop === "width" || prop === "height") && !canSize(variable)) ||
-            numberValue(next, prop, svgGroups) === undefined
+            numberValue(next, prop) === undefined
           ) {
             continue;
           }
 
           const resolved = tokenValue(variable, mode);
 
-          if (numberValue(next, prop, svgGroups) !== resolved) {
+          if (numberValue(next, prop) !== resolved) {
             next = assignNumber(next, prop, resolved);
           }
 
           const testLayer: Layer = { ...next, numberBindings: { ...kept, [prop]: id } };
 
-          if (validNumberBinding(testLayer, prop, numbers, mode, svgGroups)) {
+          if (validNumberBinding(testLayer, prop, numbers, mode)) {
             kept[prop] = id;
             hasAny = true;
           }
@@ -3951,10 +3831,10 @@ function reconcileAllTokens(
             if (gone !== undefined) goneValues.set(prop, themeTokenValue(gone, mode));
           }
 
-          if (goneValues.size > 0) next = assignTokenValues(next, goneValues, svgGroups) ?? next;
+          if (goneValues.size > 0) next = assignTokenValues(next, goneValues) ?? next;
         }
 
-        next = followThemeTokens(next, typed, mode, false, svgGroups);
+        next = followThemeTokens(next, typed, mode);
       }
 
       return next;
@@ -4281,42 +4161,6 @@ export function normalizeReplica(
 
     for (const siblings of map.values()) siblings.sort(compareByOrderThenId);
 
-    const pageSvgGroups = (() => {
-      const memo = new Map<LayerId, boolean>();
-      const visiting = new Set<LayerId>();
-
-      const check = (rec: LayerRecord): boolean => {
-        if (rec.fields.kind !== "Frame" || rec.fields.group !== true) return false;
-        const cached = memo.get(rec.id);
-
-        if (cached !== undefined) return cached;
-
-        if (visiting.has(rec.id)) return false;
-        visiting.add(rec.id);
-        const kids = map.get(rec.id);
-
-        const ok =
-          kids !== undefined &&
-          kids.length > 0 &&
-          kids.every((child) => child.fields.kind === "Path" || check(child));
-
-        visiting.delete(rec.id);
-        memo.set(rec.id, ok);
-
-        return ok;
-      };
-
-      const result = new Set<LayerId>();
-
-      for (const siblings of map.values()) {
-        for (const rec of siblings) {
-          if (check(rec)) result.add(rec.id);
-        }
-      }
-
-      return result;
-    })();
-
     const ordered: Layer[] = [];
 
     function visit(parent: LayerId | null): void {
@@ -4328,7 +4172,6 @@ export function normalizeReplica(
         // A design does not show that a filled slot counts as emptied once its layers are gone.
         const cachedLayer =
           reuseUnchanged &&
-          rec.fields.group !== true &&
           rec.fields.contentSlotCleared === undefined &&
           previous.replica.layers[rec.id] === rec
             ? previous.layers.get(rec.id)
@@ -4337,7 +4180,7 @@ export function normalizeReplica(
         ordered.push(
           cachedLayer !== undefined && cachedLayer.parent === parent
             ? cachedLayer
-            : layerFromFields(rec.id, parent, rec.fields, validModeIds, pageSvgGroups.has(rec.id)),
+            : layerFromFields(rec.id, parent, rec.fields, validModeIds),
         );
         visit(rec.id);
       }

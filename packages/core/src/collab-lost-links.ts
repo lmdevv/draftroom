@@ -79,9 +79,8 @@ export function releaseRecord(
   record: LayerRecord,
   release: LinkRelease,
   inSlot: (slot: LayerId) => LinkRelease,
-  allowGroup = false,
 ): LayerRecord {
-  const own = releaseColorLinks(record.fields, release, allowGroup);
+  const own = releaseColorLinks(record.fields, release);
 
   const linked: LayerFieldsRecord =
     own === record.fields
@@ -238,7 +237,6 @@ export function releaseRecordOnce(
   record: LayerRecord,
   modes: ShownModes,
   releaseIn: (mode: ThemeModeId | null) => LinkRelease & { readonly colors: string },
-  allowGroup = false,
 ): LayerRecord {
   const own = releaseIn(modes.onLayer(record));
 
@@ -246,15 +244,15 @@ export function releaseRecordOnce(
     (slot) => [slot, releaseIn(modes.inSlot(record, slot))] as const,
   );
 
-  const colors =
-    (allowGroup ? "1\n" : "0\n") +
-    [own, ...slots.map(([, release]) => release)].map((release) => release.colors).join("\n");
+  const colors = [own, ...slots.map(([, release]) => release)]
+    .map((release) => release.colors)
+    .join("\n");
 
   const known = released.get(record);
 
   if (known?.colors === colors) return known.released;
   const inSlots = new Map(slots);
-  const next = releaseRecord(record, own, (slot) => inSlots.get(slot) ?? own, allowGroup);
+  const next = releaseRecord(record, own, (slot) => inSlots.get(slot) ?? own);
   released.set(record, { colors, released: next });
 
   return next;
@@ -264,16 +262,9 @@ type Links = { readonly tokens: ReadonlySet<ColorTokenId>; readonly unreadable: 
 
 const linksOf = new WeakMap<LayerRecord, Links>();
 
-const svgLinksOf = new WeakMap<LayerRecord, Links>();
-
 /** Whether a stored layer has a link that ends. A deletion asks this about every layer. */
-export function hasEndedLink(
-  record: LayerRecord,
-  ends: (token: ColorTokenId) => boolean,
-  allowGroup = false,
-): boolean {
-  const cache = allowGroup ? svgLinksOf : linksOf;
-  let links = cache.get(record);
+export function hasEndedLink(record: LayerRecord, ends: (token: ColorTokenId) => boolean): boolean {
+  let links = linksOf.get(record);
 
   if (links === undefined) {
     const tokens = new Set<ColorTokenId>();
@@ -287,9 +278,9 @@ export function hasEndedLink(
       lastColor: () => undefined,
     };
 
-    const unreadable = releaseRecord(record, release, () => release, allowGroup) !== record;
+    const unreadable = releaseRecord(record, release, () => release) !== record;
     links = { tokens, unreadable };
-    cache.set(record, links);
+    linksOf.set(record, links);
   }
 
   if (links.unreadable) return true;

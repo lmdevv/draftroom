@@ -7,6 +7,7 @@ import {
   type LayerId,
   type NumberVariable,
   type NumberProperty,
+  canStyleLayer,
 } from "@draftroom/core";
 import { NumberField, SelectField } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -44,10 +45,11 @@ export function NumberVariables({
     numberProperties.find((key) => layer.numberBindings?.[key] !== undefined),
   );
 
+  if (!canStyleLayer(layer, svgGroups)) return null;
   const names = propertyNames(layer);
 
   const options = numberProperties.flatMap((key) => {
-    const value = numberValue(layer, key, svgGroups);
+    const value = numberValue(layer, key);
 
     if (value === undefined) return [];
     const linked = layer.numberBindings?.[key] !== undefined;

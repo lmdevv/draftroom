@@ -1918,7 +1918,12 @@ function Editor() {
     }
 
     if (action === "pasteStyles") {
-      if (!members.some((item) => canStyleLayer(item, tree.svgGroups))) return;
+      if (!members.some((item) => canStyleLayer(item, tree.svgGroups))) {
+        session.reportNotice("A group of other layers has no styles to paste over");
+
+        return;
+      }
+
       const text = await session.readStyles();
 
       if (text !== undefined && current()) session.pasteStyles(text, selection);
@@ -2862,7 +2867,7 @@ function Editor() {
     "paste-replace": transferring("replace", chosen),
     duplicate: { run: duplicate, enabled: chosen },
     "copy-styles": transferring("copyStyles", () => selection.size === 1 && styled()),
-    "paste-styles": transferring("pasteStyles", styled),
+    "paste-styles": transferring("pasteStyles", chosen),
     "copy-theme": {
       run: () => {
         void session.copyTheme();

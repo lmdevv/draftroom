@@ -1,8 +1,7 @@
+import { Struct } from "effect";
 import type { Layer, LayerId, NumberProperty, TokenBindingProperty } from "./model.ts";
 
-const emptySvgGroups: ReadonlySet<LayerId> = new Set();
-
-/** Number variables that an SVG group can bind (corners only; layout/size stay frame-only). */
+/** Number variables that a group can bind (corners only; layout and size stay frame-only). */
 export const svgGroupNumberProperties: ReadonlySet<NumberProperty> = new Set([
   "radius",
   "topLeft",
@@ -11,7 +10,7 @@ export const svgGroupNumberProperties: ReadonlySet<NumberProperty> = new Set([
   "bottomLeft",
 ]);
 
-/** Typed theme tokens that an SVG group can bind. */
+/** Typed theme tokens that a group can bind. */
 export const svgGroupTokenProperties: ReadonlySet<TokenBindingProperty> = new Set([
   "opacity",
   "fillOpacity",
@@ -22,111 +21,99 @@ export const svgGroupTokenProperties: ReadonlySet<TokenBindingProperty> = new Se
   "bottomLeft",
 ]);
 
+type TreeItem = {
+  readonly id: LayerId;
+  readonly parent: LayerId | null;
+};
+
 /**
- * Computes the set of all SVG group IDs in `layers` in O(N) time, independent of layer ordering.
- *
- * An SVG group is a `Frame` with `group: true` that has at least one child and whose descendants
- * are exclusively `Path` layers and nested SVG groups, regardless of how the group was created.
+ * The one rule for what counts as an SVG: a group with at least one path in it, and nothing but
+ * paths and groups. A group without layers says nothing either way. The items can have any order.
  */
-export function svgGroupIds(layers: readonly Layer[]): ReadonlySet<LayerId> {
-  const byParent = new Map<LayerId, Layer[]>();
-  const groups: Layer[] = [];
+export function svgGroupsAmong<Item extends TreeItem>(
+  items: Iterable<Item>,
+  fieldsOf: (item: Item) => Pick<Layer, "kind" | "group">,
+): ReadonlySet<LayerId> {
+  const parents = new Map<LayerId, LayerId | null>();
+  const contents: Item[] = [];
 
-  for (const layer of layers) {
-    if (layer.kind === "Frame" && layer.group === true) groups.push(layer);
+  for (const item of items) {
+    const { kind, group } = fieldsOf(item);
 
-    if (layer.parent !== null) {
-      const siblings = byParent.get(layer.parent);
+    if (kind === "Frame" && group === true) parents.set(item.id, item.parent);
+    else if (item.parent !== null) contents.push(item);
+  }
 
-      if (siblings === undefined) byParent.set(layer.parent, [layer]);
-      else siblings.push(layer);
+  const found = new Set<LayerId>();
+
+  if (parents.size === 0) return found;
+  const mixed = new Set<LayerId>();
+
+  for (const item of contents) {
+    const marked = fieldsOf(item).kind === "Path" ? found : mixed;
+    let group = item.parent;
+
+    while (group !== null && parents.has(group) && !marked.has(group)) {
+      marked.add(group);
+      group = parents.get(group) ?? null;
     }
   }
 
-  if (groups.length === 0) return emptySvgGroups;
-  const memo = new Map<LayerId, boolean>();
-  const visiting = new Set<LayerId>();
+  for (const id of mixed) found.delete(id);
 
-  const check = (id: LayerId): boolean => {
-    const cached = memo.get(id);
+  return found;
+}
 
-    if (cached !== undefined) return cached;
+const known = new WeakMap<readonly Layer[], ReadonlySet<LayerId>>();
 
-    if (visiting.has(id)) return false;
-    visiting.add(id);
-    const children = byParent.get(id);
+const ownFields = (layer: Layer) => layer;
 
-    const ok =
-      children !== undefined &&
-      children.length > 0 &&
-      children.every(
-        (child) =>
-          child.kind === "Path" ||
-          (child.kind === "Frame" && child.group === true && check(child.id)),
-      );
+/** The SVGs among the layers of a page. */
+export function svgGroupIds(layers: readonly Layer[]): ReadonlySet<LayerId> {
+  const cached = known.get(layers);
 
-    visiting.delete(id);
-    memo.set(id, ok);
+  if (cached !== undefined) return cached;
+  const groups = svgGroupsAmong(layers, ownFields);
+  known.set(layers, groups);
 
-    return ok;
-  };
-
-  const result = new Set<LayerId>();
-
-  for (const group of groups) {
-    if (check(group.id)) result.add(group.id);
-  }
-
-  return result;
+  return groups;
 }
 
 /**
- * Whether `layer` is an SVG group: a group frame whose content is exclusively paths and nested
- * groups of paths (with at least one path), however it was created.
+ * Whether a layer draws its own Fill, Border, Outline, Shadow and Corners, and shows their panels.
+ * A group does so only as an SVG. Any other group keeps the styles without drawing them.
  */
-export function isSvgGroup(
-  layer: Layer | undefined,
-  source: readonly Layer[] | ReadonlyMap<LayerId | null, readonly Layer[]>,
-): boolean {
-  if (layer?.kind !== "Frame" || layer.group !== true) return false;
-
-  if (!("get" in source)) return svgGroupIds(source).has(layer.id);
-
-  const visited = new Set<LayerId>();
-
-  const onlyVector = (id: LayerId): boolean => {
-    if (visited.has(id)) return false;
-    visited.add(id);
-    const children = source.get(id);
-
-    if (children === undefined || children.length === 0) return false;
-
-    return children.every(
-      (child) =>
-        child.kind === "Path" ||
-        (child.kind === "Frame" && child.group === true && onlyVector(child.id)),
-    );
-  };
-
-  return onlyVector(layer.id);
-}
-
-/** Whether `layer` exposes surface styling (Fill, Border, Outline, Shadow, Corners). */
 export function canStyleLayer(
   layer: Pick<Layer, "id" | "group">,
   svgGroups?: ReadonlySet<LayerId>,
 ): boolean {
-  return layer.group !== true || (svgGroups?.has(layer.id) ?? false);
+  return layer.group !== true || svgGroups?.has(layer.id) === true;
 }
 
 /**
  * Whether `layer`'s primary fill is active.
  *
  * Ordinary layers default to enabled when `fillEnabled` is omitted (`fillEnabled !== false`).
- * Group layers historically left `fillEnabled` omitted while carrying `newLayer`'s placeholder
- * `#ffffff` fill, so an omitted `fillEnabled` on a group means disabled; a group fill is active
- * only when `fillEnabled === true`.
+ * Groups historically left `fillEnabled` omitted while carrying `newLayer`'s placeholder
+ * `#ffffff` fill, so a group fill is active only when `fillEnabled === true`.
  */
 export function isFillEnabled(layer: Pick<Layer, "group" | "fillEnabled">): boolean {
   return layer.group === true ? layer.fillEnabled === true : layer.fillEnabled !== false;
+}
+
+/**
+ * A pen drawing states `fillEnabled`, and other groups leave it out. So a group that is no drawing
+ * says so while it has a fill, or its box would start to follow its paths.
+ */
+export function settleGroupFill(before: Layer, after: Layer): Layer {
+  if (after.group !== true || after.overflow !== "visible") return after;
+
+  if (before.fillEnabled !== undefined && before.drawing !== false) return after;
+
+  if (after.fillEnabled === true)
+    return after.drawing === false ? after : { ...after, drawing: false };
+
+  return after.fillEnabled === undefined && after.drawing === undefined
+    ? after
+    : Struct.omit(after, ["fillEnabled", "drawing"]);
 }

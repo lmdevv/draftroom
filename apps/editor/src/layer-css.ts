@@ -5,7 +5,6 @@ import { applyLinkedBorderOverlayCss, applyLinkedColorCss } from "./color-token-
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
-  canStyleLayer,
   freePlacement,
   isBreakpointArtboard,
   isShaderFill,
@@ -15,10 +14,10 @@ import {
   textWrapCss,
   typeStyleOf,
   type Layer,
-  type LayerId,
   isHollow,
+  drawnLayer,
 } from "@draftroom/core";
-import type { Scene } from "./geometry.ts";
+import { type Scene, drawnScene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { tokenTypeStyle } from "./theme-css.ts";
@@ -140,15 +139,10 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
   return blocks;
 }
 
-function layerProperties(
-  layer: Layer,
-  parent: Layer | undefined,
-  hollow: boolean,
-  svgGroups?: ReadonlySet<LayerId>,
-): CSSProperties {
+function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolean): CSSProperties {
   const base: CSSProperties = {
     boxSizing: "border-box",
-    ...layerStyle(layer, parent, { hollow, svgGroup: svgGroups?.has(layer.id) === true }),
+    ...layerStyle(layer, parent, { hollow }),
   };
 
   if (layer.tokenBindings?.opacity !== undefined && base.opacity === undefined) {
@@ -201,7 +195,7 @@ function layerProperties(
       return layer.kind satisfies never;
   }
 
-  return applyLinkedColorCss(layer, resolved, shaderSurface(), svgGroups);
+  return applyLinkedColorCss(layer, resolved, shaderSurface());
 }
 
 function cssVar(prefix: string, id: string | undefined, fallback: string) {
@@ -325,17 +319,14 @@ const tokenProperties = new Set([
 ]);
 
 /** Serialize one layer into a self-contained CSS rule preserving parent-relative layout and sizing. */
-export function layerCss(scene: Scene, layer: Layer): string {
+export function layerCss(source: Scene, selected: Layer): string {
+  const scene = drawnScene(source);
+  const layer = drawnLayer(selected, source.svgGroups);
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
   const edge = applyLinkedBorderOverlayCss(layer, borderOverlay(layer));
 
-  const properties = layerProperties(
-    layer,
-    parent,
-    isHollow(layer, scene.children.get(layer.id)),
-    scene.svgGroups,
-  );
+  const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
 
   const hasBreakpoints =
     isBreakpointArtboard(layer) && layer.breakpoints !== undefined && layer.breakpoints.length > 0;
@@ -362,13 +353,11 @@ export function layerCss(scene: Scene, layer: Layer): string {
     return "  " + property + ": " + css + ";";
   });
 
-  const shaderComments = !canStyleLayer(layer, scene.svgGroups)
-    ? []
-    : orderedFills(layer).flatMap((row) =>
-        row.fillEnabled && isShaderFill(row.fill)
-          ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
-          : [],
-      );
+  const shaderComments = orderedFills(layer).flatMap((row) =>
+    row.fillEnabled && isShaderFill(row.fill)
+      ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
+      : [],
+  );
 
   const selector = ".layer-" + selectorSlug(layer);
   const rules = [selector + " {", ...shaderComments, ...lines, "}"];

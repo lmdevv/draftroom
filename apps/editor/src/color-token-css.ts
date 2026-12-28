@@ -1,7 +1,6 @@
 import { Predicate } from "effect";
 import type { CSSProperties } from "react";
 import {
-  canStyleLayer,
   colorSpaceOf,
   dropShadows,
   edgeVisible,
@@ -25,7 +24,6 @@ import {
   type FillPaint,
   type Gradient,
   type Layer,
-  type LayerId,
   type ShaderSurface,
   type TextRun,
   type Typography,
@@ -225,11 +223,10 @@ export function applyLinkedColorCss(
   layer: Layer,
   styles: CSSProperties,
   shader: ShaderSurface,
-  svgGroups?: ReadonlySet<LayerId>,
 ): CSSProperties {
   const next: CSSProperties = { ...styles };
 
-  if (isFillEnabled(layer) && canStyleLayer(layer, svgGroups)) {
+  if (isFillEnabled(layer)) {
     if (hasStack(layer)) {
       if (styles.backgroundImage !== undefined) {
         const stacked = linkedStackStyle(layer, shader);

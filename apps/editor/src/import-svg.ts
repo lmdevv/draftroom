@@ -1,7 +1,24 @@
-import { Effect, Schema } from "effect";
-import { newLayer, type Layer, type LayerId, type Point } from "@draftroom/core";
-import { clipBox, localPaint, readFilter, readGradient } from "./svg-definitions.ts";
-import { enclosingBox } from "./hierarchy.ts";
+import { Effect, Predicate, Schema, Struct } from "effect";
+import {
+  newLayer,
+  type Box,
+  type Layer,
+  type LayerId,
+  type Point,
+  type Shadow,
+} from "@draftroom/core";
+import { borderInsets } from "./borders.ts";
+import { indexScene } from "./geometry.ts";
+import { boxAttribute, readOwnLayer, type OwnSvgLayer } from "./svg-box.ts";
+import {
+  clipBox,
+  localPaint,
+  readFilter,
+  readGradient,
+  type ImportedSvgFilter,
+} from "./svg-definitions.ts";
+import { enclosingBox, relativePose } from "./hierarchy.ts";
+import { branchBounds } from "./viewport.ts";
 import { importColor } from "./import-paint.ts";
 import { drawPath } from "./pen-motion.ts";
 import { parseContours } from "./svg-contours.ts";
@@ -170,11 +187,167 @@ function ink({ paint, matrix, vectorEffect }: Context, element: Element, layer: 
 
 type Branch = readonly [Layer, ...Layer[]];
 
+/** Whether a transform only moves and turns. */
+const isRigid = (matrix: DOMMatrix) =>
+  Math.abs(matrix.a - matrix.d) < 1e-9 &&
+  Math.abs(matrix.b + matrix.c) < 1e-9 &&
+  Math.abs(Math.hypot(matrix.a, matrix.b) - 1) < 1e-9;
+
+const angleOf = (matrix: DOMMatrix) => (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
+
+function grown(box: Box, x: number, y: number, reach: number): Box {
+  const left = Math.min(0, x - reach),
+    top = Math.min(0, y - reach);
+
+  return {
+    x: box.x + left,
+    y: box.y + top,
+    width: box.width + Math.max(0, x + reach) - left,
+    height: box.height + Math.max(0, y + reach) - top,
+  };
+}
+
+const holds = (outer: Box, inner: Box) =>
+  inner.x >= outer.x - 0.01 &&
+  inner.y >= outer.y - 0.01 &&
+  inner.x + inner.width <= outer.x + outer.width + 0.01 &&
+  inner.y + inner.height <= outer.y + outer.height + 0.01;
+
+/** The box that a transform without a turn makes of another box. */
+function through(transform: DOMMatrix, box: Box): Box {
+  const from = transform.transformPoint({ x: box.x, y: box.y });
+  const to = transform.transformPoint({ x: box.x + box.width, y: box.y + box.height });
+
+  return {
+    x: Math.min(from.x, to.x),
+    y: Math.min(from.y, to.y),
+    width: Math.abs(to.x - from.x),
+    height: Math.abs(to.y - from.y),
+  };
+}
+
+/** Whether mixing in linear light gives the same picture as mixing in sRGB. */
+function mixesAlike(effect: ImportedSvgFilter["effect"], paths: readonly Layer[]) {
+  const paints = paths.flatMap(({ fill, fillEnabled, fillOpacity, border, opacity }) => [
+    ...(fillEnabled === false ? [] : [{ color: fill, opacity: opacity * (fillOpacity ?? 1) }]),
+    ...(border?.enabled === true
+      ? [{ color: border.color, opacity: opacity * (border.opacity ?? 1) }]
+      : []),
+  ]);
+
+  const [first] = paints;
+
+  return effect.kind === "blur"
+    ? paints.every(({ color }) => Predicate.isString(color) && color === first?.color)
+    : effect.shadows.length === 1 && paints.every((paint) => paint.opacity === 1);
+}
+
+/**
+ * The styles that show the filter of an element exactly.
+ *
+ * @param branch - The layers of the element, drawn through `matrix`.
+ * @returns Undefined for a filter that no layer style can show.
+ */
+function filterStyles(
+  element: Element,
+  [root, ...rest]: Branch,
+  matrix: DOMMatrix,
+): Pick<Layer, "shadows" | "shadowType" | "filters"> | undefined {
+  const ref = element.getAttribute("filter");
+
+  if (ref === null) return {};
+  const filter = readFilter(element, ref);
+  const scale = Math.abs(matrix.a);
+
+  if (
+    filter === undefined ||
+    scale === 0 ||
+    Math.abs(Math.abs(matrix.d) - scale) > 1e-9 ||
+    Math.abs(matrix.b) > 1e-9 ||
+    Math.abs(matrix.c) > 1e-9
+  )
+    return undefined;
+  const { effect, linear, region } = filter;
+  const upright: Layer = { ...root, rotation: 0, flipX: false, flipY: false };
+  const scene = indexScene({ version: 1, name: "", layers: [upright, ...rest] });
+  const paths = Array.from(scene.byId.values()).filter((layer) => layer.path !== undefined);
+
+  if (linear && !mixesAlike(effect, paths)) return undefined;
+
+  const drawing = enclosingBox(
+    paths.map(({ id, parent, x, y, width, height, rotation }) =>
+      Object.assign(
+        relativePose(scene, { ...upright, id, parent, x, y, width, height, rotation }, null, {
+          x: 0,
+          y: 0,
+        }),
+        { width, height },
+      ),
+    ),
+  );
+
+  const visible = through(matrix, region(through(matrix.inverse(), drawing)));
+  let painted = branchBounds(scene, upright);
+
+  if (effect.kind === "blur") {
+    const value = effect.radius * scale;
+
+    if (!holds(visible, grown(painted, 0, 0, value * 3))) return undefined;
+
+    return value === 0
+      ? {}
+      : { filters: [{ kind: "blur", target: "layer", visible: true, value, unit: "px" }] };
+  }
+
+  const shadows: Shadow[] = [];
+
+  for (const shadow of effect.shadows) {
+    const x = shadow.x * matrix.a;
+    const y = shadow.y * matrix.d;
+    const blur = shadow.blur * scale;
+    shadows.push({ ...shadow, x, y, blur });
+    painted = grown(painted, x, y, blur * 3);
+  }
+
+  return holds(visible, painted) ? { shadows, shadowType: "drop" } : undefined;
+}
+
 function childrenOf(branches: readonly Branch[], origin: Point) {
   return branches.flatMap(([layer, ...children]) => [
     { ...layer, x: layer.x - origin.x, y: layer.y - origin.y },
     ...children,
   ]);
+}
+
+/** Put a layer that Draftroom wrote back in its place. Mirroring is a style of its own there. */
+function placed(
+  [layer, ...rest]: Branch,
+  { width, height, flipX, flipY }: OwnSvgLayer["saved"],
+  matrix: DOMMatrix,
+): Branch | undefined {
+  const upright = matrix
+    .translate(width / 2, height / 2)
+    .scale(flipX === true ? -1 : 1, flipY === true ? -1 : 1)
+    .translate(-width / 2, -height / 2);
+
+  if (!isRigid(upright)) return undefined;
+
+  const middle = matrix.transformPoint({
+    x: layer.x + layer.width / 2,
+    y: layer.y + layer.height / 2,
+  });
+
+  return [
+    {
+      ...layer,
+      x: middle.x - layer.width / 2,
+      y: middle.y - layer.height / 2,
+      rotation: angleOf(upright),
+      ...(flipX === true && { flipX }),
+      ...(flipY === true && { flipY }),
+    },
+    ...rest,
+  ];
 }
 
 function label(element: Element, fallback: string) {
@@ -294,70 +467,67 @@ function parse(
 
     if (element.localName === "g") {
       const { matrix: transform } = placement;
+      const local = { ...placement, matrix: new DOMMatrix() };
+      const own = readOwnLayer(element);
 
-      const rigid =
-        Math.abs(transform.a - transform.d) < 1e-9 &&
-        Math.abs(transform.b + transform.c) < 1e-9 &&
-        Math.abs(Math.hypot(transform.a, transform.b) - 1) < 1e-9;
+      if (own !== undefined) {
+        const inner = visitOwn(element, own, id, parent, local);
+        const branch = inner && placed(inner, own.saved, transform);
 
+        if (branch !== undefined) {
+          const [layer, ...rest] = branch;
+          const named = label(element, layer.name);
+
+          return [{ ...layer, opacity: layer.opacity * opacity, hidden, name: named }, ...rest];
+        }
+      }
+
+      const rigid = isRigid(transform);
       const ref = element.getAttribute("clip-path");
       const clip = ref === null ? undefined : clipBox(element, ref);
 
-      if (ref !== null && (!clip || !rigid)) return undefined;
+      // SVG cuts off a filter at the clip, and a clipped group would paint it outside.
+      if (ref !== null && (!clip || !rigid || element.hasAttribute("filter"))) return undefined;
 
       // Keep rigid transforms on the group so child gradients and clipping stay in local coordinates.
-      const branches = collect(
-        element,
-        id,
-        rigid ? { ...placement, matrix: new DOMMatrix() } : placement,
-      );
+      const branches = collect(element, id, rigid ? local : placement);
 
       if (!branches) return undefined;
       const box = clip ?? enclosingBox(branches.map(([layer]) => layer));
       const midpoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       const projected = rigid ? transform.transformPoint(midpoint) : midpoint;
 
-      const filterRef = element.getAttribute("filter");
-      const effect = filterRef === null ? undefined : readFilter(element, filterRef);
-
-      if (filterRef !== null && effect === undefined) return undefined;
-
       const group: Layer = {
         ...newLayer(id, "Frame", box, parent),
-        x: projected.x - box.width / 2,
-        y: projected.y - box.height / 2,
-        rotation: rigid ? (Math.atan2(transform.b, transform.a) * 180) / Math.PI : 0,
         radius: clip?.radius ?? 0,
         group: true,
         overflow: clip ? "hidden" : "visible",
         opacity,
         hidden,
         name: label(element, "Group"),
-        ...(effect?.kind === "drop" && {
-          shadows: effect.shadows,
-          shadowType: "drop" as const,
-        }),
-        ...(effect?.kind === "blur" &&
-          effect.radius > 0 && {
-            filters: [
-              {
-                kind: "blur" as const,
-                target: "layer" as const,
-                visible: true,
-                value: effect.radius,
-                unit: "px" as const,
-              },
-            ],
-          }),
       };
 
-      return [group, ...childrenOf(branches, box)];
+      const children = childrenOf(branches, box);
+
+      const styles = filterStyles(
+        element,
+        [group, ...children],
+        rigid ? new DOMMatrix() : transform,
+      );
+
+      if (styles === undefined) return undefined;
+
+      return [
+        {
+          ...group,
+          x: projected.x - box.width / 2,
+          y: projected.y - box.height / 2,
+          rotation: rigid ? angleOf(transform) : 0,
+          ...styles,
+        },
+        ...children,
+      ];
     }
-
-    const filterRef = element.getAttribute("filter");
-    const effect = filterRef === null ? undefined : readFilter(element, filterRef);
-
-    if (filterRef !== null && effect === undefined) return undefined;
 
     const commands = elementCommands(element);
     const parsed = commands === undefined ? undefined : parseContours(commands);
@@ -378,32 +548,48 @@ function parse(
         ? { ...layer.path, lineCap, lineJoin, fillRule }
         : { ...layer.path, lineCap, lineJoin, fillRule, vectorEffect };
 
-    return [
-      {
-        ...layer,
-        ...surface,
-        path: vectorPath,
-        name: label(element, "Path"),
-        opacity,
-        hidden,
-        ...(effect?.kind === "drop" && {
-          shadows: effect.shadows,
-          shadowType: "drop" as const,
-        }),
-        ...(effect?.kind === "blur" &&
-          effect.radius > 0 && {
-            filters: [
-              {
-                kind: "blur" as const,
-                target: "layer" as const,
-                visible: true,
-                value: effect.radius,
-                unit: "px" as const,
-              },
-            ],
-          }),
-      },
-    ];
+    const drawn: Layer = {
+      ...layer,
+      ...surface,
+      path: vectorPath,
+      name: label(element, "Path"),
+      opacity,
+      hidden,
+    };
+
+    const styles = filterStyles(element, [drawn], placement.matrix);
+
+    return styles === undefined ? undefined : [{ ...drawn, ...styles }];
+  }
+
+  /** A layer from an SVG that Draftroom wrote, in the coordinates of its own element. */
+  function visitOwn(
+    element: Element,
+    { saved, contents }: OwnSvgLayer,
+    id: LayerId,
+    parent: LayerId,
+    local: Context,
+  ): Branch | undefined {
+    if (contents === element) {
+      const path = collect(element, parent, local)?.[0];
+      const styles = path && filterStyles(element, path, local.matrix);
+
+      return styles && [{ ...path[0], ...styles }];
+    }
+
+    const branches = collect(contents, id, local);
+
+    if (branches === undefined) return undefined;
+    const styles = Struct.omit(saved, ["flipX", "flipY"]);
+    const inset = borderInsets(styles.border);
+
+    const group: Layer = {
+      ...newLayer(id, "Frame", { x: 0, y: 0, width: saved.width, height: saved.height }, parent),
+      ...styles,
+      group: true,
+    };
+
+    return [group, ...childrenOf(branches, { x: inset.left, y: inset.top })];
   }
 
   function collect(element: Element, parent: LayerId, base: Context) {
@@ -425,10 +611,24 @@ function parse(
   const branches = collect(root, id, { ...initial, matrix: initial.matrix.multiply(matrix) });
 
   if (!branches) return undefined;
+  const corner = { x: center.x - width / 2, y: center.y - height / 2 };
+  const [only] = branches;
+
+  // An SVG that Draftroom wrote is already the layer around everything.
+  if (
+    branches.length === 1 &&
+    only?.[0].group === true &&
+    initial.opacity === 1 &&
+    !initial.hidden &&
+    root.querySelector(":scope > [" + boxAttribute + "]") !== null
+  ) {
+    const [layer, ...children] = only;
+
+    return [{ ...layer, x: layer.x + corner.x, y: layer.y + corner.y, parent: null }, ...children];
+  }
 
   const frame = newLayer(id, "Frame", {
-    x: center.x - width / 2,
-    y: center.y - height / 2,
+    ...corner,
     width,
     height,
   });

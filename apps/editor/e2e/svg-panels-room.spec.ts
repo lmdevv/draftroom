@@ -310,3 +310,69 @@ test("an older app joins a legacy SVG room, gets an update notice when SVG style
     await older.context().close();
   }
 });
+
+test("two people see an SVG's styles hide and come back, and undo only their own change", async ({
+  browser,
+}) => {
+  const badgeId = LayerId.make("badge");
+
+  const badge: Layer = {
+    ...newLayer(badgeId, "Frame", { x: 40, y: 40, width: 200, height: 160 }),
+    name: "Badge",
+    group: true,
+    fillEnabled: true,
+    fill: "#ffeecc",
+    radius: 16,
+    overflow: "hidden",
+  };
+
+  const [ann, bob] = await openRoom(
+    browser,
+    [badge, pathChild("one", badgeId), { ...pathChild("two", badgeId), x: 100, y: 80 }],
+    [{ name: "Ann" }, { name: "Bob" }],
+  );
+
+  if (ann === undefined || bob === undefined) throw new Error("Expected two pages");
+
+  const expectFill = async (color: string) => {
+    await Promise.all(
+      [ann, bob].map((page) =>
+        expect(canvasLayer(page, "Badge")).toHaveCSS("background-color", color, {
+          timeout: 10_000,
+        }),
+      ),
+    );
+  };
+
+  try {
+    await expectFill("rgb(255, 238, 204)");
+    await selectLayer(ann, "Glyph one");
+    await ann.keyboard.press("Shift+a");
+    await expectFill("rgba(0, 0, 0, 0)");
+    await expect(ann.locator("output.status")).toContainText("shows its own styles again once");
+    await expect(bob.locator("output.status")).not.toContainText("shows its own styles again");
+
+    // Bob moves another path in the meantime, which Ann's undo leaves alone.
+    await selectLayer(bob, "Glyph two");
+    await bob.keyboard.press("Shift+ArrowRight");
+    const moved = await canvasLayer(bob, "Glyph two").getAttribute("style");
+    await expect(canvasLayer(ann, "Glyph two")).toHaveAttribute("style", moved ?? "");
+    await button(ann, "Undo").click();
+    await expectFill("rgb(255, 238, 204)");
+    await expect(canvasLayer(ann, "Glyph two")).toHaveAttribute("style", moved ?? "");
+
+    await button(ann, "Redo").click();
+    await expectFill("rgba(0, 0, 0, 0)");
+
+    // Bob removes the frame, so only a path is left, and the styles that Ann knows are back.
+    await selectLayer(bob, "Glyph one");
+    await bob.keyboard.press("Shift+Enter");
+    await bob.keyboard.press("Delete");
+    await expectFill("rgb(255, 238, 204)");
+    await button(bob, "Undo").click();
+    await expectFill("rgba(0, 0, 0, 0)");
+  } finally {
+    await ann.context().close();
+    await bob.context().close();
+  }
+});

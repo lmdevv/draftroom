@@ -38,14 +38,12 @@ import {
   wavesFragmentShader,
 } from "@paper-design/shaders";
 import {
-  canStyleLayer,
   isClearedShaderImage,
   isFillEnabled,
   isShaderFill,
   legacyShaderDefaultFit,
   shaderDefinition,
   shaderImageSrc,
-  svgGroupIds,
   type Layer,
   type ShaderFill,
   type ShaderImageProcessor,
@@ -811,10 +809,9 @@ export function shaderImageError(fill: ShaderFill): string | undefined {
 
 function collectLayerShaders(layers: readonly Layer[]): readonly ShaderFill[] {
   const result: ShaderFill[] = [];
-  const svgGroups = svgGroupIds(layers);
 
   for (const layer of layers) {
-    if (layer.hidden || !canStyleLayer(layer, svgGroups)) continue;
+    if (layer.hidden) continue;
 
     if (isFillEnabled(layer) && isShaderFill(layer.fill)) result.push(layer.fill);
 

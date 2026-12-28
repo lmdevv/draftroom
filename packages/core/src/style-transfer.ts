@@ -20,7 +20,7 @@ import type { DesignFile } from "./pages.ts";
 import { itemStyleProperties } from "./other-styles.ts";
 import { updateLayers } from "./resize.ts";
 import { showsTokenColor } from "./shader-links.ts";
-import { canStyleLayer, svgGroupIds } from "./svg-group.ts";
+import { canStyleLayer, settleGroupFill, svgGroupIds } from "./svg-group.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
 const paintFields = [
@@ -259,22 +259,18 @@ export const pasteStyles = Effect.fn("style.paste")(function* (
 
   const restyle = (layer: Layer): Layer => {
     const mode = modes.get(layer.id) ?? null;
-    const next = applyStyle(layer, style);
+    const next = settleGroupFill(layer, applyStyle(layer, style));
 
-    if (sameDocument) return followColorTokens(next, tokens, mode, undefined, svgGroups);
+    if (sameDocument) return followColorTokens(next, tokens, mode);
 
-    return keepColorLinks(
-      next,
-      (color, id, isShader) => {
-        const token = tokens.get(id);
+    return keepColorLinks(next, (color, id, isShader) => {
+      const token = tokens.get(id);
 
-        if (token === undefined) return false;
-        const value = tokenValue(token, mode);
+      if (token === undefined) return false;
+      const value = tokenValue(token, mode);
 
-        return isShader ? showsTokenColor(color, value) : sameTokenColor(color, value);
-      },
-      svgGroups,
-    );
+      return isShader ? showsTokenColor(color, value) : sameTokenColor(color, value);
+    });
   };
 
   const styled = new Set<LayerId>();

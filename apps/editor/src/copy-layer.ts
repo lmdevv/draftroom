@@ -150,12 +150,17 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
     }
 
     case "svg": {
-      const { svg, missingFonts } = yield* exportSvg(scene, node);
+      const { svg, missingFonts, obstacle } = yield* exportSvg(scene, node);
       yield* writeClipboardText(svg);
 
-      return missingFonts.length > 0
-        ? "Copied SVG (missing fonts: " + missingFonts.join(", ") + ")"
-        : "Copied SVG";
+      return [
+        missingFonts.length > 0
+          ? "Copied SVG (missing fonts: " + missingFonts.join(", ") + ")"
+          : "Copied SVG",
+        ...(obstacle === undefined
+          ? []
+          : ["Draftroom cannot paste it back because of its " + obstacle]),
+      ].join(" · ");
     }
 
     case "clone": {

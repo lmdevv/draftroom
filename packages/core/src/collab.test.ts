@@ -2048,7 +2048,7 @@ const authored = (client: string): OpId => ({
   seq: OperationSeq.make(1),
 });
 
-it("drops the fill blend mode of a layer that someone else turned into a group", () => {
+it("keeps the fill blend mode of a layer that someone else turned into a group", () => {
   const starter = starterDesign();
   const id = LayerId.make("frame-b");
 
@@ -2075,7 +2075,7 @@ it("drops the fill blend mode of a layer that someone else turned into a group",
     const merged = normalizeReplica(rebasePending(base, patches));
     const layer = merged.pages[0].layers.find((item) => item.id === id);
     assert.isTrue(layer?.group);
-    assert.isUndefined(layer.fillBlendMode);
+    assert.strictEqual(layer.fillBlendMode, "multiply");
     assert.isTrue(isDesign(merged));
   }
 });

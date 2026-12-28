@@ -3,6 +3,7 @@ import {
   applyMatrix,
   copyLayers,
   descendants,
+  drawnLayer,
   identityMatrix,
   invertOrthogonal,
   layerMatrix,
@@ -38,25 +39,60 @@ export type Scene = {
 
 export { axis, flowAxis } from "@draftroom/core";
 
+const drawnScenes = new WeakMap<Scene, Scene>();
+
+/** The scene as the canvas and the exports draw it, without the styles that no group shows. */
+export function drawnScene(scene: Scene): Scene {
+  const cached = drawnScenes.get(scene);
+
+  if (cached !== undefined) return cached;
+  const changed = new Map<LayerId, Layer>();
+  const parents = new Set<LayerId | null>();
+
+  for (const [id, layer] of scene.byId) {
+    const drawn = drawnLayer(layer, scene.svgGroups);
+
+    if (drawn === layer) continue;
+    changed.set(id, drawn);
+    parents.add(layer.parent);
+  }
+
+  if (changed.size === 0) {
+    drawnScenes.set(scene, scene);
+
+    return scene;
+  }
+
+  const children = new Map(scene.children);
+
+  for (const parent of parents) {
+    const siblings = scene.children.get(parent) ?? [];
+    children.set(
+      parent,
+      siblings.map((sibling) => drawnLayer(sibling, scene.svgGroups)),
+    );
+  }
+
+  const drawn: Scene = { ...scene, byId: new Map([...scene.byId, ...changed]), children };
+  drawnScenes.set(scene, drawn);
+  drawnScenes.set(drawn, drawn);
+
+  return drawn;
+}
+
 /**
- * The SVG container that the pen puts around its paths. It fits them and exists only for them.
- * An imported SVG has a view box of its own (`overflow: "hidden"`), a nested `<g>` lives inside
- * another group, and an ordinary group omits `fillEnabled`. A drawing stays a drawing even after
- * receiving a fill (`fillEnabled: true`).
+ * The SVG container that the pen puts around its paths. It fits them and exists only for them, also
+ * inside another group. An imported SVG has a view box of its own (`overflow: "hidden"`). Any other
+ * group omits `fillEnabled`, or states `drawing: false` while it has a fill.
  */
-export function isDrawing(layer: Layer | undefined, byId?: ReadonlyMap<LayerId, Layer>): boolean {
-  if (
-    layer?.kind !== "Frame" ||
-    layer.group !== true ||
-    layer.fillEnabled === undefined ||
-    layer.overflow !== "visible"
-  )
-    return false;
-
-  if (byId !== undefined && layer.parent !== null && byId.get(layer.parent)?.group === true)
-    return false;
-
-  return true;
+export function isDrawing(layer: Layer | undefined): boolean {
+  return (
+    layer?.kind === "Frame" &&
+    layer.group === true &&
+    layer.fillEnabled !== undefined &&
+    layer.drawing !== false &&
+    layer.overflow === "visible"
+  );
 }
 
 /** Layout guides and CSS gradients both span the area inside the visible border. */

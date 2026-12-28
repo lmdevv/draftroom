@@ -58,62 +58,165 @@ export function clipBox(owner: Element, ref: string) {
   return { x, y, width, height, radius };
 }
 
-/** Local SVG filter primitives that map directly to Draftroom drop shadows or Gaussian blur. */
-export type ImportedSvgFilter =
-  | { readonly kind: "drop"; readonly shadows: readonly Shadow[] }
-  | { readonly kind: "blur"; readonly radius: number };
+/** A local SVG filter that drop shadows or one blur replace exactly. Lengths are in user units. */
+export type ImportedSvgFilter = {
+  readonly effect:
+    | { readonly kind: "drop"; readonly shadows: readonly Shadow[] }
+    | { readonly kind: "blur"; readonly radius: number };
+  /** The filter mixes colors in linear light, as SVG does by default and CSS never does. */
+  readonly linear: boolean;
+  /** What the filter paints of an element whose shapes fill `box`. The rest is cut off. */
+  readonly region: (box: Box) => Box;
+};
 
-/** Recover drop shadow or Gaussian blur definitions from a local SVG `<filter>`. */
+const filterAttributes: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries({
+    filter: ["filterUnits", "primitiveUnits", "x", "y", "width", "height"],
+    feDropShadow: ["dx", "dy", "stdDeviation", "flood-color", "flood-opacity"],
+    feGaussianBlur: ["stdDeviation"],
+  }).map(([tag, names]) => [
+    tag,
+    new Set([...names, "id", "in", "result", "color-interpolation-filters"]),
+  ]),
+);
+
+/** Any other attribute, such as a style or a primitive's own region, can change the picture. */
+function hasKnownAttributes(node: Element) {
+  const known = filterAttributes.get(node.localName);
+
+  return (
+    known !== undefined &&
+    Array.from(node.attributes).every(
+      (attr) => attr.namespaceURI === "http://www.w3.org/2000/xmlns/" || known.has(attr.name),
+    )
+  );
+}
+
+function filterRegion(node: Element): ImportedSvgFilter["region"] | undefined {
+  const raw = (name: string) => node.getAttribute(name)?.trim();
+  const units = raw("filterUnits") ?? "objectBoundingBox";
+
+  if (units === "userSpaceOnUse") {
+    const x = svgLength(raw("x") ?? ""),
+      y = svgLength(raw("y") ?? ""),
+      width = svgLength(raw("width") ?? ""),
+      height = svgLength(raw("height") ?? "");
+
+    if (x === undefined || y === undefined || width === undefined || height === undefined)
+      return undefined;
+
+    return () => ({ x, y, width, height });
+  }
+
+  if (units !== "objectBoundingBox") return undefined;
+
+  const share = (name: string, fallback: string) => {
+    const value = raw(name) ?? fallback;
+    const amount = svgLength(value.replace(/%$/, ""));
+
+    return amount === undefined ? undefined : amount / (value.endsWith("%") ? 100 : 1);
+  };
+
+  const x = share("x", "-10%"),
+    y = share("y", "-10%"),
+    width = share("width", "120%"),
+    height = share("height", "120%");
+
+  if (x === undefined || y === undefined || width === undefined || height === undefined)
+    return undefined;
+
+  return (box) => ({
+    x: box.x + x * box.width,
+    y: box.y + y * box.height,
+    width: width * box.width,
+    height: height * box.height,
+  });
+}
+
+function dropShadow(node: Element): Shadow | undefined {
+  const x = svgLength(node.getAttribute("dx"), 2);
+  const y = svgLength(node.getAttribute("dy"), 2);
+  const blur = svgLength(node.getAttribute("stdDeviation"), 2);
+  const color = importColor(node.getAttribute("flood-color") ?? "black");
+  const alpha = svgAlpha(node.getAttribute("flood-opacity") ?? "1");
+
+  if (
+    x === undefined ||
+    y === undefined ||
+    blur === undefined ||
+    blur < 0 ||
+    color === undefined ||
+    alpha === undefined
+  )
+    return undefined;
+
+  return {
+    x,
+    y,
+    blur,
+    spread: 0,
+    inset: false,
+    visible: true,
+    color: color.color,
+    opacity: color.opacity * alpha,
+  };
+}
+
+/** Read a local SVG `<filter>`. One that a layer cannot show exactly gives `undefined`. */
 export function readFilter(owner: Element, ref: string): ImportedSvgFilter | undefined {
   const node = definition(owner, ref);
 
-  if (node?.localName !== "filter" || node.childElementCount === 0) return undefined;
-  const children = Array.from(node.children);
+  if (node?.localName !== "filter" || !hasKnownAttributes(node)) return undefined;
 
-  if (children.every((child) => child.localName === "feDropShadow")) {
-    const shadows: Shadow[] = [];
+  if ((node.getAttribute("primitiveUnits") ?? "userSpaceOnUse") !== "userSpaceOnUse")
+    return undefined;
+  const region = filterRegion(node);
+  const steps = Array.from(node.children);
 
-    for (const child of children) {
-      const dx = svgLength(child.getAttribute("dx"), 0);
-      const dy = svgLength(child.getAttribute("dy"), 0);
-      const blur = svgLength(child.getAttribute("stdDeviation"), 0);
-      const color = importColor(child.getAttribute("flood-color") ?? "black");
-      const floodOpacity = svgAlpha(child.getAttribute("flood-opacity") ?? "1");
+  // Each step has to work on the picture that the step before it made.
+  const chained = steps.every((step, index) => {
+    const input = step.getAttribute("in");
+    const before = steps[index - 1];
 
-      if (
-        dx === undefined ||
-        dy === undefined ||
-        blur === undefined ||
-        blur < 0 ||
-        color === undefined ||
-        floodOpacity === undefined
-      )
-        return undefined;
+    return (
+      hasKnownAttributes(step) &&
+      (input === null ||
+        (before === undefined
+          ? input === "SourceGraphic"
+          : input === before.getAttribute("result")))
+    );
+  });
 
-      shadows.push({
-        x: dx,
-        y: dy,
-        blur,
-        spread: 0,
-        inset: false,
-        visible: true,
-        color: color.color,
-        opacity: color.opacity * floodOpacity,
-      });
-    }
+  if (region === undefined || !chained) return undefined;
 
-    return shadows.length > 0 ? { kind: "drop", shadows } : undefined;
+  const linear = steps.some(
+    (step) =>
+      step
+        .closest("[color-interpolation-filters]")
+        ?.getAttribute("color-interpolation-filters")
+        ?.trim() !== "sRGB",
+  );
+
+  const [first] = steps;
+
+  if (first?.localName === "feGaussianBlur" && steps.length === 1) {
+    const radius = svgLength(first.getAttribute("stdDeviation"), 0);
+
+    return radius === undefined || radius < 0
+      ? undefined
+      : { effect: { kind: "blur", radius }, linear, region };
   }
 
-  if (children.length === 1 && children[0]?.localName === "feGaussianBlur") {
-    const radius = svgLength(children[0].getAttribute("stdDeviation"), 0);
+  const shadows: Shadow[] = [];
 
-    if (radius === undefined || radius < 0) return undefined;
+  for (const step of steps) {
+    const shadow = step.localName === "feDropShadow" ? dropShadow(step) : undefined;
 
-    return { kind: "blur", radius };
+    if (shadow === undefined) return undefined;
+    shadows.push(shadow);
   }
 
-  return undefined;
+  return shadows.length === 0 ? undefined : { effect: { kind: "drop", shadows }, linear, region };
 }
 
 function stopsOf(gradient: Element) {

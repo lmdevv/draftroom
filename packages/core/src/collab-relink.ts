@@ -1,7 +1,6 @@
 import type { LayerRecord, Replica } from "./collab-schema.ts";
 import { overridesForEdits } from "./components.ts";
 import type { ComponentId, Layer, LayerId, SlotOverrides } from "./model.ts";
-import { svgGroupIds } from "./svg-group.ts";
 
 /**
  * Undoing a Detach or a deleted component links layers to their component again.
@@ -110,14 +109,6 @@ export function planRelinks(
     const next: Record<LayerId, SlotOverrides> = { ...stored };
     let changed = false;
 
-    const svgGroups = svgGroupIds(
-      [root.id, ...parts].flatMap((id) => {
-        const rec = current.layers[id];
-
-        return rec === undefined ? [] : [layerOf(rec)];
-      }),
-    );
-
     for (const id of [root.id, ...parts]) {
       const isRoot = id === root.id;
       const part = isRoot ? { slot: main, shown: root.shown } : slots.get(id);
@@ -138,7 +129,6 @@ export function planRelinks(
         prior,
         isRoot,
         around && layerOf(around),
-        svgGroups,
       );
 
       if (value === undefined) return undefined;

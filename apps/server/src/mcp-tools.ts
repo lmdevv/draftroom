@@ -99,6 +99,7 @@ import {
   type ThemeTokenCommand,
   type TokenCommand,
   type TypographyToken,
+  drawnLayer,
 } from "@draftroom/core";
 
 /** Typed failure returned when a tool requires a live browser renderer, layout engine, or DOM parser. */
@@ -1141,11 +1142,10 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 
           if (preparedFilters !== undefined) {
             const candidates = savedStyles(
-              item,
+              drawnLayer(item, svgGroups),
               item.parent === null ? undefined : byId.get(item.parent),
               children.get(item.id),
               savedStyleHost,
-              svgGroups.has(item.id),
             );
 
             const found = new Map<string, string>();
