@@ -25,6 +25,7 @@ import {
   type CodeBoard,
 } from "./copied-code-boards.ts";
 import { copyBoard, expectCanvasParity } from "./copied-code-render.ts";
+import { savedText } from "./menu.ts";
 
 const brandToken = ColorTokenId.make("brand-ocean");
 
@@ -704,7 +705,7 @@ const parityBoards = [
 ] as const;
 
 async function savedLayers(page: Page): Promise<readonly Layer[]> {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) return [];
   const design = await Effect.runPromise(readDesign(raw));
@@ -1046,7 +1047,7 @@ test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas 
   await expect(page.locator("output.status")).not.toContainText("Nothing");
   await expect(page.locator("output.status")).not.toContainText("Invalid");
 
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
   const design = await Effect.runPromise(readDesign(raw));

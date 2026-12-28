@@ -14,6 +14,7 @@ import {
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
+import { savedText } from "./menu.ts";
 
 const hero = {
   ...newLayer(LayerId.make("hero"), "Frame", { x: 0, y: 0, width: 160, height: 80 }),
@@ -52,7 +53,7 @@ async function openSheet(page: Page, sheet: Sheet = doc, url = "/") {
 }
 
 async function savedLayers(page: Page): Promise<readonly Layer[]> {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

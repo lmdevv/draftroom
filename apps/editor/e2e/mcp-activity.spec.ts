@@ -1,6 +1,7 @@
 import { LayerId, PageId, newLayer, type DesignFile } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const finish = "finish_working_on_nodes";
 
@@ -70,7 +71,7 @@ test("finishing one artboard or all keeps artwork, selection and undo history in
   page,
 }, info) => {
   await openBeacon(page);
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const before = await saved();
   const { client } = await enable(page, true);
 

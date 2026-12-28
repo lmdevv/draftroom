@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect, Schema } from "effect";
 import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { enable, invoke } from "./mcp-client.ts";
-import { chooseLayer, menuItem, pick, showTab } from "./menu.ts";
+import { chooseLayer, menuItem, pick, savedText, showTab } from "./menu.ts";
 import { typecheckModules } from "./typecheck-modules.ts";
 
 const id = (value: string) => LayerId.make(value);
@@ -19,7 +19,7 @@ function field(page: Page, name: string) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Expected a saved design");
 

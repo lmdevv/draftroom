@@ -141,6 +141,10 @@ function stubRights(rights: Readonly<Record<string, "viewer" | "editor">>) {
   return asked;
 }
 
+/** What the Share dialog passes on once the open file is on the server. */
+const uploadedTo = (roomId: string) =>
+  [testRoomConfig(roomId), { state: session.get(), comments: [] }] as const;
+
 describe("parseRoomFragment", () => {
   it("parses room, token, server, name, and color from URL fragment", () => {
     const config = parseRoomFragment(
@@ -659,7 +663,7 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(session.get().design.name).toBe("BFS Valid");
     expect(session.get().message).toContain("Leave the collaborative room");
 
-    const problem = session.manageFiles(session.get().directory);
+    const problem = session.manageFiles(session.get().directory, session.get().directory);
     expect(problem).toContain("Leave the collaborative room");
     expect(session.get().design.name).toBe("BFS Valid");
   });
@@ -771,7 +775,7 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       lockProvider: locks,
     });
 
-    const initialReplica = session.enterRoom();
+    const initialReplica = session.enterRoom(...uploadedTo("room_promoted"));
     expect(initialReplica.name).toBe("Local Draft");
 
     // Remote collaborator changes fill concurrently.
@@ -828,7 +832,7 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       lockProvider: createMemoryLockProvider(),
     });
 
-    const shared = session.enterRoom();
+    const shared = session.enterRoom(...uploadedTo("room_fills"));
 
     const theirs = diffReplica(
       shared,

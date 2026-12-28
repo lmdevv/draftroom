@@ -3,6 +3,7 @@ import { LayerId, newLayer, readDesign, type Layer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { button } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const card: Layer = {
   ...newLayer(LayerId.make("shore"), "Rectangle", { x: 24, y: 16, width: 200, height: 120 }),
@@ -36,7 +37,7 @@ const tile: Layer = {
 };
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved design");
 

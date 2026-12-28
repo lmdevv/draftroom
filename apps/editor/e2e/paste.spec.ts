@@ -22,7 +22,7 @@ import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 import { zoomBy } from "./zoom.ts";
-import { addPage, pick } from "./menu.ts";
+import { addPage, pick, savedText } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -952,7 +952,7 @@ test("native data-draftroom-locked, x-draftroom-clone, inputs and token-bound cl
   await expect(object(page, "Blank input").locator('[data-kind="Text"]')).toHaveCount(1);
 
   // Verify fresh IDs and preserved token bindings in persisted design
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing autosave");
   const savedLayers = activePage(await Effect.runPromise(readDesign(raw))).layers;

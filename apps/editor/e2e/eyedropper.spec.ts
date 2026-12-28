@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { blurFilter, LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const frame = {
   ...newLayer(LayerId.make("palette"), "Frame", { x: 0, y: 0, width: 480, height: 320 }),
@@ -141,7 +142,7 @@ test("without a selection I copies the composited color and leaves autosave and 
   const at = await center(page);
   const expected = await pixel(page, at.x, at.y);
   expect(expected).not.toBe(sample.fill);
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const before = await saved();
   await page.keyboard.press("i");
   await ready(page);

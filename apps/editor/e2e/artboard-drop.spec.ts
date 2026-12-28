@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { activePage, readDesign, LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { savedText } from "./menu.ts";
 
 const harbor = {
   ...newLayer(LayerId.make("harbor"), "Frame", { x: 240, y: 0, width: 370, height: 360 }),
@@ -71,7 +72,7 @@ test("two selected layers enter and leave a rotated artboard together in documen
   // Each snapped axis can move by half a pixel. Chromium rounds the rendered offsets again.
   expect(Math.hypot(a.x - drop.x, a.y - drop.y)).toBeLessThanOrEqual(Math.SQRT1_2);
   expect(Math.hypot(b.x - a.x - stamp.x, b.y - a.y)).toBeLessThan(Math.SQRT2 / 64);
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing Harbor file");
   const { layers } = activePage(await Effect.runPromise(readDesign(raw)));

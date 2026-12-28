@@ -1,6 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const beacon = "linear-gradient(90deg,#193548 10%,#f5c65f 50%,#c23b3f 90%)";
 
@@ -73,11 +74,11 @@ test("G edits the active gradient, previews one drag and leaves PNG output uncha
   await expect(mode(page)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".stage [data-gradient-stop]")).toHaveCount(3);
   expect(await png(page)).toEqual(before);
-  const original = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const original = await savedText(page);
   const from = await begin(page, stop(page, 1));
   await page.mouse.move(from.x + 72, from.y, { steps: 4 });
   await expect(layer(page)).toHaveCSS("background-image", /70%/);
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(original);
+  expect(await savedText(page)).toBe(original);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(layer(page)).toHaveCSS("background-image", /50%/);

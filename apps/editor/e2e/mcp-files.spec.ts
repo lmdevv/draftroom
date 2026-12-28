@@ -3,20 +3,13 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
-import { addPage, openFiles } from "./menu.ts";
+import { addPage, fillStorage, openFiles, savedFiles } from "./menu.ts";
 
 const folder = Schema.decodeUnknownSync(Schema.Struct({ folderId: Schema.NonEmptyString }));
 
 const file = Schema.decodeUnknownSync(Schema.Struct({ fileId: Schema.NonEmptyString }));
 
 const current = Schema.decodeUnknownSync(Schema.Struct({ currentFileId: Schema.NonEmptyString }));
-
-function saved(page: Page) {
-  return page.evaluate(() => [
-    localStorage.getItem("draftroom.document.v1"),
-    localStorage.getItem("draftroom.files.v1"),
-  ]);
-}
 
 async function openWharf(page: Page) {
   const frame = {
@@ -69,7 +62,7 @@ test("Wharf file tokens and canvas tokens cannot cross scopes, and consent reset
   page,
 }, info) => {
   await openWharf(page);
-  const original = await saved(page);
+  const original = await savedFiles(page);
 
   await checkCanvasPermissions(page, false);
   await checkCanvasPermissions(page, true);
@@ -99,7 +92,7 @@ test("Wharf file tokens and canvas tokens cannot cross scopes, and consent reset
     await refused(client, "delete_nodes", { nodeIds: ["pier"] });
     await refused(client, "create_file", { name: "Unknown", layers: [] });
     await refused(client, "create_folder", { name: "  " });
-    expect(await saved(page)).toEqual(original);
+    expect(await savedFiles(page)).toEqual(original);
     await button(page, "Disconnect MCP").click();
     await expect(files).not.toBeChecked();
     await expect(button(page, "Enable MCP")).toBeVisible();
@@ -142,16 +135,16 @@ test("Wharf preserves IDs and contents across nested moves and independent archi
       ]),
     });
     await invoke(client, "move_file", { fileId: currentFileId, ...child });
-    const before = await saved(page);
+    const before = await savedFiles(page);
     await refused(client, "archive_folder", parent, "CurrentFile");
     await refused(client, "archive_file", { fileId: currentFileId }, "CurrentFile");
     await refused(client, "move_folder", { ...parent, parentId: child.folderId }, "InvalidFolder");
     await refused(client, "move_file", { ...ticket, folderId: "missing" }, "FolderNotFound");
-    expect(await saved(page)).toEqual(before);
+    expect(await savedFiles(page)).toEqual(before);
     await invoke(client, "move_file", { fileId: currentFileId, folderId: null });
     await invoke(client, "archive_file", ticket);
     await invoke(client, "archive_folder", parent);
-    const archived = await saved(page);
+    const archived = await savedFiles(page);
     const visible = await invoke(client, "list_files");
     expect(visible).toMatchObject({ folders: [] });
     expect(JSON.stringify(visible)).not.toContain("Freight");
@@ -170,7 +163,7 @@ test("Wharf preserves IDs and contents across nested moves and independent archi
     await refused(client, "move_file", { ...map, folderId: null }, "Archived");
     await refused(client, "rename_folder", { ...child, name: "Denied" }, "Archived");
     await refused(client, "create_file", { ...child, name: "Denied" }, "Archived");
-    expect(await saved(page)).toEqual(archived);
+    expect(await savedFiles(page)).toEqual(archived);
     await openFiles(page);
     await page.getByText(/Archived items/).click();
     await expect(button(page, "Restore folder Harbor")).toBeVisible();
@@ -247,15 +240,8 @@ test("Wharf reports storage failures without publishing an unsaved file or a ren
     await page.keyboard.press("Escape");
     const listing = await invoke(client, "list_files");
     const { currentFileId } = current(listing);
-    const before = await saved(page);
-    await page.evaluate(() => {
-      const save = localStorage.setItem.bind(localStorage);
-      Storage.prototype.setItem = function (key, value) {
-        if (key === "draftroom.files.v1" || key === "draftroom.document.v1")
-          throw new DOMException("Full", "QuotaExceededError");
-        save(key, value);
-      };
-    });
+    const before = await savedFiles(page);
+    await fillStorage(page);
     await refused(client, "create_file", { name: "Not saved" }, "SaveFailed");
     await refused(
       client,
@@ -264,7 +250,7 @@ test("Wharf reports storage failures without publishing an unsaved file or a ren
       "SaveFailed",
     );
     expect(await invoke(client, "list_files")).toEqual(listing);
-    expect(await saved(page)).toEqual(before);
+    expect(await savedFiles(page)).toEqual(before);
     await expect(page.getByLabel("Document name")).toHaveValue("Wharf");
   } finally {
     await client.close();
