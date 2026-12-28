@@ -51,66 +51,181 @@ export type PlacementCase = {
 
 /** Put the cases on one sheet, each in a free frame of its own, so that one import draws them all. */
 function sheetOf(cases: readonly PlacementCase[]): string {
+  // A sheet about as wide as it is high fits on the screen at the largest scale.
+  const columns = Math.max(2, Math.ceil(Math.sqrt(cases.length * 0.8)));
+
   const cells = cases.map(({ name, html }, index) => {
-    const left = (index % 2) * 640 + 60;
-    const top = Math.floor(index / 2) * 460 + 60;
+    const left = (index % columns) * 640 + 60;
+    const top = Math.floor(index / columns) * 460 + 60;
 
     return `<div layer-name="case ${name}" style="position:absolute;left:${String(left)}px;top:${String(top)}px;width:520px;height:380px;overflow:visible">${html}</div>`;
   });
 
-  const height = Math.ceil(cases.length / 2) * 460 + 120;
+  const width = columns * 640 + 20;
+  const height = Math.ceil(cases.length / columns) * 460 + 120;
 
-  return `<div layer-name="Sheet" style="position:relative;width:1300px;height:${String(height)}px;overflow:visible;background:#ffffff">${cells.join("")}</div>`;
+  return `<div layer-name="Sheet" style="position:relative;width:${String(width)}px;height:${String(height)}px;overflow:visible;background:#ffffff;font:16px/20px Arial,sans-serif">${cells.join("")}</div>`;
 }
 
+/** Which elements to read, and the attribute with their names. */
+type Drawing = { readonly scope: string; readonly attribute: string };
+
+const raw: Drawing = { scope: "body", attribute: "layer-name" };
+
+const canvas: Drawing = { scope: ".camera", attribute: "data-name" };
+
 /** Read every named box in the page, without the zoom of the canvas. */
-function readBoxes(page: Page, scope: string, attribute: string): Promise<Boxes> {
+function readBoxes(page: Page, drawing: Drawing): Promise<Boxes> {
   return page
-    .evaluate(
-      ({ within, name }) => {
-        const all = [...document.querySelectorAll(`${within} [${name}]`)];
-        const sheet = all.find((element) => element.getAttribute(name) === "Sheet");
+    .evaluate(({ scope, attribute }) => {
+      const all = [...document.querySelectorAll<HTMLElement>(`${scope} [${attribute}]`)];
+      const sheet = all.find((element) => element.getAttribute(attribute) === "Sheet");
 
-        if (sheet === undefined) throw new Error("Missing sheet");
-        const from = sheet.getBoundingClientRect();
-        const camera = document.querySelector(".camera");
+      if (sheet === undefined) throw new Error("Missing sheet");
+      const from = sheet.getBoundingClientRect();
+      const scale = from.width / sheet.offsetWidth;
 
-        const zoom =
-          camera === null ? 1 : new DOMMatrixReadOnly(getComputedStyle(camera).transform).a;
+      return all.map((element) => {
+        const box = element.getBoundingClientRect();
 
-        return all.map((element) => {
-          const box = element.getBoundingClientRect();
-
-          return [
-            element.getAttribute(name) ?? "",
-            [
-              (box.left - from.left) / zoom,
-              (box.top - from.top) / zoom,
-              box.width / zoom,
-              box.height / zoom,
-            ],
-          ] as const;
-        });
-      },
-      { within: scope, name: attribute },
-    )
+        return [
+          element.getAttribute(attribute) ?? "",
+          [
+            (box.left - from.left) / scale,
+            (box.top - from.top) / scale,
+            box.width / scale,
+            box.height / scale,
+          ],
+        ] as const;
+      });
+    }, drawing)
     .then((entries) => new Map(entries));
 }
 
-/** Lay out HTML with nothing but the browser. */
-async function measureRaw(page: Page, body: string): Promise<Boxes> {
-  await page.setContent(
-    `<!doctype html><style>*{box-sizing:border-box}html{font-size:16px}body{margin:0;font-size:16px}</style>${body}`,
+type Point = readonly [x: number, y: number];
+
+/** The named layers at each point of the sheet, from front to back. */
+function readStacks(
+  page: Page,
+  drawing: Drawing,
+  points: readonly Point[],
+): Promise<readonly string[]> {
+  return page.evaluate(
+    ({ scope, attribute, places }) => {
+      const sheet = document.querySelector<HTMLElement>(`${scope} [${attribute}="Sheet"]`);
+
+      if (sheet === null) throw new Error("Missing sheet");
+      const from = sheet.getBoundingClientRect();
+      const scale = from.width / sheet.offsetWidth;
+
+      return places.map(([x, y]) =>
+        document
+          .elementsFromPoint(from.left + x * scale, from.top + y * scale)
+          .flatMap((element) => element.getAttribute(attribute) ?? [])
+          .join(" > "),
+      );
+    },
+    { ...drawing, places: points },
+  );
+}
+
+/** How far a point stays from every edge, because the sheet is smaller on the screen. */
+const clearance = 7;
+
+/** The middle of every two layers that overlap, except a layer and its own children. */
+function overlaps(boxes: Boxes): readonly Point[] {
+  const byCase = Map.groupBy(boxes, ([name]) => name.split(".")[0]);
+
+  return [...byCase.values()].flatMap((layers) =>
+    layers.flatMap(([name, [left, top, width, height]], index) =>
+      layers.slice(index + 1).flatMap(([other, [x, y, w, h]]): readonly Point[] => {
+        const from = [Math.max(left, x), Math.max(top, y)] as const;
+        const to = [Math.min(left + width, x + w), Math.min(top + height, y + h)] as const;
+
+        return other.startsWith(name + ".") ||
+          Math.min(to[0] - from[0], to[1] - from[1]) < 2 * clearance
+          ? []
+          : [[(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]];
+      }),
+    ),
+  );
+}
+
+/** Keep the points on the screen where the browser paints the same layers all around. */
+async function clearPoints(reference: Page, points: readonly Point[]): Promise<readonly Point[]> {
+  const around = [
+    [0, 0],
+    [-clearance, -clearance],
+    [clearance, -clearance],
+    [-clearance, clearance],
+    [clearance, clearance],
+  ] as const;
+
+  const stacks = await readStacks(
+    reference,
+    raw,
+    points.flatMap(([x, y]) => around.map(([dx, dy]) => [x + dx, y + dy] as const)),
   );
 
-  return readBoxes(page, "body", "layer-name");
+  return points.filter((_, index) => {
+    const from = index * around.length;
+    const middle = stacks[from];
+
+    return middle !== "" && new Set(stacks.slice(from, from + around.length)).size === 1;
+  });
+}
+
+/** Say where the canvas paints overlapping layers in another order than the browser does. */
+async function paintDifferences(
+  page: Page,
+  reference: Page,
+  boxes: Boxes,
+): Promise<readonly string[]> {
+  // Only what is on the screen can be read, and only to a whole pixel. So both pages show the whole
+  // sheet, on a screen that is large enough for it.
+  const screen = { width: 4320, height: 2700 };
+  await Promise.all([page.setViewportSize(screen), reference.setViewportSize(screen)]);
+  await reference.evaluate(() => {
+    const sheet = document.querySelector<HTMLElement>('[layer-name="Sheet"]');
+
+    if (sheet === null) throw new Error("Missing sheet");
+    const scale = Math.min(innerWidth / sheet.offsetWidth, innerHeight / sheet.offsetHeight);
+    document.body.style.transformOrigin = "0 0";
+    document.body.style.transform = `scale(${String(scale)})`;
+  });
+  await page.keyboard.press("Shift+1");
+  await expect(page.locator('.camera [data-name="Sheet"]')).toBeInViewport({ ratio: 0.99 });
+
+  const points = await clearPoints(reference, overlaps(boxes));
+  const want = await readStacks(reference, raw, points);
+  const got = await readStacks(page, canvas, points);
+
+  return want.flatMap((stack, index) =>
+    stack === got[index] ? [] : [`paint: want ${stack}, got ${String(got[index])}`],
+  );
+}
+
+/**
+ * Every layer on the canvas is a stacking context of its own, so that a `z-index` counts among
+ * siblings only, and a text breaks words that do not fit. The browser gets the same rules here. The
+ * rest is its own work.
+ */
+const browserRules =
+  "*{box-sizing:border-box}html{font-size:16px}body{margin:0}" +
+  "[layer-name]{position:relative;isolation:isolate;overflow-wrap:break-word}";
+
+/** Lay out HTML with nothing but the browser. */
+async function measureRaw(page: Page, body: string): Promise<Boxes> {
+  await page.setContent(`<!doctype html><style>${browserRules}</style>${body}`);
+
+  return readBoxes(page, raw);
 }
 
 /** Open HTML as a file and measure what the canvas draws. */
 async function measureCanvas(page: Page, body: string): Promise<Boxes> {
   await openHtml(page, body, "Sheet");
 
-  return readBoxes(page, ".camera", "data-name");
+  return readBoxes(page, canvas);
 }
 
 function describeBox(box: Box | undefined): string {
@@ -150,7 +265,7 @@ async function withoutClosedBoxes(
   );
 }
 
-/** Say where the canvas draws a layer of these cases elsewhere than the browser does. */
+/** Say where the canvas draws a layer of these cases elsewhere, or in another order. */
 export async function placementDifferences(
   page: Page,
   reference: Page,
@@ -162,5 +277,7 @@ export async function placementDifferences(
   const want = await measureRaw(reference, sheet);
   const got = await measureCanvas(page, sheet);
 
-  return differences(want, got);
+  const moved = differences(want, got);
+
+  return moved.length > 0 ? moved : paintDifferences(page, reference, want);
 }

@@ -95,6 +95,16 @@ const groups = {
     name: `g${String(index)}`,
     html: `<div layer-name="g${String(index)} grid" style="display:grid;grid-template-columns:140px 140px;grid-auto-rows:80px;width:300px;height:180px"><div layer-name="g${String(index)} a" style="aspect-ratio:2 / 1;${style};${red}"></div><div layer-name="g${String(index)} b" style="${blue}"></div></div>`,
   })),
+  "a grid item with its own alignment keeps the size of its content": [
+    "align-self:center",
+    "align-self:end",
+    "justify-self:center",
+    "justify-self:end;align-self:start",
+    "align-self:stretch;justify-self:start",
+  ].map((style, index) => ({
+    name: `h${String(index)}`,
+    html: `<div layer-name="h${String(index)} grid" style="display:grid;grid-template-columns:140px 140px;grid-auto-rows:80px;width:300px;height:180px"><div layer-name="h${String(index)} a" style="display:flex;padding:5px;${style};${red}"><div layer-name="h${String(index)} aa" style="flex-shrink:0;width:60px;height:30px;${blue}"></div></div><div layer-name="h${String(index)} b" style="${blue}"></div></div>`,
+  })),
 } satisfies Readonly<Record<string, readonly PlacementCase[]>>;
 
 test.describe("placement styles land where the browser puts them", () => {

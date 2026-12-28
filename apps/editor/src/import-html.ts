@@ -422,8 +422,11 @@ function isStandardFlexFill(style: CSSStyleDeclaration): boolean {
 }
 
 /** An item without its own size fills a grid cell only where CSS stretches it. */
-function fillsCell(style: CSSStyleDeclaration, horizontal: boolean, gridAlign: string | undefined) {
-  if (gridAlign === undefined) return true;
+function fillsCell(
+  style: CSSStyleDeclaration,
+  horizontal: boolean,
+  gridAlign: string | undefined = "",
+) {
   const own = horizontal ? style.justifySelf : style.alignSelf;
   const inherited = horizontal ? "" : gridAlign;
 

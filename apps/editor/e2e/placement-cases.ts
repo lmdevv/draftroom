@@ -8,7 +8,7 @@ type Dice = {
 };
 
 /** The same seed always gives the same throws, so a failing case can be repeated. */
-function diceOf(seed: number): Dice {
+export function diceOf(seed: number): Dice {
   let state = seed >>> 0;
 
   const next = () => {
@@ -57,7 +57,10 @@ function margins(dice: Dice): Css {
   );
 }
 
-function moves(dice: Dice): Css {
+/** A layer comes closer only where its container has a perspective. Elsewhere nothing shows it. */
+function moves(dice: Dice, deep: boolean): Css {
+  if (deep && dice.chance(0.4)) return ["translate:4px 0 60px"];
+
   if (dice.chance(0.7)) return [];
 
   return [
@@ -94,21 +97,74 @@ function limits(dice: Dice): Css {
   ];
 }
 
-/** `flex: 1` is left out: it becomes Fill, which may go below its content. */
+/** Whether flex sizing can make the layer smaller. */
+const shrinks = (flow: Flow, place: Css) =>
+  flow !== "grid" && flow !== "free" && !place.includes("flex-shrink:0");
+
+/**
+ * Whether the layer always has room for padding and borders. The canvas draws them in a box of
+ * their own, so it does not take them off before it divides missing room, and it can draw a layer
+ * smaller than its border.
+ */
+const roomy = (flow: Flow, place: Css) =>
+  !shrinks(flow, place) && !place.some((style) => style.startsWith("max-"));
+
+/** Room around the content. The place of a free child starts inside the border. */
+function edges(dice: Dice, flow: Flow, place: Css): Css {
+  if (dice.chance(0.6) || !roomy(flow, place)) return [];
+
+  return dice.chance(0.6)
+    ? [`border:${px(dice.int(1, 9))} solid #111827`]
+    : [
+        "border:0 solid #111827",
+        `border-width:${px(dice.int(0, 9))} ${px(dice.int(0, 6))} ${px(dice.int(0, 9))} ${px(dice.int(0, 12))}`,
+      ];
+}
+
+/** Overlaps are common, because of negative margins and translations. */
+function depth(dice: Dice): Css {
+  return dice.chance(0.65) ? [] : [`z-index:${String(dice.int(0, 5))}`];
+}
+
+/**
+ * `flex: 1` is left out: it becomes Fill, which may go below its content. Only some layers with flex
+ * sizing say how they shrink, because CSS shrinks by default. A layer without any flex sizing says
+ * that it does not shrink, because the canvas never shrinks those.
+ */
 function flexing(dice: Dice, side: "width" | "height"): Css {
-  if (dice.chance(0.5)) return [];
+  const rigid = "flex-shrink:0";
+
+  if (dice.chance(0.4)) return [rigid];
+
+  const shrink = dice.chance(0.3) ? [rigid] : [];
 
   return dice.pick([
-    ["flex-grow:" + dice.pick(["1", "2", "0.5", "3"])],
+    ["flex-grow:" + dice.pick(["1", "2", "0.5", "3"]), ...shrink],
     ["flex:" + dice.pick(["2", "1 1 50px", "3 0 40px", "0 1 90px", "1 2 20%"])],
     ["flex-shrink:" + dice.pick(["1", "2", "3"]), `${side}:${px(dice.int(100, 220))}`],
-    ["flex-basis:" + dice.pick(["80px", "30%", "auto", "calc(20% + 10px)", "5rem"])],
+    ["flex-basis:" + dice.pick(["80px", "30%", "auto", "calc(20% + 10px)", "5rem"]), ...shrink],
   ]);
 }
 
+const aligns = ["flex-start", "center", "flex-end", "stretch"] as const;
+
+/** How a container lays out its children. */
+type Setting = {
+  readonly flow: Flow;
+  readonly align: (typeof aligns)[number];
+  /** Whether it has a perspective. */
+  readonly deep: boolean;
+};
+
+const settingOf = (dice: Dice, flow: Flow): Setting => ({
+  flow,
+  align: dice.pick(aligns),
+  deep: dice.chance(0.2),
+});
+
 /** Styles that place a layer in a parent with this flow. */
-function placing(dice: Dice, flow: Flow): Css {
-  const shared = [...margins(dice), ...moves(dice), ...limits(dice)];
+function placing(dice: Dice, { flow, deep }: Setting): Css {
+  const shared = [...margins(dice), ...moves(dice, deep), ...limits(dice), ...depth(dice)];
 
   if (flow === "free")
     return [
@@ -122,7 +178,10 @@ function placing(dice: Dice, flow: Flow): Css {
     ...shared,
     ...(dice.chance(0.3) ? [`order:${String(dice.int(-2, 3))}`] : []),
     ...(dice.chance(0.4)
-      ? ["align-self:" + dice.pick(["center", "flex-end", "flex-start", "baseline", "end"])]
+      ? [
+          "align-self:" +
+            dice.pick(["center", "flex-end", "flex-start", "baseline", "end", "stretch"]),
+        ]
       : []),
   ];
 
@@ -135,11 +194,14 @@ function placing(dice: Dice, flow: Flow): Css {
   return [...inFlow, ...flexing(dice, flow === "column" ? "height" : "width")];
 }
 
-function container(dice: Dice, flow: Flow): Css {
-  if (flow === "free") return ["position:relative"];
+function container(dice: Dice, { flow, align, deep }: Setting): Css {
+  const view = deep ? ["perspective:300px"] : [];
+
+  if (flow === "free") return [...view, "position:relative"];
 
   const spacing = [
-    "align-items:" + dice.pick(["flex-start", "center", "flex-end"]),
+    ...view,
+    "align-items:" + align,
     `gap:${px(dice.int(0, 14))}`,
     `padding:${px(dice.int(0, 16))}`,
   ];
@@ -148,7 +210,12 @@ function container(dice: Dice, flow: Flow): Css {
     return [
       ...spacing,
       "display:grid",
-      "grid-template-columns:" + dice.pick(["1fr 1fr", "100px 1fr", "repeat(3, 1fr)"]),
+      "grid-template-columns:" +
+        dice.pick([
+          "repeat(2, minmax(0, 1fr))",
+          "100px minmax(0, 1fr)",
+          "repeat(3, minmax(0, 1fr))",
+        ]),
       "grid-auto-rows:" + dice.pick(["60px", "80px"]),
     ];
 
@@ -163,47 +230,102 @@ function container(dice: Dice, flow: Flow): Css {
   ];
 }
 
+const alignOf = (css: Css) => css.find((style) => style.startsWith("align-self:"));
+
 const flows = ["row", "column", "wrap", "grid", "free"] as const;
 
 const colors = ["#ef4444", "#3b82f6", "#10b981", "#f59e0b", "#6366f1"] as const;
 
+/** A text without a width is one word, because a text that fits its content does not wrap. */
+const words = ["One", "Second", "Paragraph"] as const;
+
+const phrases = ["Two words", "Three short words", "A longer line of words that wraps"] as const;
+
 const htmlOf = (name: string, css: Css, content: string) =>
   `<div layer-name="${name}" style="${css.join(";")}">${content}</div>`;
 
-/** Children of one container. A child is a box, or a container of its own while depth remains. */
-function childrenOf(dice: Dice, name: string, flow: Flow, depth: number): string {
+/**
+ * The size of a box without children. Only its own `align-self: stretch` replaces a side, because
+ * the import does not pass `align-items: stretch` on to children without a size.
+ */
+function boxSize(dice: Dice, { flow, align }: Setting, place: Css): Css {
+  const width = `width:${px(dice.int(30, 120))}`;
+  const height = `height:${px(dice.int(20, 70))}`;
+  const own = alignOf(place);
+
+  // Most boxes that can shrink would close completely, and a case with a closed box is left out.
+  const floor =
+    shrinks(flow, place) && !place.some((style) => style.startsWith("min-"))
+      ? [flow === "column" ? "min-height:12px" : "min-width:12px"]
+      : [];
+
+  if (own === "align-self:stretch" && !place.some((style) => style.endsWith(":auto")))
+    return [...floor, flow === "column" ? height : width];
+
+  return flow === "free" || (own ?? align) === "stretch" || dice.chance(0.6)
+    ? [...floor, width, height]
+    : [...floor, width, "aspect-ratio:" + dice.pick(["1 / 1", "2 / 1", "3 / 4"])];
+}
+
+/**
+ * A text says where it sits when its container stretches it. It has no limit to its height, because
+ * words that reach out of their box cannot be found the same way in both drawings.
+ */
+function textOf(dice: Dice, name: string, { flow, align }: Setting, place: Css): string {
+  const wide = dice.chance(0.6);
+  const stretched = alignOf(place) === undefined && (flow === "grid" || align === "stretch");
+
+  return htmlOf(
+    name,
+    [
+      "line-height:24px",
+      ...(wide ? [`width:${px(dice.int(60, 140))}`] : []),
+      ...(stretched ? ["align-self:start"] : []),
+      ...place.filter((style) => !style.startsWith("max-height")),
+    ],
+    dice.pick(wide ? phrases : words),
+  );
+}
+
+/** Children of one container. A child is a box, a text, or a container while depth remains. */
+function childrenOf(dice: Dice, name: string, setting: Setting, levels: number): string {
   const names = Array.from({ length: dice.int(2, 4) }, (_, index) => `${name}.${String(index)}`);
 
   return names
     .map((child) => {
-      const width = `width:${px(dice.int(30, 120))}`;
-      const height = `height:${px(dice.int(20, 70))}`;
-      const paint = ["flex-shrink:0", "background:" + dice.pick(colors)];
-      const place = placing(dice, flow);
+      const paint = "background:" + dice.pick(colors);
+      const place = placing(dice, setting);
 
-      if (depth === 0 || dice.chance(0.6)) {
-        // A side that is left out follows the other one.
-        const other =
-          flow === "free" || dice.chance(0.75)
-            ? height
-            : "aspect-ratio:" + dice.pick(["1 / 1", "2 / 1", "3 / 4"]);
+      if (levels > 0 && dice.chance(0.4)) {
+        const inner = settingOf(dice, dice.pick(flows));
 
-        return htmlOf(child, [...paint, width, other, ...place], "");
+        const css = [
+          paint,
+          ...place,
+          ...edges(dice, setting.flow, place),
+          `width:${px(dice.int(100, 200))}`,
+          `height:${px(dice.int(60, 140))}`,
+          ...(dice.chance(0.3) ? ["font-size:" + dice.pick(["10px", "20px", "24px"])] : []),
+          ...container(dice, inner),
+          ...(roomy(setting.flow, place) ? [] : ["padding:0"]),
+          ...(setting.flow === "free" ? ["position:absolute"] : []),
+        ];
+
+        return htmlOf(child, css, childrenOf(dice, child, inner, levels - 1));
       }
 
-      const inner = dice.pick(flows);
-
-      const css = [
-        ...paint,
-        ...place,
-        `width:${px(dice.int(100, 200))}`,
-        `height:${px(dice.int(60, 140))}`,
-        ...(dice.chance(0.3) ? ["font-size:" + dice.pick(["10px", "20px", "24px"])] : []),
-        ...container(dice, inner),
-        ...(flow === "free" ? ["position:absolute"] : []),
-      ];
-
-      return htmlOf(child, css, childrenOf(dice, child, inner, depth - 1));
+      return dice.chance(0.2)
+        ? textOf(dice, child, setting, place)
+        : htmlOf(
+            child,
+            [
+              paint,
+              ...edges(dice, setting.flow, place),
+              ...boxSize(dice, setting, place),
+              ...place,
+            ],
+            "",
+          );
     })
     .join("");
 }
@@ -213,7 +335,7 @@ export function randomPlacementCases(seed: number, count: number): readonly Plac
   return Array.from({ length: count }, (_, index) => {
     const dice = diceOf(seed * 100_003 + index);
     const name = `r${String(index)}`;
-    const flow = flows[index % flows.length] ?? "row";
+    const outer = settingOf(dice, flows[index % flows.length] ?? "row");
 
     return {
       name,
@@ -223,9 +345,9 @@ export function randomPlacementCases(seed: number, count: number): readonly Plac
           `width:${px(dice.int(240, 460))}`,
           `height:${px(dice.int(140, 320))}`,
           "background:#f1f5f9",
-          ...container(dice, flow),
+          ...container(dice, outer),
         ],
-        childrenOf(dice, name, flow, 2),
+        childrenOf(dice, name, outer, 2),
       ),
     };
   });
