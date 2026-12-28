@@ -287,6 +287,35 @@ describe("a layer with its own size inside an instance", () => {
     }),
   );
 
+  it.effect("moves percentages like a frame when the container changes width", () =>
+    Effect.gen(function* () {
+      const file = yield* start;
+      const slots = ["close", "middle", "shares", "half"] as const;
+      const change = { widthSizing: relativeSizing(80, { mode: "fixed", min: 90, max: 180 }) };
+
+      const edits = (from: DesignFile) =>
+        slots.reduce(
+          (next, slot) => patch(next, part(next, inst, slot).id, change),
+          patch(from, inst, { widthSizing: relativeSizing(60) }),
+        );
+
+      const sized = edits(file);
+      const frame = edits(yield* changeComponent(file, { kind: "detach", id: inst }));
+
+      const boxes = (from: DesignFile) =>
+        slots.map((slot) => {
+          const { x, width } = part(from, inst, slot);
+
+          return { x: Math.round(x * 1000) / 1000, width };
+        });
+
+      for (const width of [390, 1024, 768]) {
+        const [inside, plain] = [sized, frame].map((from) => boxes(patch(from, board, { width })));
+        assert.deepEqual(inside, plain);
+      }
+    }),
+  );
+
   it.effect("stays where a handle on any side left it", () =>
     Effect.gen(function* () {
       const file = yield* start;

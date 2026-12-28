@@ -2739,6 +2739,8 @@ const heldShare = { start: 0, center: 0.5, end: 1, stretch: 0, scale: 0 } as con
 const noOverride: SlotOverrides = {};
 
 type OwnBox = {
+  /** The layer as the main component has it. */
+  readonly source: Layer;
   /** The layer of the main component after its parent changed size. */
   readonly followed: Layer;
   readonly parent: Layer;
@@ -2784,23 +2786,36 @@ function withOffset(value: SlotOverrides, axis: PinAxis, by: number): SlotOverri
   return by === 0 ? Struct.omit(value, [offset]) : { ...value, [offset]: by };
 }
 
+/** The length by which pins move a layer: a part of its parent, whatever its limits make of it. */
+function heldLength(layer: Layer, axis: PinAxis, parent: Layer): number {
+  const { length, sizing } = axisFields[axis];
+  const rule = layer[sizing];
+
+  if (rule?.mode === "relative") return (parent[length] * rule.percent) / 100;
+
+  return rule?.mode === "fill" ? parent[length] : layer[length];
+}
+
 /** Where the pins hold a layer of this size, and how far from there it is. */
 function ownOffset(
   own: Layer,
   stored: SlotOverrides,
   axis: PinAxis,
-  { followed, parent, edited }: OwnBox,
+  { source, followed, parent, edited }: OwnBox,
 ) {
-  const { origin, length, offset } = ownSizeFields[axis];
+  const { origin, offset } = ownSizeFields[axis];
   const pin = own.pins?.[axis];
   const mode = sizingMode(own, axis);
-  // Only a browser knows how long a side with Fit or Fill is.
-  const held = pin === undefined || (mode !== "fixed" && mode !== "relative") ? 0 : heldShare[pin];
+  const held = pin === undefined ? 0 : heldShare[pin];
 
+  // A mode other than Fixed ends a Stretch pin, and then nothing moves the layer.
   const at =
-    held === 0
-      ? own[origin]
-      : own[origin] + held * (atSize(followed, parent)[length] - atSize(own, parent)[length]);
+    pin === "scale" && mode !== "fixed"
+      ? source[origin]
+      : own[origin] +
+        (held === 0
+          ? 0
+          : held * (heldLength(followed, axis, parent) - heldLength(own, axis, parent)));
 
   const by =
     edited === undefined
@@ -2975,6 +2990,7 @@ function cloneInstance(
     }
   }
 
+  const sourceById = new Map(baseStructural.map((layer) => [layer.id, layer]));
   const resolvedById = new Map<LayerId, Layer>();
   const boxes = new Map<LayerId, Layer>();
   const offsets = new Map<LayerId, SlotOverrides>();
@@ -3049,6 +3065,7 @@ function cloneInstance(
 
       if (around !== undefined && (edited !== undefined || isOwnBox(value))) {
         const settled = placeOwnBox(finalLayer, value ?? noOverride, {
+          source: sourceById.get(layer.id) ?? layer,
           followed: layer,
           parent: around,
           edited,
