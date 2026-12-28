@@ -224,10 +224,15 @@ function hasLinkedLength(layer: Layer, length: "width" | "height") {
   );
 }
 
+/** A drawing of one straight line has a side without any length, which nothing can scale. */
+function scaleOf(before: number, after: number) {
+  return before === 0 ? 1 : after / before;
+}
+
 /** Scale an unpinned child proportionally when its enclosing group container resizes. */
 function scaleInGroup(layer: Layer, { before, after }: ParentResize): Layer {
-  const scaleX = after.width / before.width;
-  const scaleY = after.height / before.height;
+  const scaleX = scaleOf(before.width, after.width);
+  const scaleY = scaleOf(before.height, after.height);
 
   if (scaleX === 1 && scaleY === 1) return layer;
 

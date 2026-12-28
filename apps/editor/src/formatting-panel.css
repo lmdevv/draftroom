@@ -24,6 +24,14 @@
   justify-content: space-between;
   gap: 12px;
 }
+.formatting-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.formatting-head[data-dragging="true"] {
+  cursor: grabbing;
+}
 .formatting-head h2 {
   margin: 0;
   font-size: 12px;

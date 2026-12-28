@@ -157,6 +157,53 @@ it("parses OKLCH, OKLab, LCH, Lab, Display P3, RGB, HSL and named CSS colors wit
     assert.isUndefined(parseCssColor(invalid), invalid);
 });
 
+it("accepts loose CSS color text when loose mode is enabled while still rejecting invalid values", () => {
+  const loose = { allowBareHex: true, loose: true } as const;
+
+  assert.strictEqual(parseOpaqueCssColor("red;", loose), "#ff0000");
+  assert.strictEqual(parseOpaqueCssColor("#0f0;", loose), "#00ff00");
+  assert.strictEqual(parseOpaqueCssColor("background: blue;", loose), "#0000ff");
+  assert.strictEqual(parseOpaqueCssColor("rgb(1 2 3);", loose), "#010203");
+  assert.strictEqual(parseOpaqueCssColor("  '  rgb ( 1  2  3 ) ; '  ", loose), "#010203");
+
+  assert.strictEqual(
+    parseOpaqueCssColor('  "  background-color: #0f0 !important; " ', loose),
+    "#00ff00",
+  );
+
+  assert.strictEqual(parseOpaqueCssColor("`#123456`,", loose), "#123456");
+  assert.strictEqual(parseOpaqueCssColor("--accent: '#10b981';", loose), "#10b981");
+
+  assert.deepEqual(parseCssColor("color: rgb(1 2 3 / 50%);", loose), {
+    color: "#010203",
+    opacity: 0.5,
+  });
+
+  assert.deepEqual(
+    readColorEdit("  'background: #0f0;'  ", "6346ED / 100%", "hex", { loose: true }),
+    {
+      color: "#00ff00",
+    },
+  );
+
+  assert.deepEqual(readColorEdit("'9543E7 / 50%';", "6346ED / 100%", "hex", { loose: true }), {
+    color: "#9543e7",
+    opacity: 0.5,
+  });
+
+  for (const invalid of [
+    "",
+    ";;;",
+    "''",
+    "notacolor;",
+    "oklch(0.5 0.2 120); color: red",
+    "background: red; color: blue;",
+    "2px solid red;",
+    "rgb(300 0 0);",
+  ])
+    assert.isUndefined(parseCssColor(invalid, loose), invalid);
+});
+
 it("separates colors that only a browser can evaluate from values that are no color", () => {
   for (const value of [
     "Canvas",

@@ -210,3 +210,132 @@ it("a stacked child stops at one pixel instead of crossing over", () => {
 
   assert.equal(edits.get(child.id)?.width, 1);
 });
+
+it("keeps frame children fixed on the canvas when Mod (keepChildren) is held during resize", () => {
+  const frame: Layer = {
+    ...newLayer(LayerId.make("frame"), "Frame", { x: 100, y: 100, width: 200, height: 150 }),
+    name: "Frame",
+  };
+
+  const pinnedEnd: Layer = {
+    ...newLayer(
+      LayerId.make("end"),
+      "Rectangle",
+      { x: 120, y: 20, width: 50, height: 40 },
+      frame.id,
+    ),
+    pins: { horizontal: "end", vertical: "stretch" },
+  };
+
+  const plain: Layer = newLayer(
+    LayerId.make("plain"),
+    "Rectangle",
+    { x: 20, y: 30, width: 40, height: 40 },
+    frame.id,
+  );
+
+  const doc = { version: 1, name: "KeepChildren", layers: [frame, pinnedEnd, plain] } as const;
+
+  const edits = transformSelection(
+    indexScene(doc),
+    new Set([frame.id]),
+    "nw",
+    { x: 100, y: 100 },
+    { x: 60, y: 70 },
+    { pixels: pixelSnapping(true), shift: false, centered: false, keepChildren: true },
+  );
+
+  const next = apply(doc, { kind: "change", edits });
+  const afterFrame = next.layers.find((item) => item.id === frame.id);
+  const afterEnd = next.layers.find((item) => item.id === pinnedEnd.id);
+  const afterPlain = next.layers.find((item) => item.id === plain.id);
+  assert.isDefined(afterFrame);
+  assert.isDefined(afterEnd);
+  assert.isDefined(afterPlain);
+  assert.equal(afterFrame.x, 60);
+  assert.equal(afterFrame.y, 70);
+  assert.equal(afterFrame.width, 240);
+  assert.equal(afterFrame.height, 180);
+  assert.equal(afterFrame.x + afterEnd.x, 220);
+  assert.equal(afterFrame.y + afterEnd.y, 120);
+  assert.equal(afterEnd.width, 50);
+  assert.equal(afterEnd.height, 40);
+  assert.equal(afterFrame.x + afterPlain.x, 120);
+  assert.equal(afterFrame.y + afterPlain.y, 130);
+});
+
+it("keeps children fixed in a rotated frame and leaves stack flow children to flow", () => {
+  const rotated: Layer = {
+    ...newLayer(LayerId.make("rot"), "Frame", { x: 100, y: 100, width: 200, height: 100 }),
+    rotation: 90,
+  };
+
+  const child = newLayer(
+    LayerId.make("rot-child"),
+    "Rectangle",
+    { x: 20, y: 15, width: 40, height: 30 },
+    rotated.id,
+  );
+
+  const rotDoc = { version: 1, name: "RotKeep", layers: [rotated, child] } as const;
+
+  // Drag the rotated frame's local west handle (which points up in canvas space at 90deg).
+  const rotEdits = transformSelection(
+    indexScene(rotDoc),
+    new Set([rotated.id]),
+    "w",
+    { x: 200, y: 50 },
+    { x: 200, y: 20 },
+    { pixels: pixelSnapping(true), shift: false, centered: false, keepChildren: true },
+  );
+
+  const afterRot = apply(rotDoc, { kind: "change", edits: rotEdits });
+  const afterFrame = afterRot.layers.find((item) => item.id === rotated.id);
+  const afterChild = afterRot.layers.find((item) => item.id === child.id);
+  assert.isDefined(afterFrame);
+  assert.isDefined(afterChild);
+  assert.equal(afterFrame.width, 230);
+  assert.closeTo(afterChild.x, 50, 1e-9);
+  assert.closeTo(afterChild.y, 15, 1e-9);
+
+  // In a stack frame, in-flow children follow CSS flow while absolute children stay fixed.
+  const stack: Layer = {
+    ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 200, height: 120 }),
+    layout: { direction: "row", gap: 8, padding: 8, align: "start", justify: "start" },
+  };
+
+  const flowChild = newLayer(
+    LayerId.make("flow"),
+    "Rectangle",
+    { x: 0, y: 0, width: 50, height: 40 },
+    stack.id,
+  );
+
+  const absChild: Layer = {
+    ...newLayer(
+      LayerId.make("abs"),
+      "Rectangle",
+      { x: 30, y: 20, width: 40, height: 30 },
+      stack.id,
+    ),
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const stackDoc = { version: 1, name: "StackKeep", layers: [stack, flowChild, absChild] } as const;
+
+  const stackEdits = transformSelection(
+    indexScene(stackDoc),
+    new Set([stack.id]),
+    "w",
+    { x: 0, y: 60 },
+    { x: -40, y: 60 },
+    { pixels: pixelSnapping(true), shift: false, centered: false, keepChildren: true },
+  );
+
+  assert.isFalse(stackEdits.has(flowChild.id));
+  assert.isTrue(stackEdits.has(absChild.id));
+  const afterStack = apply(stackDoc, { kind: "change", edits: stackEdits });
+  const movedAbs = afterStack.layers.find((item) => item.id === absChild.id);
+  assert.isDefined(movedAbs);
+  assert.equal(movedAbs.x, 70);
+});

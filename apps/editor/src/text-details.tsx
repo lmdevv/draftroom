@@ -685,7 +685,7 @@ export function UnderlineSection({
                   return;
                 }
 
-                const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
+                const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true, loose: true });
 
                 if (parsed !== undefined && parsed !== color) {
                   change(paintUnderline({ color: parsed }));

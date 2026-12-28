@@ -10,10 +10,10 @@ function significantDelta(value: number) {
 type Span = { readonly start: number; readonly length: number };
 
 /** Capture one pixel policy for the lifetime of a gesture, in its local coordinate system. */
-export function pixelSnapping(enabled: boolean) {
+export function pixelSnapping(enabled: boolean, step = 1) {
   function snap(value: number) {
     if (!enabled) return value;
-    const rounded = Math.round(value);
+    const rounded = Math.round(value / step) * step;
 
     return rounded === 0 ? 0 : rounded;
   }
