@@ -724,6 +724,7 @@ export {
   writeDesignWithComments,
   type DesignWithComments,
   withSheet,
+  InvalidPageEdit,
   type DesignFile,
   type PageCommand,
 } from "./pages.ts";

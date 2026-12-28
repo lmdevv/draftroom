@@ -790,6 +790,53 @@ test("the desktop app proves its session with a header, and the browser editor s
   }
 });
 
+/** Horizontal places on the canvas. */
+const left = (locator: Locator) =>
+  locator.evaluateAll((elements) =>
+    elements.map((element) => Number.parseFloat(getComputedStyle(element).left)),
+  );
+
+test("pictures land on their own placeholders when later requests finish first", async ({
+  page,
+  provider,
+}, info) => {
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  const places = page.getByTestId("image-placeholder");
+
+  await generate(page, "wait: red lighthouse");
+  await expect.poll(() => provider.requests.length).toBe(1);
+  await generate(page, "wait: blue harbor");
+  await expect.poll(() => provider.requests.length).toBe(2);
+  await generate(page, "wait: green pier");
+  await expect.poll(() => provider.requests.length).toBe(3);
+
+  await expect(places).toHaveCount(3);
+  await page.screenshot({ path: info.outputPath("artwork-places-waiting.png") });
+
+  const reserved = await left(places);
+
+  // The placeholders stand side by side.
+  expect((reserved[1] ?? 0) - (reserved[0] ?? 0)).toBeGreaterThanOrEqual(320);
+  expect((reserved[2] ?? 0) - (reserved[1] ?? 0)).toBeGreaterThanOrEqual(320);
+
+  provider.releasePrompt("wait: green pier");
+  await expect(roots(page)).toHaveCount(1);
+  expect(await left(roots(page))).toEqual([reserved[2]]);
+  // The others stay where they were.
+  expect(await left(places)).toEqual(reserved.slice(0, 2));
+  await page.screenshot({ path: info.outputPath("artwork-places-last-first.png") });
+
+  provider.releasePrompt("wait: red lighthouse");
+  await expect(roots(page)).toHaveCount(2);
+  provider.releasePrompt("wait: blue harbor");
+  await expect(roots(page)).toHaveCount(3);
+  await expect(places).toHaveCount(0);
+  expect((await left(roots(page))).toSorted((a, b) => a - b)).toEqual(reserved);
+  await page.screenshot({ path: info.outputPath("artwork-places-done.png") });
+});
+
 test("prompt stays usable during generation, multiple jobs run and cancel independently, and layers take short prompt names", async ({
   page,
   provider,

@@ -4,11 +4,13 @@ import {
   copyFile,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, basename } from "node:path";
@@ -62,6 +64,60 @@ export async function fontFiles(root: string): Promise<string[]> {
 /** Read an asset selected from the build or the in-memory font catalog. */
 export function bytes(path: string): Promise<Buffer> {
   return readFile(path);
+}
+
+/** Open a file to read parts of it. A read that gets fewer bytes than asked for rejects. */
+export async function openRead(path: string): Promise<{
+  readonly size: number;
+  readonly read: (offset: number, length: number) => Promise<Uint8Array>;
+  readonly close: () => Promise<void>;
+}> {
+  const handle = await open(path, "r");
+
+  try {
+    const { size } = await handle.stat();
+
+    return {
+      size,
+      read: async (offset, length) => {
+        const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, offset);
+
+        if (bytesRead !== length) throw new Error("The file ended early");
+
+        return buffer;
+      },
+      close: () => handle.close(),
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+/** Tell one version of a file from the next without reading it. */
+export async function fileVersion(path: string): Promise<string> {
+  const { size, mtimeMs, ino } = await stat(path);
+
+  return [size, mtimeMs, ino].join(":");
+}
+
+/** Tell a file from every other one, also after it was moved on the same disk. */
+export async function fileIdentity(path: string): Promise<string> {
+  const { dev, ino, birthtimeNs } = await stat(path, { bigint: true });
+
+  return [dev, ino, birthtimeNs].join(":");
+}
+
+/** Whether something is at a path. Fails when that cannot be found out. */
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** Delete a file if present without failing when it does not exist. */

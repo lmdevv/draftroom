@@ -167,8 +167,29 @@ export function extractLaunchTargets(argv: readonly string[], cwd: string): Laun
 export type NavigationDecision = "allow" | "external" | "deny";
 
 /**
+ * Allow documented one-click MCP install protocol links (VS Code and Cursor) without opening
+ * arbitrary editor file/command URLs.
+ */
+function isAllowedMcpInstallLink(target: URL): boolean {
+  if (target.protocol === "vscode:" && target.pathname === "mcp/install") {
+    return target.search.length > 1;
+  }
+
+  if (
+    target.protocol === "cursor:" &&
+    target.hostname === "anysphere.cursor-deeplink" &&
+    target.pathname === "/mcp/install"
+  ) {
+    return target.search.length > 1;
+  }
+
+  return false;
+}
+
+/**
  * Restrict in-app navigation to the exact loopback app origin.
- * External `http:` and `https:` URLs open in the OS browser; all other schemes are denied.
+ * External `http:` and `https:` URLs and documented MCP install deeplinks open via the OS;
+ * all other schemes are denied.
  */
 export function navigationDecision(rawUrl: string, appOrigin: string): NavigationDecision {
   let target: URL;
@@ -184,6 +205,8 @@ export function navigationDecision(rawUrl: string, appOrigin: string): Navigatio
   if (target.protocol === "http:" && target.origin === origin.origin) return "allow";
 
   if (target.protocol === "http:" || target.protocol === "https:") return "external";
+
+  if (isAllowedMcpInstallLink(target)) return "external";
 
   return "deny";
 }

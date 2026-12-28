@@ -892,6 +892,16 @@ Known gaps: an instance that someone offline moves into another mode while its t
 
 Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
 
+## Local fonts, thumbnails and placeholders
+
+Pictures and exports embed only the characters they use from installed fonts. On 47 system fonts the reduced font drew exactly like the whole one, and a repeated screenshot with a 16 MB font takes about 15 ms. HTML and SVG leave out fonts whose license forbids embedding or that are over 4 MB, and the message names them. Fonts allowed in the browser return after a reload.
+
+The desktop app reads font collections, starts before the fonts are listed and keeps thumbnail choices in `thumbnails.json` in its profile. It can keep the Figma token in the system keyring. Pictures show a placeholder while they load, and generated artwork lands where its placeholder was. Agents can switch the page in an open tab and export WebM.
+
+Known gaps: a Chinese, Japanese or Korean font still adds about 700 KB, and CFF2, color and AAT fonts are embedded whole. Rotation from EXIF is read in JPEG only for the placeholder. A file moved to another disk starts without its thumbnail choice. Real keyrings and font collections on macOS and Windows were not tried.
+
+Tests: [local fonts](../apps/editor/e2e/desktop-local-fonts.spec.ts), [browser fonts](../apps/editor/e2e/browser-local-fonts.spec.ts), [collections](../apps/editor/e2e/desktop-ttc.spec.ts), [thumbnails](../apps/editor/e2e/desktop-thumbnail.spec.ts), [placeholders](../apps/editor/e2e/image-placeholders.spec.ts), [Figma token](../apps/editor/e2e/desktop-figma-token.spec.ts) and [page switch](../apps/editor/e2e/mcp-switch-page.spec.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

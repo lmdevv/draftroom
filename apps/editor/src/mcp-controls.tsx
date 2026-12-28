@@ -1,4 +1,4 @@
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload } from "./desktop-access.ts";
 import "./mcp-controls.css";
 import {
   useEffect,
@@ -9,9 +9,23 @@ import {
   type ReactElement,
   type ToggleEvent,
 } from "react";
-import { CheckCircle2, Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Pencil,
+  Plug,
+  TriangleAlert,
+  Unplug,
+} from "lucide-react";
 import type { ClientInfo, SessionMode } from "./mcp-protocol.ts";
-import { formatClientSetup, mcpClientIds, mcpClients, type McpClientId } from "./mcp-clients.ts";
+import {
+  formatClientInstallLink,
+  formatClientSetup,
+  mcpClientIds,
+  mcpClients,
+  type McpClientId,
+} from "./mcp-clients.ts";
 import type { FontAccess } from "./mcp-local-fonts.ts";
 import { FirstPrompts } from "./mcp-first-prompts.tsx";
 import { McpRelayPanel, type RelayPanelState } from "./mcp-relay-panel.tsx";
@@ -359,6 +373,7 @@ export function McpControls({
 
   const clientSpec = mcpClients[client];
   const setupPreview = formatClientSetup(client, endpoint, null);
+  const installLink = formatClientInstallLink(client, endpoint);
 
   return (
     <div className="mcp-controls">
@@ -516,6 +531,20 @@ export function McpControls({
               <pre className="mcp-snippet">
                 <code>{setupPreview}</code>
               </pre>
+              {installLink !== undefined ? (
+                <a
+                  className="mcp-install-link"
+                  href={installLink.href}
+                  onClick={(event) => {
+                    if (desktopPreload === undefined) return;
+                    event.preventDefault();
+                    void desktopPreload.openExternal(installLink.href);
+                  }}
+                >
+                  <ExternalLink aria-hidden="true" />
+                  {installLink.label}
+                </a>
+              ) : null}
               <p className="mcp-detail-copy">
                 Tokens stay hidden from the page. Use Copy setup after connecting to copy a
                 ready-to-paste config with your session token.

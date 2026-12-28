@@ -77,6 +77,7 @@ import {
   type TabContextMenuItem,
 } from "./menu-template.ts";
 import { printPdfPages } from "./pdf-print.ts";
+import type { ArtworkEncryption } from "./artwork-key.ts";
 import { handleMcpSetupIpc, unauthorizedMcpSetupResponse } from "./mcp-setup-ipc.ts";
 import { detectNodeBinary, detectPackagedAppBinary, installRelayCli } from "./relay-install.ts";
 import { holdsUnsavedWork, type RecoveryRecord, type RecoveryScan } from "./recovery.ts";
@@ -101,6 +102,8 @@ export type ElectronAppOptions = {
   readonly dialogs?: DialogProvider;
   readonly openExternal?: (url: string) => Promise<void>;
   readonly popupMenu?: (win: BrowserWindow, items: readonly TabContextMenuItem[]) => void;
+  readonly artworkEncryption?: ArtworkEncryption;
+  readonly figmaBaseUrl?: string;
 };
 
 type SaveOutcome = typeof IpcSaveOutcome.Type;
@@ -357,7 +360,8 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   const host = await Effect.runPromise(
     Scope.provide(
       startDesktop(profileDirectory, editorDist, {
-        artworkEncryption: safeStorage,
+        artworkEncryption: options.artworkEncryption ?? safeStorage,
+        ...(options.figmaBaseUrl !== undefined && { figmaBaseUrl: options.figmaBaseUrl }),
         relayCliPath: installedRelayCli,
         onTabDirtyChange: (tabId, nextDirty) => {
           const tab = findTabById(tabId);

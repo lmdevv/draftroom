@@ -4,6 +4,7 @@ import {
   CommentThreadId,
   FolderId,
   fromSheet,
+  LayerId,
   type CommentThread,
 } from "@draftroom/core";
 import { Option } from "effect";
@@ -98,4 +99,22 @@ it("returns nothing when a file cannot be read", () => {
 
   const broken = packed.files.map((file) => ({ ...file, source: "{bad" }));
   expect(Option.isNone(unpackTabFiles({ ...packed, files: broken }))).toBe(true);
+});
+
+it("preserves chosen cover thumbnails on the open file and other files", () => {
+  const coverId = LayerId.make("pier");
+
+  const withCovers: Directory = {
+    current: { id: FileId.make("open"), folder: null, cover: coverId },
+    files: [{ id: mill, folder: null, cover: LayerId.make("bay"), design: design("Mill") }],
+    folders: [],
+  };
+
+  const packed = Option.getOrThrow(
+    packTabFiles(withCovers, new Map(), { threads: () => [], unsaved: () => false }),
+  );
+
+  const restored = Option.getOrThrow(unpackTabFiles(packed));
+  expect(restored.directory.current.cover).toBe(coverId);
+  expect(restored.directory.files[0]?.cover).toBe(LayerId.make("bay"));
 });

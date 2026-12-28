@@ -1,6 +1,11 @@
 import { Redacted, Schema } from "effect";
 import { expect, it } from "vitest";
-import { formatClientSetup, mcpClientIds } from "./mcp-clients.ts";
+import {
+  formatClientInstallLink,
+  formatClientSetup,
+  formatStdioInstallLink,
+  mcpClientIds,
+} from "./mcp-clients.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -60,4 +65,54 @@ it("quotes shell and TOML values safely for Claude Code, Codex and Custom HTTP",
   expect(http).toBe(
     "POST http://127.0.0.1:4175/mcp\nAuthorization: Bearer 11111111-2222-3333-4444-555555555555",
   );
+});
+
+it("builds documented one-click install links for VS Code and Cursor without embedding real secrets", () => {
+  const vscodeLink = formatClientInstallLink("vscode", endpoint);
+  expect(vscodeLink?.label).toBe("Install in VS Code");
+  expect(vscodeLink?.href.startsWith("vscode:mcp/install?")).toBe(true);
+
+  const vscodePayload = decodeJson(
+    decodeURIComponent((vscodeLink?.href ?? "").slice("vscode:mcp/install?".length)),
+  );
+
+  expect(vscodePayload).toEqual({
+    name: "draftroom",
+    type: "http",
+    url: endpoint,
+    headers: { Authorization: "Bearer <token>" },
+  });
+
+  const cursorLink = formatClientInstallLink("cursor", endpoint);
+  expect(cursorLink?.label).toBe("Install in Cursor");
+
+  const cursorUrl = new URL(cursorLink?.href ?? "");
+  expect(cursorUrl.protocol).toBe("cursor:");
+  expect(cursorUrl.hostname).toBe("anysphere.cursor-deeplink");
+  expect(cursorUrl.pathname).toBe("/mcp/install");
+  expect(cursorUrl.searchParams.get("name")).toBe("draftroom");
+
+  const cursorPayload = decodeJson(
+    Buffer.from(cursorUrl.searchParams.get("config") ?? "", "base64").toString("utf8"),
+  );
+
+  expect(cursorPayload).toEqual({
+    url: endpoint,
+    headers: { Authorization: "Bearer <token>" },
+  });
+
+  expect(formatClientInstallLink("claude-code", endpoint)).toBeUndefined();
+  expect(formatClientInstallLink("codex", endpoint)).toBeUndefined();
+  expect(formatClientInstallLink("http", endpoint)).toBeUndefined();
+
+  const stdioVscode = formatStdioInstallLink("vscode", "/usr/local/bin/draftroom");
+
+  expect(
+    decodeJson(decodeURIComponent(stdioVscode.href.slice("vscode:mcp/install?".length))),
+  ).toEqual({
+    name: "draftroom",
+    type: "stdio",
+    command: "/usr/local/bin/draftroom",
+    args: ["mcp"],
+  });
 });

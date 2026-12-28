@@ -1,17 +1,19 @@
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { Effect, Exit, Predicate, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, Option, Predicate, Redacted, Schema, Scope } from "effect";
 import { expect, it, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, type RawData } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/desktop-protocol";
-import { FileId, RoomId } from "@draftroom/core";
+import { FileId, LayerId, RoomId } from "@draftroom/core";
+import type { ArtworkEncryption } from "./artwork-key.ts";
 import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
+import { buildRepoTtcFixture } from "./ttc-test-fixture.ts";
 import { atomicWrite, readText } from "./disk.ts";
-import { fixture } from "./host-fixture.ts";
+import { fixture, makeDir, writeFixture } from "./host-fixture.ts";
 
 const parseEvent = Schema.decodeSync(Schema.fromJsonString(DesktopEvent));
 
@@ -31,11 +33,35 @@ function connect(url: URL, path = "/desktop") {
   return new WebSocket("ws://" + url.host + path, url.hash.slice(1), { origin: url.origin });
 }
 
+const parseFontList = Schema.decodeOption(Schema.fromJsonString(Schema.TaggedStruct("Fonts", {})));
+
+/** The next text frame. The list of fonts can come at any time, so it does not count. */
 function message(socket: WebSocket) {
   return new Promise<string>((done, reject) => {
-    socket.once("message", (data) => {
+    const receive = (data: RawData) => {
+      if (Buffer.isBuffer(data) && Option.isSome(parseFontList(data.toString("utf8")))) return;
+      socket.off("message", receive);
+
       if (Buffer.isBuffer(data)) done(data.toString("utf8"));
       else reject(new Error("Expected a text frame"));
+    };
+
+    socket.on("message", receive);
+  });
+}
+
+/** The first complete list of fonts that a new window gets. */
+function installedFonts(socket: WebSocket) {
+  return new Promise<(typeof DesktopEvent.cases.Fonts.Type)["fonts"]>((done) => {
+    socket.on("message", (data) => {
+      if (!Buffer.isBuffer(data)) return;
+      const event = parseEvent(data.toString("utf8"));
+
+      if (
+        DesktopEvent.guards.Fonts(event) ||
+        (DesktopEvent.guards.Ready(event) && event.fontsPending !== true)
+      )
+        done(event.fonts);
     });
   });
 }
@@ -177,10 +203,7 @@ it("serves offline assets and installed fonts by opaque ID, authorizes MCP and c
     });
 
     const ws = connect(url);
-    const ready = parseEvent(await message(ws));
-
-    if (!DesktopEvent.guards.Ready(ready)) throw new Error("No catalog");
-    const font = ready.fonts.at(0);
+    const font = (await installedFonts(ws)).at(0);
 
     if (!font) throw new Error("Expected an installed system font");
     expect(font.family.startsWith("local:")).toBe(true);
@@ -1068,6 +1091,389 @@ it("keeps the other files of a room tab, but never the content of the room", asy
     expect(await scan()).toEqual([]);
   } finally {
     await app.close();
+    await temp.remove();
+  }
+});
+
+it("lists and serves individual faces from a .ttc font collection while skipping broken collections", async () => {
+  const temp = await fixture();
+  const fontDir = join(temp.root, "custom-fonts");
+  await makeDir(fontDir);
+  const { ttc } = await buildRepoTtcFixture();
+  await writeFixture(join(fontDir, "repo-duo.ttc"), ttc);
+  await writeFixture(join(fontDir, "broken.ttc"), "ttcf-broken");
+
+  const app = await start(temp.root, temp.dist, {
+    localFonts: { roots: [fontDir] },
+  });
+
+  try {
+    const ws = connect(app.url);
+    const fonts = await installedFonts(ws);
+    expect(fonts.map((font) => [font.family, font.weight, font.italic])).toEqual([
+      ["local:Repo Companion", 700, false],
+      ["local:Repo Duo", 400, false],
+      ["local:Repo Duo", 800, true],
+    ]);
+
+    const companion = fonts.find((font) => font.family === "local:Repo Companion");
+    const duoItalic = fonts.find((font) => font.family === "local:Repo Duo" && font.italic);
+
+    if (companion === undefined || duoItalic === undefined) {
+      throw new Error("Expected TTC faces");
+    }
+
+    const [companionRes, duoItalicRes] = await Promise.all([
+      fetch(new URL("/fonts/" + companion.id, app.url)),
+      fetch(new URL("/fonts/" + duoItalic.id, app.url)),
+    ]);
+
+    expect(companionRes.status).toBe(200);
+    expect(companionRes.headers.get("content-type")).toBe("font/ttf");
+    expect(duoItalicRes.status).toBe(200);
+    expect(duoItalicRes.headers.get("content-type")).toBe("font/ttf");
+
+    const companionBytes = new Uint8Array(await companionRes.arrayBuffer());
+    const duoItalicBytes = new Uint8Array(await duoItalicRes.arrayBuffer());
+
+    // Extracted standalone SFNT files start with 0x00010000 (not "ttcf") and differ by face.
+    expect(new DataView(companionBytes.buffer).getUint32(0, false)).toBe(0x00010000);
+    expect(new DataView(duoItalicBytes.buffer).getUint32(0, false)).toBe(0x00010000);
+    expect(Buffer.from(companionBytes).equals(Buffer.from(duoItalicBytes))).toBe(false);
+    ws.close();
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("starts before the installed fonts are listed and sends them afterwards", async () => {
+  const temp = await fixture();
+  const fontDir = join(temp.root, "custom-fonts");
+  await makeDir(fontDir);
+  await writeFixture(join(fontDir, "repo-duo.ttc"), (await buildRepoTtcFixture()).ttc);
+  const slow = Promise.withResolvers<string>();
+  const app = await start(temp.root, temp.dist, { localFonts: { fontconfig: () => slow.promise } });
+
+  try {
+    const ws = connect(app.url);
+    const fonts = installedFonts(ws);
+    expect(parseEvent(await message(ws))).toMatchObject({
+      _tag: "Ready",
+      fonts: [],
+      fontsPending: true,
+    });
+    slow.resolve(`Repo Duo\tRegular\t${join(fontDir, "repo-duo.ttc")}\t0`);
+    expect((await fonts).map((font) => font.family)).toEqual(["local:Repo Duo"]);
+    ws.close();
+  } finally {
+    slow.resolve("");
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("remembers a desktop Figma token only on opt-in in protected storage and deletes it cleanly", async () => {
+  const temp = await fixture();
+  const seenTokens: (string | null)[] = [];
+  const fakeToken = "figd_fake_protected_token_54321";
+
+  const fakeFigma = createHttpServer((req, res) => {
+    seenTokens.push(
+      Predicate.isString(req.headers["x-figma-token"]) ? req.headers["x-figma-token"] : null,
+    );
+
+    if (req.url === "/v1/files/RememberKey/images" && req.headers["x-figma-token"] === fakeToken) {
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(
+          '{"error":false,"status":200,"meta":{"images":{"h1":"https://figma-cdn.example/h1.png"}}}',
+        );
+
+      return;
+    }
+
+    res.writeHead(403, { "Content-Type": "application/json" }).end('{"err":"Forbidden"}');
+  });
+
+  await new Promise<void>((done) => fakeFigma.listen(0, "127.0.0.1", () => done()));
+  const addr = fakeFigma.address();
+
+  if (addr === null || Predicate.isString(addr)) throw new Error("Missing fake Figma port");
+  const figmaBaseUrl = "http://127.0.0.1:" + String(addr.port);
+
+  const keyring: ArtworkEncryption = {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptStringAsync: async (value: string) => Buffer.from("sealed:" + value, "utf8"),
+    decryptStringAsync: async (bytes: Buffer) => ({
+      result: bytes.toString("utf8").replace("sealed:", ""),
+      shouldReEncrypt: false,
+    }),
+  };
+
+  try {
+    // 1) Without protected storage, availability is false and opt-in never writes figma-token.enc.
+    const noKeyring = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: {
+        ...keyring,
+        isAsyncEncryptionAvailable: async () => false,
+      },
+    });
+
+    try {
+      const auth = "Bearer " + noKeyring.url.hash.slice(1);
+      expect(
+        (
+          await fetch(new URL("/api/figma-token", noKeyring.url), {
+            headers: { origin: noKeyring.url.origin },
+          })
+        ).status,
+      ).toBe(401);
+
+      const statusRes = await fetch(new URL("/api/figma-token", noKeyring.url), {
+        headers: { origin: noKeyring.url.origin, authorization: auth },
+      });
+
+      expect(statusRes.status).toBe(200);
+      expect(await statusRes.text()).toBe('{"available":false,"saved":false}');
+      expect(await readText(join(temp.root, "figma-token.enc"))).toBeNull();
+    } finally {
+      await noKeyring.close();
+    }
+
+    // 2) With protected storage, opting in saves encrypted token and never echoes it.
+    const first = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: keyring,
+    });
+
+    try {
+      const auth = "Bearer " + first.url.hash.slice(1);
+
+      const initialStatus = await fetch(new URL("/api/figma-token", first.url), {
+        headers: { origin: first.url.origin, authorization: auth },
+      });
+
+      expect(await initialStatus.text()).toBe('{"available":true,"saved":false}');
+
+      // Unauthenticated rememberToken/useSavedToken requests are rejected.
+      expect(
+        (
+          await fetch(new URL("/api/figma-images", first.url), {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              origin: first.url.origin,
+              "X-Figma-Token": fakeToken,
+            },
+            body: JSON.stringify({ fileKey: "RememberKey", rememberToken: true }),
+          })
+        ).status,
+      ).toBe(401);
+
+      const remembered = await fetch(new URL("/api/figma-images", first.url), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: first.url.origin,
+          authorization: auth,
+          "X-Figma-Token": fakeToken,
+        },
+        body: JSON.stringify({ fileKey: "RememberKey", rememberToken: true }),
+      });
+
+      expect(remembered.status).toBe(200);
+      expect(remembered.headers.get("X-Figma-Token-Saved")).toBe("true");
+      expect(await remembered.text()).not.toContain(fakeToken);
+
+      const diskEnc = await readText(join(temp.root, "figma-token.enc"));
+      expect(diskEnc).not.toBeNull();
+      expect(diskEnc ?? "").not.toContain(fakeToken);
+      expect((await readText(join(temp.root, "window.json"))) ?? "").not.toContain(fakeToken);
+    } finally {
+      await first.close();
+    }
+
+    // 3) Restart desktop host -> saved token works without X-Figma-Token and DELETE removes it.
+    const second = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: keyring,
+    });
+
+    try {
+      const auth = "Bearer " + second.url.hash.slice(1);
+
+      const restoredStatus = await fetch(new URL("/api/figma-token", second.url), {
+        headers: { origin: second.url.origin, authorization: auth },
+      });
+
+      const statusBody = await restoredStatus.text();
+      expect(statusBody).toBe('{"available":true,"saved":true}');
+      expect(statusBody).not.toContain(fakeToken);
+
+      const usedSaved = await fetch(new URL("/api/figma-images", second.url), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: second.url.origin,
+          authorization: auth,
+        },
+        body: JSON.stringify({ fileKey: "RememberKey", useSavedToken: true }),
+      });
+
+      expect(usedSaved.status).toBe(200);
+      expect(seenTokens).toEqual([fakeToken, fakeToken]);
+
+      const removed = await fetch(new URL("/api/figma-token", second.url), {
+        method: "DELETE",
+        headers: { origin: second.url.origin, authorization: auth },
+      });
+
+      expect(removed.status).toBe(200);
+      expect(await removed.text()).toBe('{"available":true,"saved":false}');
+      expect(await readText(join(temp.root, "figma-token.enc"))).toBeNull();
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await new Promise<void>((done) => fakeFigma.close(() => done()));
+    await temp.remove();
+  }
+});
+
+it("reports a Figma token that cannot be read, removed or saved, and answers every request", async () => {
+  const temp = await fixture();
+  const path = join(temp.root, "figma-token.enc");
+  await makeDir(path);
+
+  const app = await start(temp.root, temp.dist, {
+    preferredPort: 0,
+    figmaFetch: async () => new Response('{"meta":{"images":{}}}', { status: 200 }),
+    artworkEncryption: {
+      isAsyncEncryptionAvailable: async () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptStringAsync: () => Promise.reject(new Error("The keyring is locked")),
+      decryptStringAsync: () => Promise.reject(new Error("Damaged")),
+    },
+  });
+
+  const headers = {
+    "Content-Type": "application/json",
+    origin: app.url.origin,
+    authorization: "Bearer " + app.url.hash.slice(1),
+  };
+
+  const token = (method: string) =>
+    fetch(new URL("/api/figma-token", app.url), {
+      method,
+      headers,
+      signal: AbortSignal.timeout(5000),
+    });
+
+  const images = (
+    body: { readonly [key: string]: boolean },
+    extra: Readonly<Record<string, string>> = {},
+  ) =>
+    fetch(new URL("/api/figma-images", app.url), {
+      method: "POST",
+      headers: { ...headers, ...extra },
+      body: JSON.stringify({ fileKey: "Key", ...body }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+  try {
+    const status = await token("GET");
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ available: true, saved: true, unreadable: true });
+
+    const failed = await token("DELETE");
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ available: true, saved: true, unreadable: true });
+
+    const unreadable = await images({ useSavedToken: true });
+    expect(unreadable.status).toBe(401);
+    expect(await unreadable.json()).toEqual({ code: "MissingToken" });
+
+    const refused = await images({ rememberToken: true }, { "X-Figma-Token": "figd_fake" });
+    expect(refused.status).toBe(200);
+    expect(refused.headers.get("X-Figma-Token-Saved")).toBe("false");
+    const once = await images({}, { "X-Figma-Token": "figd_fake" });
+    expect(once.headers.has("X-Figma-Token-Saved")).toBe(false);
+  } finally {
+    await app.close();
+    await temp.remove();
+  }
+});
+
+it("keeps the thumbnail of a file for later sessions and tells the other tabs about it", async () => {
+  const temp = await fixture();
+  const pier = LayerId.make("pier");
+  const quay = LayerId.make("quay");
+  const path = join(temp.root, "harbor.draftroom");
+  const copy = join(temp.root, "copy.draftroom");
+  await atomicWrite(path, source("Harbor"));
+  await atomicWrite(copy, source("Old copy"));
+  const first = await start(temp.root, temp.dist);
+
+  try {
+    const one = connect(first.url, "/desktop?tab=one");
+    const two = connect(first.url, "/desktop?tab=two");
+    await Promise.all([message(one), message(two)]);
+    const opened = await exchange(one, request.Open.make({ path }));
+    expect(opened).toMatchObject({ _tag: "Opened", path });
+    expect(opened).not.toHaveProperty("cover");
+    await exchange(two, request.Open.make({ path }));
+
+    const heard = message(two);
+    one.send(JSON.stringify(request.Cover.make({ path, cover: pier })));
+    expect(parseEvent(await heard)).toEqual({ _tag: "CoverChanged", path, cover: pier });
+
+    // The first tab is not told about its own choice, and a save never brings an old one back.
+    const save = { path, source: source("Harbor"), overwrite: false, cover: quay };
+    expect(await exchange(one, request.Save.make(save))).toMatchObject({ _tag: "Saved" });
+    expect(await exchange(two, request.Open.make({ path }))).toMatchObject({ cover: pier });
+
+    // A new place on disk gets the choice of the tab, also when it replaces another file.
+    const saveAs = { path: copy, source: source("Harbor"), overwrite: true, cover: pier };
+    expect(await exchange(one, request.Save.make(saveAs))).toMatchObject({ _tag: "Saved" });
+    const changed = message(one);
+    two.send(JSON.stringify(request.Cover.make({ path, cover: quay })));
+    expect(parseEvent(await changed)).toMatchObject({ _tag: "CoverChanged", cover: quay });
+
+    // A tab that comes back later shows what the other one chose meanwhile.
+    const current = { id: FileId.make("open"), folder: null, cover: pier };
+    const [millEntry] = millFile(path, false).files;
+
+    if (millEntry === undefined) throw new Error("Expected a file");
+    const away = { current, files: [{ ...millEntry, cover: pier }], folders: [] };
+    one.send(JSON.stringify(request.Files.make({ files: away })));
+    await exchange(one, request.Command.make({ command: "Save" }));
+    one.close();
+    await new Promise((done) => one.once("close", done));
+    const back = await restoredEvent(connect(first.url, "/desktop?tab=one"));
+    expect(back).toMatchObject({
+      _tag: "Restored",
+      path: copy,
+      files: { current: { cover: pier }, files: [{ path, cover: quay }] },
+    });
+  } finally {
+    await first.close();
+  }
+
+  const second = await start(temp.root, temp.dist);
+
+  try {
+    const ws = connect(second.url);
+    await message(ws);
+    expect(await exchange(ws, request.Open.make({ path }))).toMatchObject({ cover: quay });
+    expect(await exchange(ws, request.Open.make({ path: copy }))).toMatchObject({ cover: pier });
+  } finally {
+    await second.close();
     await temp.remove();
   }
 });

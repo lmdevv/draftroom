@@ -1,11 +1,11 @@
 import { fromSheet, writeDesign, type FileId } from "@draftroom/core";
 import { artworkPath, createArtworkHandler } from "@draftroom/editor/server/openrouter";
 import { artworkKeyStore, type ArtworkEncryption } from "./artwork-key.ts";
-import { createServer, type ServerResponse, type Server } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
-import { Effect, Option, Redacted, Schema, Predicate } from "effect";
+import { Effect, Option, Redacted, Schema, Predicate, Semaphore } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
 import {
   createRemoteImageHandler,
@@ -27,10 +27,25 @@ import {
   type CollabServerOriginResult,
   type PersistedRoomTab,
 } from "./collab-servers.ts";
-import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
+import {
+  createFigmaImagesHandler,
+  createFigmaTokenHandler,
+  figmaImagesPath,
+  figmaTokenPath,
+  type FigmaProxyFetch,
+} from "./figma-proxy.ts";
+import { figmaTokenStore } from "./figma-token.ts";
+import { thumbnailStore, type ThumbnailStore } from "./thumbnails.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
-import { localFonts } from "./local-fonts.ts";
+import { withFontFile } from "./font-file.ts";
+import {
+  emptyFontCatalog,
+  localFonts,
+  type LocalFontAsset,
+  type LocalFontScanOptions,
+} from "./local-fonts.ts";
+import { extractTtcFace } from "./ttc.ts";
 import { createRecoveryStore, otherFilesDirty, type RecoveryRecord } from "./recovery.ts";
 import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { verifyBearerToken } from "./mcp-relay-security.ts";
@@ -128,6 +143,33 @@ function respond(res: ServerResponse, path: string | undefined) {
   );
 }
 
+function respondFont(res: ServerResponse, asset: LocalFontAsset | undefined) {
+  if (asset === undefined) {
+    res.writeHead(404).end();
+
+    return;
+  }
+
+  if (asset.kind === "file") {
+    respond(res, asset.path);
+
+    return;
+  }
+
+  Effect.runFork(
+    withFontFile(asset.path, (file) => extractTtcFace(file, asset.faceIndex)).pipe(
+      Effect.match({
+        onFailure: () => {
+          res.writeHead(404).end();
+        },
+        onSuccess: ({ bytes: face, contentType }) => {
+          res.writeHead(200, { "Content-Type": contentType }).end(face);
+        },
+      }),
+    ),
+  );
+}
+
 type BoundAddress = {
   readonly address: string;
   readonly port: number;
@@ -218,6 +260,8 @@ export type DesktopHostOptions = {
   readonly artworkEncryption?: ArtworkEncryption;
   readonly artworkBaseUrl?: string;
   readonly figmaFetch?: FigmaProxyFetch;
+  readonly figmaBaseUrl?: string;
+  readonly localFonts?: LocalFontScanOptions;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
   readonly relayCliPath?: string | undefined;
   readonly preferredPort?: number | undefined;
@@ -229,8 +273,8 @@ function createHost(
   dist: string,
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
-  catalog: Effect.Success<ReturnType<typeof localFonts>>,
   recovery: ReturnType<typeof createRecoveryStore>,
+  thumbnails: ThumbnailStore,
   options?: DesktopHostOptions,
 ) {
   const key = Redacted.make(crypto.randomUUID());
@@ -250,7 +294,28 @@ function createHost(
     ...(options?.artworkBaseUrl !== undefined && { baseUrl: options.artworkBaseUrl }),
   });
 
-  const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
+  const figmaToken = options?.artworkEncryption
+    ? figmaTokenStore(directory, options.artworkEncryption)
+    : undefined;
+
+  const authorizeDesktop = (req: IncomingMessage) =>
+    verifyBearerToken(req.headers.authorization, key);
+
+  const figmaTokenHandler = createFigmaTokenHandler({
+    ...(figmaToken !== undefined && { tokenStore: figmaToken }),
+    authorize: authorizeDesktop,
+  });
+
+  const figmaImagesHandler = createFigmaImagesHandler({
+    ...(options?.figmaFetch !== undefined && { fetchImpl: options.figmaFetch }),
+    ...(options?.figmaBaseUrl !== undefined && { apiOrigin: options.figmaBaseUrl }),
+    ...(figmaToken !== undefined && { tokenStore: figmaToken }),
+    authorize: authorizeDesktop,
+  });
+
+  let activeCatalog = emptyFontCatalog;
+  let fontsPending = true;
+  const oneScan = Semaphore.makeUnsafe(1);
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
@@ -305,13 +370,47 @@ function createHost(
     return parsed.ok ? { httpOrigin: parsed.httpOrigin, wsOrigin: parsed.wsOrigin } : undefined;
   }
 
+  /** The thumbnail choices for one tab. The other tabs hear about every change it makes. */
+  function sharedThumbnails(tabId: string): Pick<ThumbnailStore, "find" | "choose"> {
+    return {
+      find: thumbnails.find,
+      choose: (path, cover) =>
+        Effect.suspend(() => {
+          if ((thumbnails.peek(path) ?? null) !== cover) {
+            const payload = JSON.stringify(DesktopEvent.cases.CoverChanged.make({ path, cover }));
+
+            for (const [id, { socket }] of sessions) {
+              if (id !== tabId && socket?.readyState === WebSocket.OPEN) socket.send(payload);
+            }
+          }
+
+          return thumbnails.choose(path, cover);
+        }),
+    };
+  }
+
+  function knownCover(path: string) {
+    const cover = thumbnails.peek(path);
+
+    return cover === undefined ? {} : { cover };
+  }
+
+  /** A tab that was away does not know what other tabs chose since. */
+  function withKnownCovers(files: TabFiles, openPath: string): TabFiles {
+    return {
+      ...files,
+      current: { ...files.current, ...knownCover(openPath) },
+      files: files.files.map((file) => ({ ...file, ...knownCover(file.path) })),
+    };
+  }
+
   function getOrCreateSession(tabId: string): TabDocumentSession {
     const existing = sessions.get(tabId);
 
     if (existing !== undefined) return existing;
 
     const entry: TabDocumentSession = {
-      files: documents(settings, (message) => {
+      files: documents(settings, sharedThumbnails(tabId), (message) => {
         if (DesktopEvent.guards.Opened(message)) {
           entry.snapshot = {
             title: titleFromSource(message.source),
@@ -361,6 +460,20 @@ function createHost(
 
     return entry;
   }
+
+  /** List the installed fonts again and tell every window. */
+  const scanFonts = Effect.fn("desktop.scanFonts")(
+    function* () {
+      activeCatalog = yield* localFonts(options?.localFonts, activeCatalog);
+      fontsPending = false;
+      const payload = JSON.stringify(DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts }));
+
+      for (const { socket } of sessions.values()) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(payload);
+      }
+    },
+    (scan) => oneScan.withPermit(scan),
+  );
 
   function setTabFiles(entry: TabDocumentSession, tabFiles: TabFiles | undefined) {
     entry.tabFiles = tabFiles;
@@ -592,6 +705,8 @@ function createHost(
       return;
     }
 
+    if (req.url === figmaTokenPath) return figmaTokenHandler(req, res);
+
     if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -653,7 +768,8 @@ function createHost(
       return;
     }
 
-    if (pathname.startsWith("/fonts/")) return respond(res, catalog.lookup(pathname.slice(7)));
+    if (pathname.startsWith("/fonts/"))
+      return respondFont(res, activeCatalog.lookup(pathname.slice(7)));
     respond(res, /^\/assets\/[\w.-]+$/.test(pathname) ? join(dist, pathname) : undefined);
   });
 
@@ -765,6 +881,12 @@ function createHost(
             options?.onTabDirtyChange?.(tabId, parsed.value.dirty);
           }
 
+          if (DesktopRequest.guards.RefreshFonts(parsed.value)) {
+            Effect.runFork(scanFonts());
+
+            return;
+          }
+
           if (DesktopRequest.guards.Detach(parsed.value)) {
             entry.snapshot = undefined;
             persistRecovery(tabId, entry);
@@ -778,19 +900,30 @@ function createHost(
       ws.send(
         JSON.stringify(
           DesktopEvent.cases.Ready.make({
-            fonts: catalog.fonts,
+            fonts: activeCatalog.fonts,
+            ...(fontsPending && { fontsPending }),
             recent: settings.current().recent,
             ...(activeOrigin !== undefined && { activeCollabOrigin: activeOrigin.httpOrigin }),
           }),
         ),
       );
 
+      if (thumbnails.problem !== undefined) {
+        const { problem } = thumbnails;
+        ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: problem })));
+      }
+
       if (portWarning !== undefined) {
         ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: portWarning })));
       }
 
       const restored = {
-        ...(entry.tabFiles !== undefined && { files: entry.tabFiles }),
+        ...(entry.tabFiles !== undefined && {
+          files: withKnownCovers(
+            entry.tabFiles,
+            entry.room === undefined ? (entry.snapshot?.path ?? "") : "",
+          ),
+        }),
         recent: settings.current().recent,
       };
 
@@ -844,6 +977,7 @@ function createHost(
   });
 
   return {
+    scanFonts,
     start: Effect.gen(function* () {
       const preferredPort = options?.preferredPort ?? settings.preferredPort();
       const bound = yield* listen(server, preferredPort);
@@ -956,10 +1090,12 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
     .toString("utf8")
     .replace("<head>", '<head><meta name="draftroom-desktop" content="1">');
 
-  const fonts = yield* localFonts();
   const recovery = createRecoveryStore(directory);
-  const host = createHost(directory, dist, html, settings, fonts, recovery, options);
+  const thumbnails = yield* thumbnailStore(directory);
+  const host = createHost(directory, dist, html, settings, recovery, thumbnails, options);
   yield* Effect.addFinalizer(host.close);
+  // Listing every installed font can take seconds. The windows get the list when it is there.
+  yield* Effect.forkScoped(host.scanFonts());
 
   return yield* host.start;
 });

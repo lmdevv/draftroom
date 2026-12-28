@@ -1,20 +1,24 @@
-import { LayerId, ToolCall } from "@draftroom/core";
+import { LayerId, newLayer, PageId, ToolCall } from "@draftroom/core";
 import { Effect, Predicate, Schema } from "effect";
 import { expect, it } from "vitest";
+import { indexScene } from "./geometry.ts";
 import { checkExportSize, exportNodesForMcp } from "./mcp-export.ts";
 
-it("refuses unsupported webm format with a clear typed UnsupportedFormat error", async () => {
+it("routes webm exports through the browser video encoder and reports clear browser errors", async () => {
+  const layer = newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 120, height: 80 });
+  const scene = indexScene({ version: 1, name: "Video", layers: [layer] });
+
   const err = await Effect.runPromise(
-    exportNodesForMcp([], { nodeId: LayerId.make("card"), format: "webm" }).pipe(Effect.flip),
+    exportNodesForMcp([{ node: layer, scene, pageId: PageId.make("canvas") }], {
+      nodeId: layer.id,
+      format: "webm",
+    }).pipe(Effect.flip),
   );
 
-  expect(Predicate.isTagged(err, "McpExportError")).toBe(true);
+  expect(Predicate.isTagged(err, "VideoExportFailure")).toBe(true);
 
-  if (Predicate.isTagged(err, "McpExportError")) {
-    expect(err.code).toBe("UnsupportedFormat");
-    expect(err.format).toBe("webm");
-    expect(err.message).toContain("WebM");
-    expect(err.message).toContain("mp4");
+  if (Predicate.isTagged(err, "VideoExportFailure")) {
+    expect(err.reason).toBe("UnsupportedBrowser");
   }
 });
 

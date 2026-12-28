@@ -401,12 +401,15 @@ export function Dashboard({
   design,
   close,
   warning,
+  coverChosen,
 }: {
   readonly readOnly?: boolean;
   readonly directory: Directory;
   readonly design: DesignFile;
   readonly close: () => void;
   readonly warning: string | null;
+  /** Called after a person chose the artboard that stands for a file. */
+  readonly coverChosen?: ((file: FileId, cover: LayerId) => void) | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -1388,16 +1391,18 @@ export function Dashboard({
                   setSelected(selected.symmetricDifference(new Set([file.id])));
                 }}
                 open={() => openFile(file)}
-                cover={(cover) =>
-                  save({
+                cover={(cover) => {
+                  const saved = save({
                     ...directory,
                     current: current.id === file.id ? { ...current, cover } : current,
                     files:
                       current.id === file.id
                         ? files
                         : files.with(files.indexOf(file), { ...file, cover }),
-                  })
-                }
+                  });
+
+                  if (saved) coverChosen?.(file.id, cover);
+                }}
                 openMenu={(anchor) => {
                   setFolderMenu(null);
                   setFileMenu({ id: file.id, anchor });

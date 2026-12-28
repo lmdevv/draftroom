@@ -1350,6 +1350,7 @@ describe("remote MCP server over Streamable HTTP", () => {
           arguments: { name: "Button", html: "<div>Click</div>" },
         },
         { name: "generate_image", arguments: { prompt: "sunset mountain poster" } },
+        { name: "switch_page", arguments: { pageId: "canvas" } },
       ];
 
       const results = await Promise.all(
