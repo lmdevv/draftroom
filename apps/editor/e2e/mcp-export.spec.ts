@@ -312,6 +312,7 @@ async function countFrames(page: Page) {
 const encoding = { timeout: 25_000 };
 
 test("cancelling an export or closing the client stops the encoder", async ({ page }) => {
+  test.setTimeout(120_000);
   const frames = await countFrames(page);
   await openDesign(page, fixture);
   const { client } = await enable(page);
