@@ -105,6 +105,7 @@ import {
   type FillRenames,
   type LayerId,
   type LayerOrder,
+  type LocalFamily,
   type PageCommand,
   type PageId,
   type Patch,
@@ -217,7 +218,13 @@ import type { ExportSectionRequest } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
-import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
+import {
+  DesktopFonts,
+  ReloadLocalFonts,
+  useDesktop,
+  type ReloadLocalFontsResult,
+} from "./desktop-bridge.ts";
+import { hasBrowserLocalFontAccess, loadBrowserLocalFonts } from "./browser-local-fonts.ts";
 import {
   buildOpenInDesktopUrl,
   openDesktopUrl,
@@ -524,6 +531,20 @@ function Editor() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
+
+  const [browserLocalFamilies, setBrowserLocalFamilies] = useState<
+    readonly (typeof LocalFamily.Type)[]
+  >([]);
+
+  const reloadBrowserFonts = useCallback(async (): Promise<ReloadLocalFontsResult> => {
+    const result = await loadBrowserLocalFonts();
+
+    if (!result.ok) return result;
+    setBrowserLocalFamilies(result.families);
+
+    return { ok: true, count: result.families.length };
+  }, []);
+
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
 
   const [uploadPlaceholders, setUploadPlaceholders] = useState<readonly ImagePlaceholderBatch[]>(
@@ -4148,74 +4169,85 @@ function Editor() {
       ) : !viewer && tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => selectTool("Select")} />
       ) : (
-        <DesktopFonts value={desktop?.families ?? []}>
-          <Inspector
-            readOnly={viewer}
-            focusLayer={focusLayer}
-            selectLayers={(ids) => setSelection(new Set(ids))}
-            design={design}
-            cssHostRef={setCssHost}
-            paintMode={{
-              active: gradientEditing,
-              toggle: toggleGradient,
-              index: fillIndex,
-              ...(fillName !== undefined && { id: fillName }),
-              ids: fillNames,
-              onMoveFill: noteFillMove,
-              select: focusPaint,
-            }}
-            guides={{ shown: showGuides, setShown: setShowGuides }}
-            stage={main}
-            resizeSelection={resizeSelection}
-            sample={beginSample}
-            styles={(action) => {
-              void transfer(action);
-            }}
-            swap={swapSelectionPaints}
-            exportControls={{
-              ...exportSettings,
-              onExport: exportSelection,
-              onExportSaved: exportSavedRowsSelection,
-              savedFiles: savedRows.length,
-              selectedArtboards: selectedRoots.filter(
-                (layer) => layer.parent === null && layer.kind === "Frame" && layer.group !== true,
-              ).length,
-              onExportVideo: exportVideoSelection,
-              saved:
-                exportTargets.length === 1 && exportTargets[0] !== undefined
-                  ? exportMemory.find(exportTargets[0].id)
-                  : undefined,
-              save: (settings) =>
-                exportMemory.save(
-                  exportTargets.map((layer) => layer.id),
-                  settings,
-                ),
-              request: exportRequest,
-              answer: () => setExportRequest(null),
-            }}
-            breakpointPreview={breakpointPreview}
-            toggleBreakpointPreview={toggleBreakpointPreview}
-            nudge={nudge}
-            deepSelection={deepSelection}
-            wheel={wheel}
-            googleFonts={googleFonts}
-            order={order}
-            arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
-            wrap={canWrap ? wrap : undefined}
-            addsFlex={canAddLayout}
-            removeLayout={canRemoveLayout ? removeLayout : undefined}
-            group={canGroup ? () => wrap("group") : undefined}
-            ungroup={canUngroup ? ungroup : undefined}
-            setAbsolute={setAbsolute}
-            setSizing={setSizing}
-            setSize={setSize}
-            previewSize={previewSize}
-            scene={tree}
-            layers={members}
-            selection={selection}
-            duplicate={duplicate}
-            remove={remove}
-          />
+        <DesktopFonts value={desktop?.families ?? browserLocalFamilies}>
+          <ReloadLocalFonts
+            value={
+              desktop !== null
+                ? desktop.refreshFonts
+                : hasBrowserLocalFontAccess()
+                  ? reloadBrowserFonts
+                  : undefined
+            }
+          >
+            <Inspector
+              readOnly={viewer}
+              focusLayer={focusLayer}
+              selectLayers={(ids) => setSelection(new Set(ids))}
+              design={design}
+              cssHostRef={setCssHost}
+              paintMode={{
+                active: gradientEditing,
+                toggle: toggleGradient,
+                index: fillIndex,
+                ...(fillName !== undefined && { id: fillName }),
+                ids: fillNames,
+                onMoveFill: noteFillMove,
+                select: focusPaint,
+              }}
+              guides={{ shown: showGuides, setShown: setShowGuides }}
+              stage={main}
+              resizeSelection={resizeSelection}
+              sample={beginSample}
+              styles={(action) => {
+                void transfer(action);
+              }}
+              swap={swapSelectionPaints}
+              exportControls={{
+                ...exportSettings,
+                onExport: exportSelection,
+                onExportSaved: exportSavedRowsSelection,
+                savedFiles: savedRows.length,
+                selectedArtboards: selectedRoots.filter(
+                  (layer) =>
+                    layer.parent === null && layer.kind === "Frame" && layer.group !== true,
+                ).length,
+                onExportVideo: exportVideoSelection,
+                saved:
+                  exportTargets.length === 1 && exportTargets[0] !== undefined
+                    ? exportMemory.find(exportTargets[0].id)
+                    : undefined,
+                save: (settings) =>
+                  exportMemory.save(
+                    exportTargets.map((layer) => layer.id),
+                    settings,
+                  ),
+                request: exportRequest,
+                answer: () => setExportRequest(null),
+              }}
+              breakpointPreview={breakpointPreview}
+              toggleBreakpointPreview={toggleBreakpointPreview}
+              nudge={nudge}
+              deepSelection={deepSelection}
+              wheel={wheel}
+              googleFonts={googleFonts}
+              order={order}
+              arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
+              wrap={canWrap ? wrap : undefined}
+              addsFlex={canAddLayout}
+              removeLayout={canRemoveLayout ? removeLayout : undefined}
+              group={canGroup ? () => wrap("group") : undefined}
+              ungroup={canUngroup ? ungroup : undefined}
+              setAbsolute={setAbsolute}
+              setSizing={setSizing}
+              setSize={setSize}
+              previewSize={previewSize}
+              scene={tree}
+              layers={members}
+              selection={selection}
+              duplicate={duplicate}
+              remove={remove}
+            />
+          </ReloadLocalFonts>
         </DesktopFonts>
       )}
       {shortcutsOpen ? <ShortcutPanel close={() => setShortcutsOpen(false)} /> : null}

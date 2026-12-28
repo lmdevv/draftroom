@@ -251,6 +251,7 @@ function createHost(
   });
 
   const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
+  let activeCatalog = catalog;
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
@@ -653,7 +654,8 @@ function createHost(
       return;
     }
 
-    if (pathname.startsWith("/fonts/")) return respond(res, catalog.lookup(pathname.slice(7)));
+    if (pathname.startsWith("/fonts/"))
+      return respond(res, activeCatalog.lookup(pathname.slice(7)));
     respond(res, /^\/assets\/[\w.-]+$/.test(pathname) ? join(dist, pathname) : undefined);
   });
 
@@ -765,6 +767,34 @@ function createHost(
             options?.onTabDirtyChange?.(tabId, parsed.value.dirty);
           }
 
+          if (DesktopRequest.guards.RefreshFonts(parsed.value)) {
+            const refresh = async () => {
+              try {
+                activeCatalog = await Effect.runPromise(localFonts());
+
+                const payload = JSON.stringify(
+                  DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts }),
+                );
+
+                for (const sessionEntry of sessions.values()) {
+                  if (sessionEntry.socket?.readyState === WebSocket.OPEN) {
+                    sessionEntry.socket.send(payload);
+                  }
+                }
+              } catch {
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify(DesktopEvent.cases.Fonts.make({ fonts: activeCatalog.fonts })),
+                  );
+                }
+              }
+            };
+
+            void refresh();
+
+            return;
+          }
+
           if (DesktopRequest.guards.Detach(parsed.value)) {
             entry.snapshot = undefined;
             persistRecovery(tabId, entry);
@@ -778,7 +808,7 @@ function createHost(
       ws.send(
         JSON.stringify(
           DesktopEvent.cases.Ready.make({
-            fonts: catalog.fonts,
+            fonts: activeCatalog.fonts,
             recent: settings.current().recent,
             ...(activeOrigin !== undefined && { activeCollabOrigin: activeOrigin.httpOrigin }),
           }),

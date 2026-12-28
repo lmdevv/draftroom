@@ -71,6 +71,15 @@ const shortcuts = new Map<string, Command>([
 /** Installed families are available only in a connected editor. */
 export const DesktopFonts = createContext<readonly Family[]>([]);
 
+export type ReloadLocalFontsResult =
+  | { readonly ok: true; readonly count: number }
+  | { readonly ok: false; readonly reason: string };
+
+/** Trigger a live local font re-scan when the current runtime supports it without a page reload. */
+export const ReloadLocalFonts = createContext<(() => Promise<ReloadLocalFontsResult>) | undefined>(
+  undefined,
+);
+
 function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   setDesktopFonts(fonts);
 
@@ -257,6 +266,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
   const inRoom = collabState.status !== "local";
   const fileId = directory.current.id;
   const socket = useRef<WebSocket | null>(null);
+  const fontRefreshWaiters = useRef<Array<(result: ReloadLocalFontsResult) => void>>([]);
   const pending = useRef<DesignFile | null>(null);
   /** The file that `pending` belongs to. Another one can be open when the disk answers. */
   const pendingFile = useRef(fileId);
@@ -671,6 +681,14 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         setActiveCollabOrigin(next.activeCollabOrigin);
         setReady(true);
       },
+      Fonts: (next) => {
+        const nextFamilies = [...new Set(next.fonts.map((font) => font.family))];
+        setFamilies(nextFamilies);
+        const waiters = fontRefreshWaiters.current;
+        fontRefreshWaiters.current = [];
+
+        for (const resolve of waiters) resolve({ ok: true, count: nextFamilies.length });
+      },
       Restored: (next) => {
         const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
@@ -982,9 +1000,11 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
 
       if (Option.isNone(parsed)) return ws.close();
 
-      if (DesktopEvent.guards.Ready(parsed.value)) {
+      if (DesktopEvent.guards.Ready(parsed.value) || DesktopEvent.guards.Fonts(parsed.value)) {
+        unregister();
         unregister = registerFonts(parsed.value.fonts);
-        bounds();
+
+        if (DesktopEvent.guards.Ready(parsed.value)) bounds();
       }
 
       receive(parsed.value);
@@ -994,6 +1014,15 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
       setReady(false);
       setError("Desktop disconnected. Download a copy before closing.");
       settleSave("failed");
+      const waiters = fontRefreshWaiters.current;
+      fontRefreshWaiters.current = [];
+
+      for (const resolve of waiters) {
+        resolve({
+          ok: false,
+          reason: "Desktop host disconnected. Restart Draftroom to reload fonts.",
+        });
+      }
     }
 
     ws.addEventListener("close", disconnected);
@@ -1241,12 +1270,27 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     desktopPreload?.reportRoomState({ room: null, reloadToTightenCsp: false });
   }
 
+  function refreshFonts(): Promise<ReloadLocalFontsResult> {
+    if (!desktopKey || socket.current?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({
+        ok: false,
+        reason: "Desktop host unavailable. Restart Draftroom to reload fonts.",
+      });
+    }
+
+    return new Promise((resolve) => {
+      fontRefreshWaiters.current.push(resolve);
+      send(request.RefreshFonts.make({}));
+    });
+  }
+
   return {
     ready,
     dirty,
     path,
     recent,
     families,
+    refreshFonts,
     error,
     conflict,
     activeCollabOrigin,

@@ -249,6 +249,7 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       Attach: ({ path }) => attach(path),
       Snapshot: () => Effect.void,
       Files: () => Effect.void,
+      RefreshFonts: () => Effect.void,
       Open: ({ path }) => open(path),
       Save: save,
       SaveCopy: saveCopy,

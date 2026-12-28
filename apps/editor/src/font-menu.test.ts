@@ -11,6 +11,7 @@ import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import {
   buildFontMenuRows,
   fontFamilyLabel,
+  fontMenuEmptyHint,
   fontMenuRowHeight,
   moveActiveRow,
   visibleFontWindow,
@@ -99,5 +100,24 @@ describe("Font menu sectioning, search, virtualisation and keyboard navigation",
     expect(rows[last]?.kind).toBe("family");
     expect(fontFamilyLabel("Inter Variable")).toBe("Inter");
     expect(fontFamilyLabel(LocalFamily.make("local:Harbor"))).toBe("Harbor");
+  });
+
+  it("explains newly installed fonts accurately for desktop, browser local font access, and unsupported browsers", () => {
+    const desktop = fontMenuEmptyHint({ isDesktop: true, hasLocalFontAccess: false });
+    expect(desktop.environment).toBe("desktop");
+    expect(desktop.canReload).toBe(true);
+    expect(desktop.buttonLabel).toBe("Reload local fonts");
+    expect(desktop.message).toMatch(/restart Draftroom/i);
+
+    const browserWithApi = fontMenuEmptyHint({ isDesktop: false, hasLocalFontAccess: true });
+    expect(browserWithApi.environment).toBe("browser-local-fonts");
+    expect(browserWithApi.canReload).toBe(true);
+    expect(browserWithApi.buttonLabel).toBe("Reload local fonts");
+    expect(browserWithApi.message).toMatch(/reload the page or restart your browser/i);
+
+    const browserWithoutApi = fontMenuEmptyHint({ isDesktop: false, hasLocalFontAccess: false });
+    expect(browserWithoutApi.environment).toBe("browser-no-local-fonts");
+    expect(browserWithoutApi.canReload).toBe(false);
+    expect(browserWithoutApi.message).toMatch(/cannot read local fonts/i);
   });
 });

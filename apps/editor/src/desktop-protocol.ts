@@ -402,6 +402,7 @@ export const DesktopRequest = Schema.TaggedUnion({
   Keep: { path: Schema.NonEmptyString },
   Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
   SaveCopy: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
+  RefreshFonts: {},
 });
 
 /** An acknowledgement only applies to the revision the editor sent. */
@@ -410,6 +411,9 @@ export const DesktopEvent = Schema.TaggedUnion({
     recent: Schema.Array(Schema.String),
     fonts: Schema.Array(DesktopFont),
     activeCollabOrigin: Schema.optionalKey(Schema.NonEmptyString),
+  },
+  Fonts: {
+    fonts: Schema.Array(DesktopFont),
   },
   Restored: {
     path: Schema.String,
