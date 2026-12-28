@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { freePlacement, placementShift } from "./css-translate.ts";
-import { movedLayer, wrapperStyles } from "./flow-styles.ts";
-import { apply, newLayer } from "./index.ts";
+import { movedLayer, standInSides, wrapperStyles } from "./flow-styles.ts";
+import { apply, newLayer, setLayoutDirection } from "./index.ts";
 import { paintOrder } from "./layer-style.ts";
 import { LayerId, type Layer, type Sheet } from "./model.ts";
 
@@ -21,10 +21,15 @@ const item = (
 
 const free: Layer = newLayer(rowId, "Frame", { x: 0, y: 0, width: 400, height: 200 });
 
-const row: Layer = {
-  ...free,
-  layout: { direction: "row", gap: 0, padding: 0, align: "start", justify: "start" },
-};
+const rowLayout = {
+  direction: "row",
+  gap: 0,
+  padding: 0,
+  align: "start",
+  justify: "start",
+} as const;
+
+const row: Layer = { ...free, layout: rowLayout };
 
 const sheetOf = (...layers: readonly Layer[]): Sheet => ({ version: 1, name: "", layers });
 
@@ -98,6 +103,29 @@ describe("the styles of a wrapper", () => {
       },
       otherStylesDisabled: ["z-index"],
     });
+  });
+
+  it("move a frame around a turned or mirrored layer along the axes of the parent", () => {
+    const moved = { translate: "0 20%", transform: "translate(20px, 10%)" };
+
+    expect(wrapperStyles([item("a", moved, { rotation: 90 })], "row")).toEqual({
+      otherStyles: { translate: "-5px 30px" },
+    });
+    expect(wrapperStyles([item("a", moved, { flipX: true })], "row")).toEqual({
+      otherStyles: { translate: "-20px 15px" },
+    });
+    expect(wrapperStyles([item("a", moved)], "row")).toEqual({ otherStyles: moved });
+  });
+
+  it("need the saved size where the parent divides its room", () => {
+    const growing = item("a", { "flex-grow": "1" });
+    const grid: Layer = { ...row, layout: setLayoutDirection(rowLayout, "grid") };
+
+    expect(standInSides(growing, row)).toEqual(["width"]);
+    expect(standInSides(growing, grid)).toEqual([]);
+    expect(standInSides(growing, free)).toEqual([]);
+    expect(standInSides(item("a", { "margin-left": "9px" }), row)).toEqual([]);
+    expect(standInSides(item("a", { "min-height": "40%" }), row)).toEqual(["height"]);
   });
 
   it("are the outer margins of several layers", () => {

@@ -358,6 +358,84 @@ for (const [flow, css, limit] of percentLimits) {
     });
 }
 
+for (const [turn, title] of [
+  ["rotate(180deg) translate(20px, 10%)", "turned"],
+  ["scaleX(-1) translate(30px, 5px)", "mirrored"],
+] as const)
+  test(`a frame around a ${title} layer with a translation moves nothing`, async ({ page }) => {
+    await openHtml(
+      page,
+      board(item("A", "") + item("B", `transform:${turn};translate:0 20%`) + item("C", "")),
+      "Board",
+    );
+    const before = await shownBoxes(page);
+    const [, b] = before;
+
+    if (b === undefined) throw new Error("Missing layer B");
+    await select(page, "B");
+    await page.keyboard.press("ControlOrMeta+Alt+KeyG");
+    await expect(page.locator(".left .row.chosen")).not.toHaveText("B");
+    await expectShown(page, "B", b);
+    await page.keyboard.press("ControlOrMeta+Shift+KeyG");
+    await expect(page.locator(".left .row.chosen")).toHaveText("B");
+    await expectAll(page, before);
+  });
+
+test("removing a layout keeps a stack open that shrank to its content", async ({ page }) => {
+  const stack =
+    '<div layer-name="B" style="display:flex;width:300px;height:60px;flex-shrink:1;background:#bfdbfe"><div layer-name="C" style="flex-shrink:0;width:150px;height:30px;background:#3b82f6"></div></div>';
+
+  await openHtml(page, board(item("A", "width:400px") + stack), "Board");
+  const before = await shownBoxes(page);
+  await select(page, "B");
+  await button(page, "Remove flex").click();
+  await expect(button(page, "Remove flex")).toHaveCount(0);
+  await expectAll(page, before);
+});
+
+test("a frame around a text that shrank to its content stays as high", async ({ page }) => {
+  const text =
+    '<div layer-name="B" style="width:73px;height:112px;flex-shrink:3;line-height:24px">Three short words</div>';
+
+  await openHtml(
+    page,
+    board(item("A", "") + text + item("C", ""), "flex-direction:column"),
+    "Board",
+  );
+  const before = await shownBoxes(page);
+  await select(page, "B");
+  await page.keyboard.press("ControlOrMeta+Alt+KeyG");
+  await expect(page.locator(".left .row.chosen")).not.toHaveText("B");
+  await expectAll(page, before);
+});
+
+/** Layers that divide the room of their row together. */
+const flexing = {
+  "two growing layers": ["flex-grow:1", "width:160px;flex-grow:1", ""],
+  "a growing layer at its limit": ["flex-grow:1", "flex-grow:1;max-width:100px", ""],
+  "two shrinking layers": ["width:300px;flex-shrink:1", "width:200px;flex-shrink:1", ""],
+  "a shrinking layer at its limit": [
+    "width:300px;flex-shrink:1",
+    "width:200px;flex-shrink:1;min-width:180px",
+    "",
+  ],
+  "a basis below the limit": ["", "flex-basis:10%;min-width:90px", "flex-grow:1"],
+} as const;
+
+for (const [title, [a, b, c]] of Object.entries(flexing))
+  for (const keys of ["Shift+KeyA", "ControlOrMeta+Alt+KeyG"])
+    test(`${keys} around one of ${title} moves nothing`, async ({ page }) => {
+      await openHtml(page, board(item("A", a) + item("B", b) + item("C", c)), "Board");
+      const before = await shownBoxes(page);
+      await select(page, "B");
+      await page.keyboard.press(keys);
+      await expect(page.locator(".left .row.chosen")).not.toHaveText("B");
+      await expectAll(page, before);
+      await page.keyboard.press("ControlOrMeta+Shift+KeyG");
+      await expect(page.locator(".left .row.chosen")).toHaveText("B");
+      await expectAll(page, before);
+    });
+
 const styledChildren =
   item("A", "margin-left:20px;order:1") +
   item("B", "flex-grow:1;margin-top:12px") +

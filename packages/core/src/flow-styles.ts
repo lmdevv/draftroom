@@ -1,5 +1,5 @@
 import { Struct } from "effect";
-import { placementShift, placingProperties } from "./css-translate.ts";
+import { placementShift, placingProperties, straightTranslate } from "./css-translate.ts";
 import { hasFlexItemSizing, layerItemStyles, omitOtherStyles } from "./item-styles.ts";
 import { flowAxis } from "./layer-style.ts";
 import type { Layer, LayerId } from "./model.ts";
@@ -93,7 +93,7 @@ function withoutEmptyStyles(layer: Layer): Layer {
   return otherStylesDisabled?.length === 0 ? Struct.omit(layer, ["otherStylesDisabled"]) : layer;
 }
 
-function pickStyles(layer: Layer, names: ReadonlySet<string>) {
+function pickStyles(layer: Layer, names: ReadonlySet<string>): WrapperStyles {
   const others = Object.keys(layer.otherStyles ?? {}).filter((name) => !names.has(name));
 
   return omitOtherStyles(layer, new Set(others)) ?? layer;
@@ -111,11 +111,8 @@ const marginEnds = {
 
 type WrapperStyles = Pick<Layer, "otherStyles" | "otherStylesDisabled">;
 
-/**
- * The sides on which a frame around this layer alone has to take over a percentage limit and the
- * saved size below it. A grid makes its tracks from that size, and not from the one on screen.
- */
-export function limitedSides(layer: Layer): readonly Side[] {
+/** The sides with percentage limits that a frame around this layer alone takes over. */
+function limitedSides(layer: Layer): readonly Side[] {
   const sizing = { width: layer.widthSizing, height: layer.heightSizing };
 
   // The box around a turned layer has other sides.
@@ -127,22 +124,52 @@ export function limitedSides(layer: Layer): readonly Side[] {
   );
 }
 
+/**
+ * The sides on which a frame around this layer alone needs its saved size and limits. A grid makes
+ * its tracks from that size, and a stack divides its room from it, not from the size on screen.
+ */
+export function standInSides(layer: Layer, parent: Layer | undefined): readonly Side[] {
+  const limited = limitedSides(layer);
+  const direction = flowAxis(parent, layer);
+
+  if (
+    direction === undefined ||
+    parent?.layout?.direction === "grid" ||
+    layer.rotation !== 0 ||
+    !hasFlexItemSizing(layerItemStyles(layer))
+  )
+    return limited;
+  const main: Side = direction === "row" ? "width" : "height";
+  const sizing = main === "width" ? layer.widthSizing : layer.heightSizing;
+
+  return sizing?.mode === "fill" || sizing?.mode === "relative"
+    ? limited
+    : [...new Set([...limited, main])];
+}
+
 /** What stands in for a layer takes its place in the flow, and its percentage limits on `sides`. */
 function standInStyles(layer: Layer, sides: readonly Side[]): WrapperStyles {
   const limits = sides.flatMap((side) => percentLimitsOf(layer, side));
+  const picked = pickStyles(layer, new Set([...wrapperProperties, ...limits]));
 
-  const { otherStyles, otherStylesDisabled } = pickStyles(
-    layer,
-    new Set([...wrapperProperties, ...limits]),
-  );
+  const { otherStyles = {}, otherStylesDisabled = [] } =
+    layer.rotation === 0 && layer.flipX !== true && layer.flipY !== true
+      ? picked
+      : straightened(layer, picked);
 
-  return otherStyles === undefined || Object.keys(otherStyles).length === 0
+  return Object.keys(otherStyles).length === 0
     ? {}
-    : {
-        otherStyles,
-        ...(otherStylesDisabled !== undefined &&
-          otherStylesDisabled.length > 0 && { otherStylesDisabled }),
-      };
+    : { otherStyles, ...(otherStylesDisabled.length > 0 && { otherStylesDisabled }) };
+}
+
+/** A turned or mirrored layer moves along its own axes, and what stands in for it is not turned. */
+function straightened(layer: Layer, styles: WrapperStyles): WrapperStyles {
+  const translate = straightTranslate(layer);
+  const kept = omitOtherStyles(styles, new Set(["translate", "transform"])) ?? styles;
+
+  return translate === undefined
+    ? kept
+    : { ...kept, otherStyles: { ...kept.otherStyles, translate } };
 }
 
 /**
@@ -303,19 +330,23 @@ export function settleFlowStyles(
       !now.has(container.id) &&
       before.every((other) => other.parent !== container.id || other === previous);
 
-    return alone && flowAxis(parentIn(old, container), container) !== undefined
-      ? replaceWrapper(moved, container, (side) =>
-          sameSize(onScreen[side], (sizes.get(container.id) ?? container)[side]),
-        )
-      : moved;
+    if (!alone || flowAxis(parent, container) === undefined) return moved;
+
+    // The layer takes over a saved size only where it has one and is as large as the frame.
+    const sides = standInSides(container, parent).filter(
+      (side) =>
+        (side === "width" ? moved.widthSizing : moved.heightSizing)?.mode !== "hug" &&
+        sameSize(onScreen[side], (sizes.get(container.id) ?? container)[side]),
+    );
+
+    return replaceWrapper(moved, container, sides);
   });
 }
 
 const sameSize = (first: number, second: number) => Math.abs(first - second) < 0.5;
 
-/** @param filled - Whether the layer is as large as the wrapper on a side. */
-function replaceWrapper(layer: Layer, wrapper: Layer, filled: (side: Side) => boolean): Layer {
-  const sides = limitedSides(wrapper).filter(filled);
+/** @param sides - Where the layer gets the saved size and the percentage limits of the wrapper. */
+function replaceWrapper(layer: Layer, wrapper: Layer, sides: readonly Side[]): Layer {
   const { otherStyles, otherStylesDisabled = [] } = standInStyles(wrapper, sides);
 
   if (otherStyles === undefined) return layer;

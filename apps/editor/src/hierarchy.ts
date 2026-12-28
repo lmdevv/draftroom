@@ -1,10 +1,10 @@
-import { Struct } from "effect";
 import {
   applyMatrix,
   decomposeOrthogonal,
+  hasFlexItemSizing,
   invertOrthogonal,
+  layerItemStyles,
   layerMatrix,
-  limitedSides,
   movableLayer,
   mulMatrix,
   newLayer,
@@ -23,6 +23,7 @@ import {
   type Patch,
   type ReparentPlacement,
   type Sheet,
+  standInSides,
   wrapperStyles,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
@@ -437,6 +438,47 @@ export function adoptEnclosed(
   return members.size === 0 ? command : { kind: "wrap", frame, members, front: true };
 }
 
+/**
+ * CSS never shrinks a stack or a text below its content, up to its own size. A frame without
+ * automatic layout has nothing that stops it, so what replaces them gets the size on screen as its
+ * lower limit.
+ */
+function shrinkLimit(layer: Layer, measured: Layer, parent: Layer | undefined): DimensionPatch {
+  const direction = flowAxis(parent, layer);
+  const styles = layerItemStyles(layer);
+
+  if (
+    direction === undefined ||
+    parent?.layout?.direction === "grid" ||
+    !(layer.kind === "Text" || axis(layer) !== undefined) ||
+    !hasFlexItemSizing(styles) ||
+    styles.flexShrink === 0
+  )
+    return {};
+  const side = direction === "row" ? "width" : "height";
+  const key = direction === "row" ? "widthSizing" : "heightSizing";
+  const { mode, min, max } = layer[key] ?? { mode: "fixed", min: null, max: null };
+
+  return mode === "fixed" && min === null && measured[side] <= layer[side]
+    ? { [key]: { mode, min: Math.floor(measured[side]), max } }
+    : {};
+}
+
+/** The size and limits that a frame around one layer of a flow needs to get the same room. */
+function standInSize(saved: Layer, measured: Layer, parent: Layer | undefined): DimensionPatch {
+  const sides = standInSides(saved, parent);
+  const width = saved.widthSizing?.mode === "hug" ? measured.width : saved.width;
+  const height = saved.heightSizing?.mode === "hug" ? measured.height : saved.height;
+
+  const size = fixedDimensions(
+    saved,
+    sides.includes("width") ? width : undefined,
+    sides.includes("height") ? height : undefined,
+  );
+
+  return { ...size, ...shrinkLimit({ ...saved, ...size }, measured, parent) };
+}
+
 /** Capture the measured contents before replacing siblings with a single branch. */
 export function wrapLayers(
   scene: Scene,
@@ -447,14 +489,16 @@ export function wrapLayers(
   const measured = items.map((layer) => scene.byId.get(layer.id) ?? layer);
   const first = measured[0];
   const parent = first?.parent ?? null;
-  const direction = parent === null ? undefined : axis(scene.byId.get(parent));
+  const outer = parent === null ? undefined : scene.byId.get(parent);
+  const direction = axis(outer);
   const pinned = direction !== undefined && measured.every((layer) => layer.pins != null);
   const box = enclosingBox(measured);
   const [only] = items.length === 1 && direction !== undefined && !pinned ? items : [];
-  const limited = only === undefined ? [] : limitedSides(only);
+  const taken = only === undefined ? {} : standInSize(only, measured[0] ?? only, outer);
 
   const frame: Layer = {
-    ...newLayer(id, "Frame", { ...box, ...(only && Struct.pick(only, limited)) }, parent),
+    ...newLayer(id, "Frame", box, parent),
+    ...taken,
     overflow: "visible",
     pins: pinned ? (first?.pins ?? null) : null,
     // The frame takes the place of its contents in the flow.
@@ -496,8 +540,8 @@ export function wrapLayers(
     frame: {
       ...transparent,
       layout,
-      ...(!limited.includes("width") && { widthSizing: hug }),
-      ...(!limited.includes("height") && { heightSizing: hug }),
+      ...(taken.width === undefined && { widthSizing: hug }),
+      ...(taken.height === undefined && { heightSizing: hug }),
     },
   };
 }
@@ -513,13 +557,18 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
     return null;
   const measured = scene.byId.get(frame.id) ?? frame;
   const edits = new Map<LayerId, Patch>();
+
+  const size = fixedDimensions(
+    frame,
+    frame.widthSizing?.mode === "hug" ? measured.width : undefined,
+    frame.heightSizing?.mode === "hug" ? measured.height : undefined,
+  );
+
+  const parent = frame.parent === null ? undefined : scene.byId.get(frame.parent);
   edits.set(frame.id, {
     layout: setLayoutDirection(frame.layout, "free"),
-    ...fixedDimensions(
-      frame,
-      frame.widthSizing?.mode === "hug" ? measured.width : undefined,
-      frame.heightSizing?.mode === "hug" ? measured.height : undefined,
-    ),
+    ...size,
+    ...shrinkLimit({ ...frame, ...size }, measured, parent),
   });
 
   for (const item of scene.children.get(frame.id) ?? []) {

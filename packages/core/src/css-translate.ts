@@ -252,6 +252,14 @@ function depthOf(active: OtherStyles): string {
   );
 }
 
+/** Everything that `translate` and `transform` do, as a `translate` in pixels along the parent's axes. */
+export function straightTranslate(layer: Layer): string | undefined {
+  const { x, y } = translateShift(layer);
+  const active = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {};
+
+  return translationCss({ x: pixelText(x), y: pixelText(y), z: depthOf(active) });
+}
+
 function transformText(translate: string): string {
   const parts = splitTopLevel(translate, " ") ?? [];
 
