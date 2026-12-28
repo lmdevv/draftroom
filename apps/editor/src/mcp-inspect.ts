@@ -387,10 +387,6 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   }
 
   if (call.name === "export") {
-    if (call.arguments.format === "webm") {
-      return yield* exportNodesForMcp([], call.arguments);
-    }
-
     const { nodeId, nodeIds } = call.arguments;
     const ids = nodeIds ?? (nodeId === undefined ? savedExportIds(design) : [nodeId]);
 

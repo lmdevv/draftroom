@@ -57,7 +57,7 @@ import type { EditCall } from "./mcp-protocol.ts";
 
 type FileEdit = Exclude<
   EditCall,
-  { name: "finish_working_on_nodes" | "set_comment_thread_status" }
+  { name: "finish_working_on_nodes" | "set_comment_thread_status" | "switch_page" }
 >;
 
 function fresh() {
