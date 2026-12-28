@@ -1,6 +1,7 @@
 import { LayerId, newLayer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const lookup = "get_font_family_info";
 
@@ -25,7 +26,7 @@ test("a read-only client distinguishes variable web fonts, CSS generics and unkn
   page,
 }) => {
   await specimen(page);
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const before = await saved();
   const { client } = await enable(page);
 

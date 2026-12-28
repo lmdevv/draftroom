@@ -16,6 +16,7 @@ import {
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createE2eDb } from "./collab-fixture.ts";
+import { savedText } from "./menu.ts";
 
 const CreatedRoomSchema = Schema.Struct({
   roomId: RoomId,
@@ -43,7 +44,7 @@ async function openSheet(page: Page, sheet: Sheet | DesignFile, name = "fixture.
 }
 
 async function savedLayers(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

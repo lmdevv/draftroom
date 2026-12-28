@@ -503,6 +503,7 @@ export function Dashboard({
   const alertMessage = error ?? warning ?? dashboardView.warning;
 
   useLayoutEffect(() => {
+    session.followOtherTabs();
     const node = dialog.current;
     node?.showModal();
     node?.querySelector("input")?.focus();
@@ -614,9 +615,7 @@ export function Dashboard({
     reset();
   }
 
-  function save(next: Directory, target?: FileEntry) {
-    const problem = session.manageFiles(next, target);
-
+  function done(problem: string | null) {
     if (problem !== null) {
       setError(problem);
 
@@ -626,9 +625,15 @@ export function Dashboard({
     setNow(currentTimestamp());
     reset();
 
-    if (target) close();
-
     return true;
+  }
+
+  function save(next: Directory) {
+    return done(session.manageFiles(directory, next));
+  }
+
+  function open(file: FileEntry) {
+    if (done(session.openStored(file))) close();
   }
 
   function runLibrary(call: FileCall, fallback: string, clearSelection = true) {
@@ -743,7 +748,7 @@ export function Dashboard({
     recordFileUse(file.id, stamp);
 
     if (file.id === current.id) close();
-    else save(directory, file);
+    else open(file);
   }
 
   function startFolderRename(item: DashboardFolder) {
@@ -1049,7 +1054,7 @@ export function Dashboard({
                 const id = FileId.make(crypto.randomUUID());
                 recordFileUse(id, stamp);
 
-                save(directory, {
+                open({
                   id,
                   folder: inRecents ? null : folder,
                   design: fromSheet({ version: 1, name: randomFileName(), layers: [] }),

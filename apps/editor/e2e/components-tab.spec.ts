@@ -15,7 +15,7 @@ import {
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
-import { menuItem, pick, showTab } from "./menu.ts";
+import { menuItem, pick, savedText, showTab } from "./menu.ts";
 
 const VIEWPORT = { width: 1484, height: 1066 } as const;
 
@@ -28,7 +28,7 @@ function field(page: Page, name: string) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Expected a saved design");
 

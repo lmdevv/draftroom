@@ -10,7 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { turnedCorner } from "../src/turned-corner.ts";
 import { button } from "./mcp-client.ts";
-import { showTab } from "./menu.ts";
+import { savedText, showTab } from "./menu.ts";
 
 const block: Layer = {
   ...newLayer(LayerId.make("dune"), "Rectangle", { x: 10, y: 10, width: 200, height: 120 }),
@@ -114,7 +114,7 @@ const original: Sheet = {
 };
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved design");
 

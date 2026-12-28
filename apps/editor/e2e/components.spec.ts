@@ -2,7 +2,7 @@ import { text } from "node:stream/consumers";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, activePage, newLayer, readDesign, type Sheet } from "@draftroom/core";
-import { addPage, chooseLayer, menuItem, pick, showTab } from "./menu.ts";
+import { addPage, chooseLayer, menuItem, pick, savedText, showTab } from "./menu.ts";
 
 const card = {
   ...newLayer(LayerId.make("pass"), "Frame", { x: 0, y: 0, width: 210, height: 96 }),
@@ -39,7 +39,7 @@ function field(page: Page, name: string) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Expected a saved design");
 

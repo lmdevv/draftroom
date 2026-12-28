@@ -1,6 +1,7 @@
 import { activePage, readDesign, type Layer, type LayerId } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
+import { savedText } from "./menu.ts";
 import { diceOf, randomPlacementCases } from "./placement-cases.ts";
 import { openHtml, type Box } from "./placement-fixture.ts";
 
@@ -16,8 +17,7 @@ type Shot = {
   readonly boxes: ReadonlyMap<string, Box>;
 };
 
-const readFile = (page: Page) =>
-  page.evaluate(() => localStorage.getItem("draftroom.document.v1") ?? "");
+const readFile = async (page: Page) => (await savedText(page)) ?? "";
 
 async function shoot(page: Page): Promise<Shot> {
   const file = await readFile(page);

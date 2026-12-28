@@ -27,6 +27,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Array as Arr, Effect, Match, Schema, Struct } from "effect";
 import { executeServerReadTool, planServerEditTool } from "../../server/src/mcp-tools.ts";
 import { button } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 type Tool = {
   readonly name: string;
@@ -296,9 +297,7 @@ function callEditor(page: Page, name: string, args: Schema.JsonObject) {
 }
 
 const savedDesign = Effect.fnUntraced(function* (page: Page) {
-  const text = yield* Effect.promise(() =>
-    page.evaluate(() => localStorage.getItem("draftroom.document.v1")),
-  );
+  const text = yield* Effect.promise(() => savedText(page));
 
   return yield* readDesign(text ?? "");
 });
