@@ -1219,3 +1219,60 @@ describe("remote edits of a component instance", () => {
     assert.strictEqual(layerIn(result.resetAllSize, "copy").height, mainH);
   });
 });
+
+const sizeOfCopy = (design: DesignFile) => {
+  const { width, height, widthSizing, overrides } = layerIn(design, "copy");
+
+  return { width, height, mode: widthSizing?.mode ?? "fixed", own: overrides?.[id("pill")] };
+};
+
+describe("the own size of an instance", () => {
+  it("becomes Fixed with its length when pixels follow a percentage", async () => {
+    const sizes = await Effect.runPromise(
+      Effect.gen(function* () {
+        const half = yield* edit(yield* fixture, "update_styles", style("copy", { width: "50%" }));
+        const pixels = yield* edit(half, "update_styles", style("copy", { width: "210px" }));
+        // The main component no longer decides the width.
+        const wider = yield* edit(pixels, "update_styles", style("pill", { width: "160px" }));
+
+        const prop = yield* edit(half, "update_props", {
+          updates: [{ nodeId: "copy", overrides: { pill: { width: 210, height: 70 } } }],
+        });
+
+        return [half, pixels, wider, prop].map(sizeOfCopy);
+      }),
+    );
+
+    assert.strictEqual(sizes[0]?.mode, "relative");
+    assert.strictEqual(sizes[0]?.width, 50);
+
+    for (const pixels of sizes.slice(1)) {
+      assert.strictEqual(pixels.mode, "fixed");
+      assert.strictEqual(pixels.width, 210);
+      assert.strictEqual(pixels.own?.width, 210);
+    }
+
+    assert.strictEqual(sizes[3]?.height, 70);
+  });
+
+  it("goes away with its place when the size is reset", async () => {
+    const { moved, reset } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sized = yield* edit(yield* fixture, "update_props", {
+          updates: [{ nodeId: "copy", overrides: { label: { width: 60, offsetX: 12 } } }],
+        });
+
+        return {
+          moved: sized,
+          reset: yield* edit(sized, "reset_overrides", { nodeIds: ["copy"], keys: ["size"] }),
+        };
+      }),
+    );
+
+    assert.strictEqual(layerIn(moved, "copy/label").width, 60);
+    assert.strictEqual(layerIn(moved, "copy/label").x, 12);
+    assert.isUndefined(layerIn(reset, "copy").overrides);
+    assert.strictEqual(layerIn(reset, "copy/label").width, 100);
+    assert.strictEqual(layerIn(reset, "copy/label").x, 0);
+  });
+});

@@ -24,7 +24,7 @@ export const colorLinkVersion = RoomVersion.make(7);
 
 /**
  * First version that understands component instance size overrides (`width`, `height`,
- * `widthSizing`, `heightSizing`, and size variable/token links in `overrides`).
+ * `widthSizing`, `heightSizing`, `offsetX`, `offsetY`, and size variable/token links in `overrides`).
  */
 export const instanceSizeVersion = RoomVersion.make(8);
 

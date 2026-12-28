@@ -49,6 +49,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  ownsAxis,
   activePage,
   editableRoots,
   enclosingInstanceOf,
@@ -75,11 +76,7 @@ import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
-import {
-  hasHeightOverride,
-  hasWidthOverride,
-  InstanceInspectorHeader,
-} from "./component-controls.tsx";
+import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import { shownSizing, type ShownSizing } from "./sizing.ts";
@@ -2049,8 +2046,8 @@ export function Inspector({
       ? undefined
       : instanceRoot.overrides?.[instanceSlot];
 
-  const widthOverridden = hasWidthOverride(instanceEdits);
-  const heightOverridden = hasHeightOverride(instanceEdits);
+  const widthOverridden = ownsAxis(instanceEdits, "horizontal");
+  const heightOverridden = ownsAxis(instanceEdits, "vertical");
 
   return (
     <aside className="right" key={id}>

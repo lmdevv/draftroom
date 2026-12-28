@@ -1160,6 +1160,14 @@ function readSlotOverrideField(
       return override.heightSizing === undefined
         ? undefined
         : { field: "heightSizing", value: override.heightSizing };
+    case "offsetX":
+      return override.offsetX === undefined
+        ? undefined
+        : { field: "offsetX", value: override.offsetX };
+    case "offsetY":
+      return override.offsetY === undefined
+        ? undefined
+        : { field: "offsetY", value: override.offsetY };
     case "fill":
       return override.fill === undefined ? undefined : { field: "fill", value: override.fill };
     case "typography":
@@ -1291,6 +1299,10 @@ function writeSlotOverrideField(
       return { ...base, widthSizing: set.value };
     case "heightSizing":
       return { ...base, heightSizing: set.value };
+    case "offsetX":
+      return { ...base, offsetX: set.value };
+    case "offsetY":
+      return { ...base, offsetY: set.value };
     case "fill":
       return { ...base, fill: set.value };
     case "typography":
@@ -1393,6 +1405,8 @@ function unsetSlotOverrideField(
     case "height":
     case "widthSizing":
     case "heightSizing":
+    case "offsetX":
+    case "offsetY":
     case "fill":
     case "typography":
     case "exports":
@@ -5817,6 +5831,8 @@ const instanceSizeOverrideFields: ReadonlySet<LayerOverrideFieldKey> = new Set([
   "height",
   "widthSizing",
   "heightSizing",
+  "offsetX",
+  "offsetY",
   "numberBindings.width",
   "numberBindings.height",
   "tokenBindings.width",
@@ -5830,6 +5846,8 @@ function hasSizeOverride(override: SlotOverrides): boolean {
     override.height !== undefined ||
     override.widthSizing !== undefined ||
     override.heightSizing !== undefined ||
+    override.offsetX !== undefined ||
+    override.offsetY !== undefined ||
     override.numberBindings?.width !== undefined ||
     override.numberBindings?.height !== undefined ||
     override.tokenBindings?.width !== undefined ||
@@ -5840,7 +5858,15 @@ function hasSizeOverride(override: SlotOverrides): boolean {
 
 function withoutSizeOverride(override: SlotOverrides): SlotOverrides {
   if (!hasSizeOverride(override)) return override;
-  let next = Struct.omit(override, ["width", "height", "widthSizing", "heightSizing"]);
+
+  let next = Struct.omit(override, [
+    "width",
+    "height",
+    "widthSizing",
+    "heightSizing",
+    "offsetX",
+    "offsetY",
+  ]);
 
   if (next.numberBindings !== undefined) {
     const remaining = Struct.omit(next.numberBindings, ["width", "height"]);

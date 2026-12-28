@@ -21,6 +21,7 @@ import {
   formatHeaderComment,
   formatJsxText,
 } from "./code-export.ts";
+import { linkedSizeWarnings } from "./export-html.ts";
 import { readTailwindClasses, twPadding, twRadius, twSize, twSpacing } from "./code-tailwind.ts";
 import { indexScene } from "./geometry.ts";
 import { jsxToHtml } from "./import-jsx.ts";
@@ -729,6 +730,41 @@ describe("text escaping, tokens, linked components, and component props", () => 
     expect(exported.code).toContain("export type StatusCardProps = {");
     expect(exported.code).toContain('props["Title"] ?? "Ready"');
     expect(exported.code).toContain('props["Show icon"] ?? true');
+  });
+
+  it("names the linked components that lose their own size", () => {
+    const component = ComponentId.make("card");
+    const size = { x: 0, y: 0, width: 100, height: 40 };
+    const root = newLayer(LayerId.make("page"), "Frame", { ...size, width: 400 });
+
+    const main: Layer = {
+      ...newLayer(LayerId.make("card"), "Frame", size),
+      componentId: component,
+    };
+
+    const instance = (name: string, more: Partial<Layer>): Layer => ({
+      ...newLayer(LayerId.make(name), "Frame", size, root.id),
+      name,
+      instanceOf: component,
+      ...more,
+    });
+
+    const scene = sceneOf(
+      root,
+      instance("Plain", {}),
+      instance("Painted", { overrides: { [main.id]: { opacity: 0.5 } } }),
+      instance("Wide", { width: 180, overrides: { [main.id]: { width: 180 } } }),
+      instance("Tall", { height: 90, overrides: { [main.id]: { height: 90 } } }),
+    );
+
+    const linked = new Map([
+      [component, { main, link: { importPath: "./card", exportName: "Card" } }],
+    ]);
+
+    expect(linkedSizeWarnings(scene, root, linked)).toEqual([
+      "The code does not have the own size of Wide, Tall, because a linked component takes its size from your project. Set it there.",
+    ]);
+    expect(linkedSizeWarnings(scene, root, new Map())).toEqual([]);
   });
 });
 

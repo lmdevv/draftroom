@@ -20,6 +20,7 @@ import {
   isInstanceContentSlot,
   isInstanceModified,
   nextContentSlotName,
+  ownsAxis,
   variantValue,
   type Layer,
   type ComponentCommand,
@@ -237,29 +238,6 @@ function Definitions({
   );
 }
 
-/** Whether `edits` overrides the width value, width sizing rule, or a width/limit token binding. */
-export function hasWidthOverride(edits: SlotOverrides | undefined): boolean {
-  return (
-    edits !== undefined &&
-    (edits.width !== undefined ||
-      edits.widthSizing !== undefined ||
-      edits.numberBindings?.width !== undefined ||
-      edits.tokenBindings?.width !== undefined ||
-      edits.tokenBindings?.minWidth !== undefined ||
-      edits.tokenBindings?.maxWidth !== undefined)
-  );
-}
-
-/** Whether `edits` overrides the height value, height sizing rule, or a height variable binding. */
-export function hasHeightOverride(edits: SlotOverrides | undefined): boolean {
-  return (
-    edits !== undefined &&
-    (edits.height !== undefined ||
-      edits.heightSizing !== undefined ||
-      edits.numberBindings?.height !== undefined)
-  );
-}
-
 const keys: readonly (keyof SlotOverrides)[] = [
   "text",
   "fill",
@@ -379,12 +357,14 @@ function Instance({
       {(layer === root ? structural : [layer]).map((node) => {
         const slot = node.sourceNodeId ?? main.id;
         const edits = root.overrides?.[slot];
-        const widthSet = hasWidthOverride(edits);
-        const heightSet = hasHeightOverride(edits);
+        const widthSet = ownsAxis(edits, "horizontal");
+        const heightSet = ownsAxis(edits, "vertical");
+        // A layer dragged back to its old size on the other side of its box still has its place.
+        const moved = edits?.offsetX !== undefined || edits?.offsetY !== undefined;
 
         return (
           <span key={node.id} style={{ display: "contents" }}>
-            {widthSet && heightSet ? (
+            {(widthSet && heightSet) || (moved && !widthSet && !heightSet) ? (
               <button
                 className="component-reset"
                 onClick={() =>

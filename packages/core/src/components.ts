@@ -74,6 +74,7 @@ import {
   fixedSizing,
   followParent,
   freezeFill,
+  parentContentBox,
   settleFitted,
   unmeasured,
   updateLayers,
@@ -81,7 +82,14 @@ import {
   type Shown,
 } from "./resize.ts";
 import { stackBoxes, type Box } from "./stack-boxes.ts";
-import { axisFields, pinAxes } from "./stretch.ts";
+import {
+  axisFields,
+  pinAxes,
+  scalePinInsets,
+  stretchShares,
+  withShares,
+  type PinAxis,
+} from "./stretch.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -854,12 +862,53 @@ function sameSizing(a: Layer["widthSizing"], b: Layer["widthSizing"]): boolean {
   return Equal.equals(a ?? defaultSizing, b ?? defaultSizing);
 }
 
-function isFixedWidth(layer: Layer): boolean {
-  return (layer.widthSizing?.mode ?? "fixed") === "fixed" && layer.pins?.horizontal !== "scale";
+/** Where an override keeps the own size of a layer along one axis. */
+const ownSizeFields = {
+  horizontal: { ...axisFields.horizontal, offset: "offsetX", limits: ["minWidth", "maxWidth"] },
+  vertical: { ...axisFields.vertical, offset: "offsetY", limits: [] },
+} as const;
+
+/** Whether an override gives its layer a size of its own along this axis. */
+export function ownsAxis(value: SlotOverrides | undefined, axis: PinAxis): boolean {
+  if (value === undefined) return false;
+  const { length, sizing, limits } = ownSizeFields[axis];
+
+  return (
+    value[length] !== undefined ||
+    value[sizing] !== undefined ||
+    [length, ...limits].some((key) => hasLink(value, key))
+  );
 }
 
-function isFixedHeight(layer: Layer): boolean {
-  return (layer.heightSizing?.mode ?? "fixed") === "fixed" && layer.pins?.vertical !== "scale";
+/** Whether a layer has a size or a place of its own inside its instance. */
+function isOwnBox(value: SlotOverrides | undefined): boolean {
+  return pinAxes.some(
+    (axis) => ownsAxis(value, axis) || value?.[ownSizeFields[axis].offset] !== undefined,
+  );
+}
+
+function sameOwnSize(a: SlotOverrides, b: SlotOverrides): boolean {
+  return pinAxes.every((axis) => {
+    const { length, sizing, limits } = ownSizeFields[axis];
+
+    return (
+      a[length] === b[length] &&
+      Equal.equals(a[sizing], b[sizing]) &&
+      sameLinks(a, b, [length, ...limits])
+    );
+  });
+}
+
+function withLength<T extends Layer | SlotOverrides>(item: T, axis: PinAxis, length: number): T {
+  return { ...item, [axisFields[axis].length]: length };
+}
+
+function withRule<T extends Layer | SlotOverrides>(item: T, axis: PinAxis, rule: LayerSizing): T {
+  return { ...item, [axisFields[axis].sizing]: rule };
+}
+
+function sizingMode(layer: Layer, axis: PinAxis) {
+  return layer[axisFields[axis].sizing]?.mode ?? "fixed";
 }
 
 const defaultFreeLayout: FrameLayout = {
@@ -1146,7 +1195,7 @@ function defaultGridOf(layout: FrameLayout): typeof GridDefinition.Type {
 type LinkSource = Pick<SlotOverrides, "numberBindings" | "tokenBindings">;
 
 /** Two layers follow the same variable or typed token, or neither does. */
-function sameLinks(a: Layer, b: Layer, properties: readonly SlotLinkProperty[]): boolean {
+function sameLinks(a: LinkSource, b: LinkSource, properties: readonly SlotLinkProperty[]): boolean {
   return (
     properties.every((key) =>
       key === "height" ? true : a.tokenBindings?.[key] === b.tokenBindings?.[key],
@@ -1695,78 +1744,72 @@ function capture(
   )
     result = captureLayout(before, node, source, result);
 
-  const widthSizingChanged =
-    !sameSizing(before.widthSizing, current.widthSizing) ||
-    !sameLinks(before, node, ["minWidth", "maxWidth"]);
+  for (const axis of pinAxes) result = captureSize(axis, { before, node, source }, result);
 
-  if (widthSizingChanged) {
+  return result;
+}
+
+/**
+ * Record an own size along one axis.
+ *
+ * An own mode always comes with its length. Fixed would otherwise follow the main component after
+ * all, and Fit and Fill keep the last size for pinned content, as on any frame.
+ */
+function captureSize(
+  axis: PinAxis,
+  { before, node, source }: { before: Layer; node: Layer; source: Layer | undefined },
+  existing: SlotOverrides,
+): SlotOverrides {
+  const { length, sizing, limits } = ownSizeFields[axis];
+  const current = alignTokens(node, before);
+  const own = source === undefined ? node : alignTokens(node, source);
+  const mode = sizingMode(node, axis);
+  const ruled = !sameSizing(before[sizing], current[sizing]) || !sameLinks(before, node, limits);
+  const linked = !sameLinks(before, node, [length]);
+  let result = existing;
+
+  if (ruled) {
     const inherited =
       source !== undefined &&
-      sameLinks(node, source, ["minWidth", "maxWidth"]) &&
-      sameSizing(own.widthSizing, source.widthSizing);
+      sameLinks(node, source, limits) &&
+      sameSizing(own[sizing], source[sizing]) &&
+      (mode !== "fill" || own[length] === source[length]);
 
     result = withLinks(
       inherited
-        ? Struct.omit(result, ["widthSizing"])
-        : { ...result, widthSizing: node.widthSizing ?? defaultSizing },
-      ["minWidth", "maxWidth"],
+        ? Struct.omit(result, [sizing])
+        : { ...result, [sizing]: node[sizing] ?? defaultSizing },
+      limits,
       inherited ? undefined : node,
     );
   }
 
-  const widthLinkChanged = !sameLinks(before, node, ["width"]);
-  const fixedW = isFixedWidth(node);
+  // The parent decides a Relative length. Fit and Fill of the main component come with its length.
+  if (mode === "relative" || (mode !== "fixed" && result[sizing] === undefined))
+    return ruled || linked ? withLinks(Struct.omit(result, [length]), [length], undefined) : result;
 
-  if (
-    (fixedW && (before.width !== current.width || widthLinkChanged)) ||
-    (!fixedW && (widthSizingChanged || widthLinkChanged))
-  ) {
-    if (!fixedW) {
-      result = withLinks(Struct.omit(result, ["width"]), ["width"], undefined);
-    } else {
-      const inherited =
-        source !== undefined && sameLinks(node, source, ["width"]) && own.width === source.width;
+  const isRoot = node.sourceNodeId === undefined;
+  // Only the instance itself has pins of its own.
+  const stretches = isRoot && node.pins?.[axis] === "scale";
+  const repinned = isRoot && stretches !== (before.pins?.[axis] === "scale");
 
-      result = withLinks(
-        inherited ? Struct.omit(result, ["width"]) : { ...result, width: node.width },
-        ["width"],
-        inherited ? undefined : node,
-      );
-    }
-  }
+  const resized =
+    before[length] !== current[length] && (mode === "fixed" || result[length] !== undefined);
 
-  const heightSizingChanged = !sameSizing(before.heightSizing, current.heightSizing);
+  if (!ruled && !linked && !repinned && !resized) return result;
 
-  if (heightSizingChanged) {
-    const inherited = source !== undefined && sameSizing(own.heightSizing, source.heightSizing);
+  const inherited =
+    source !== undefined &&
+    result[sizing] === undefined &&
+    !stretches &&
+    sameLinks(node, source, [length]) &&
+    own[length] === source[length];
 
-    result = inherited
-      ? Struct.omit(result, ["heightSizing"])
-      : { ...result, heightSizing: node.heightSizing ?? defaultSizing };
-  }
-
-  const heightLinkChanged = !sameLinks(before, node, ["height"]);
-  const fixedH = isFixedHeight(node);
-
-  if (
-    (fixedH && (before.height !== current.height || heightLinkChanged)) ||
-    (!fixedH && (heightSizingChanged || heightLinkChanged))
-  ) {
-    if (!fixedH) {
-      result = withLinks(Struct.omit(result, ["height"]), ["height"], undefined);
-    } else {
-      const inherited =
-        source !== undefined && sameLinks(node, source, ["height"]) && own.height === source.height;
-
-      result = withLinks(
-        inherited ? Struct.omit(result, ["height"]) : { ...result, height: node.height },
-        ["height"],
-        inherited ? undefined : node,
-      );
-    }
-  }
-
-  return result;
+  return withLinks(
+    inherited ? Struct.omit(result, [length]) : { ...result, [length]: node[length] },
+    [length],
+    inherited ? undefined : node,
+  );
 }
 
 /** An instance has these of its own. Everything else on it comes from its main and its overrides. */
@@ -2022,6 +2065,50 @@ function followExpectedParent(layer: Layer, moving: ParentResize): Layer {
     : next;
 }
 
+/** Along which axes a frame inside an instance really changes size, and moves what it contains. */
+type Growth = Readonly<Record<PinAxis, boolean>>;
+
+/** A Stretch pin sizes the instance itself. Its own share of the container tells who resized it. */
+function withoutContainerResize(
+  prior: Layer,
+  node: Layer,
+  from: Layer | undefined,
+  to: Layer | undefined,
+): Layer {
+  let result = prior;
+
+  for (const axis of pinAxes) {
+    const { length } = axisFields[axis];
+
+    if (
+      from === undefined ||
+      to === undefined ||
+      prior[length] === node[length] ||
+      prior.pins?.[axis] !== "scale" ||
+      node.pins?.[axis] !== "scale"
+    )
+      continue;
+    const old = stretchShares(prior, axis, parentContentBox(from, false)[length]);
+    const now = stretchShares(node, axis, parentContentBox(to, false)[length]);
+
+    if (
+      old !== undefined &&
+      now !== undefined &&
+      Math.abs(old.start - now.start) < 1e-6 &&
+      Math.abs(old.end - now.end) < 1e-6
+    )
+      result = withLength(result, axis, node[length]);
+  }
+
+  return result;
+}
+
+type CollectedOverrides = {
+  readonly overrides: Overrides;
+  /** Edited layers with a size of their own. Their place is kept next to that size. */
+  readonly placed: ReadonlyMap<LayerId, Layer>;
+};
+
 function collectOverrides(
   branch: readonly Layer[],
   main: Layer,
@@ -2029,7 +2116,7 @@ function collectOverrides(
   before: ReadonlyMap<LayerId, Layer>,
   container: Layer | undefined,
   cleanLost: boolean,
-): Overrides {
+): CollectedOverrides {
   const sourceBySlot = new Map<LayerId, Layer>();
 
   for (const [index, item] of source.entries()) {
@@ -2041,6 +2128,8 @@ function collectOverrides(
   const resized = new Map<LayerId, ParentResize>();
   const sourceResized = new Map<LayerId, ParentResize>();
   const updated = new Map<LayerId, Layer>();
+  const growth = new Map<LayerId, Growth>();
+  const placed = new Map<LayerId, Layer>();
 
   for (const node of instanceStructure(branch)) {
     const rawPrior = before.get(node.id);
@@ -2053,7 +2142,11 @@ function collectOverrides(
     const movingPrior = isRoot || node.parent === null ? undefined : resized.get(node.parent);
 
     const prior =
-      movingPrior === undefined ? rawPrior : followExpectedParent(rawPrior, movingPrior);
+      movingPrior !== undefined
+        ? followExpectedParent(rawPrior, movingPrior)
+        : isRoot && rawPrior.parent !== null
+          ? withoutContainerResize(rawPrior, node, before.get(rawPrior.parent), container)
+          : rawPrior;
 
     const movingSource =
       isRoot || node.parent === null ? undefined : sourceResized.get(node.parent);
@@ -2072,10 +2165,36 @@ function collectOverrides(
           ? withoutLostToken(stored, prior)
           : stored;
 
-    const value = capture(prior, node, expectedSource, baseOverride);
+    let value = capture(prior, node, expectedSource, baseOverride);
+    const grown = isRoot || node.parent === null ? undefined : growth.get(node.parent);
+
+    // Whoever resizes the instance also resizes the layers in it that have a size of their own.
+    for (const axis of pinAxes) {
+      const { length } = axisFields[axis];
+
+      if (
+        grown?.[axis] === true &&
+        sizingMode(node, axis) !== "relative" &&
+        baseOverride[length] !== undefined &&
+        value[length] === baseOverride[length] &&
+        !hasLink(value, length) &&
+        node[length] !== rawPrior[length]
+      )
+        value = withLength(value, axis, node[length]);
+    }
 
     if (Object.keys(value).length === 0) delete next[slot];
     else next[slot] = value;
+
+    const around = node.parent === null ? undefined : updated.get(node.parent);
+
+    if (
+      !isRoot &&
+      flowAxis(around, node) === undefined &&
+      (!sameOwnSize(baseOverride, value) ||
+        (grown !== undefined && (grown.horizontal || grown.vertical) && isOwnBox(value)))
+    )
+      placed.set(node.id, node);
 
     const parentPrior = isRoot
       ? container
@@ -2098,8 +2217,16 @@ function collectOverrides(
       (afterBox.width !== beforeBox.width ||
         afterBox.height !== beforeBox.height ||
         node.border !== rawPrior.border)
-    )
+    ) {
       resized.set(node.id, { before: beforeBox, after: afterBox });
+
+      const grows = (axis: PinAxis) =>
+        afterBox[axisFields[axis].length] !== beforeBox[axisFields[axis].length] &&
+        // A resize back to the size of the main component ends the own size, and is still a resize.
+        (grown?.[axis] === true || ownsAxis(baseOverride, axis) || ownsAxis(value, axis));
+
+      growth.set(node.id, { horizontal: grows("horizontal"), vertical: grows("vertical") });
+    }
 
     if (rawSource !== undefined && rawSource.kind === "Frame") {
       const parentSourceBefore = isRoot
@@ -2108,7 +2235,17 @@ function collectOverrides(
           ? undefined
           : (sourceResized.get(node.parent)?.before ?? updated.get(node.parent));
 
-      const sourceBeforeBox = atSize(rawSource, parentSourceBefore);
+      let sourceBeforeBox = atSize(rawSource, parentSourceBefore);
+
+      // Without a size of its own, the content keeps the layout of the main component.
+      if (movingSource === undefined) {
+        for (const axis of pinAxes) {
+          const { length } = axisFields[axis];
+
+          if (!ownsAxis(value, axis))
+            sourceBeforeBox = withLength(sourceBeforeBox, axis, afterBox[length]);
+        }
+      }
 
       if (
         afterBox.width !== sourceBeforeBox.width ||
@@ -2119,7 +2256,7 @@ function collectOverrides(
     }
   }
 
-  return next;
+  return { overrides: next, placed };
 }
 
 type OldContentSlot = {
@@ -2596,13 +2733,131 @@ type ClonedInstanceResult = {
   readonly lostSlots: readonly OldContentSlot[];
 };
 
+/** The part of its length by which a pin holds a layer: its start, its middle or its end. */
+const heldShare = { start: 0, center: 0.5, end: 1, stretch: 0, scale: 0 } as const;
+
+const noOverride: SlotOverrides = {};
+
+type OwnBox = {
+  /** The layer of the main component after its parent changed size. */
+  readonly followed: Layer;
+  readonly parent: Layer;
+  /** The layer as an edit left it. */
+  readonly edited: Layer | undefined;
+};
+
+/**
+ * Place a layer with a size of its own inside an instance.
+ *
+ * The edge or the middle that its pins hold stays where the main component has it. Whatever an edit
+ * moved it away from there is kept as an offset, so the layer stays where the edit put it.
+ */
+function placeOwnBox(own: Layer, stored: SlotOverrides, box: OwnBox) {
+  let layer = own;
+  let value = stored;
+
+  if (flowAxis(box.parent, own) === undefined)
+    for (const axis of pinAxes) {
+      const offset = ownOffset(own, stored, axis, box);
+      const placed = offset.at + offset.by;
+      value = withOffset(value, axis, offset.by);
+      layer = placeAlong(layer, axis, placed);
+
+      if (own.pins?.[axis] === "scale" && ownsAxis(value, axis))
+        layer = withOwnShares(layer, axis, box.parent);
+    }
+
+  return { layer, value };
+}
+
+function placeAlong(layer: Layer, axis: PinAxis, at: number): Layer {
+  const { origin } = axisFields[axis];
+
+  return layer[origin] === at ? layer : { ...layer, [origin]: at };
+}
+
+function withOffset(value: SlotOverrides, axis: PinAxis, by: number): SlotOverrides {
+  const { offset } = ownSizeFields[axis];
+
+  if ((value[offset] ?? 0) === by) return value;
+
+  return by === 0 ? Struct.omit(value, [offset]) : { ...value, [offset]: by };
+}
+
+/** Where the pins hold a layer of this size, and how far from there it is. */
+function ownOffset(
+  own: Layer,
+  stored: SlotOverrides,
+  axis: PinAxis,
+  { followed, parent, edited }: OwnBox,
+) {
+  const { origin, length, offset } = ownSizeFields[axis];
+  const pin = own.pins?.[axis];
+  const mode = sizingMode(own, axis);
+  // Only a browser knows how long a side with Fit or Fill is.
+  const held = pin === undefined || (mode !== "fixed" && mode !== "relative") ? 0 : heldShare[pin];
+
+  const at =
+    held === 0
+      ? own[origin]
+      : own[origin] + held * (atSize(followed, parent)[length] - atSize(own, parent)[length]);
+
+  const by =
+    edited === undefined
+      ? (stored[offset] ?? 0)
+      : Math.round((edited[origin] - at) * 1000) / 1000 + 0;
+
+  return { at, by };
+}
+
+/** The shares of the main component describe its own box. A mode other than Fixed ends the pin. */
+function withOwnShares(layer: Layer, axis: PinAxis, parent: Layer): Layer {
+  if (layer.pins == null) return layer;
+  const { origin, length } = axisFields[axis];
+
+  if (sizingMode(layer, axis) !== "fixed")
+    return { ...layer, pins: { ...withShares(layer.pins, axis, undefined), [axis]: "start" } };
+
+  const inner = parentContentBox(parent, false)[length];
+
+  return {
+    ...layer,
+    pins: withShares(layer.pins, axis, scalePinInsets(layer[origin], layer[length], inner)),
+  };
+}
+
+/** Store where an edit put the layers with a size of their own. */
+function withOffsets(
+  layers: readonly Layer[],
+  overrides: Overrides,
+  offsets: ReadonlyMap<LayerId, SlotOverrides>,
+): readonly Layer[] {
+  const [root, ...rest] = layers;
+  const moved = [...offsets].filter(([slot, value]) => value !== (overrides[slot] ?? noOverride));
+
+  if (root === undefined || moved.length === 0) return layers;
+  const next: Record<LayerId, SlotOverrides> = { ...overrides };
+
+  for (const [slot, value] of moved) {
+    if (Object.keys(value).length === 0) delete next[slot];
+    else next[slot] = value;
+  }
+
+  return [
+    Object.keys(next).length === 0
+      ? Struct.omit(root, ["overrides"])
+      : { ...root, overrides: next },
+    ...rest,
+  ];
+}
+
 function cloneInstance(
   instance: Layer,
   main: Layer,
   source: readonly Layer[],
   previousStructural: readonly Layer[],
   oldSlots: readonly OldContentSlot[],
-  overrides: Overrides,
+  { overrides, placed }: CollectedOverrides,
   fresh: (slot: LayerId) => LayerId,
   container: Layer | undefined,
   resolveLinks?: (layer: Layer, mode: ThemeModeId | null) => Layer,
@@ -2721,6 +2976,9 @@ function cloneInstance(
   }
 
   const resolvedById = new Map<LayerId, Layer>();
+  const boxes = new Map<LayerId, Layer>();
+  const offsets = new Map<LayerId, SlotOverrides>();
+  const hasOwnBoxes = placed.size > 0 || Object.values(overrides).some(isOwnBox);
   const modeById = new Map<LayerId, ThemeModeId | null>();
 
   const modeFor = (layer: Layer): ThemeModeId | null => {
@@ -2760,11 +3018,14 @@ function cloneInstance(
           const { length, sizing } = axisFields[axis];
           const shared = own[sizing]?.mode === "relative" || own.pins?.[axis] === "scale";
 
-          if (shared && own[length] !== sized[length]) own = { ...own, [length]: sized[length] };
+          if (shared && ownsAxis(overrides[main.id], axis) && own[length] !== sized[length])
+            own = withLength(own, axis, sized[length]);
         }
       }
 
       resolvedById.set(own.id, own);
+
+      if (hasOwnBoxes) boxes.set(own.id, atSize(own, container));
 
       return own;
     }
@@ -2781,6 +3042,26 @@ function cloneInstance(
       finalLayer = { ...own, x: own.x + shift.x, y: own.y + shift.y };
     }
 
+    if (hasOwnBoxes && slot !== undefined) {
+      const around = layer.parent === null ? undefined : boxes.get(layer.parent);
+      const value = overrides[slot];
+      const edited = placed.get(layer.id);
+
+      if (around !== undefined && (edited !== undefined || isOwnBox(value))) {
+        const settled = placeOwnBox(finalLayer, value ?? noOverride, {
+          followed: layer,
+          parent: around,
+          edited,
+        });
+
+        finalLayer = settled.layer;
+
+        if (edited !== undefined) offsets.set(slot, settled.value);
+      }
+
+      boxes.set(finalLayer.id, atSize(finalLayer, around));
+    }
+
     resolvedById.set(finalLayer.id, finalLayer);
 
     return finalLayer;
@@ -2788,9 +3069,32 @@ function cloneInstance(
 
   const resolvedStructural = baseStructural.map(resolveNode);
 
+  /**
+   * Content only moves along an axis on which its frame has a size of its own. Elsewhere it keeps
+   * the layout of the main component, also in older files where the two sizes differ.
+   */
+  const origins = baseStructural.map((layer, index) => {
+    const shown = resolvedStructural[index];
+    const slot = slotById.get(layer.id);
+    let origin = layer;
+
+    for (const axis of pinAxes) {
+      const { length, sizing } = axisFields[axis];
+
+      if (shown === undefined || (slot !== undefined && ownsAxis(overrides[slot], axis))) continue;
+
+      if (shown[length] !== origin[length]) origin = withLength(origin, axis, shown[length]);
+
+      if (shown[sizing] !== undefined && shown[sizing] !== origin[sizing])
+        origin = withRule(origin, axis, shown[sizing]);
+    }
+
+    return origin;
+  });
+
   // Only invoke the frame resize engine when a layer's size, sizing rule, or border changed.
   const needsReflow = resolvedStructural.some((layer, index) => {
-    const prev = baseStructural[index];
+    const prev = origins[index];
 
     return (
       prev !== undefined &&
@@ -2804,14 +3108,16 @@ function cloneInstance(
 
   if (needsReflow) resolvedById.clear();
 
-  const settledStructural = needsReflow
-    ? updateLayers(baseStructural, resolveNode)
-    : resolvedStructural;
+  const settledStructural = withOffsets(
+    needsReflow ? updateLayers(origins, resolveNode) : resolvedStructural,
+    overrides,
+    offsets,
+  );
 
   let result: Layer[];
 
   if (filledSlotById.size === 0) {
-    result = settledStructural;
+    result = [...settledStructural];
   } else {
     result = [];
 
@@ -3137,6 +3443,12 @@ const circularReason = "Check for a circular link or a duplicate property or var
 
 const structureReason = "Edit the main component to change its structure.";
 
+type SettleOptions = {
+  readonly resetContentSlotIds?: ReadonlySet<LayerId> | undefined;
+  /** Bring only these instances up to date, for a preview. */
+  readonly only?: ReadonlySet<LayerId>;
+};
+
 /**
  * Resolve inner sets first so outer slots see the final nested tree. Compare only the
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
@@ -3149,7 +3461,7 @@ function settleComponents(
   edited: DesignFile,
   previous: DesignFile,
   shown: Shown,
-  resetContentSlotIds?: ReadonlySet<LayerId>,
+  { resetContentSlotIds, only }: SettleOptions = {},
 ): Result.Result<DesignFile, ComponentError> {
   if (
     !edited.pages.some((page) =>
@@ -3197,7 +3509,7 @@ function settleComponents(
 
   for (const page of next.pages) {
     for (const node of page.layers) {
-      if (node.instanceOf === undefined) continue;
+      if (node.instanceOf === undefined || only?.has(node.id) === false) continue;
       const group = instances.get(node.instanceOf) ?? [];
       group.push(node);
       instances.set(node.instanceOf, group);
@@ -3303,7 +3615,7 @@ function settleComponents(
         return Result.fail(new ComponentError({ reason: structureReason }));
 
       const container = instance.parent === null ? undefined : pageById.get(instance.parent);
-      const overrides = collectOverrides(old, main, source, before, container, previous !== file);
+      const collected = collectOverrides(old, main, source, before, container, previous !== file);
       const root = variant ? instance : Struct.omit(instance, ["variantProps"]);
 
       const parentMode =
@@ -3319,7 +3631,7 @@ function settleComponents(
         source,
         inspected.structural,
         inspected.slots,
-        overrides,
+        collected,
         (slot) => {
           const base = instance.id + "/" + slot;
           let key = LayerId.make(base);
@@ -3375,6 +3687,58 @@ export function propagateComponents(
   shown: Shown = unmeasured,
 ): DesignFile {
   return Result.getOrElse(settleComponents(edited, previous, shown), () => previous);
+}
+
+/** Fields that move an instance without changing anything inside it. */
+const movedFields = ["x", "y", "rotation", "parent"] as const;
+
+/** The instances whose layers differ between two versions of a file. */
+function editedInstances(edited: DesignFile, previous: DesignFile): ReadonlySet<LayerId> {
+  const found = new Set<LayerId>();
+
+  for (const { id, layers } of edited.pages) {
+    const old = previous.pages.find((page) => page.id === id)?.layers;
+
+    if (old === undefined || old === layers) continue;
+    const before = new Map(old.map((layer) => [layer.id, layer]));
+    const inside = new Map<LayerId, LayerId>();
+
+    for (const layer of layers) {
+      const around = layer.parent === null ? undefined : inside.get(layer.parent);
+      const root = layer.instanceOf !== undefined;
+      const instance = root ? layer.id : layer.sourceNodeId === undefined ? undefined : around;
+
+      if (instance === undefined) continue;
+      inside.set(layer.id, instance);
+      const prior = before.get(layer.id);
+
+      if (
+        prior !== undefined &&
+        prior !== layer &&
+        !(root && Equal.equals(Struct.omit(prior, movedFields), Struct.omit(layer, movedFields)))
+      )
+        found.add(instance);
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Show an edit that is still under way as {@link propagateComponents} will store it.
+ *
+ * Only the instances that the edit touches are brought up to date, which keeps a drag fast.
+ */
+export function previewComponents(
+  edited: DesignFile,
+  previous: DesignFile,
+  shown: Shown = unmeasured,
+): DesignFile {
+  const only = editedInstances(edited, previous);
+
+  return only.size === 0
+    ? edited
+    : Result.getOrElse(settleComponents(edited, previous, shown, { only }), () => previous);
 }
 
 /** The override field that holds the value of each linked property. */
@@ -3779,16 +4143,79 @@ function mergeOverrides(prior: SlotOverrides, value: SlotOverrides): SlotOverrid
   };
 }
 
+/** A written length makes its side Fixed, and a mode without a length keeps the one on screen. */
+function withOwnLengths(stored: SlotOverrides, value: SlotOverrides, shown: Layer): SlotOverrides {
+  let result = stored;
+
+  for (const axis of pinAxes) {
+    const { length, sizing } = axisFields[axis];
+    const rule = result[sizing];
+
+    if (rule === undefined) continue;
+
+    if (value[length] !== undefined && value[sizing] === undefined && rule.mode !== "fixed")
+      result = withRule(result, axis, fixedSizing(rule));
+    else if (rule.mode === "relative") result = Struct.omit(result, [length]);
+    else if (result[length] === undefined && !hasLink(result, length))
+      result = withLength(result, axis, shown[length]);
+  }
+
+  return result;
+}
+
+/** Give a layer the size of an override, so that its content follows as after any other resize. */
+function resizeTo(file: DesignFile, target: Layer, sized: Layer, shown: Shown): DesignFile {
+  const size = Struct.pick(sized, ["width", "height", "widthSizing", "heightSizing"]);
+
+  if (Equal.equals(size, Struct.pick(target, ["width", "height", "widthSizing", "heightSizing"])))
+    return file;
+
+  const pages = Arr.map(file.pages, (page) =>
+    page.layers.some((layer) => layer.id === target.id)
+      ? {
+          ...page,
+          layers: updateLayers(
+            page.layers,
+            (layer) => (layer.id === target.id ? { ...layer, ...size } : layer),
+            { written: new Map([[target.id, size]]), shown },
+          ),
+        }
+      : page,
+  );
+
+  return { ...file, pages };
+}
+
 /** A reset value stops following the token that the override linked it to. */
 function withoutFields(
   value: SlotOverrides,
   keys: readonly (keyof SlotOverrides)[],
 ): SlotOverrides {
   const links = allSlotLinks.filter((key) => keys.includes(valueOfLink[key]));
-  const next = links.length === 0 ? value : withLinks(value, links, undefined);
+  const unlinked = links.length === 0 ? value : withLinks(value, links, undefined);
+  let next: SlotOverrides = Struct.omit(unlinked, keys.includes("text") ? [...keys, "runs"] : keys);
 
-  return Struct.omit(next, keys.includes("text") ? [...keys, "runs"] : keys);
+  // The place belongs to the size, and goes with it.
+  if (keys.some((key) => sizeKeys.has(key))) {
+    const owned = pinAxes.filter((axis) => ownsAxis(next, axis));
+
+    for (const axis of pinAxes) {
+      const { length, sizing, offset } = ownSizeFields[axis];
+
+      if (owned.length === 0 || keys.includes(length) || keys.includes(sizing))
+        next = Struct.omit(next, [offset]);
+    }
+  }
+
+  return next;
 }
+
+const sizeKeys: ReadonlySet<keyof SlotOverrides> = new Set([
+  "width",
+  "height",
+  "widthSizing",
+  "heightSizing",
+]);
 
 function reset(
   overrides: Overrides,
@@ -4201,9 +4628,13 @@ function edit(
           return undefined;
       }
 
-      const stored = mergeOverrides(node.overrides?.[slot] ?? {}, value);
+      const stored = withOwnLengths(
+        mergeOverrides(node.overrides?.[slot] ?? {}, value),
+        value,
+        target,
+      );
 
-      return revise(file, {
+      const revised = revise(file, {
         ...node,
         overrides: {
           ...node.overrides,
@@ -4213,6 +4644,8 @@ function edit(
               : { ...stored, runs: next.runs },
         },
       });
+
+      return resizeTo(revised, target, resolve(target, stored), shown);
     }
 
     case "reset": {
@@ -4320,5 +4753,5 @@ export const changeComponent = Effect.fn("components.change")(function* (
         )
       : undefined;
 
-  return yield* Effect.fromResult(settleComponents(edited, file, shown, resetContentSlotIds));
+  return yield* Effect.fromResult(settleComponents(edited, file, shown, { resetContentSlotIds }));
 });

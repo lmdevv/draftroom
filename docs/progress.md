@@ -732,7 +732,7 @@ Copied code matches the canvas and pastes back with its vectors, pictures and te
 
 ## Tokens, fills and comments in shared rooms
 
-The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance refuses a token for its width, because its size follows the main component.
+The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance can link its own width and limits to a token too, and the main component keeps its size.
 
 Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
 

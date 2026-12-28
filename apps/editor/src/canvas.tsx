@@ -24,6 +24,7 @@ import {
   LayerId,
   editableRoots,
   freezeFill,
+  previewSheet,
   toWorld,
   zoomAt,
   type Camera,
@@ -108,7 +109,7 @@ function floatPreviewLayers(
  * Keep layers dragged over a stack floating under the pointer while previewing so existing stack
  * siblings do not jump around before release.
  */
-function previewSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): Sheet {
+function pendingSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): Sheet {
   if (pending.kind === "reparent" && pending.before !== undefined) {
     const next = apply(
       doc,
@@ -627,11 +628,12 @@ export function Canvas({
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
 
-    if (held === undefined) return previewSheet(doc, pending);
+    if (held === undefined) return previewSheet(design, pendingSheet(doc, pending));
     const shown = () => held.byId;
+    const next = keepEmptiedStacks(doc, pendingSheet(doc, pending, shown), shown);
 
-    return keepEmptiedStacks(doc, previewSheet(doc, pending, shown), shown);
-  }, [doc, held, pending]);
+    return previewSheet(design, next, shown);
+  }, [design, doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
 

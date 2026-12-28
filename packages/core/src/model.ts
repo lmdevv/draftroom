@@ -1059,6 +1059,9 @@ export const SlotOverridesSchema = Schema.Struct({
   height: Schema.optionalKey(dimension),
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
+  /** How far a layer with an own size is from the place that its pins and the main component give it. */
+  offsetX: Schema.optionalKey(Schema.Finite),
+  offsetY: Schema.optionalKey(Schema.Finite),
   fill: Schema.optionalKey(
     Schema.Struct({
       fill: Fill,

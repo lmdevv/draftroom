@@ -530,6 +530,8 @@ export const LayerOverrideFieldSet = Schema.Union([
     field: Schema.Literal("heightSizing"),
     value: slotOverrideFields.heightSizing.schema,
   }),
+  Schema.Struct({ field: Schema.Literal("offsetX"), value: slotOverrideFields.offsetX.schema }),
+  Schema.Struct({ field: Schema.Literal("offsetY"), value: slotOverrideFields.offsetY.schema }),
   Schema.Struct({ field: Schema.Literal("fill"), value: slotOverrideFields.fill.schema }),
   Schema.Struct({
     field: Schema.Literal("typography"),
@@ -583,6 +585,8 @@ const layerOverrideFieldKeys = [
   "height",
   "widthSizing",
   "heightSizing",
+  "offsetX",
+  "offsetY",
   "fill",
   "typography",
   "exports",

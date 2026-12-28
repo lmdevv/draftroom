@@ -281,6 +281,8 @@ const everyOverride: Required<SlotOverrides> = {
   height: 111,
   widthSizing: { mode: "fixed", min: 80, max: 320 },
   heightSizing: { mode: "fixed", min: 40, max: 200 },
+  offsetX: -4,
+  offsetY: 6,
   fill: {
     fill: "#ff0000",
     fillEnabled: true,

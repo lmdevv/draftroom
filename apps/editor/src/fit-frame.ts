@@ -25,6 +25,11 @@ function scrollLoss(offset: number, content: number, size: number) {
   return Math.max(0, offset - Math.max(0, content - size));
 }
 
+/** Layers of an instance keep their place, so they cannot move into a tighter frame. */
+export function holdsInstanceParts(scene: Scene, frame: Layer): boolean {
+  return (scene.children.get(frame.id) ?? []).some((child) => child.sourceNodeId !== undefined);
+}
+
 /** Rebase direct children around their visible envelope in the frame's local coordinates. */
 export function fitFrame(scene: Scene, frame: Layer, side?: Side): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
@@ -32,6 +37,8 @@ export function fitFrame(scene: Scene, frame: Layer, side?: Side): ReadonlyMap<L
   if (frame.kind !== "Frame" || frame.locked || frame.hidden || axis(frame) !== undefined)
     return edits;
   const children = scene.children.get(frame.id) ?? [];
+
+  if (holdsInstanceParts(scene, frame)) return edits;
 
   const visible = children
     .filter((child) => !child.hidden)

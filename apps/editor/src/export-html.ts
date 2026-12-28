@@ -13,6 +13,7 @@ import {
 } from "./color-token-css.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  ownsAxis,
   cssDeclarations,
   freePlacement,
   googleFamilyName,
@@ -113,6 +114,37 @@ export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
   }
 
   return result;
+}
+
+/**
+ * Say which linked components lose the size that their instance has here.
+ *
+ * Their tag comes from the project's own code, which may not take a size at all.
+ */
+export function linkedSizeWarnings(
+  scene: Scene,
+  root: Layer,
+  linkedComponents: ReadonlyMap<ComponentId, LinkedComponentTarget> | undefined,
+): readonly string[] {
+  if (linkedComponents === undefined || linkedComponents.size === 0) return [];
+  const names = new Set<string>();
+
+  for (const layer of collectVisibleSubtree(scene, root)) {
+    const target =
+      layer.instanceOf === undefined ? undefined : linkedComponents.get(layer.instanceOf);
+
+    const own = target === undefined ? undefined : layer.overrides?.[target.main.id];
+
+    if (ownsAxis(own, "horizontal") || ownsAxis(own, "vertical")) names.add(layer.name);
+  }
+
+  if (names.size === 0) return [];
+
+  return [
+    "The code does not have the own size of " +
+      Array.from(names).join(", ") +
+      ", because a linked component takes its size from your project. Set it there.",
+  ];
 }
 
 type ResponsiveExport = {
