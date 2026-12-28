@@ -100,6 +100,17 @@ import {
   defaultControlDimensions,
   describeFormControl,
 } from "./import-forms.ts";
+import {
+  applyUaInlineDefaults,
+  hasInlineBoxLook,
+  isInlineFlowChild,
+  listItemMarker,
+  measureSpaceWidth,
+  measureWrappedInlineLines,
+  parseTableStructure,
+  segmentInlineNodes,
+  type InlineRunItem,
+} from "./import-inline-flow.ts";
 import { importGradient } from "./import-gradient.ts";
 import {
   extractCssBackgroundUrl,
@@ -213,6 +224,15 @@ function emptyKind(
   if (element.style.borderRadius === "50%") return "Ellipse";
 
   return element.tagName === "DIV" ? "Rectangle" : "Frame";
+}
+
+const textJustifyMap: ReadonlyMap<string, BasicAlign> = new Map([
+  ["center", "center"],
+  ["right", "end"],
+]);
+
+function textJustifyOf(align: string): BasicAlign {
+  return textJustifyMap.get(align) ?? "start";
 }
 
 function basicAlignment(value: string): BasicAlign {
@@ -1378,13 +1398,17 @@ function parse(
     const isDetails = tagName === "DETAILS";
     const isSummary = tagName === "SUMMARY";
     const isButton = tagName === "BUTTON";
-    const children = isControl ? [] : childrenOf(content);
+    const isTable = tagName === "TABLE";
+    const isList = (tagName === "UL" || tagName === "OL") && !automatic;
+    const isHr = tagName === "HR";
+    const children = isControl || isTable ? [] : childrenOf(content);
     const img = element instanceof HTMLImageElement;
 
     if (style.fontWeight === "" && (tagName === "STRONG" || tagName === "B"))
       style.fontWeight = "bold";
 
     if (style.fontStyle === "" && (tagName === "EM" || tagName === "I")) style.fontStyle = "italic";
+    applyUaInlineDefaults(element, code);
     const type = importedType(style, inherited);
 
     const current =
@@ -1604,8 +1628,34 @@ function parse(
 
     const backdropFilters = parseFilterCss(backdropFilter, "backdrop", { clamp: true });
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
-    const empty = !isControl && !img && !isDetails && children.length === 0;
+    const empty = !isControl && !img && !isDetails && !isTable && !isHr && children.length === 0;
     const placeholder = imgFailed || (bgFailed && empty);
+
+    const isBoxInlineChild = (child: HTMLElement | SVGSVGElement): boolean => {
+      if (child instanceof SVGSVGElement) return true;
+
+      if (!inline.has(child.tagName)) return true;
+
+      if (
+        child.hasAttribute("hidden") ||
+        child.style.display === "none" ||
+        child.hasAttribute("data-paper-locked") ||
+        child.hasAttribute("data-draftroom-locked")
+      )
+        return true;
+
+      return hasInlineBoxLook(child, lengthCtx, current);
+    };
+
+    const isInlineBoxElement =
+      inline.has(tagName) && tagName !== "BR" && hasInlineBoxLook(element, lengthCtx, current);
+
+    const isPureInlineDisplay =
+      isInlineBoxElement &&
+      (style.display === "" || style.display.trim().toLowerCase() === "inline");
+
+    const parsedTable = isTable ? parseTableStructure(element) : undefined;
+    const hasTableCells = parsedTable !== undefined && parsedTable.cells.length > 0;
 
     const authoredBg =
       rawBgColor !== "" || style.backgroundColor !== "" || style.backgroundImage !== "";
@@ -1634,12 +1684,15 @@ function parse(
     const defaultFieldsetBorder: Layer["border"] =
       isFieldset && !authoredBorder ? { width: 1, color: "#c0c0c0", style: "solid" } : undefined;
 
+    const defaultHrFill = isHr && !authoredBg && !authoredBorder ? "#9ca3af" : undefined;
+
     const paint = clippedPaint
       ? solid
       : (backgroundPaint ??
         solid ??
         (placeholder ? placeholderFill : undefined) ??
-        defaultButtonFill);
+        defaultButtonFill ??
+        defaultHrFill);
 
     const importedOutline = importOutline(style, current);
     const importedOther = importOtherStyles(style, element.getAttribute("style"), lengthCtx);
@@ -1656,17 +1709,38 @@ function parse(
       !isFieldset &&
       !isDetails &&
       !isSummary &&
+      !isTable &&
+      !isList &&
+      !isHr &&
       !automatic &&
       children.length > 0 &&
       children.every(
         (child) =>
+          child instanceof HTMLElement &&
           inline.has(child.tagName) &&
           child.querySelector(referenceSelector) === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
           !child.hasAttribute("data-paper-locked") &&
-          !child.hasAttribute("data-draftroom-locked"),
+          !child.hasAttribute("data-draftroom-locked") &&
+          !hasInlineBoxLook(child, lengthCtx, current),
       );
+
+    const hasInlineBoxesInside =
+      !isControl &&
+      !img &&
+      !isFieldset &&
+      !isDetails &&
+      !isSummary &&
+      !isTable &&
+      !isList &&
+      !isHr &&
+      !automatic &&
+      !flatten &&
+      children.some(isInlineFlowChild) &&
+      children.some(isBoxInlineChild);
+
+    const allInlineChildren = hasInlineBoxesInside && children.every(isInlineFlowChild);
 
     const hint = element.getAttribute("data-draftroom-kind");
 
@@ -1676,6 +1750,7 @@ function parse(
     const plain =
       flatten &&
       !isButton &&
+      !isInlineBoxElement &&
       paint === undefined &&
       (outline === undefined || labelled) &&
       !hasPadding(style, lengthCtx);
@@ -1698,20 +1773,36 @@ function parse(
     const kind =
       declaredContentSlot !== undefined
         ? "Frame"
-        : isControl || isFieldset || isDetails || isSummary || isButton
-          ? "Frame"
-          : img
-            ? style.borderRadius === "50%"
-              ? "Ellipse"
-              : "Rectangle"
-            : plain
-              ? "Text"
-              : empty && !automatic
-                ? emptyKind(element, hint, paint !== undefined, code)
-                : "Frame";
+        : isHr
+          ? "Rectangle"
+          : isControl ||
+              isFieldset ||
+              isDetails ||
+              isSummary ||
+              isButton ||
+              isInlineBoxElement ||
+              hasTableCells
+            ? "Frame"
+            : img
+              ? style.borderRadius === "50%"
+                ? "Ellipse"
+                : "Rectangle"
+              : plain
+                ? "Text"
+                : empty && !automatic
+                  ? emptyKind(element, hint, paint !== undefined, code)
+                  : "Frame";
 
     const frame = kind === "Frame";
     let layout = layoutOf(content, children, code, lengthCtx);
+
+    const listStyle = isList
+      ? (inlineStyleValue(element, "list-style-type") || inlineStyleValue(element, "list-style"))
+          .trim()
+          .toLowerCase()
+      : "";
+
+    const hasListMarkers = isList && listStyle !== "none";
 
     if (isFieldset && !automatic) {
       layout = {
@@ -1741,6 +1832,65 @@ function parse(
         padding: 2,
         paddingSides: { right: 6, bottom: 2, left: 6 },
       };
+    } else if (isInlineBoxElement && !automatic && flatten) {
+      layout = {
+        direction: "row",
+        align: height !== undefined && !isPureInlineDisplay ? "start" : "center",
+        justify: textJustifyOf(type.typography.align),
+        gap: 0,
+        ...parsePaddingSides(style, lengthCtx),
+      };
+    } else if (hasListMarkers && !hasPadding(style, lengthCtx)) {
+      layout = {
+        ...layout,
+        padding: 0,
+        paddingSides: { right: 0, bottom: 0, left: 16 },
+      };
+    } else if (hasTableCells && parsedTable.caption === undefined) {
+      const collapse = style.borderCollapse.trim().toLowerCase() === "collapse";
+      const spacingTokens = style.borderSpacing.trim().split(/\s+/).filter(Boolean);
+      const spacingX = collapse ? 0 : (resolveCssPixels(spacingTokens[0] ?? "", lengthCtx) ?? 2);
+
+      const spacingY = collapse
+        ? 0
+        : (resolveCssPixels(spacingTokens[1] ?? spacingTokens[0] ?? "", lengthCtx) ?? spacingX);
+
+      const tracks = parsedTable.colWidths.some((colW) => colW !== undefined)
+        ? Array.from({ length: parsedTable.colCount }, (_, idx) => {
+            const rawCol = parsedTable.colWidths[idx]?.trim();
+
+            if (rawCol === undefined || rawCol === "") return "minmax(0, 1fr)";
+            const px = resolveCssPixels(rawCol, lengthCtx);
+
+            if (px !== undefined && px > 0) return String(px) + "px";
+
+            return rawCol.endsWith("%") ? rawCol : "minmax(0, 1fr)";
+          }).join(" ")
+        : width !== undefined
+          ? `repeat(${String(parsedTable.colCount)}, minmax(0, 1fr))`
+          : `repeat(${String(parsedTable.colCount)}, auto)`;
+
+      const decodedGrid = Schema.decodeOption(GridDefinition)({
+        packColumns: "stretch",
+        packRows: "stretch",
+        columns: tracks,
+        rows: "auto",
+        rowGap: Math.max(0, spacingY),
+        autoFlow: "row",
+        autoColumns: "auto",
+        autoRows: "auto",
+      });
+
+      if (Option.isSome(decodedGrid)) {
+        layout = {
+          direction: "grid",
+          align: "start",
+          justify: "start",
+          gap: Math.max(0, spacingX),
+          ...parsePaddingSides(style, lengthCtx),
+          grid: decodedGrid.value,
+        };
+      }
     }
 
     const controlSize =
@@ -1750,6 +1900,8 @@ function parse(
       plain ||
       isSummary ||
       isDetails ||
+      isInlineBoxElement ||
+      hasTableCells ||
       (isButton && !empty) ||
       controlSize?.hugWidth === true ||
       controlSize?.hugHeight === true ||
@@ -1779,9 +1931,9 @@ function parse(
         ? Math.max(1, Math.round((heightPct / 100) * parentBox.height))
         : undefined;
 
-    // A percentage replaces the size that an attribute or the drawing itself gives.
-    const givenW = fallbackW ?? width;
-    const givenH = fallbackH ?? height;
+    // On `display: inline` (not `inline-block`), CSS ignores authored width and height.
+    const givenW = isPureInlineDisplay ? undefined : (fallbackW ?? width);
+    const givenH = isPureInlineDisplay ? undefined : (fallbackH ?? height);
     let w: number;
     let h: number;
 
@@ -1796,6 +1948,9 @@ function parse(
 
       w = givenW ?? fitW;
       h = givenH ?? fitH;
+    } else if (isHr) {
+      w = givenW ?? (parentBox !== undefined ? Math.max(1, parentBox.width) : 200);
+      h = givenH ?? 1;
     } else if (controlSize !== undefined) {
       w = givenW ?? controlSize.width;
       h = givenH ?? controlSize.height;
@@ -1851,6 +2006,18 @@ function parse(
     let heightSizing =
       verticalShares === undefined ? heightResult.sizing : fixedSizing(heightResult.sizing);
 
+    if (isPureInlineDisplay) {
+      if (widthSizing.mode !== "fill" && widthSizing.mode !== "relative")
+        widthSizing = { ...widthSizing, mode: "hug" };
+
+      if (heightSizing.mode !== "fill" && heightSizing.mode !== "relative")
+        heightSizing = { ...heightSizing, mode: "hug" };
+    }
+
+    if (isHr && givenW === undefined && parent !== undefined && widthSizing.mode === "fixed") {
+      widthSizing = { ...widthSizing, mode: "fill" };
+    }
+
     if (controlSize !== undefined) {
       if (givenW === undefined && widthSizing.mode !== "fill" && widthSizing.mode !== "relative") {
         widthSizing = {
@@ -1868,6 +2035,13 @@ function parse(
           ...heightSizing,
           mode: controlSize.hugHeight === true ? "hug" : "fixed",
         };
+      } else if (
+        givenH === undefined &&
+        heightSizing.mode === "fill" &&
+        controlSize.hugHeight !== true &&
+        heightSizing.min === null
+      ) {
+        heightSizing = { ...heightSizing, min: controlSize.height };
       }
     }
 
@@ -2001,11 +2175,39 @@ function parse(
         if (still) delete mergedOther["z-index"];
       }
 
+      // On `display: inline` (not `inline-block`), CSS ignores vertical margins.
+      if (isPureInlineDisplay) {
+        delete mergedOther["margin-top"];
+        delete mergedOther["margin-bottom"];
+        delete mergedOther["margin-block-start"];
+        delete mergedOther["margin-block-end"];
+      }
+
+      // Default UA indentation on `<dd>` when unauthored.
+      if (
+        tagName === "DD" &&
+        !code &&
+        mergedOther["margin-left"] === undefined &&
+        mergedOther["margin-inline-start"] === undefined
+      ) {
+        mergedOther["margin-left"] = "40px";
+      }
+
       // Copied code holds back the `z-index` of children, which every layer on the canvas does.
       if (code && children.some((child) => child.style.zIndex !== ""))
         delete mergedOther["isolation"];
 
       if (Object.keys(mergedOther).length === 0) mergedOther = undefined;
+    }
+
+    if (
+      tagName === "DD" &&
+      !code &&
+      mergedOther === undefined &&
+      style.marginLeft === "" &&
+      style.marginInlineStart === ""
+    ) {
+      mergedOther = { "margin-left": "40px" };
     }
 
     const rawOtherStyles =
@@ -2275,6 +2477,143 @@ function parse(
 
     if (control !== undefined) {
       layers.push(...buildFormControlChildren(node, control, textType, fresh));
+    } else if (hasTableCells) {
+      const collapse = style.borderCollapse.trim().toLowerCase() === "collapse";
+      const spacingTokens = style.borderSpacing.trim().split(/\s+/).filter(Boolean);
+      const spacingX = collapse ? 0 : (resolveCssPixels(spacingTokens[0] ?? "", lengthCtx) ?? 2);
+
+      const spacingY = collapse
+        ? 0
+        : (resolveCssPixels(spacingTokens[1] ?? spacingTokens[0] ?? "", lengthCtx) ?? spacingX);
+
+      let gridParent = node;
+
+      if (parsedTable.caption !== undefined) {
+        const captionErr = visit(parsedTable.caption, node, type);
+
+        if (captionErr !== undefined) return captionErr;
+
+        const tracks = parsedTable.colWidths.some((colW) => colW !== undefined)
+          ? Array.from({ length: parsedTable.colCount }, (_, idx) => {
+              const rawCol = parsedTable.colWidths[idx]?.trim();
+
+              if (rawCol === undefined || rawCol === "") return "minmax(0, 1fr)";
+              const px = resolveCssPixels(rawCol, lengthCtx);
+
+              if (px !== undefined && px > 0) return String(px) + "px";
+
+              return rawCol.endsWith("%") ? rawCol : "minmax(0, 1fr)";
+            }).join(" ")
+          : width !== undefined
+            ? `repeat(${String(parsedTable.colCount)}, minmax(0, 1fr))`
+            : `repeat(${String(parsedTable.colCount)}, auto)`;
+
+        const decodedGrid = Schema.decodeOption(GridDefinition)({
+          packColumns: "stretch",
+          packRows: "stretch",
+          columns: tracks,
+          rows: "auto",
+          rowGap: Math.max(0, spacingY),
+          autoFlow: "row",
+          autoColumns: "auto",
+          autoRows: "auto",
+        });
+
+        const gridId = fresh();
+
+        gridParent = {
+          ...newLayer(
+            gridId,
+            "Frame",
+            { x: 0, y: 0, width: node.width, height: node.height },
+            node.id,
+          ),
+          name: "Table body",
+          fillEnabled: false,
+          layout: Option.isSome(decodedGrid)
+            ? {
+                direction: "grid",
+                align: "start",
+                justify: "start",
+                gap: Math.max(0, spacingX),
+                padding: 0,
+                grid: decodedGrid.value,
+              }
+            : { direction: "column", align: "start", justify: "start", gap: 0, padding: 0 },
+          overflow: "visible",
+          widthSizing: { mode: width !== undefined ? "fill" : "hug", min: null, max: null },
+          heightSizing: { mode: "hug", min: null, max: null },
+        };
+
+        layers.push(gridParent);
+      }
+
+      const tableCellAlign: ParentAlignContext = { alignItems: "stretch", justifyItems: "stretch" };
+
+      for (const placed of parsedTable.cells) {
+        const cell = placed.element;
+
+        if (cell.tagName === "TH") {
+          if (cell.style.fontWeight === "") cell.style.fontWeight = "bold";
+
+          if (cell.style.textAlign === "") cell.style.textAlign = "center";
+        }
+
+        const rowBg = placed.rowElement.style.backgroundColor;
+        const sectionBg = placed.sectionElement?.style.backgroundColor ?? "";
+
+        const inheritedBg =
+          cell.style.backgroundColor === "" ? (rowBg !== "" ? rowBg : sectionBg) : "";
+
+        if (inheritedBg !== "") cell.style.backgroundColor = inheritedBg;
+
+        const cellType = importedType(
+          placed.rowElement.style,
+          placed.sectionElement === undefined
+            ? type
+            : importedType(placed.sectionElement.style, type),
+        );
+
+        if (!hasPadding(cell.style, lengthCtx)) cell.style.padding = "4px 8px";
+
+        const at = layers.length;
+        const cellErr = visit(cell, gridParent, cellType, tableCellAlign);
+
+        if (cellErr !== undefined) return cellErr;
+        const addedCell = layers[at];
+
+        if (addedCell !== undefined) {
+          const colSpec =
+            placed.colSpan > 1
+              ? String(placed.colStart) + " / span " + String(placed.colSpan)
+              : String(placed.colStart);
+
+          const rowSpec =
+            placed.rowSpan > 1
+              ? String(placed.rowStart) + " / span " + String(placed.rowSpan)
+              : String(placed.rowStart);
+
+          const validCol = Schema.is(GridPlacement)(colSpec);
+          const validRow = Schema.is(GridPlacement)(rowSpec);
+
+          layers[at] = {
+            ...addedCell,
+            ...(validCol && validRow && { gridCell: { column: colSpec, row: rowSpec } }),
+            widthSizing: {
+              ...addedCell.widthSizing,
+              mode: "fill",
+              min: addedCell.widthSizing?.min ?? null,
+              max: addedCell.widthSizing?.max ?? null,
+            },
+            heightSizing: {
+              ...addedCell.heightSizing,
+              mode: "fill",
+              min: addedCell.heightSizing?.min ?? null,
+              max: addedCell.heightSizing?.max ?? null,
+            },
+          };
+        }
+      }
     } else if (isDetails) {
       const isOpen = element.hasAttribute("open");
       const summaryIndex = children.findIndex((child) => child.tagName === "SUMMARY");
@@ -2328,9 +2667,413 @@ function parse(
       }
     } else if (flatten) {
       const label = document.createElement("span");
-      label.append(...element.childNodes);
+
+      if (tagName === "A" && element.hasAttribute("href")) {
+        const linkWrap = document.createElement("a");
+        linkWrap.setAttribute("href", element.getAttribute("href") ?? "");
+
+        if (style.textDecorationLine !== "")
+          linkWrap.style.textDecorationLine = style.textDecorationLine;
+        else if (style.textDecoration !== "") linkWrap.style.textDecoration = style.textDecoration;
+
+        linkWrap.append(...element.childNodes);
+        label.append(linkWrap);
+      } else {
+        label.append(...element.childNodes);
+      }
 
       if (label.textContent !== "") return visit(label, node, textType);
+    } else if (hasInlineBoxesInside) {
+      const spaceWidth = measureSpaceWidth(type);
+      const inlineJustify = textJustifyOf(type.typography.align);
+
+      const inlineChildType: ImportedType = {
+        ...type,
+        typography: { ...type.typography, overflow: "visible", lines: 2 },
+      };
+
+      const addSpaceMargin = (targetIndex: number, extraLeft: number) => {
+        const target = layers[targetIndex];
+
+        if (target === undefined || extraLeft <= 0) return;
+        const existing = target.otherStyles?.["margin-left"];
+        const prevPx = existing === undefined ? 0 : (resolveCssPixels(existing, lengthCtx) ?? 0);
+        const total = Number((prevPx + extraLeft).toFixed(2));
+        const nextMap = new Map<string, string>(Object.entries(target.otherStyles ?? {}));
+        nextMap.set("margin-left", String(total) + "px");
+        const nextObj = Object.fromEntries(nextMap);
+
+        if (Schema.is(OtherStyles)(nextObj)) {
+          layers[targetIndex] = { ...target, otherStyles: nextObj };
+        }
+      };
+
+      const applyVerticalAlign = (targetIndex: number, sourceEl: HTMLElement | SVGSVGElement) => {
+        const target = layers[targetIndex];
+
+        if (target === undefined) return;
+        const va = sourceEl.style.verticalAlign.trim().toLowerCase();
+
+        const mapped =
+          va === "middle"
+            ? "center"
+            : va === "top" || va === "text-top"
+              ? "flex-start"
+              : va === "bottom" || va === "text-bottom"
+                ? "flex-end"
+                : undefined;
+
+        if (mapped === undefined) return;
+        const nextMap = new Map<string, string>(Object.entries(target.otherStyles ?? {}));
+        nextMap.set("align-self", mapped);
+        const nextObj = Object.fromEntries(nextMap);
+
+        if (Schema.is(OtherStyles)(nextObj)) {
+          layers[targetIndex] = { ...target, otherStyles: nextObj };
+        }
+      };
+
+      const emitInlineItems = (
+        rowParent: Layer,
+        items: readonly InlineRunItem[],
+        uniformGap: number,
+      ): HtmlImportError | undefined => {
+        for (const [idx, item] of items.entries()) {
+          const at = layers.length;
+
+          if (item.kind === "text") {
+            const span = document.createElement("span");
+
+            for (const textChild of item.nodes) span.append(textChild.cloneNode(true));
+            const err = visit(span, rowParent, inlineChildType);
+
+            if (err !== undefined) return err;
+          } else {
+            const err = visit(item.element, rowParent, inlineChildType);
+
+            if (err !== undefined) return err;
+            applyVerticalAlign(at, item.element);
+          }
+
+          if (uniformGap === 0 && idx > 0 && item.leadingSpace) {
+            addSpaceMargin(at, spaceWidth);
+          }
+        }
+
+        return undefined;
+      };
+
+      const rawChildNodes = Array.from(content.childNodes);
+
+      const emitInlineChunk = (
+        chunkNodes: readonly ChildNode[],
+        targetParent: Layer,
+        reuseParentAsRow: boolean,
+      ): HtmlImportError | undefined => {
+        const items = segmentInlineNodes(chunkNodes, isBoxInlineChild);
+
+        if (items.length === 0) return undefined;
+
+        const hasTextItems = items.some((item) => item.kind === "text");
+        const hasBr = chunkNodes.some((n) => n instanceof HTMLElement && n.tagName === "BR");
+        const parentPads = parsePaddingSides(style, lengthCtx);
+
+        const padX =
+          (parentPads.paddingSides?.left ?? parentPads.padding) +
+          (parentPads.paddingSides?.right ?? parentPads.padding);
+
+        const availW =
+          givenW !== undefined
+            ? Math.max(1, givenW - padInsets.left - padInsets.right - padX)
+            : widthSizing.mode === "fill" && parentBoxForCalc !== undefined
+              ? Math.max(1, parentBoxForCalc.width - padInsets.left - padInsets.right - padX)
+              : undefined;
+
+        const pureBoxes = !hasTextItems && !hasBr;
+
+        if (pureBoxes && availW !== undefined && items.length > 1) {
+          const allSpaced = items.slice(1).every((item) => item.leadingSpace);
+          const uniformGap = allSpaced ? spaceWidth : 0;
+
+          const rowLayout: Layout = {
+            direction: "row",
+            align: "baseline",
+            justify: inlineJustify,
+            gap: uniformGap,
+            ...(reuseParentAsRow ? parsePaddingSides(style, lengthCtx) : { padding: 0 }),
+            wrap: { enabled: true, gap: 0, align: "start" },
+          };
+
+          if (reuseParentAsRow) {
+            const idx = layers.findIndex((l) => l.id === targetParent.id);
+
+            if (idx >= 0) {
+              const updated = { ...targetParent, layout: rowLayout };
+              layers[idx] = updated;
+
+              return emitInlineItems(updated, items, uniformGap);
+            }
+          }
+
+          const rowId = fresh();
+
+          const rowFrame: Layer = {
+            ...newLayer(
+              rowId,
+              "Frame",
+              { x: 0, y: 0, width: availW, height: Math.ceil(type.fontSize * 1.2) },
+              targetParent.id,
+            ),
+            name: "Inline row",
+            fillEnabled: false,
+            layout: rowLayout,
+            overflow: "visible",
+            widthSizing: { mode: "fill", min: null, max: null },
+            heightSizing: { mode: "hug", min: null, max: null },
+          };
+
+          layers.push(rowFrame);
+
+          return emitInlineItems(rowFrame, items, uniformGap);
+        }
+
+        const measured =
+          availW !== undefined && (hasTextItems || hasBr)
+            ? measureWrappedInlineLines(chunkNodes, availW, type, isBoxInlineChild)
+            : { wrapped: false, lines: [{ items }] };
+
+        if (!measured.wrapped) {
+          const lineItems = measured.lines[0]?.items ?? items;
+
+          const allSpaced =
+            lineItems.length > 1 && lineItems.slice(1).every((item) => item.leadingSpace);
+
+          const uniformGap = allSpaced ? spaceWidth : 0;
+
+          const rowLayout: Layout = {
+            direction: "row",
+            align: "baseline",
+            justify: inlineJustify,
+            gap: uniformGap,
+            ...(reuseParentAsRow ? parsePaddingSides(style, lengthCtx) : { padding: 0 }),
+          };
+
+          if (reuseParentAsRow) {
+            const idx = layers.findIndex((l) => l.id === targetParent.id);
+
+            if (idx >= 0) {
+              const updated = { ...targetParent, layout: rowLayout };
+              layers[idx] = updated;
+
+              return emitInlineItems(updated, lineItems, uniformGap);
+            }
+          }
+
+          const rowId = fresh();
+
+          const rowFrame: Layer = {
+            ...newLayer(
+              rowId,
+              "Frame",
+              { x: 0, y: 0, width: availW ?? 160, height: Math.ceil(type.fontSize * 1.2) },
+              targetParent.id,
+            ),
+            name: "Line",
+            fillEnabled: false,
+            layout: rowLayout,
+            overflow: "visible",
+            widthSizing: { mode: availW !== undefined ? "fill" : "hug", min: null, max: null },
+            heightSizing: { mode: "hug", min: null, max: null },
+          };
+
+          layers.push(rowFrame);
+
+          return emitInlineItems(rowFrame, lineItems, uniformGap);
+        }
+
+        notes.push("Wrapped text around inline boxes was split into editable lines");
+
+        for (const line of measured.lines) {
+          const onlyText = line.items.length === 1 && line.items[0]?.kind === "text";
+
+          if (onlyText && line.items[0]?.kind === "text") {
+            const span = document.createElement("span");
+
+            for (const textChild of line.items[0].nodes) span.append(textChild.cloneNode(true));
+            const err = visit(span, targetParent, inlineChildType);
+
+            if (err !== undefined) return err;
+            continue;
+          }
+
+          const allSpaced =
+            line.items.length > 1 && line.items.slice(1).every((item) => item.leadingSpace);
+
+          const uniformGap = allSpaced ? spaceWidth : 0;
+          const lineId = fresh();
+
+          const lineFrame: Layer = {
+            ...newLayer(
+              lineId,
+              "Frame",
+              { x: 0, y: 0, width: availW ?? 160, height: Math.ceil(type.fontSize * 1.2) },
+              targetParent.id,
+            ),
+            name: "Line",
+            fillEnabled: false,
+            layout: {
+              direction: "row",
+              align: "baseline",
+              justify: inlineJustify,
+              gap: uniformGap,
+              padding: 0,
+            },
+            overflow: "visible",
+            widthSizing: { mode: "hug", min: null, max: null },
+            heightSizing: { mode: "hug", min: null, max: null },
+          };
+
+          layers.push(lineFrame);
+          const err = emitInlineItems(lineFrame, line.items, uniformGap);
+
+          if (err !== undefined) return err;
+        }
+
+        return undefined;
+      };
+
+      if (allInlineChildren) {
+        const inlineErr = emitInlineChunk(rawChildNodes, node, true);
+
+        if (inlineErr !== undefined) return inlineErr;
+      } else {
+        let pendingInline: ChildNode[] = [];
+
+        const flushPending = (): HtmlImportError | undefined => {
+          if (pendingInline.length === 0) return undefined;
+          const batch = pendingInline;
+          pendingInline = [];
+
+          const hasAnyBox = batch.some(
+            (n) => (n instanceof HTMLElement || n instanceof SVGSVGElement) && isBoxInlineChild(n),
+          );
+
+          if (!hasAnyBox) {
+            const textStr = batch.map((n) => n.textContent ?? "").join("");
+
+            if (textStr.trim() === "") return undefined;
+            const span = document.createElement("span");
+
+            for (const n of batch) span.append(n.cloneNode(true));
+
+            return visit(span, node, inlineChildType);
+          }
+
+          return emitInlineChunk(batch, node, false);
+        };
+
+        for (const rawNode of rawChildNodes) {
+          const inlineNode =
+            rawNode instanceof Text ||
+            ((rawNode instanceof HTMLElement || rawNode instanceof SVGSVGElement) &&
+              isInlineFlowChild(rawNode));
+
+          if (inlineNode) {
+            pendingInline.push(rawNode);
+          } else if (rawNode instanceof HTMLElement && isImportTag(rawNode.tagName)) {
+            const flushErr = flushPending();
+
+            if (flushErr !== undefined) return flushErr;
+            const childErr = visit(rawNode, node, inlineChildType);
+
+            if (childErr !== undefined) return childErr;
+          }
+        }
+
+        const tailErr = flushPending();
+
+        if (tailErr !== undefined) return tailErr;
+      }
+    } else if (hasListMarkers) {
+      const listTag = tagName === "OL" ? "OL" : "UL";
+      const startAttr = Number.parseInt(element.getAttribute("start") ?? "1", 10);
+      let listCounter = Number.isFinite(startAttr) ? startAttr : 1;
+
+      const listChildType: ImportedType = {
+        ...type,
+        typography: { ...type.typography, overflow: "visible", lines: 2 },
+      };
+
+      for (const child of children) {
+        if (child instanceof HTMLElement && child.tagName === "LI") {
+          const valAttr = child.getAttribute("value");
+
+          if (valAttr !== null) {
+            const parsedVal = Number.parseInt(valAttr, 10);
+
+            if (Number.isFinite(parsedVal)) listCounter = parsedVal;
+          }
+
+          const itemStyleType = inlineStyleValue(child, "list-style-type") || listStyle;
+          const markerText = listItemMarker(listTag, itemStyleType, listCounter);
+          listCounter += 1;
+
+          if (markerText !== undefined) {
+            const itemRowId = fresh();
+
+            const itemRow: Layer = {
+              ...newLayer(
+                itemRowId,
+                "Frame",
+                { x: 0, y: 0, width: node.width, height: Math.ceil(type.fontSize * 1.2) },
+                node.id,
+              ),
+              name: child.getAttribute("layer-name") ?? "List item",
+              fillEnabled: false,
+              layout: {
+                direction: "row",
+                align: "baseline",
+                justify: "start",
+                gap: 8,
+                padding: 0,
+              },
+              overflow: "visible",
+              widthSizing: { mode: givenW !== undefined ? "fill" : "hug", min: null, max: null },
+              heightSizing: { mode: "hug", min: null, max: null },
+            };
+
+            layers.push(itemRow);
+
+            layers.push({
+              ...newLayer(
+                fresh(),
+                "Text",
+                {
+                  x: 0,
+                  y: 0,
+                  width: Math.ceil(type.fontSize * 1.2),
+                  height: Math.ceil(type.fontSize * 1.2),
+                },
+                itemRowId,
+              ),
+              ...textProperties(listChildType),
+              name: "Marker",
+              text: markerText,
+              widthSizing: { mode: "hug", min: null, max: null },
+              heightSizing: { mode: "hug", min: null, max: null },
+            });
+
+            const err = visit(child, itemRow, listChildType);
+
+            if (err !== undefined) return err;
+            continue;
+          }
+        }
+
+        const err = visit(child, node, listChildType);
+
+        if (err !== undefined) return err;
+      }
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {
@@ -2670,8 +3413,10 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
 
           if (nested.typography.decoration === "underline")
             underlines.push(nested.typography.underline ?? {});
-        } else if (tagName === "U") range = { ...range, decoration: "underline" };
-        else if (tagName === "S") range = { ...range, decoration: "line-through" };
+        } else if (tagName === "U" || tagName === "INS")
+          range = { ...range, decoration: "underline" };
+        else if (tagName === "S" || tagName === "DEL")
+          range = { ...range, decoration: "line-through" };
       }
     }
 

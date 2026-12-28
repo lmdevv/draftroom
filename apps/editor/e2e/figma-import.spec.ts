@@ -730,6 +730,7 @@ test("negative gap from Figma stays overlapping, editable in the Gap field, and 
   page,
   context,
 }) => {
+  await page.setViewportSize({ width: 1484, height: 1066 });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await button(page, "New document").click();
@@ -820,4 +821,6 @@ test("negative gap from Figma stays overlapping, editable in the Gap field, and 
   await page.reload();
   await button(page, "AvatarStack").click();
   await expect(field(page, "Gap")).toHaveValue("-12");
+  await page.keyboard.press("Shift+1");
+  await page.screenshot({ path: "test-results/shot-figma-negative-gap-1484x1066.png" });
 });

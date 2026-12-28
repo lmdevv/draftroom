@@ -1477,7 +1477,12 @@ function isPlainInlineElement(node: SnapshotNode): boolean {
 
   const { style } = node;
 
-  if (isFlexDisplay(style.display) || isGridDisplay(style.display)) return false;
+  if (
+    isFlexDisplay(style.display) ||
+    isGridDisplay(style.display) ||
+    style.display === "inline-block"
+  )
+    return false;
 
   if (isOpaqueOrVisibleSolid(importColor(style.backgroundColor))) return false;
 
@@ -1496,6 +1501,20 @@ function isPlainInlineElement(node: SnapshotNode): boolean {
     nonNegativePixels(style.paddingLeft) > 0
   )
     return false;
+
+  if (
+    nonNegativePixels(style.borderTopLeftRadius) > 0 ||
+    nonNegativePixels(style.borderTopRightRadius) > 0 ||
+    nonNegativePixels(style.borderBottomRightRadius) > 0 ||
+    nonNegativePixels(style.borderBottomLeftRadius) > 0
+  )
+    return false;
+
+  const op = Number(style.opacity);
+
+  if (Number.isFinite(op) && op < 1) return false;
+
+  if (style.transform !== "" && style.transform !== "none") return false;
 
   return node.children.every(isPlainInlineElement);
 }
