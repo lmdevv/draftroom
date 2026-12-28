@@ -107,10 +107,11 @@ function nativeSvg(scene: Scene, source: Layer): string | SvgObstacle {
 
     if (children.length > 0) {
       const offset = contentOffset(scene, layer);
+      const clip = box.clip();
 
       const content = svgElement("g", {
         ...(layer.group === true && { [contentsAttribute]: "" }),
-        ...(box.clip !== undefined && { "clip-path": box.clip }),
+        ...(clip !== undefined && { "clip-path": clip }),
       });
 
       for (const entry of children) {

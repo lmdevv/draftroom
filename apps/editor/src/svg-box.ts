@@ -117,8 +117,8 @@ type SvgBox = {
   readonly filter: string | undefined;
   readonly below: readonly Element[];
   readonly above: readonly Element[];
-  /** The clip of the layers inside, or undefined when they may reach out of the box. */
-  readonly clip: string | undefined;
+  /** Define the clip for layers inside, or give undefined when they may reach out of the box. */
+  readonly clip: () => string | undefined;
 };
 
 /** The filter for the drop shadows of a layer. Its region is wide enough for everything that they paint. */
@@ -329,7 +329,7 @@ export function svgBox(defs: Element, layer: Layer): SvgBox | SvgObstacle {
     filter: dropShadowFilter(defs, layer),
     below: [...shadows, ...fills, ...(placement === "inside" ? edge : [])],
     above: [...(placement === "inside" ? [] : edge), ...("localName" in ring ? [ring] : ring)],
-    clip: contentsClip(defs, layer),
+    clip: () => contentsClip(defs, layer),
   };
 }
 
@@ -461,7 +461,8 @@ export function readOwnLayer(element: Element): OwnSvgLayer | undefined {
 
   if ("obstacle" in box) return undefined;
   const expected = svgElement("g", { ...(box.filter !== undefined && { filter: box.filter }) });
-  const inner = svgElement("g", { ...(box.clip !== undefined && { "clip-path": box.clip }) });
+  const clip = box.clip();
+  const inner = svgElement("g", { ...(clip !== undefined && { "clip-path": clip }) });
   expected.append(...box.below, inner, ...box.above);
   const actual = svgElement("g");
   const filter = element.getAttribute("filter");
