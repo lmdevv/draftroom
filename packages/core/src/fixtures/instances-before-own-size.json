@@ -1,0 +1,334 @@
+{
+  "version": 2,
+  "name": "Instances before own size",
+  "activePageId": "canvas",
+  "pages": [
+    {
+      "id": "canvas",
+      "name": "Canvas",
+      "layers": [
+        {
+          "id": "card-main",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Card",
+          "x": 0,
+          "y": 0,
+          "width": 160,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#f8fafc",
+          "opacity": 1,
+          "radius": 8,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "componentId": "card-main"
+        },
+        {
+          "id": "card-label",
+          "parent": "card-main",
+          "kind": "Text",
+          "name": "Label",
+          "x": 16,
+          "y": 16,
+          "width": 128,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Card title",
+          "fontSize": 16,
+          "bold": true,
+          "hidden": false,
+          "locked": false
+        },
+        {
+          "id": "inst-historical",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Card instance",
+          "x": 200,
+          "y": 0,
+          "width": 220,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#f8fafc",
+          "opacity": 0.7,
+          "radius": 8,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "instanceOf": "card-main",
+          "variantProps": {},
+          "overrides": {
+            "card-main": {
+              "opacity": 0.7
+            }
+          }
+        },
+        {
+          "id": "inst-historical/card-label",
+          "parent": "inst-historical",
+          "kind": "Text",
+          "name": "Label",
+          "x": 16,
+          "y": 16,
+          "width": 128,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Card title",
+          "fontSize": 16,
+          "bold": true,
+          "hidden": false,
+          "locked": false,
+          "sourceNodeId": "card-label"
+        },
+        {
+          "id": "fill-holder",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Holder",
+          "x": 0,
+          "y": 160,
+          "width": 300,
+          "height": 120,
+          "rotation": 0,
+          "fill": "#e2e8f0",
+          "opacity": 1,
+          "radius": 0,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "layout": {
+            "direction": "column",
+            "gap": 8,
+            "padding": 12,
+            "align": "start",
+            "justify": "start"
+          }
+        },
+        {
+          "id": "fill-main",
+          "parent": "fill-holder",
+          "kind": "Frame",
+          "name": "FillBar",
+          "x": 0,
+          "y": 0,
+          "width": 140,
+          "height": 48,
+          "rotation": 0,
+          "fill": "#dbeafe",
+          "opacity": 1,
+          "radius": 6,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "fill",
+            "min": null,
+            "max": null
+          },
+          "componentId": "fill-main"
+        },
+        {
+          "id": "inst-fill-root",
+          "parent": null,
+          "kind": "Frame",
+          "name": "FillBar instance",
+          "x": 340,
+          "y": 160,
+          "width": 276,
+          "height": 48,
+          "rotation": 0,
+          "fill": "#dbeafe",
+          "opacity": 1,
+          "radius": 6,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "fixed",
+            "min": null,
+            "max": null
+          },
+          "instanceOf": "fill-main",
+          "variantProps": {}
+        },
+        {
+          "id": "pill-main",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Pill",
+          "x": 0,
+          "y": 320,
+          "width": 64,
+          "height": 36,
+          "rotation": 0,
+          "fill": "#dcfce7",
+          "opacity": 1,
+          "radius": 18,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "heightSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "layout": {
+            "direction": "row",
+            "gap": 6,
+            "padding": 8,
+            "align": "center",
+            "justify": "center"
+          },
+          "componentId": "pill-main"
+        },
+        {
+          "id": "pill-text",
+          "parent": "pill-main",
+          "kind": "Text",
+          "name": "OK",
+          "x": 8,
+          "y": 8,
+          "width": 48,
+          "height": 20,
+          "rotation": 0,
+          "fill": "#14532d",
+          "opacity": 1,
+          "radius": 0,
+          "text": "OK",
+          "fontSize": 14,
+          "bold": true,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "heightSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "id": "inst-pill",
+          "parent": null,
+          "kind": "Frame",
+          "name": "Pill instance",
+          "x": 120,
+          "y": 320,
+          "width": 130,
+          "height": 36,
+          "rotation": 0,
+          "fill": "#dcfce7",
+          "opacity": 1,
+          "radius": 18,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "heightSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "layout": {
+            "direction": "row",
+            "gap": 6,
+            "padding": 8,
+            "align": "center",
+            "justify": "center"
+          },
+          "instanceOf": "pill-main",
+          "variantProps": {},
+          "overrides": {
+            "pill-text": {
+              "text": "Save changes",
+              "runs": []
+            }
+          }
+        },
+        {
+          "id": "inst-pill/pill-text",
+          "parent": "inst-pill",
+          "kind": "Text",
+          "name": "OK",
+          "x": 8,
+          "y": 8,
+          "width": 114,
+          "height": 20,
+          "rotation": 0,
+          "fill": "#14532d",
+          "opacity": 1,
+          "radius": 0,
+          "text": "Save changes",
+          "fontSize": 14,
+          "bold": true,
+          "hidden": false,
+          "locked": false,
+          "widthSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "heightSizing": {
+            "mode": "hug",
+            "min": null,
+            "max": null
+          },
+          "sourceNodeId": "pill-text"
+        },
+        {
+          "id": "ordinary-box",
+          "parent": null,
+          "kind": "Rectangle",
+          "name": "Note",
+          "x": 500,
+          "y": 0,
+          "width": 80,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#fef3c7",
+          "opacity": 1,
+          "radius": 4,
+          "text": "",
+          "fontSize": 16,
+          "bold": false,
+          "hidden": false,
+          "locked": false
+        }
+      ]
+    }
+  ]
+}

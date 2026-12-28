@@ -13,8 +13,11 @@ import {
   CommentSeq,
   CONTENT_SLOTS_ROOM_VERSION,
   hasContentSlots,
+  hasInstanceSizeOverrides,
   hasNewColorLinksInReplica,
+  instanceSizeVersion,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesNewColorLinks,
   parseRoomVersion,
   patchForOlderApp,
@@ -27,6 +30,7 @@ import {
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
+  withoutDeletedInstanceSizeOverrides,
   withoutDeletedSlots,
   type AccessRole,
   type ClientId,
@@ -262,7 +266,7 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links";
+type UpdateReason = "component slots" | "color token links" | "instance size overrides";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -480,6 +484,12 @@ function updateReasonForCommit(
   )
     return "color token links";
 
+  if (
+    version < instanceSizeVersion &&
+    (namesInstanceSizeOverrides(confirmed.patch) || hasInstanceSizeOverrides(change.after))
+  )
+    return "instance size overrides";
+
   return undefined;
 }
 
@@ -488,6 +498,9 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
   if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
 
   if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  if (version < instanceSizeVersion && hasInstanceSizeOverrides(replica))
+    return "instance size overrides";
 
   return undefined;
 }
@@ -611,7 +624,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     roomId: RoomId,
     lastSeq: ServerSeq,
   ) {
-    if (version >= colorLinkVersion) return yield* store.loadRoom(roomId, lastSeq);
+    if (version >= instanceSizeVersion) return yield* store.loadRoom(roomId, lastSeq);
     const loaded = yield* store.loadRoom(roomId, ServerSeq.make(0));
 
     if (loaded.snapshot === null) return loaded;
@@ -624,8 +637,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const reason = updateReasonForReplica(version, replica);
 
     if (reason !== undefined) return { requiresUpdate: reason } as const;
-    const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
-    const unlinked = withoutDeletedColorLinks(plain);
+    const withoutSizes = withoutDeletedInstanceSizeOverrides(replica);
+
+    const plain =
+      version >= CONTENT_SLOTS_ROOM_VERSION ? withoutSizes : withoutDeletedSlots(withoutSizes);
+
+    const unlinked = version >= colorLinkVersion ? plain : withoutDeletedColorLinks(plain);
     const readable = version >= shaderLinkVersion ? unlinked : replicaForOlderApp(unlinked);
 
     if (
@@ -1482,7 +1499,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          if (client.roomVersion < colorLinkVersion) {
+          if (client.roomVersion < instanceSizeVersion) {
             const currentRep = await Effect.runPromise(
               Effect.option(store.currentReplica(client.roomId)),
             );
@@ -1492,15 +1509,19 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               (namesContentSlots(patch) ||
                 (Option.isSome(currentRep) && hasContentSlots(currentRep.value)))
                 ? "component slots"
-                : namesNewColorLinks(patch, () =>
+                : client.roomVersion < colorLinkVersion &&
+                    (namesNewColorLinks(patch, () =>
                       Option.match(currentRep, {
                         onNone: () => null,
                         onSome: (current) => applyPatch(current, patch),
                       }),
                     ) ||
-                    (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value))
+                      (Option.isSome(currentRep) && hasNewColorLinksInReplica(currentRep.value)))
                   ? "color token links"
-                  : undefined;
+                  : namesInstanceSizeOverrides(patch) ||
+                      (Option.isSome(currentRep) && hasInstanceSizeOverrides(currentRep.value))
+                    ? "instance size overrides"
+                    : undefined;
 
             if (reason !== undefined) {
               // A rejection would make the app drop this edit. Without one it offers all its unsent

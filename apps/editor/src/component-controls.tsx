@@ -237,6 +237,29 @@ function Definitions({
   );
 }
 
+/** Whether `edits` overrides the width value, width sizing rule, or a width/limit token binding. */
+export function hasWidthOverride(edits: SlotOverrides | undefined): boolean {
+  return (
+    edits !== undefined &&
+    (edits.width !== undefined ||
+      edits.widthSizing !== undefined ||
+      edits.numberBindings?.width !== undefined ||
+      edits.tokenBindings?.width !== undefined ||
+      edits.tokenBindings?.minWidth !== undefined ||
+      edits.tokenBindings?.maxWidth !== undefined)
+  );
+}
+
+/** Whether `edits` overrides the height value, height sizing rule, or a height variable binding. */
+export function hasHeightOverride(edits: SlotOverrides | undefined): boolean {
+  return (
+    edits !== undefined &&
+    (edits.height !== undefined ||
+      edits.heightSizing !== undefined ||
+      edits.numberBindings?.height !== undefined)
+  );
+}
+
 const keys: readonly (keyof SlotOverrides)[] = [
   "text",
   "fill",
@@ -356,19 +379,76 @@ function Instance({
       {(layer === root ? structural : [layer]).map((node) => {
         const slot = node.sourceNodeId ?? main.id;
         const edits = root.overrides?.[slot];
+        const widthSet = hasWidthOverride(edits);
+        const heightSet = hasHeightOverride(edits);
 
-        return keys.map((key) =>
-          edits?.[key] === undefined ? null : (
-            <button
-              key={node.id + key}
-              className="component-reset"
-              onClick={() => run({ kind: "reset", id, field: { slot, key } })}
-            >
-              <RotateCcw />
-              Reset {resetLabels[key] ?? key}
-              <small>{node.name}</small>
-            </button>
-          ),
+        return (
+          <span key={node.id} style={{ display: "contents" }}>
+            {widthSet && heightSet ? (
+              <button
+                className="component-reset"
+                onClick={() =>
+                  run({
+                    kind: "resetSlots",
+                    id,
+                    slots: [slot],
+                    keys: ["width", "widthSizing", "height", "heightSizing"],
+                  })
+                }
+              >
+                <RotateCcw />
+                Reset size
+                <small>{node.name}</small>
+              </button>
+            ) : null}
+            {widthSet ? (
+              <button
+                className="component-reset"
+                onClick={() =>
+                  run({
+                    kind: "resetSlots",
+                    id,
+                    slots: [slot],
+                    keys: ["width", "widthSizing"],
+                  })
+                }
+              >
+                <RotateCcw />
+                Reset width
+                <small>{node.name}</small>
+              </button>
+            ) : null}
+            {heightSet ? (
+              <button
+                className="component-reset"
+                onClick={() =>
+                  run({
+                    kind: "resetSlots",
+                    id,
+                    slots: [slot],
+                    keys: ["height", "heightSizing"],
+                  })
+                }
+              >
+                <RotateCcw />
+                Reset height
+                <small>{node.name}</small>
+              </button>
+            ) : null}
+            {keys.map((key) =>
+              edits?.[key] === undefined ? null : (
+                <button
+                  key={node.id + key}
+                  className="component-reset"
+                  onClick={() => run({ kind: "reset", id, field: { slot, key } })}
+                >
+                  <RotateCcw />
+                  Reset {resetLabels[key] ?? key}
+                  <small>{node.name}</small>
+                </button>
+              ),
+            )}
+          </span>
         );
       })}
       {showResetSlots ? (

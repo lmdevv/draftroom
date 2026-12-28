@@ -75,7 +75,11 @@ import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
-import { InstanceInspectorHeader } from "./component-controls.tsx";
+import {
+  hasHeightOverride,
+  hasWidthOverride,
+  InstanceInspectorHeader,
+} from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import { shownSizing, type ShownSizing } from "./sizing.ts";
@@ -2035,6 +2039,19 @@ export function Inspector({
           .flatMap((page) => page.layers)
           .find((node) => node.componentId === instanceRoot.instanceOf);
 
+  const instanceSlot =
+    instanceRoot === undefined || instanceMain === undefined
+      ? undefined
+      : (first.sourceNodeId ?? instanceMain.id);
+
+  const instanceEdits =
+    instanceRoot === undefined || instanceSlot === undefined
+      ? undefined
+      : instanceRoot.overrides?.[instanceSlot];
+
+  const widthOverridden = hasWidthOverride(instanceEdits);
+  const heightOverridden = hasHeightOverride(instanceEdits);
+
   return (
     <aside className="right" key={id}>
       {instanceRoot !== undefined && instanceMain !== undefined ? (
@@ -2172,6 +2189,7 @@ export function Inspector({
               field="width"
               scene={scene}
               nudge={nudge.steps}
+              overridden={widthOverridden}
               layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
               onPreview={previewSize}
               onCommit={setSize}
@@ -2181,6 +2199,7 @@ export function Inspector({
               field="height"
               scene={scene}
               nudge={nudge.steps}
+              overridden={heightOverridden}
               layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
               onPreview={previewSize}
               onCommit={setSize}
@@ -2188,6 +2207,7 @@ export function Inspector({
             <SelectField
               label="Width sizing"
               value={shownWidth}
+              overridden={widthOverridden}
               options={withFlex(sizingChoices, shownWidth)}
               onChange={(mode) => {
                 if (mode !== "flex") size("widthSizing", mode);
@@ -2196,6 +2216,7 @@ export function Inspector({
             <SelectField
               label="Height sizing"
               value={shownHeight}
+              overridden={heightOverridden}
               options={withFlex(sizingChoices, shownHeight)}
               onChange={(mode) => {
                 if (mode !== "flex") size("heightSizing", mode);

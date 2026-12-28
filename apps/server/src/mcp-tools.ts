@@ -2504,7 +2504,13 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
         if (resolvedSlots !== undefined) command = { ...command, slots: resolvedSlots };
 
-        if (call.arguments.keys !== undefined) command = { ...command, keys: call.arguments.keys };
+        if (call.arguments.keys !== undefined) {
+          const expanded = call.arguments.keys.flatMap((key): readonly (keyof SlotOverrides)[] =>
+            key === "size" ? ["width", "height", "widthSizing", "heightSizing"] : [key],
+          );
+
+          command = { ...command, keys: expanded };
+        }
 
         current = yield* changeComponent(current, command).pipe(
           Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")),

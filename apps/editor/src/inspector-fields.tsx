@@ -29,16 +29,22 @@ export function SelectField<T extends string>({
   value,
   options,
   shortcut,
+  overridden,
   onChange,
 }: {
   label: string;
   value: T | undefined;
   options: readonly Choice<T>[];
   shortcut?: string;
+  overridden?: boolean;
   onChange: (next: T) => void;
 }) {
   return (
-    <label className="field frame-select">
+    <label
+      className="field frame-select"
+      data-overridden={overridden === true ? "true" : undefined}
+      title={overridden === true ? label + " overridden from main component" : undefined}
+    >
       <span>{label}</span>
       <select
         aria-label={label}
@@ -175,6 +181,7 @@ export function SizeInput({
   scene,
   layers,
   nudge,
+  overridden,
   onPreview,
   onCommit,
 }: {
@@ -183,6 +190,7 @@ export function SizeInput({
   readonly scene: Scene;
   readonly layers: readonly Layer[];
   readonly nudge?: NudgeSettings["steps"];
+  readonly overridden?: boolean;
   /** Shows a size without saving it, or the saved one again for null. */
   readonly onPreview: (
     layers: readonly Layer[],
@@ -276,7 +284,15 @@ export function SizeInput({
   }
 
   return (
-    <label className="field">
+    <label
+      className="field"
+      data-overridden={overridden === true ? "true" : undefined}
+      title={
+        overridden === true
+          ? (field === "width" ? "Width" : "Height") + " overridden from main component"
+          : undefined
+      }
+    >
       <span
         className={current !== undefined ? "scrub-label" : undefined}
         onPointerDown={(event) => {

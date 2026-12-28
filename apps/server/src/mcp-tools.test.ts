@@ -1182,4 +1182,40 @@ describe("remote edits of a component instance", () => {
     assert.isTrue(basicJson.includes('"fillBinding":{'));
     assert.isTrue(basicJson.includes('"colorToken":"brand"'));
   });
+
+  it("resizes a component instance through update_styles and update_props and resets size", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* flowing;
+        const styled = yield* edit(base, "update_styles", style("copy", { width: "260px" }));
+        const propped = yield* edit(styled, "update_props", slotProps("pill", { height: 92 }));
+        const info = yield* readFrom(propped, "get_node_info", { nodeIds: ["copy"] });
+
+        const resetWidth = yield* edit(propped, "reset_overrides", {
+          nodeIds: ["copy"],
+          keys: ["width", "widthSizing"],
+        });
+
+        const resetAllSize = yield* edit(propped, "reset_overrides", {
+          nodeIds: ["copy"],
+          keys: ["size"],
+        });
+
+        return { base, styled, propped, info: info.data, resetWidth, resetAllSize };
+      }),
+    );
+
+    const mainW = layerIn(result.base, "pill").width;
+    const mainH = layerIn(result.base, "pill").height;
+    assert.strictEqual(layerIn(result.styled, "copy").width, 260);
+    assert.strictEqual(layerIn(result.styled, "pill").width, mainW);
+    assert.strictEqual(layerIn(result.propped, "copy").width, 260);
+    assert.strictEqual(layerIn(result.propped, "copy").height, 92);
+    assert.isTrue(JSON.stringify(result.info).includes('"width":260'));
+    assert.isTrue(JSON.stringify(result.info).includes('"height":92'));
+    assert.strictEqual(layerIn(result.resetWidth, "copy").width, mainW);
+    assert.strictEqual(layerIn(result.resetWidth, "copy").height, 92);
+    assert.strictEqual(layerIn(result.resetAllSize, "copy").width, mainW);
+    assert.strictEqual(layerIn(result.resetAllSize, "copy").height, mainH);
+  });
 });

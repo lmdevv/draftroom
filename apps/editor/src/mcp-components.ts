@@ -645,7 +645,13 @@ const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
 
       if (resolvedSlots !== undefined) command = { ...command, slots: resolvedSlots };
 
-      if (args.keys !== undefined) command = { ...command, keys: args.keys };
+      if (args.keys !== undefined) {
+        const expanded = args.keys.flatMap((key): readonly (keyof SlotOverrides)[] =>
+          key === "size" ? ["width", "height", "widthSizing", "heightSizing"] : [key],
+        );
+
+        command = { ...command, keys: expanded };
+      }
 
       current = yield* changeComponent(current, command, shown);
     }
