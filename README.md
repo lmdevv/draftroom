@@ -1,6 +1,6 @@
 # Draftroom
 
-Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. Version one focuses on individual design work, including reusable styles and themes. Team workspaces and collaboration are planned for later.
+Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser and as a desktop app. A file can be shared for editing together, with comments. Team workspaces are planned for later.
 
 ## Run locally
 
@@ -97,7 +97,7 @@ Select a text layer and choose **Create typography token** to save its font, siz
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
+The inspector's typography applies to the whole text layer. While you edit a text, selected characters can have their own weight, italics, lines, color and link. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
@@ -189,7 +189,7 @@ Choose how colors mix between stops: sRGB, OKLAB or OKLCH. A midpoint sets where
 
 Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color stop along the line or ring. The square moves the center of a radial or conic gradient. The outlined circle turns a linear or conic gradient. Shift constrains angles to 15° steps. Hold Ctrl or Command to bypass snapping. Escape cancels a drag or leaves gradient editing.
 
-For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking or pressing Enter with the eyedropper to add the color to the end of the gradient instead. It stays open for more colors, spaces all stops evenly and turns a solid fill into a linear gradient. Undo removes the added colors in one step.
+For HTML from other editors, import reads several backgrounds, and gradients with percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking or pressing Enter with the eyedropper to add the color to the end of the gradient instead. It stays open for more colors, spaces all stops evenly and turns a solid fill into a linear gradient. Undo removes the added colors in one step.
 
 Click a color swatch to open the color picker. It edits sRGB and Display P3 colors in an area, with sliders, or as hex, RGB, HSL or OKLCH values. The canvas follows a drag, which is one undo step. **Previous** restores the color and its token link. The same picker edits text, page, selection, token and shader colors. Selected characters of a text can have their own color and opacity.
 
@@ -471,7 +471,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, advanced SVG import and vector PDF output, image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. [The gap audit](docs/gap-audit.md) lists what Paper has and Draftroom does not have yet.
 
 ## Project structure
 
