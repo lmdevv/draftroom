@@ -292,3 +292,42 @@ const dashboardViewPreference: PreferenceOptions<DashboardView> = {
 export function useDashboardView(): LocalPreference<DashboardView> {
   return useLocalPreference(dashboardViewPreference);
 }
+
+const panelSizesSchema = Schema.Struct({
+  sidebarWidth: Schema.NullOr(Schema.Finite),
+  pageListHeight: Schema.NullOr(Schema.Finite),
+});
+
+/** Browser-persisted left sidebar width and page list height (`null` means default). */
+export type PanelSizes = typeof panelSizesSchema.Type;
+
+const panelSizesPreference: PreferenceOptions<PanelSizes> = {
+  key: "draftroom.panel-sizes.v1",
+  codec: Schema.fromJsonString(panelSizesSchema),
+  defaultValue: { sidebarWidth: null, pageListHeight: null },
+  readWarning: "Could not read panel sizes. Using defaults until you resize a panel.",
+  saveWarning: "Could not save panel sizes. Changes apply to this tab only.",
+};
+
+/** Persist the left sidebar width and page list height per browser, outside any document. */
+export function usePanelSizes(): LocalPreference<PanelSizes> {
+  return useLocalPreference(panelSizesPreference);
+}
+
+const recentFileUsageSchema = Schema.Record(Schema.String, Schema.Finite);
+
+/** Per-browser timestamps of when each local file was last opened or created. */
+export type RecentFileUsage = typeof recentFileUsageSchema.Type;
+
+const recentFileUsagePreference: PreferenceOptions<RecentFileUsage> = {
+  key: "draftroom.recent-files.v1",
+  codec: Schema.fromJsonString(recentFileUsageSchema),
+  defaultValue: {},
+  readWarning: "Could not read recent file order. Ordering by last edit instead.",
+  saveWarning: "Could not save recent file order. Changes apply to this tab only.",
+};
+
+/** Persist per-browser last-used timestamps for ordering the dashboard Recents view. */
+export function useRecentFileUsage(): LocalPreference<RecentFileUsage> {
+  return useLocalPreference(recentFileUsagePreference);
+}

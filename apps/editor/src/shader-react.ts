@@ -2,6 +2,7 @@ import { Predicate } from "effect";
 import {
   legacyShaderDefaultFit,
   shaderDefinition,
+  shaderImageSrc,
   type ShaderFill,
   type ShaderParamValue,
 } from "@draftroom/core";
@@ -59,8 +60,10 @@ export function shaderReactProps(fill: ShaderFill): readonly ShaderReactProp[] {
     props.push({ name: "colors", value: [...fill.colors] });
   }
 
-  if (def.image !== "none" && fill.image !== undefined) {
-    props.push({ name: "image", value: fill.image });
+  const image = shaderImageSrc(fill.image);
+
+  if (def.image !== "none" && image !== undefined) {
+    props.push({ name: "image", value: image });
   }
 
   for (const param of def.params) {

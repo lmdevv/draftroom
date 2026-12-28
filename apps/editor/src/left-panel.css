@@ -1,8 +1,10 @@
 .left.left-tabbed {
+  position: relative;
   display: flex;
   flex-direction: column;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
+  z-index: 4;
 }
 
 .left-tabs {
@@ -41,6 +43,48 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+.left-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 15;
+}
+
+.left-resize-handle:hover:not(:disabled) {
+  background: transparent;
+}
+
+.left-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.left-resize-handle:hover::after,
+.left-resize-handle:focus-visible::after,
+.left-resize-handle[data-resizing="true"]::after {
+  background: var(--accent);
+}
+
+.left-resize-handle:focus-visible {
+  outline: none;
 }
 
 /* Hidden panels keep their size, because an element without layout forgets its scroll position. */
@@ -133,6 +177,10 @@
 /* Small windows have no room for the layers. The other tabs cover the canvas while they are open. */
 @media (max-width: 730px) {
   .left.left-tabbed {
+    display: none;
+  }
+
+  .left-resize-handle {
     display: none;
   }
 

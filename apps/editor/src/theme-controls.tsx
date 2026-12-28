@@ -14,6 +14,15 @@ import { ActiveMode } from "./token-controls.tsx";
 import { tokenId } from "./token-id.ts";
 import { session } from "./session.ts";
 
+/** Whether a design defines any tokens, variables, or theme modes that can be copied. */
+export function hasDesignTheme(design: DesignFile): boolean {
+  return (
+    [design.colorTokens, design.themeTokens, design.typographyTokens, design.numberVariables].some(
+      (items) => (items?.length ?? 0) > 0,
+    ) || (design.themeModes?.length ?? 0) > 0
+  );
+}
+
 /** Only walk the selected layer's ancestors when drawing the inspector. */
 export function currentMode(design: DesignFile, scene: Scene, layer: Layer) {
   if (!design.themeModes) return undefined;
@@ -68,7 +77,7 @@ export function ThemeControls({
     (items) => (items?.length ?? 0) > 0,
   );
 
-  const hasTheme = hasTokens || modes.length > 0;
+  const hasTheme = hasDesignTheme(design);
 
   function close() {
     setDraft(undefined);

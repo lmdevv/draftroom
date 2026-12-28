@@ -1206,6 +1206,36 @@ const shaderImageDataUrl = Schema.String.check(
 
 const isShaderImageDataUrl = Schema.is(shaderImageDataUrl);
 
+/**
+ * Canonical 1×1 transparent PNG marking a shader whose picture was explicitly cleared.
+ * Valid under the existing shader image schema so old files with omitted `image` keep
+ * their built-in sample picture while cleared shaders render without any picture.
+ */
+const EMPTY_SHADER_IMAGE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/** Whether a shader image slot was explicitly cleared to no picture. */
+export function isClearedShaderImage(image: string | undefined): boolean {
+  return image === EMPTY_SHADER_IMAGE;
+}
+
+/** Return the custom shader image data URL, or undefined when omitted or explicitly cleared. */
+export function shaderImageSrc(image: string | undefined): string | undefined {
+  return image === undefined || image === EMPTY_SHADER_IMAGE ? undefined : image;
+}
+
+/** Remove a shader fill's picture without falling back to the built-in sample picture. */
+export function clearShaderImage(fill: ShaderFill): ShaderFill {
+  const def = shaderDefinition(fill.kind);
+
+  if (def.image === "none") return fill;
+
+  if (def.image === "required") return { ...fill, image: EMPTY_SHADER_IMAGE };
+  const { image: _removed, ...rest } = fill;
+
+  return rest;
+}
+
 const shaderParamValueSchema = Schema.Union([Schema.Finite, Schema.Boolean, Schema.String]);
 
 const colorSlotPattern = /^colors\.(\d+)$/;
@@ -1813,7 +1843,7 @@ export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): Shade
   let image = fill.image;
 
   if (patch.image !== undefined) {
-    if (patch.image === null) image = undefined;
+    if (patch.image === null) image = def.image === "required" ? EMPTY_SHADER_IMAGE : undefined;
     else if (def.image === "none" || !isShaderImageDataUrl(patch.image)) return undefined;
     else image = patch.image;
   }

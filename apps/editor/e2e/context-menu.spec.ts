@@ -145,6 +145,8 @@ test("the canvas offers commands that fit one layer, several layers and the empt
   await expectSelected(page);
   await expectItems(page, "Canvas menu", [
     "Paste",
+    "Copy theme",
+    "Paste theme",
     "Next artboard",
     "Previous artboard",
     "Cursor chat",
@@ -523,6 +525,7 @@ test("viewers get only the commands that leave the document alone", async ({ pag
   await page.keyboard.press("Escape");
   await rightClickEmpty(page);
   await expectItems(page, "Canvas menu", [
+    "Copy theme",
     "Next artboard",
     "Previous artboard",
     "Cursor chat",

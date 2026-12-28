@@ -19,7 +19,7 @@ p {
 #root {
   height: 100dvh;
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr) 248px;
+  grid-template-columns: var(--left-sidebar-width, 224px) minmax(0, 1fr) 248px;
   grid-template-rows: 56px minmax(0, 1fr);
   overflow: hidden;
 }
@@ -611,6 +611,7 @@ main[data-interface="hidden"] {
   bottom: 22px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 16px);
   padding: 6px;
   gap: 4px;
   border-radius: 15px;
@@ -618,6 +619,8 @@ main[data-interface="hidden"] {
 .toolbar button {
   height: 40px;
   width: 40px;
+  flex: 0 1 40px;
+  min-width: 28px;
   border-radius: 10px;
 }
 button[aria-pressed="true"]:not(.item),
@@ -638,7 +641,7 @@ button[aria-pressed="true"]:not(.item):hover {
 }
 @media (max-width: 960px) {
   #root {
-    grid-template-columns: 184px minmax(0, 1fr) 220px;
+    grid-template-columns: var(--left-sidebar-width, 184px) minmax(0, 1fr) 220px;
   }
   .brand {
     font-size: 0;

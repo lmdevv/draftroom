@@ -82,6 +82,63 @@ export const artworkProvider = Context.Reference<Generator>("draftroom/ArtworkPr
   }),
 });
 
+function fallbackArtworkName(format: Artwork["format"]): string {
+  switch (format) {
+    case "svg":
+      return "Generated vector";
+    case "gif":
+      return "Animated GIF";
+    case "png":
+      return "Generated image";
+  }
+
+  return format satisfies never;
+}
+
+const leadingPromptFiller =
+  /^(?:(?:a|an|the|create|generate|draw|make|design|render|(?:image|picture|photo|illustration|vector|icon)\s+of)\s+)+/i;
+
+const maxPromptNameLength = 32;
+
+const maxPromptNameWords = 4;
+
+/** Derive a short, readable sentence-case layer name from an artwork prompt. */
+export function nameFromPrompt(prompt: string, format: Artwork["format"]): string {
+  const firstLine =
+    prompt
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+
+  if (firstLine === "") return fallbackArtworkName(format);
+
+  const stripped = firstLine.replace(leadingPromptFiller, "").trim();
+  const base = stripped.length > 0 ? stripped : firstLine;
+
+  const words = base
+    .split(/\s+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((word) => word.length > 0);
+
+  if (words.length === 0) return fallbackArtworkName(format);
+
+  const picked: string[] = [];
+  let length = 0;
+
+  for (const word of words) {
+    if (picked.length >= maxPromptNameWords) break;
+    const nextLength = picked.length === 0 ? word.length : length + 1 + word.length;
+
+    if (picked.length > 0 && nextLength > maxPromptNameLength) break;
+    picked.push(picked.length === 0 ? word.slice(0, maxPromptNameLength) : word);
+    length = Math.min(maxPromptNameLength, nextLength);
+  }
+
+  const joined = picked.join(" ");
+
+  return joined.slice(0, 1).toUpperCase() + joined.slice(1);
+}
+
 /** A preview holds the exact validated layers that will be committed. */
 export type Preview = {
   readonly src: string;
@@ -107,12 +164,13 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
   const provider = yield* artworkProvider;
   const source = yield* provider.generate(input);
   const { width, height, format } = input;
+  const layerName = nameFromPrompt(input.prompt, format);
 
   if (!Predicate.isString(source)) {
     if (format === "svg" || source.src.startsWith("data:image/gif;") !== (format === "gif"))
       return yield* failed();
 
-    return rasterPreview(source, fresh);
+    return rasterPreview(source, fresh, layerName);
   }
 
   if (format === "svg") {
@@ -120,7 +178,7 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
       source,
       { x: width / 2, y: height / 2 },
       fresh,
-      "Generated vector",
+      layerName,
     ).pipe(Effect.mapError(({ reason }) => new ArtworkFailure({ reason })));
 
     if (!fitsArtwork(layers[0].width, layers[0].height)) return yield* failed();
@@ -138,10 +196,10 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
     fit: "cover",
   }).pipe(Effect.mapError(failed));
 
-  return rasterPreview(fill, fresh);
+  return rasterPreview(fill, fresh, layerName);
 });
 
-function rasterPreview(fill: ImageFill, fresh: () => LayerId): Preview {
+function rasterPreview(fill: ImageFill, fresh: () => LayerId, name: string): Preview {
   const { width, height, src } = fill;
   const layer = newLayer(fresh(), "Rectangle", { x: 0, y: 0, width, height });
 
@@ -151,7 +209,7 @@ function rasterPreview(fill: ImageFill, fresh: () => LayerId): Preview {
       {
         ...layer,
         fill,
-        name: src.startsWith("data:image/gif;") ? "Animated GIF" : "Generated image",
+        name,
       },
     ],
     fill,

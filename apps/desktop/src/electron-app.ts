@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  buildDesktopRoomLink,
   DESKTOP_LINK_SCHEME,
   parseDesktopLink,
   toInviteFragment,
@@ -178,6 +179,7 @@ const shortcutsHelpDetail = [
   "Cmd/Ctrl+Shift+N — New Window",
   "Cmd/Ctrl+Shift+W — Close Window",
   "Cmd/Ctrl+Shift+D — Dashboard",
+  "Cmd/Ctrl+L — Copy File Link",
   "Cmd/Ctrl+R — Reload (Renames selected layer)",
   "Cmd/Ctrl+Shift+R — Force Reload (Paste to replace when selected)",
 ].join("\n");
@@ -212,6 +214,10 @@ function parseBounds(bounds: Rectangle): typeof WindowBounds.Type | undefined {
 }
 
 function tabLink(tab: TabEntry): string | undefined {
+  if (tab.room !== null) {
+    return buildDesktopRoomLink({ roomId: tab.room.roomId, wsUrl: tab.room.wsUrl });
+  }
+
   return tab.path.length > 0 ? pathToFileURL(tab.path).href : undefined;
 }
 
@@ -538,6 +544,14 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     void reloadTab(tab, force);
   }
 
+  function copyTabLink(tab: TabEntry | undefined) {
+    if (tab === undefined) return;
+    const link = tabLink(tab);
+
+    if (link !== undefined) void clipboard.writeText(link);
+    dispatchCommandToTab(tab, "Copy Link");
+  }
+
   function dispatchShellShortcut(dw: DesktopWindow, action: ShellShortcutAction) {
     switch (action.kind) {
       case "new-file":
@@ -592,6 +606,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         break;
       case "dashboard":
         dispatchCommandToTab(activeTabOf(dw), "Dashboard");
+        break;
+      case "copy-link":
+        copyTabLink(activeTabOf(dw));
         break;
       case "reload-or-rename":
         handleReload(dw, false, true);
@@ -1416,7 +1433,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         void reloadTab(tab, false);
       },
       onCopyLink: () => {
-        if (link !== undefined) void clipboard.writeText(link);
+        copyTabLink(tab);
       },
       onMoveToNewWindow: () => {
         void moveTabToNewWindow(dw, tab.id);
@@ -1627,6 +1644,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       },
       onSave: () => dispatchCommandToTab(activeTabOf(focusedDesktopWindow()), "Save"),
       onSaveAs: () => dispatchCommandToTab(activeTabOf(focusedDesktopWindow()), "Save As"),
+      onCopyLink: () => copyTabLink(activeTabOf(focusedDesktopWindow())),
       onCloseTab: () => {
         const dw = focusedDesktopWindow();
 
