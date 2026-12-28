@@ -14,9 +14,12 @@ import {
   CONTENT_SLOTS_ROOM_VERSION,
   explicitPatch,
   hasContentSlots,
+  hasInstanceSizeOverrides,
   hasNegativeGap,
   hasNewColorLinksInReplica,
+  instanceSizeVersion,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesNegativeGap,
   negativeGapVersion,
   namesNewColorLinks,
@@ -31,6 +34,7 @@ import {
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
   withoutDeletedColorLinks,
+  withoutDeletedInstanceSizeOverrides,
   withoutDeletedNegativeGaps,
   withoutDeletedSlots,
   type AccessRole,
@@ -268,7 +272,11 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
-type UpdateReason = "component slots" | "color token links" | "negative gaps";
+type UpdateReason =
+  | "component slots"
+  | "color token links"
+  | "instance size overrides"
+  | "negative gaps";
 
 /** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
 type JoinBacklog = {
@@ -479,6 +487,9 @@ function updateReasonForPatch(
   if (version < colorLinkVersion && namesNewColorLinks(patch, roomWithPatch))
     return "color token links";
 
+  if (version < instanceSizeVersion && namesInstanceSizeOverrides(patch))
+    return "instance size overrides";
+
   if (version < negativeGapVersion && namesNegativeGap(patch)) return "negative gaps";
 
   return undefined;
@@ -500,6 +511,9 @@ function updateReasonForReplica(version: RoomVersion, replica: Replica): UpdateR
   if (version < CONTENT_SLOTS_ROOM_VERSION && hasContentSlots(replica)) return "component slots";
 
   if (version < colorLinkVersion && hasNewColorLinksInReplica(replica)) return "color token links";
+
+  if (version < instanceSizeVersion && hasInstanceSizeOverrides(replica))
+    return "instance size overrides";
 
   if (version < negativeGapVersion && hasNegativeGap(replica)) return "negative gaps";
 
@@ -645,7 +659,11 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     if (reason !== undefined) return { requiresUpdate: reason } as const;
     const plain = version >= CONTENT_SLOTS_ROOM_VERSION ? replica : withoutDeletedSlots(replica);
     const unlinked = version >= colorLinkVersion ? plain : withoutDeletedColorLinks(plain);
-    const raised = withoutDeletedNegativeGaps(unlinked);
+
+    const unsized =
+      version >= instanceSizeVersion ? unlinked : withoutDeletedInstanceSizeOverrides(unlinked);
+
+    const raised = withoutDeletedNegativeGaps(unsized);
     const readable = version >= shaderLinkVersion ? raised : replicaForOlderApp(raised);
 
     if (

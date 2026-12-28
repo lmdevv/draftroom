@@ -675,10 +675,10 @@ const tokenBindings = Schema.Struct({
 
 export type TokenBindingProperty = keyof typeof tokenBindings.fields;
 
-/** Typed tokens on one slot of a component instance, which takes its size from the main component. */
-const SlotTokenBindings = Schema.Struct(
-  Struct.omit(tokenBindings.fields, ["width", "minWidth", "maxWidth"]),
-).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+/** Typed tokens on one slot of a component instance. */
+const SlotTokenBindings = tokenBindings.check(
+  Schema.makeFilter((value) => Object.keys(value).length > 0),
+);
 
 /** Property of an instance slot that a typed token can drive. */
 export type SlotTokenProperty = keyof typeof SlotTokenBindings.fields;
@@ -736,10 +736,10 @@ const numberBindings = Schema.Struct({
 
 export type NumberProperty = keyof typeof numberBindings.fields;
 
-/** Variable links that an instance can override. Its size always comes from the main component. */
-const SlotNumberBindings = Schema.Struct(
-  Struct.omit(numberBindings.fields, ["width", "height"]),
-).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+/** Variable links that an instance can override. */
+const SlotNumberBindings = numberBindings.check(
+  Schema.makeFilter((value) => Object.keys(value).length > 0),
+);
 
 /** Pixel property of an instance slot that a variable can drive. */
 export type SlotNumberProperty = keyof typeof SlotNumberBindings.fields;
@@ -1067,6 +1067,13 @@ export const SlotOverridesSchema = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Boolean),
   opacity: Schema.optionalKey(opacity),
+  width: Schema.optionalKey(dimension),
+  height: Schema.optionalKey(dimension),
+  widthSizing: Schema.optionalKey(sizing),
+  heightSizing: Schema.optionalKey(sizing),
+  /** How far a layer with an own size is from the place that its pins and the main component give it. */
+  offsetX: Schema.optionalKey(Schema.Finite),
+  offsetY: Schema.optionalKey(Schema.Finite),
   fill: Schema.optionalKey(
     Schema.Struct({
       fill: Fill,

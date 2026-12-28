@@ -182,6 +182,9 @@ import {
 } from "./left-room.ts";
 import { commentStore } from "./comment-store.ts";
 
+/** Shown when an edit asks an instance for something that only its main component can change. */
+export const STRUCTURE_NOTICE = "Edit the main component to change its structure.";
+
 const ROOM_FILE_SWITCH_NOTICE =
   "Leave the collaborative room before opening, creating, or switching files.";
 
@@ -758,7 +761,7 @@ function replace(
   const next = withSheet(current.design, tidyDrawings(current.sheet, sheet), shown);
 
   return next === current.design
-    ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
+    ? Effect.succeed({ ...current, message: STRUCTURE_NOTICE })
     : record(
         current,
         dropLostOverrideTokens(reconcileTokens(next, current.design)),

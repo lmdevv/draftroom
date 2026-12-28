@@ -351,6 +351,13 @@ textarea {
 .field span {
   color: var(--muted);
 }
+.field[data-overridden="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--instance-accent) 45%, transparent);
+}
+.field[data-overridden="true"] span:first-child {
+  color: var(--instance-accent);
+  font-weight: 650;
+}
 .field span.scrub-label {
   cursor: ew-resize;
   user-select: none;

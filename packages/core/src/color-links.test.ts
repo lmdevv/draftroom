@@ -864,7 +864,7 @@ describe("color token links on every color", () => {
         const fixture = makeFixture();
         const start = designToReplica(fixture);
         assert.isTrue(hasNewColorLinksInReplica(start));
-        assert.isTrue(ROOM_VERSION >= colorLinkVersion);
+        assert.isAtLeast(ROOM_VERSION, colorLinkVersion);
 
         // Peer A edits Accent token to #00aa88 (should NOT overwrite Peer B's concurrent border width or fill reorder!)
         const afterTokenEdit = yield* changeColorToken(fixture, {

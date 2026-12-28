@@ -10,6 +10,7 @@ import {
   colorLinkVersion,
   explicitPatch,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesItemStyles,
   namesNegativeGap,
   namesNewColorLinks,
@@ -994,9 +995,11 @@ export class CollabClient {
             ? "margins and other placement styles"
             : namesNewColorLinks(patch, this.roomWithEdits)
               ? "color token links"
-              : namesNegativeGap(patch)
-                ? "negative gaps"
-                : "linked shader colors and new shader values",
+              : namesInstanceSizeOverrides(patch)
+                ? "instance size overrides"
+                : namesNegativeGap(patch)
+                  ? "negative gaps"
+                  : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

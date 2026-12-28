@@ -1,5 +1,6 @@
 import {
   ClientId,
+  maxSharedSelection,
   PageId,
   type CursorChat,
   type LayerId,
@@ -64,7 +65,7 @@ class PresenceStore {
       kind: "user",
       pageId: this.localPageId,
       cursor: this.localCursor,
-      selection: this.localSelection,
+      selection: this.localSelection.slice(0, maxSharedSelection),
       ...(this.localViewport !== undefined && { viewport: this.localViewport }),
       ...(activeChat !== null && { chat: activeChat }),
     };
@@ -176,7 +177,7 @@ class PresenceStore {
       kind: "mcp",
       pageId: agent.pageId,
       cursor: null,
-      selection: agent.selection.slice(0, 256),
+      selection: agent.selection.slice(0, maxSharedSelection),
     };
 
     const nextPeer: PeerPresence = { clientId: agentId, ...payload };

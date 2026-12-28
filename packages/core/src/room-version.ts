@@ -23,8 +23,14 @@ export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
 export const colorLinkVersion = RoomVersion.make(7);
 
 /**
- * First version that reads a gap below zero. Version 8 is `feat/instance-size` and version 9 is
- * `feat/svg-panels`. Both merge before this one, so keep the numbers.
+ * First version that understands component instance size overrides (`width`, `height`,
+ * `widthSizing`, `heightSizing`, `offsetX`, `offsetY`, and size variable/token links in `overrides`).
+ */
+export const instanceSizeVersion = RoomVersion.make(8);
+
+/**
+ * First version that reads a gap below zero. Version 9 is `feat/svg-panels`, which merges before
+ * this one, so keep the number.
  */
 export const negativeGapVersion = RoomVersion.make(10);
 

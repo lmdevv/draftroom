@@ -315,6 +315,7 @@ export function followThemeTokens(
   layer: Layer,
   tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
   mode: ThemeModeId | null,
+  keepMissing = false,
 ): Layer {
   let next = layer;
   const limits = new Map<TokenBindingProperty, ThemeToken["value"]>();
@@ -324,6 +325,8 @@ export function followThemeTokens(
 
     if (id === undefined) continue;
     const token = tokens.get(id);
+
+    if (keepMissing && token === undefined) continue;
 
     if (
       token?.kind !== tokenBindingKind[property] ||
@@ -511,7 +514,9 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
         result = assignNumber(result, key, tokenValue(variable, mode));
     }
 
-    return result.tokenBindings === undefined ? result : followThemeTokens(result, typed, mode);
+    return result.tokenBindings === undefined
+      ? result
+      : followThemeTokens(result, typed, mode, true);
   });
 
   return pages === file.pages ? file : { ...file, pages };

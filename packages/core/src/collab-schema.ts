@@ -478,6 +478,8 @@ const overrideLinkKeys = [
   "numberBindings.gap",
   "numberBindings.lineGap",
   "numberBindings.padding",
+  "numberBindings.width",
+  "numberBindings.height",
   "numberBindings.radius",
   "numberBindings.topLeft",
   "numberBindings.topRight",
@@ -500,6 +502,9 @@ const overrideTokenKeys = [
   "tokenBindings.padding",
   "tokenBindings.gap",
   "tokenBindings.lineGap",
+  "tokenBindings.width",
+  "tokenBindings.minWidth",
+  "tokenBindings.maxWidth",
   "tokenBindings.fontFamily",
   "tokenBindings.fontWeight",
   "tokenBindings.fontSize",
@@ -515,6 +520,18 @@ export const LayerOverrideFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("text"), value: textOverrideValue }),
   Schema.Struct({ field: Schema.Literal("hidden"), value: slotOverrideFields.hidden.schema }),
   Schema.Struct({ field: Schema.Literal("opacity"), value: slotOverrideFields.opacity.schema }),
+  Schema.Struct({ field: Schema.Literal("width"), value: slotOverrideFields.width.schema }),
+  Schema.Struct({ field: Schema.Literal("height"), value: slotOverrideFields.height.schema }),
+  Schema.Struct({
+    field: Schema.Literal("widthSizing"),
+    value: slotOverrideFields.widthSizing.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("heightSizing"),
+    value: slotOverrideFields.heightSizing.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("offsetX"), value: slotOverrideFields.offsetX.schema }),
+  Schema.Struct({ field: Schema.Literal("offsetY"), value: slotOverrideFields.offsetY.schema }),
   Schema.Struct({ field: Schema.Literal("fill"), value: slotOverrideFields.fill.schema }),
   Schema.Struct({
     field: Schema.Literal("typography"),
@@ -564,6 +581,12 @@ const layerOverrideFieldKeys = [
   "text",
   "hidden",
   "opacity",
+  "width",
+  "height",
+  "widthSizing",
+  "heightSizing",
+  "offsetX",
+  "offsetY",
   "fill",
   "typography",
   "exports",
@@ -1176,6 +1199,9 @@ export const PeerKind = Schema.Literals(["user", "mcp"]);
 
 export type PeerKind = typeof PeerKind.Type;
 
+/** Most selected layers that others in a room are told about. */
+export const maxSharedSelection = 256;
+
 /** Ephemeral presence payload sent by a client (~30 Hz coalesced). */
 export const PresencePayload = Schema.Struct({
   name: Schema.NonEmptyString.check(Schema.isMaxLength(80)),
@@ -1183,7 +1209,7 @@ export const PresencePayload = Schema.Struct({
   kind: PeerKind,
   pageId: PageId,
   cursor: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
-  selection: Schema.Array(LayerId).check(Schema.isMaxLength(256)),
+  selection: Schema.Array(LayerId).check(Schema.isMaxLength(maxSharedSelection)),
   viewport: Schema.optionalKey(PresenceViewport),
   chat: Schema.optionalKey(Schema.NullOr(CursorChat)),
 });

@@ -301,7 +301,9 @@ test("a token linked on a component instance stays linked", async ({ page }) => 
   await expect(page.locator('[data-id="title"] .copy')).not.toHaveCSS("font-size", "40px");
 });
 
-test("an instance refuses a size token, says why and keeps its other links", async ({ page }) => {
+test("an instance binds a size token, updates its size, keeps other links and resets width", async ({
+  page,
+}) => {
   const narrow = ThemeTokenId.make("narrow");
   const soft = ThemeTokenId.make("soft");
 
@@ -333,14 +335,15 @@ test("an instance refuses a size token, says why and keeps its other links", asy
   await field(page, "Layer opacity token").selectOption({ label: "soft · 40%" });
   const copy = page.locator('[data-id="copy"]');
   await expect(copy).toHaveCSS("opacity", "0.4");
-  const before = await saved(page);
 
   await field(page, "Width token").selectOption({ label: "narrow · 150 px" });
-  await expect(page.getByText("A component instance cannot store this change.")).toBeVisible();
-  await expect(field(page, "Width token")).toHaveValue("");
-  expect(await saved(page)).toEqual(before);
+  await expect(copy).toHaveCSS("width", "150px");
+  await expect(page.locator('[data-id="card"]')).toHaveCSS("width", "320px");
+  await expect(field(page, "Width token")).toHaveValue(narrow);
 
   await showTab(page, "Components");
+  await page.getByRole("button", { name: /Reset width/ }).click();
+  await expect(copy).toHaveCSS("width", "320px");
   await page.getByRole("button", { name: /Reset opacity/ }).click();
   await expect(copy).toHaveCSS("opacity", "1");
 });

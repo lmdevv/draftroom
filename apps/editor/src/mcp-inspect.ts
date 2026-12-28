@@ -29,7 +29,12 @@ import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import { fontFamilyBatchInfo, fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { exportIdiomaticComponent, formatCopiedCode } from "./code-export.ts";
-import { collectVisibleSubtree, linkedComponentIndex, renderBranch } from "./export-html.ts";
+import {
+  collectVisibleSubtree,
+  linkedComponentIndex,
+  linkedSizeWarnings,
+  renderBranch,
+} from "./export-html.ts";
 import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import { exportNodesForMcp } from "./mcp-export.ts";
@@ -470,6 +475,11 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     );
 
     const styleMode = call.arguments.styles ?? "inline";
+    const linkedComponents = linkedComponentIndex(design);
+
+    const warnings = [{ scene: mainTree.scene, frame: mainMeasured }, ...measuredVariants].flatMap(
+      ({ scene, frame }) => linkedSizeWarnings(scene, frame, linkedComponents),
+    );
 
     const {
       code: jsx,
@@ -478,14 +488,14 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     } = clean
       ? yield* exportIdiomaticComponent(mainTree.scene, mainMeasured, styleMode, {
           variants: measuredVariants,
-          linkedComponents: linkedComponentIndex(design),
+          linkedComponents,
           liveShaders: call.arguments.liveShaders === true,
           named: true,
           embedFonts: true,
         })
       : yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
           variants: measuredVariants,
-          linkedComponents: linkedComponentIndex(design),
+          linkedComponents,
           liveShaders: call.arguments.liveShaders === true,
           clean: false,
         });
@@ -558,6 +568,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         instanceCount: instanceIds.length,
         instanceIds,
         ...(missingFonts.length > 0 && { missingFonts }),
+        ...(warnings.length > 0 && { note: Array.from(new Set(warnings)).join(" ") }),
       },
     };
   }
@@ -579,6 +590,8 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const clean = call.name === "export_jsx";
     const linkedComponents = linkedComponentIndex(design);
+    const warnings = linkedSizeWarnings(scene, node, linkedComponents);
+    const note = warnings.length > 0 ? { note: warnings.join(" ") } : {};
 
     if (clean) {
       if (call.arguments.liveShaders !== true) {
@@ -595,7 +608,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         },
       );
 
-      if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
+      if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports, ...note } };
 
       return { data: { nodeId, pageId, jsx } };
     }
@@ -615,7 +628,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       false,
     );
 
-    if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
+    if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports, ...note } };
 
     return { data: { nodeId, pageId, jsx } };
   }

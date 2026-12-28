@@ -6,7 +6,7 @@ import {
   type Patch,
 } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
-import { fitFrame, type Side } from "./fit-frame.ts";
+import { fitFrame, holdsInstanceParts, type Side } from "./fit-frame.ts";
 
 export type ResizeAction = "fit" | "fill";
 
@@ -16,7 +16,9 @@ export function canResize(scene: Scene, layer: Layer, action: ResizeAction) {
   if (layer.kind === "Text" || axis(layer) !== undefined) return true;
 
   return (
-    layer.kind === "Frame" && scene.children.get(layer.id)?.some((child) => !child.hidden) === true
+    layer.kind === "Frame" &&
+    scene.children.get(layer.id)?.some((child) => !child.hidden) === true &&
+    !holdsInstanceParts(scene, layer)
   );
 }
 

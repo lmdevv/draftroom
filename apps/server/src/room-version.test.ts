@@ -5,6 +5,7 @@ import {
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
+  changeComponent,
   ClientId,
   ClientMessage,
   ColorTokenId,
@@ -868,4 +869,118 @@ describe("linked shader colors with an older app in the room", () => {
       expect(shaderIn(again.room())).toEqual(shaderIn(older.room()));
     });
   }
+});
+
+describe("room version 8 gating for instance size overrides", () => {
+  const mainId = LayerId.make("main-card");
+  const instId = LayerId.make("inst-card");
+  let server: CollabServer;
+  let room: RoomAccess;
+  let cleanUp: () => Promise<void>;
+
+  beforeEach(async () => {
+    const tmp = await createTempDb();
+    server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+
+    cleanUp = async () => {
+      await server.close();
+      await tmp.remove();
+    };
+
+    const base = fromSheet({
+      version: 1,
+      name: "Instance size room",
+      layers: [
+        { ...newLayer(mainId, "Frame", { x: 0, y: 0, width: 180, height: 90 }), name: "Card" },
+      ],
+    });
+
+    const promoted = Effect.runSync(changeComponent(base, { kind: "promote", id: mainId }));
+
+    const design = Effect.runSync(
+      changeComponent(promoted, {
+        kind: "instantiate",
+        id: instId,
+        source: mainId,
+        parent: null,
+        x: 240,
+        y: 0,
+      }),
+    );
+
+    const created = await server.createRoom({ roomId: RoomId.make("instance-size-room"), design });
+    room = { roomId: created.roomId, token: created.editorToken };
+  });
+
+  afterEach(() => cleanUp());
+
+  it("evicts a v7 app on an instance size override, blocks rejoin, and allows rejoin after deletion", async () => {
+    const current = await join(server, room, "current", currentVersion);
+    const v7 = await join(server, room, "v7", "?roomVersion=7");
+    expect(v7.socket.readyState).toBe(WebSocket.OPEN);
+
+    // Current app overrides instance width -> v7 receives an update error and closes.
+    current.edit(
+      { op: "layer.override.set", id: instId, slot: mainId, set: { field: "width", value: 280 } },
+      { op: "layer.set", id: instId, set: { field: "width", value: 280 } },
+    );
+
+    await current.until(() => current.count("PatchAccepted") === 1);
+    await v7.until(() => v7.count("ServerError") > 0);
+    expect(v7.received.at(-1)?.raw).toMatch(/instance size overrides.*Update Draftroom/i);
+
+    // A new v7 connection is rejected while the size override is live.
+    const lateV7 = new WebSocket(server.wsUrl + "?roomVersion=7", {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    });
+
+    const lateMessages: string[] = [];
+    lateV7.on("message", (data) => {
+      if (Buffer.isBuffer(data)) lateMessages.push(data.toString("utf8"));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      lateV7.once("open", () => resolve());
+      lateV7.once("error", reject);
+    });
+
+    lateV7.send(
+      encodeClient(
+        ClientMessage.cases.Join.make({
+          roomId: room.roomId,
+          clientId: ClientId.make("v7-blocked"),
+          token: Redacted.value(room.token),
+          lastSeq: ServerSeq.make(0),
+          presence: {
+            name: "v7-blocked",
+            color: "#6346ed",
+            kind: "user",
+            pageId: PageId.make("canvas"),
+            cursor: null,
+            selection: [],
+          },
+        }),
+      ),
+    );
+
+    await new Promise<void>((resolve) => {
+      lateV7.once("close", () => resolve());
+    });
+
+    expect(
+      lateMessages.some(
+        (raw) => raw.includes("ServerError") && raw.includes("instance size overrides"),
+      ),
+    ).toBe(true);
+    expect(lateMessages.some((raw) => raw.includes("Welcome"))).toBe(false);
+
+    // Deleting the resized instance allows a v7 app to join cleanly again.
+    current.edit({ op: "layer.alive", id: instId, value: false });
+    await current.until(() => current.count("PatchAccepted") === 2);
+
+    const rejoined = await join(server, room, "v7-rejoined", "?roomVersion=7");
+    expect(rejoined.count("Welcome")).toBe(1);
+    expect(rejoined.count("ServerError")).toBe(0);
+    expect(rejoined.socket.readyState).toBe(WebSocket.OPEN);
+  });
 });
