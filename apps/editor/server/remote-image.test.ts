@@ -179,6 +179,12 @@ describe("fetchRemoteImage and same-origin HTTP handler", () => {
         return;
       }
 
+      if (req.url === "/forbidden.png") {
+        res.writeHead(403).end();
+
+        return;
+      }
+
       if (req.url === "/slow.png") {
         setTimeout(() => {
           if (!res.destroyed) res.writeHead(200, { "Content-Type": "image/png" }).end(samplePng);
@@ -418,5 +424,13 @@ describe("fetchRemoteImage and same-origin HTTP handler", () => {
     expect((await post("/spoofed.png")).status).toBe(415);
     expect((await post("/huge.png")).status).toBe(413);
     expect((await post("/slow.png")).status).toBe(504);
+
+    const forbidden = await post("/forbidden.png");
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toEqual({ code: "Forbidden" });
+
+    const missing = await post("/missing.png");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ code: "NotFound" });
   });
 });

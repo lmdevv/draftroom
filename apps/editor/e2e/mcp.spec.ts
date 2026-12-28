@@ -2874,7 +2874,8 @@ test("MCP write_html loads images and rejects the whole edit when one cannot loa
     });
 
     expect(refused.isError).toBe(true);
-    expect(JSON.stringify(refused)).toContain("Could not load image: Absent");
+    expect(JSON.stringify(refused)).toContain("Could not load 1 image (Absent)");
+    expect(JSON.stringify(refused)).toContain("Access-Control-Allow-Origin");
     await expect(page.locator('[data-name="Absent"]')).toHaveCount(0);
   } finally {
     await client.close();

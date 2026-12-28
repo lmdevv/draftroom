@@ -469,7 +469,9 @@ test("paste to replace loads images and leaves the target alone when one cannot 
   }
 
   await replaceWith('<img layer-name="Absent" src="http://127.0.0.1:9/absent.png">');
-  await expect(status(page)).toHaveText("Could not load image: Absent");
+  await expect(status(page)).toHaveText(
+    "Could not load 1 image (Absent) because a server on this computer forbids cross-origin access; send an Access-Control-Allow-Origin header from that server or upload the image file.",
+  );
   expect(await saved(page)).toBe(before);
 
   await replaceWith(

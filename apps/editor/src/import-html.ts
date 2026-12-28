@@ -98,6 +98,8 @@ import {
   extractCssBackgroundUrl,
   imageUrlLabel,
   normalizeImageUrl,
+  type FailedImage,
+  type ImageFailureKind,
   type ResolvedRemoteImage,
 } from "./import-remote-images.ts";
 import { parseRadius } from "./corners.ts";
@@ -895,7 +897,7 @@ function parse(
   }
 
   let skipped = false;
-  const failedImages: string[] = [];
+  const failedImages: FailedImage[] = [];
   const notes: string[] = [];
   let branch: ReturnType<typeof indexBranches> | undefined;
   const images = options?.images;
@@ -1509,7 +1511,11 @@ function parse(
 
     const failedImage = cssBackgrounds?.failedImage;
 
-    if (failedImage !== undefined) failedImages.push(labelName ?? imageUrlLabel(failedImage));
+    if (failedImage !== undefined) {
+      const resolved = images?.get(failedImage);
+      const kind: ImageFailureKind = resolved?.ok === false ? resolved.kind : "unreachable";
+      failedImages.push({ name: labelName ?? imageUrlLabel(failedImage), kind });
+    }
 
     const gradient =
       stack || image || shader || cssPaints !== undefined
@@ -1534,7 +1540,11 @@ function parse(
         imgFill = { ...resolved.fill, fit: objectFitToImageFit(style.objectFit) };
       } else if (rawSrc.trim() !== "") {
         imgFailed = true;
-        failedImages.push(imgName ?? "Image");
+
+        const kind: ImageFailureKind =
+          resolved?.ok === false ? resolved.kind : imgUrl === undefined ? "invalid" : "unreachable";
+
+        failedImages.push({ name: imgName ?? "Image", kind });
       }
     }
 
@@ -1562,7 +1572,8 @@ function parse(
         };
       } else {
         bgFailed = true;
-        failedImages.push(labelName ?? imageUrlLabel(bgUrl));
+        const kind: ImageFailureKind = resolved?.ok === false ? resolved.kind : "unreachable";
+        failedImages.push({ name: labelName ?? imageUrlLabel(bgUrl), kind });
       }
     }
 
@@ -2539,7 +2550,7 @@ export const importHtml = Effect.fn("html.import")(function* (
   options?: HtmlImportOptions,
 ) {
   if (!source.startsWith(codeMarker) && svgMarkup(source)) {
-    const failedImages: readonly string[] = [];
+    const failedImages: readonly FailedImage[] = [];
     const notes: readonly string[] = [];
     const drawing = yield* Effect.result(importSvg(source, center, fresh));
 

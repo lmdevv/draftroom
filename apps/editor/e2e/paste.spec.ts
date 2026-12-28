@@ -737,8 +737,11 @@ test("HTML paste fetches CORS images, leaves sized placeholders for failures, an
     await expect(object(page, "Broken")).toHaveCSS("border-top-style", "dashed");
     await expect(object(page, "Private")).toHaveCSS("width", "100px");
     await expect(object(page, "Private")).toHaveCSS("height", "60px");
+    await expect(page.locator("output.status")).toContainText("Could not load 2 images");
     await expect(page.locator("output.status")).toContainText("Broken");
     await expect(page.locator("output.status")).toContainText("Private");
+    await expect(page.locator("output.status")).toContainText("server on this computer");
+    await expect(page.locator("output.status")).toContainText("Access-Control-Allow-Origin");
 
     // Direct CORS fetch sent no Referer
     expect(seen.find((item) => item.url === "/hero.png")?.referer).toBeUndefined();
@@ -988,5 +991,38 @@ test("HTML paste imports baseline, first baseline and last baseline rows", async
   await expect(object(page, "Last").locator(":scope > .contents")).toHaveCSS(
     "align-items",
     "last baseline",
+  );
+});
+
+test("blocked remote site images explain count and reason in one sentence and keep their box sizes", async ({
+  page,
+}) => {
+  await page.route("https://blocked.example/**", (route) => route.abort("failed"));
+  await page.route("**/api/fetch-image", (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "Forbidden" }),
+    }),
+  );
+
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  await paste(
+    page,
+    `<div layer-name="Strip" style="display:flex;gap:12px;width:420px;height:140px;padding:10px">` +
+      `<img layer-name="Cover" src="https://blocked.example/cover.png" style="width:140px;height:90px">` +
+      `<div layer-name="Backdrop" style="width:180px;height:90px;background-image:url(https://blocked.example/bg.png)"></div>` +
+      `</div>`,
+  );
+
+  await expect(object(page, "Cover")).toHaveCSS("width", "140px");
+  await expect(object(page, "Cover")).toHaveCSS("height", "90px");
+  await expect(object(page, "Backdrop")).toHaveCSS("width", "180px");
+  await expect(object(page, "Backdrop")).toHaveCSS("height", "90px");
+
+  await expect(page.locator("output.status")).toContainText(
+    "Could not load 2 images (Cover, Backdrop) because their sites forbid cross-origin access.",
   );
 });

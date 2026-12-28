@@ -57,6 +57,8 @@ export class RemoteImageError extends Schema.TaggedError<
   code: Schema.Literals([
     "InvalidUrl",
     "BlockedAddress",
+    "Forbidden",
+    "NotFound",
     "TooManyRedirects",
     "InvalidContentType",
     "TooLarge",
@@ -401,6 +403,20 @@ function requestPinned(
         return;
       }
 
+      if (status === 401 || status === 403) {
+        res.destroy();
+        finish(() => reject(new RemoteImageError({ code: "Forbidden" })));
+
+        return;
+      }
+
+      if (status === 404 || status === 410) {
+        res.destroy();
+        finish(() => reject(new RemoteImageError({ code: "NotFound" })));
+
+        return;
+      }
+
       if (status < 200 || status >= 300) {
         res.destroy();
         finish(() => reject(new RemoteImageError({ code: "UpstreamError" })));
@@ -600,7 +616,10 @@ function errorStatus(code: RemoteImageError["code"]): number {
     case "InvalidUrl":
       return 400;
     case "BlockedAddress":
+    case "Forbidden":
       return 403;
+    case "NotFound":
+      return 404;
     case "TooLarge":
       return 413;
     case "InvalidContentType":
