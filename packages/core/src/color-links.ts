@@ -136,7 +136,15 @@ function reviseFill(fill: Fill, revise: ReviseColor): Fill {
   return fill;
 }
 
+type LinkedPaint = Pick<FillPaint, "fill" | "fillToken">;
+
 function reviseFillPaint(paint: FillPaint, revise: ReviseColor): FillPaint {
+  const next = reviseLinkedPaint(paint, revise);
+
+  return next === paint ? paint : { ...Struct.omit(paint, ["fillToken"]), ...next };
+}
+
+function reviseLinkedPaint(paint: LinkedPaint, revise: ReviseColor): LinkedPaint {
   const nextFill = reviseFill(paint.fill, revise);
 
   if (paint.fillToken === undefined)
@@ -830,8 +838,71 @@ export function followOverrideColorTokens(
   mode: ThemeModeId | null,
   lost?: ColorTokens,
 ): SlotOverrides {
-  if (!hasOverrideColorLinks(override)) return override;
-  const revise = follower(tokens, mode, lost);
+  return hasOverrideColorLinks(override)
+    ? reviseOverride(override, follower(tokens, mode, lost))
+    : override;
+}
+
+/** Says which links end, and the color that each of them leaves behind. */
+export type LinkRelease = {
+  readonly ends: (token: ColorTokenId) => boolean;
+  /** Undefined keeps the stored color, for a token that nobody knows. */
+  readonly lastColor: (token: ColorTokenId, isShader: boolean) => Color | undefined;
+};
+
+function releaser({ ends, lastColor }: LinkRelease): ReviseColor {
+  return (color, id, isShader) => {
+    if (!ends(id)) return { color, token: id };
+    const last = lastColor(id, isShader);
+
+    if (last === undefined) return { color, token: undefined };
+
+    if (isShader)
+      return { color: showsTokenColor(color, last) ? color : toSrgbHex(last), token: undefined };
+
+    return { color: sameTokenColor(color, last) ? color : last, token: undefined };
+  };
+}
+
+/** End some links of a layer, without touching the colors beside the other ones. */
+export function releaseColorLinks(
+  layer: ColorLinkFields,
+  release: LinkRelease,
+  allowGroup = false,
+): ColorLinkFields {
+  if (!hasColorLinks(layer)) return layer;
+
+  if (layer.group === true && !allowGroup)
+    return withoutShaderLinks(stripColorLinkFields(layer, false));
+
+  return reviseColorLinkFields(layer, releaser(release));
+}
+
+/** End some links of one fill, without touching the colors beside the other ones. */
+export function releasePaintColorLinks(paint: LinkedPaint, release: LinkRelease): LinkedPaint {
+  return reviseLinkedPaint(paint, releaser(release));
+}
+
+/** End some links of an instance override, without touching the colors beside the other ones. */
+export function releaseOverrideColorLinks(
+  override: SlotOverrides,
+  release: LinkRelease,
+): SlotOverrides {
+  return hasOverrideColorLinks(override) ? reviseOverride(override, releaser(release)) : override;
+}
+
+/** End the link of a page background, if it is one that ends. */
+export function releasePageColorLink<Page extends { readonly fill?: PageFill }>(
+  page: Page,
+  release: LinkRelease,
+): Page {
+  if (page.fill?.colorToken === undefined) return page;
+  const fill = reviseItem(page.fill, releaser(release));
+
+  return fill === page.fill ? page : { ...page, fill };
+}
+
+function reviseOverride(override: SlotOverrides, revise: ReviseColor): SlotOverrides {
   let next = override;
 
   if (next.fill !== undefined && hasFillsLinks(next.fill, true)) {

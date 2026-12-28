@@ -285,17 +285,19 @@ test("a vector and a raster share one insertion, selection and undo", async ({ p
   await expect(paths(page)).toHaveCount(2);
 });
 
-test("a batch of rejected SVGs preserves selection, history and the existing document", async ({
-  page,
-}) => {
+test("rejected SVGs preserve selection, history and the existing document", async ({ page }) => {
   await paste(page, pennant);
   await expect(paths(page)).toHaveCount(2);
   const original = await samples(root(page));
+  const message = page.locator("output.status");
+  await field(page, "Image files").setInputFiles([file(broken, "Bad.svg")]);
+  await expect(message).toContainText("Invalid or unsupported SVG");
+  await expect(button(page, "Pennant")).toHaveAttribute("aria-pressed", "true");
   await field(page, "Image files").setInputFiles([
     file('<svg><path d="M0 0L9 9">', "Open.svg"),
     file(broken, "Bad.svg"),
   ]);
-  await expect(page.locator("output.status")).toContainText("Could not read Open.svg, Bad.svg");
+  await expect(message).toContainText("Could not read Open.svg, Bad.svg");
   await expect(paths(page)).toHaveCount(2);
   await expect(button(page, "Pennant")).toHaveAttribute("aria-pressed", "true");
   expect(await samples(root(page))).toEqual(original);

@@ -5,6 +5,8 @@ import {
   AccessRole,
   applyPatch,
   canonicalJson,
+  colorLinkVersion,
+  deletingColorsLast,
   designToReplica,
   fromSheet,
   isDesign,
@@ -13,6 +15,7 @@ import {
   Replica,
   RoomId,
   ServerSeq,
+  settleSavedLinks,
   SyncPatch,
   type ConfirmedPatch,
   type DesignFile,
@@ -388,7 +391,8 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
     if (rawRoom === undefined) return yield* new RoomNotFound({ roomId });
     const room = yield* decodeStorageSchema("decodeRoom", decodeRoomRow(rawRoom));
-    const snapshot = yield* decodeStorageSchema("decodeReplica", decodeReplica(room.snapshot_json));
+    const saved = yield* decodeStorageSchema("decodeReplica", decodeReplica(room.snapshot_json));
+    const snapshot = settleSavedLinks(saved);
 
     const rawPatches = yield* sqlEffect("selectPatches", () =>
       stmtSelectPatchesAfter.all(roomId, room.snapshot_seq),
@@ -507,7 +511,9 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
       const cached = activeCache.get(roomId);
       const base = cached ?? (yield* loadFullState(roomId));
-      const patch = sender < shaderLinkVersion ? patchFromOlderApp(sent, base.replica) : sent;
+      const known = sender < shaderLinkVersion ? patchFromOlderApp(sent, base.replica) : sent;
+      // Apps from before that version write the color of every link that they end.
+      const patch = sender < colorLinkVersion ? deletingColorsLast(known) : known;
 
       const encodedPatch =
         patch === sent

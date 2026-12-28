@@ -12,6 +12,7 @@ import {
   colorLinkVersion,
   CommentSeq,
   CONTENT_SLOTS_ROOM_VERSION,
+  explicitPatch,
   hasContentSlots,
   hasNewColorLinksInReplica,
   hasSvgGroupStylesInReplica,
@@ -44,6 +45,7 @@ import {
   type Replica,
   type RoomVersion,
   type ServerErrorCode,
+  type SyncPatch,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
 import { openAgentCredentialsStore, type AgentCredentialsStore } from "./agent-credentials.ts";
@@ -628,10 +630,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (loaded.snapshot === null) return loaded;
 
-    const replica = loaded.patches.reduce(
-      (state, { patch, serverSeq }) => applyPatch(state, patch, serverSeq),
-      loaded.snapshot,
-    );
+    let replica = loaded.snapshot;
+    let endsLinks = false;
+
+    for (const { patch, serverSeq } of loaded.patches) {
+      endsLinks ||= explicitPatch(replica, patch) !== patch;
+      replica = applyPatch(replica, patch, serverSeq);
+    }
+
+    const room = replica;
 
     const reason = updateReasonForReplica(version, replica);
 
@@ -642,12 +649,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (
       readable === replica &&
-      loaded.patches.every(({ patch }) => canReadPatch(version, patch, () => replica))
+      !endsLinks &&
+      loaded.patches.every(({ patch }) => canReadPatch(version, patch, () => room))
     )
       return yield* store.loadRoom(roomId, lastSeq);
 
     // The changes since its last visit can name what it cannot read, and do not say which linked
-    // colors they gave a new value.
+    // colors they gave a new value or which links ended with their token.
     return { ...loaded, snapshot: readable, patches: [] };
   });
 
@@ -666,17 +674,28 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     } else if (!client.revoked) sendJson(client.socket, message);
   }
 
-  /** Send a patch to the room. An app from before shader color links gets the colors instead. */
+  /**
+   * Send a patch to the room. Apps that do not know what else ends with a color token are told, and
+   * an app from before shader color links gets the colors instead.
+   */
   function broadcastPatch(roomId: RoomId, committed: NewCommit): void {
     const { confirmed, change } = committed;
     const { serverSeq, patch } = confirmed;
+    let spelledOut: SyncPatch | undefined;
+    const explicit = () => (spelledOut ??= explicitPatch(change.before, patch));
 
     broadcast(roomId, ServerMessage.cases.PatchAccepted.make({ confirmed }), {
       updateReason: (version) => updateReasonForCommit(version, committed),
-      older: () =>
-        ServerMessage.cases.PatchAccepted.make({
-          confirmed: { serverSeq, patch: patchForOlderApp(patch, change) },
-        }),
+      older: (version) => {
+        if (version >= colorLinkVersion) return undefined;
+
+        const readable =
+          version >= shaderLinkVersion ? explicit() : patchForOlderApp(explicit(), change);
+
+        return readable === patch
+          ? undefined
+          : ServerMessage.cases.PatchAccepted.make({ confirmed: { serverSeq, patch: readable } });
+      },
     });
   }
 
@@ -684,8 +703,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     readonly except?: RoomClient;
     /** An app of a version that this flags leaves the room, because it would miss a change. */
     readonly updateReason?: (version: RoomVersion) => UpdateReason | undefined;
-    /** The message for an app from before shader color links, when it differs. */
-    readonly older?: () => ServerMessage;
+    /** The message for an app of an older version, when it differs. */
+    readonly older?: (version: RoomVersion) => ServerMessage | undefined;
   };
 
   function broadcast(
@@ -694,12 +713,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     { except, updateReason, older }: BroadcastOptions = {},
   ): void {
     const encoded = encodeServerMessage(message);
-    let encodedOlder: string | undefined;
+    const encodedByVersion = new Map<RoomVersion, string>();
 
-    const encodedFor = (version: RoomVersion): string =>
-      older === undefined || version >= shaderLinkVersion
-        ? encoded
-        : (encodedOlder ??= encodeServerMessage(older()));
+    const encodedFor = (version: RoomVersion): string => {
+      const known = encodedByVersion.get(version);
+
+      if (known !== undefined) return known;
+      const differs = older?.(version);
+      const text = differs === undefined ? encoded : encodeServerMessage(differs);
+      encodedByVersion.set(version, text);
+
+      return text;
+    };
 
     const canReadComment = (version: RoomVersion): boolean =>
       !Predicate.isTagged(message, "CommentAccepted") ||

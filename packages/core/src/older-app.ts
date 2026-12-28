@@ -5,6 +5,7 @@ import {
   namesContentSlots,
   namesNewColorLinks,
   normalizeReplica,
+  replicaSvgGroupIds,
   shownFills,
   type ShownFills,
 } from "./collab-replica.ts";
@@ -177,7 +178,7 @@ function shownReplica(replica: Replica): Replica {
   const design = normalizeReplica(replica);
 
   const pages = new Map<PageId, ShownFills>(
-    design.pages.map((page) => [page.id, shownFills(() => replica, design, page.layers)]),
+    design.pages.map((page) => [page.id, shownFills(design, page.layers)]),
   );
 
   const layers: Record<LayerId, LayerRecord> = { ...replica.layers };
@@ -372,65 +373,6 @@ function hasSvgTokenBindings(bindings: Layer["tokenBindings"], replica?: Replica
   }
 
   return false;
-}
-
-/** O(N) SVG group detection over alive records in a replica. */
-function replicaSvgGroupIds(replica: Replica): ReadonlySet<LayerId> {
-  const byParent = new Map<LayerId, LayerRecord[]>();
-  const groups: LayerRecord[] = [];
-
-  for (const record of Object.values(replica.layers)) {
-    if (!record.alive || replica.pages[record.pageId]?.alive !== true) continue;
-
-    if (record.fields.kind === "Frame" && record.fields.group === true) groups.push(record);
-
-    if (record.parent !== null) {
-      const parent = replica.layers[record.parent];
-
-      if (parent?.alive === true && parent.pageId === record.pageId) {
-        const siblings = byParent.get(record.parent);
-
-        if (siblings === undefined) byParent.set(record.parent, [record]);
-        else siblings.push(record);
-      }
-    }
-  }
-
-  if (groups.length === 0) return emptyLayerIds;
-  const memo = new Map<LayerId, boolean>();
-  const visiting = new Set<LayerId>();
-
-  const check = (id: LayerId): boolean => {
-    const cached = memo.get(id);
-
-    if (cached !== undefined) return cached;
-
-    if (visiting.has(id)) return false;
-    visiting.add(id);
-    const children = byParent.get(id);
-
-    const ok =
-      children !== undefined &&
-      children.length > 0 &&
-      children.every(
-        (child) =>
-          child.fields.kind === "Path" ||
-          (child.fields.kind === "Frame" && child.fields.group === true && check(child.id)),
-      );
-
-    visiting.delete(id);
-    memo.set(id, ok);
-
-    return ok;
-  };
-
-  const result = new Set<LayerId>();
-
-  for (const group of groups) {
-    if (check(group.id)) result.add(group.id);
-  }
-
-  return result;
 }
 
 function hasGroupSurfaceStyles(
