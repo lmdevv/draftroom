@@ -1,6 +1,7 @@
 import { SafeUrl } from "@draftroom/core";
 import { Schema } from "effect";
 import { isScriptUrl } from "./clean-css.ts";
+import type { RepeatedText } from "./repeated-text.ts";
 
 const trackingNames = new Set([
   "fbclid",
@@ -119,6 +120,22 @@ function decoded(raw: string): string {
   }
 }
 
+/**
+ * Whether a site drew a picture from what a person typed, such as the initials of a name. A word in
+ * the name of a file is no sign of that, because a photo of shoes can stand below a search for them.
+ */
+export function isDrawnFrom(address: string, { isIn, isWholeIn }: RepeatedText): boolean {
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+
+  if (url === undefined || !/^https?:$/.test(url.protocol)) return false;
+
+  return (
+    isWholeIn(decoded(url.pathname)) ||
+    isIn(decoded(url.hash)) ||
+    [...url.searchParams.values()].some(isIn)
+  );
+}
+
 const asSafeUrl = Schema.is(SafeUrl);
 
 /**
@@ -157,7 +174,7 @@ export function cleanLink(
   if (/^(?:hooks?|webhooks?)\./.test(url.hostname) && url.pathname !== "/") return undefined;
   const path = decoded(url.pathname);
 
-  if (holdsSecret(path) || isTyped(path)) return undefined;
+  if (holdsSecret(path) || isTyped(path) || isTyped(url.hostname)) return undefined;
   url.username = "";
   url.password = "";
   cleanParameters(url.searchParams, isTyped);

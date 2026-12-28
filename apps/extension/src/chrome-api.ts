@@ -53,6 +53,10 @@ type ChromeRuntimeApi = {
 /** Minimal MV3 Chrome extension surface used by the Draftroom Snapshot service worker. */
 export type ChromeExtensionApi = {
   readonly runtime: ChromeRuntimeApi;
+  /** Only the scripts that run in a page have this part. */
+  readonly dom?: {
+    readonly openOrClosedShadowRoot: (host: HTMLElement) => ShadowRoot | null;
+  };
   readonly action: {
     readonly onClicked: {
       readonly addListener: (listener: (tab: ExtensionTab) => void) => void;

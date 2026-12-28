@@ -93,6 +93,22 @@ test("closing the tab ends a copy", async () => {
   await nothingCopied();
 });
 
+test("a page that holds up a copy for too long gets none", async () => {
+  await open("<p>Words that stay</p>");
+  await startSnapshot(browser, page);
+
+  await page.evaluate(() => {
+    window.addEventListener("keyup", () => {
+      const end = performance.now() + 10_500;
+
+      while (performance.now() < end);
+    });
+  });
+  await page.keyboard.press("Control+Enter");
+  await expect.poll(() => snapshotToast(page), { timeout: 20_000 }).toContain("Nothing copied");
+  await nothingCopied();
+});
+
 test("a page that removes the picker gets its clicks back", async () => {
   await open(
     `<button id="b" style="width:300px;height:100px" onclick="document.title='clicked'">x</button>`,

@@ -300,13 +300,14 @@ export async function loadBackground(
   shown: Size,
   omissions: Set<WebSnapshotOmission>,
   budget: DrawingBudget,
+  page?: PageDrawing,
 ): Promise<HTMLImageElement | undefined> {
   const source = address.startsWith("data:") ? address : await cachedPicture(address);
 
   if (source === undefined) return undefined;
 
   if (isRasterDataUrl(source)) return loadPicture(source);
-  const markup = svgFromAddress(source, omissions);
+  const markup = svgFromAddress(source, omissions, page);
 
   if (markup === undefined || !affords(markup, shown, budget)) return undefined;
   const image = await loadPicture(svgAddress(markup));

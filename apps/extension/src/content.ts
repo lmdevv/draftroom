@@ -1,4 +1,4 @@
-import { bodyOf } from "@draftroom/page-snapshot";
+import { bodyOf, readClosedRoots } from "@draftroom/page-snapshot";
 import { getChromeApi, type ChromeExtensionApi, type MessageListener } from "./chrome-api.ts";
 import { startPicker, type PickerSession } from "./picker.ts";
 
@@ -36,6 +36,9 @@ async function writeOutside(
 function toggleSnapshotPicker(): void {
   const existing = globalThis.draftroomSnapshotPicker;
   const api = getChromeApi();
+  const trees = api?.dom;
+
+  if (trees !== undefined) readClosedRoots((host) => trees.openOrClosedShadowRoot(host));
 
   if (existing !== undefined) {
     const shown = existing.isShown();

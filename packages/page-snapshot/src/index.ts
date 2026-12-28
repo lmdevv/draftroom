@@ -23,6 +23,7 @@ export {
   frameContent,
   isElement,
   isFrame,
+  readClosedRoots,
 } from "./dom.ts";
 
 export { heavyDrawings } from "./drawing-work.ts";

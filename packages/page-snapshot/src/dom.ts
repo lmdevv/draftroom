@@ -60,8 +60,23 @@ export function lineBoxesOf(element: Element): readonly DOMRect[] {
   return Array.from(Element.prototype.getClientRects.call(element));
 }
 
+let closedRootOf: ((host: HTMLElement) => ShadowRoot | null) | undefined;
+
+/** Look into closed shadow trees too. Only an extension has a way to do so. */
+export function readClosedRoots(read: (host: HTMLElement) => ShadowRoot | null): void {
+  closedRootOf = read;
+}
+
+/** The only elements that a page can give a shadow tree. */
+const shadowHosts =
+  /^(?:article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$|-/;
+
 function shadowRootOf(element: Element): ShadowRoot | null {
-  return isForm(element) ? null : element.shadowRoot;
+  if (isForm(element)) return null;
+
+  if (element.shadowRoot !== null || closedRootOf === undefined) return element.shadowRoot;
+
+  return isHtml(element) && shadowHosts.test(element.localName) ? closedRootOf(element) : null;
 }
 
 /** Type guards compare names, because a frame has its own copy of every class. */

@@ -1,6 +1,6 @@
 import type { WebSnapshotElementNode, WebSnapshotOmission } from "@draftroom/core";
-import { standInFor } from "./repeated-text.ts";
 import { attribute, isInput, isSelect, isTextArea, localName } from "./dom.ts";
+import { sampleText } from "./typed-lines.ts";
 
 /** Where a page comes from. A live page can hold what its visitor typed. A saved file cannot. */
 export type PageSource = "live" | "file";
@@ -25,27 +25,13 @@ const buttonTypes = new Set(["submit", "button", "reset"]);
 
 const toggleTypes = new Set(["checkbox", "radio"]);
 
-/** Fields whose length alone tells something. */
-const shortSecrets =
-  /password|one-time-code|cc-|bday|tel|postal|email|username|name|address|country/i;
-
 /** What the message says about texts that stayed on the page. */
 export const typedText = "text in fields" satisfies WebSnapshotOmission;
 
 /** What the message says about boxes and lists that only a person set. */
 export const formChoices = "choices in forms" satisfies WebSnapshotOmission;
 
-const filler = "Sample text ";
-
 const longestValue = 4_096;
-
-/** Neutral words that take about the same room as the text they stand for. */
-function standIn(length: number): string {
-  return filler
-    .repeat(Math.ceil(length / filler.length))
-    .slice(0, length)
-    .trimEnd();
-}
 
 const filled = (text: string | undefined) =>
   text === undefined || text.trim() === "" ? undefined : text.trim().slice(0, longestValue);
@@ -103,19 +89,10 @@ function readTextField(
   }
 
   if (placeholder !== undefined) return { values: hint(), omission: typedText };
-  const hidden = shortSecrets.test(attribute(element, "autocomplete") ?? "");
 
+  // A field is as large with a short text as with a long one, so nothing has to tell its length.
   return {
-    values: {
-      ...inputType,
-      inputText: secret
-        ? "••••••••"
-        : hidden
-          ? "Sample text"
-          : isTextArea(element)
-            ? standInFor(value).slice(0, longestValue)
-            : standIn(Math.min(value.length, longestValue)),
-    },
+    values: { ...inputType, inputText: secret ? "••••••••" : sampleText },
     omission: typedText,
   };
 }
@@ -175,7 +152,11 @@ export function readField(element: Element, source: PageSource, win: Window): Fi
       ? { values: { inputType }, omission: formChoices }
       : { values: { inputType, inputColor: element.value.slice(0, 32) } };
 
-  if (inputType === "file") return { values: { inputType, inputText: "Choose file" } };
+  if (inputType === "file")
+    return {
+      values: { inputType, inputText: "Choose file" },
+      ...(source === "live" && element.value !== "" && { omission: typedText }),
+    };
 
   if (["date", "month", "week", "time", "datetime-local"].includes(inputType) && source === "live")
     return {

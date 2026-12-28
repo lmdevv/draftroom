@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanLink } from "./clean-link.ts";
+import { cleanLink, isDrawnFrom } from "./clean-link.ts";
+import { repeatedText } from "./repeated-text.ts";
 
 const base = "https://shop.example/list/";
 
@@ -58,5 +59,21 @@ describe("cleanLink", () => {
 
     for (const address of ["/tags/my%20illness", "mailto:my%20illness@a.test", "#my illness"])
       expect(cleanLink(address, base, isTyped)).toBeUndefined();
+  });
+});
+
+describe("isDrawnFrom", () => {
+  const typed = repeatedText({ texts: ["Vexmorph Quilt"], more: false });
+
+  it.each([
+    ["a part in a parameter", "https://site.test/initials?name=Vexmorph", true],
+    ["the whole text in a path", "https://site.test/avatar/vexmorph-quilt.png", true],
+    ["an encoded text", "https://site.test/a?t=Vexmorph%20Quilt", true],
+    ["a part behind the hash", "https://site.test/a.svg#quilt", true],
+    ["a single word in the name of a file", "https://site.test/photos/quilt.jpg", false],
+    ["another text", "https://site.test/initials?name=Ann", false],
+    ["a picture without an address", "data:image/svg+xml,Vexmorph%20Quilt", false],
+  ])("finds %s", (_, address, drawn) => {
+    expect(isDrawnFrom(address, typed)).toBe(drawn);
   });
 });

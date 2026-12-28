@@ -1,6 +1,7 @@
 import { isRasterDataUrl, maxWebSnapshotSvgChars, type WebSnapshotOmission } from "@draftroom/core";
 import { cleanCss, isScriptUrl, nestsColorMixes } from "./clean-css.ts";
 import { isLightDrawing } from "./drawing-work.ts";
+import type { RepeatedText } from "./repeated-text.ts";
 import { alphaOf, faintest } from "./visibility-values.ts";
 
 /** Namespace of SVG elements. */
@@ -125,11 +126,96 @@ function hidesText(element: Element): boolean {
 /** A drawing inside the style of a drawing would have to be cleaned again and again. */
 const withoutDrawing = () => undefined;
 
-/** What a copy of a page adds to the cleaning. */
-export type PageDrawing = {
-  /** Replaces what a person typed. */
-  readonly hide: (text: string) => string;
-};
+/** What a copy of a page adds to the cleaning. It finds and replaces what a person typed. */
+export type PageDrawing = Pick<RepeatedText, "isIn" | "hide" | "hideTogether">;
+
+function changeAttribute(element: Element, name: string, write: (value: string) => string): void {
+  const value = element.getAttribute(name);
+
+  if (value !== null) element.setAttribute(name, write(value));
+}
+
+/**
+ * Take typed texts out of a drawing. Its names get others, the same ones wherever they are used, so
+ * that every shape still finds its colors.
+ */
+function hideTyped(output: XMLDocument, page: PageDrawing): void {
+  const names = new Map<string, string>();
+
+  const rename = (name: string, always = false) => {
+    const known = names.get(name);
+
+    if (known !== undefined || (!always && !page.isIn(name))) return known ?? name;
+    const neutral = "name-" + String(names.size + 1);
+    names.set(name, neutral);
+
+    return neutral;
+  };
+
+  const elements = Array.from(output.querySelectorAll("*"));
+
+  for (const element of elements) {
+    for (const name of ["id", "in", "in2", "result"])
+      changeAttribute(element, name, (value) => rename(value));
+
+    changeAttribute(element, "class", (value) => {
+      const typed = page.isIn(value);
+
+      return value
+        .split(/\s+/)
+        .map((name) => rename(name, typed))
+        .join(" ");
+    });
+    changeAttribute(element, "font-family", page.hide);
+  }
+
+  const cleanNames = (css: string) =>
+    css
+      .replace(/\/\*[^]*?(?:\*\/|$)/g, "")
+      .replace(
+        /([#.])([\p{L}_-][\p{L}\p{N}\p{M}_-]*)/gu,
+        (_, sign: string, name: string) => sign + rename(name),
+      )
+      .replace(/"[^"]*"|'[^']*'/g, page.hide);
+
+  for (const element of elements) {
+    changeAttribute(element, "style", cleanNames);
+
+    for (const { name, value } of Array.from(element.attributes))
+      if (name === "href" && value.startsWith("#"))
+        element.setAttribute(name, "#" + rename(value.slice(1)));
+      else if (name !== "style" && value.includes("url("))
+        element.setAttribute(
+          name,
+          value.replace(/#([^"')]+)/g, (_, target: string) => "#" + rename(target)),
+        );
+  }
+
+  const texts: Text[] = [];
+  const written: string[] = [];
+  const walker = output.createTreeWalker(output, NodeFilter.SHOW_TEXT);
+  let around: Element | null | undefined;
+
+  while (walker.nextNode() !== null) {
+    const { currentNode: text } = walker;
+
+    if (!(text instanceof Text)) continue;
+
+    if (text.parentElement?.localName === "style") {
+      text.data = cleanNames(text.data);
+      continue;
+    }
+
+    const outer = text.parentElement?.closest("text");
+    written.push(outer === around ? "" : "\n", text.data);
+    around = outer;
+    texts.push(text);
+  }
+
+  const hidden = page.hideTogether(written);
+
+  for (const [index, text] of texts.entries()) text.data = hidden[index * 2 + 1] ?? "";
+}
 
 /**
  * Rebuild a drawing from the elements and attributes that only draw. The result is a new document,
@@ -193,7 +279,7 @@ export function cleanSvg(
         const text = child.nodeValue ?? "";
 
         if (from.localName !== "style") {
-          to.append(output.createTextNode(page === undefined ? text : page.hide(text)));
+          to.append(output.createTextNode(text));
           continue;
         }
 
@@ -224,6 +310,8 @@ export function cleanSvg(
 
     return undefined;
   }
+
+  if (page !== undefined) hideTyped(output, page);
 
   return new XMLSerializer().serializeToString(output.documentElement);
 }

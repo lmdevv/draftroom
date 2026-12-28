@@ -8,6 +8,7 @@ import {
   isTextArea,
   localName,
 } from "./dom.ts";
+import type { TypedTexts } from "./repeated-text.ts";
 
 /** Editors and widgets that draw what a person typed or chose outside of a form field. */
 const editors = [
@@ -51,7 +52,6 @@ const wordless = new Set([
   "button",
   "checkbox",
   "color",
-  "file",
   "hidden",
   "image",
   "radio",
@@ -79,7 +79,8 @@ const isClear = (color: string) => color === "transparent" || /[,/]\s*0(?:\.0+)?
 function drawnBeside(field: Element): Element | undefined {
   if (!isInput(field) && !isTextArea(field)) return undefined;
 
-  if (field.value === "" || (isInput(field) && wordless.has(field.type))) return undefined;
+  if (field.value === "" || (isInput(field) && (wordless.has(field.type) || field.type === "file")))
+    return undefined;
   const css = field.ownerDocument.defaultView?.getComputedStyle(field);
 
   if (css === undefined || !["absolute", "fixed"].includes(css.position)) return undefined;
@@ -131,13 +132,49 @@ export function isInTypedPlace(element: Element, beside: ReadonlySet<Element>): 
   return false;
 }
 
-/** Shorter texts are in every page by chance. */
-const shortest = 3;
+/**
+ * Letters of all typed texts together that are looked for, which is a book of 300 pages. Of a page
+ * with more nothing is known to be safe, and all of its words are hidden.
+ */
+const mostLetters = 600_000;
 
-/** A longer line is found by its parts, so that no part is a slow thing to look for. */
-const longestPart = 80;
+/** Lines of an editor, which can draw every word or letter in an element of its own. */
+function linesOf(editor: Element): readonly string[] {
+  const walker = Document.prototype.createTreeWalker.call(document, editor, NodeFilter.SHOW_TEXT);
+  const view = editor.ownerDocument.defaultView;
+  const inline = new Map<Element, boolean>();
+  const lines: string[] = [];
+  let around: Element | undefined;
+  let letters = 0;
 
-const mostParts = 200;
+  const isInline = (element: Element) => {
+    const known = inline.get(element) ?? view?.getComputedStyle(element).display === "inline";
+    inline.set(element, known);
+
+    return known;
+  };
+
+  while (letters <= mostLetters && walker.nextNode() !== null) {
+    const text = walker.currentNode.nodeValue ?? "";
+    let block = walker.currentNode.parentElement ?? editor;
+
+    while (block !== editor && isInline(block)) block = block.parentElement ?? editor;
+
+    if (block === around) lines.push((lines.pop() ?? "") + text);
+    else lines.push(text);
+    around = block;
+    letters += text.length;
+  }
+
+  return lines;
+}
+
+/** Names of picked files, which a page often repeats without their ending. */
+const fileNames = ({ files }: HTMLInputElement): readonly string[] =>
+  Array.from(files ?? [], ({ name }) => name).flatMap((name) => [
+    name,
+    name.replace(/\.[^.]*$/, ""),
+  ]);
 
 function textsOf(source: Element): readonly string[] {
   if (isSelect(source)) {
@@ -147,32 +184,38 @@ function textsOf(source: Element): readonly string[] {
     return selectedIndex > 0 ? [options[selectedIndex]?.label ?? ""] : [];
   }
 
-  if (isInput(source)) return wordless.has(source.type) ? [] : [source.value];
+  if (isInput(source)) {
+    if (source.type === "file") return fileNames(source);
 
-  if (isTextArea(source)) return source.value.split("\n", mostParts);
-  const walker = Document.prototype.createTreeWalker.call(document, source, NodeFilter.SHOW_TEXT);
-  const texts: string[] = [];
+    return wordless.has(source.type) ? [] : [source.value];
+  }
 
-  while (texts.length < mostParts && walker.nextNode() !== null)
-    texts.push(walker.currentNode.nodeValue ?? "");
-
-  return texts;
+  return isTextArea(source) ? [source.value] : linesOf(source);
 }
 
-/** Texts that fields and editors hold now, cut into parts that can be looked for. */
-export function typedValues(sources: readonly Element[]): readonly string[] {
-  const parts = new Set<string>();
+/** Whether a field or an editor holds something that a person typed or picked. */
+export const isFilled = (source: Element) =>
+  !isSelect(source) && textsOf(source).some((text) => text.trim() !== "");
 
-  for (const source of sources)
-    for (const text of textsOf(source)) {
-      const line = text.trim().replace(/\s+/g, " ");
+/** Texts that fields and editors hold now. */
+export function typedTexts(sources: readonly Element[]): TypedTexts {
+  const texts = new Set<string>();
+  let letters = 0;
 
-      for (let from = 0; from < line.length && parts.size < mostParts; from += longestPart) {
-        const part = line.slice(from, from + longestPart).trim();
+  const add = (text: string) => {
+    if (texts.has(text)) return;
+    texts.add(text);
+    letters += text.length;
+  };
 
-        if (part.length >= shortest) parts.add(part);
-      }
-    }
+  for (const source of sources) {
+    const lines = textsOf(source);
+    add(lines.join("\n"));
 
-  return Array.from(parts);
+    if (letters > mostLetters) return { texts: [], more: true };
+
+    for (const line of lines) for (const part of line.split("\n")) add(part);
+  }
+
+  return { texts: Array.from(texts), more: false };
 }

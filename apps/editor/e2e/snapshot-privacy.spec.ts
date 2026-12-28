@@ -76,7 +76,9 @@ async function pickAt(x: number, y: number): Promise<{ readonly text: string; no
   return { text: await page.evaluate(() => navigator.clipboard.readText()), note };
 }
 
-const fieldNote = "Text in fields was not copied. The page may show it in other places.";
+const fieldNote =
+  "Text in fields was not copied, but the copy can show how long it is. If the page shows your " +
+  "text anywhere else, it may be copied. Check a copy of a private page before you share it.";
 
 const editor = (inner: string) => `<div contenteditable style="width:400px">${inner}</div>`;
 
@@ -199,6 +201,10 @@ for (const [name, item] of picked)
     expect(note).toContain(fieldNote);
   });
 
+/** The text with every readable `%20` written out, so that an encoded text is found too. */
+const plain = (text: string) =>
+  text.replaceAll(/(?:%[0-7][0-9a-f])+/gi, (letters) => decodeURIComponent(letters));
+
 function nodesIn(node: WebSnapshotNode): readonly WebSnapshotNode[] {
   return [node, ...(node.kind === "element" ? node.children.flatMap(nodesIn) : [])];
 }
@@ -283,12 +289,205 @@ const repeated = cases({
   },
 });
 
+const field = (value: string, rest: string) =>
+  `<input id="i" value="${value}"><div style="width:600px">${rest}</div>`;
+
+const drawing = (inner: string) =>
+  `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='40'>${inner}</svg>`;
+
+const changed = cases({
+  "a card number without spaces": {
+    html: field("4929 1744 0288 6135", "Card 4929174402886135"),
+    leak: /4929|1744|0288|6135/,
+    keeps: /Card/,
+  },
+  "a card number in groups": {
+    html: field("4929174402886135", "<p>4929 1744 0288 6135</p>ending 6135"),
+    leak: /4929|1744|0288|6135/,
+    keeps: /ending/,
+  },
+  "a phone number": {
+    html: field("4155550137", "We call (415) 555-0137"),
+    leak: /415\D|555|0137/,
+    keeps: /We call/,
+  },
+  "a first name in a greeting": {
+    html: field(secret, "Hi Quimby, welcome"),
+    keeps: /Hi samplete?, welcome|Hi sample, welcome/,
+  },
+  "text without its Markdown": {
+    html: `<textarea id="i"></textarea><p>Meet <b>Quimby Larkspur</b> at <i>noon</i></p>`,
+    script: `i.value='Meet **Quimby Larkspur** at _noon_'`,
+    leak: /quimby|larkspur|noon/i,
+  },
+  "another apostrophe": {
+    html: `<textarea id="i"></textarea><p>Quimby can’t visit Larkspur</p>`,
+    script: `i.value="Quimby can't visit Larkspur"`,
+  },
+  "the start of a long text": {
+    html: `<textarea id="i"></textarea><p>Quimby walked over to buy lark…</p>`,
+    script: `i.value='Quimby walked over to buy larkspur and tea'`,
+    leak: /quimby|walked|lark/i,
+  },
+  "accents in other characters": {
+    html: `<input id="i"><p id="o"></p>`,
+    script: `i.value='Químby Lärkspur';o.textContent=i.value.normalize('NFD')`,
+    leak: /mby|rkspur/i,
+  },
+  "a name of two letters": { html: field("李明", "你好 李明 先生"), leak: /李|明/, keeps: /你好/ },
+  "a list of its words": {
+    html: field(secret, "<ul><li>Quimby</li><li>Larkspur</li></ul>"),
+  },
+  "a box for every letter": {
+    html: field(
+      "quimby",
+      `<div style="display:flex">${Array.from("quimby", (letter) => `<div style="width:20px">${letter}</div>`).join("")}</div>`,
+    ),
+    leak: /"text":"[quiby]"/,
+  },
+  "an email link": { html: field(secret, `<a href="mailto:quimby.l@private.test">Mail</a>`) },
+  "a label and generated content": {
+    html: `<style>.m::after{content:"Hi " attr(data-t)}</style>${field(secret, `<button aria-label="Remove Quimby">x</button><b class="m" data-t="Larkspur">x</b>`)}`,
+  },
+  "many lines": {
+    html: `<textarea id="i"></textarea><pre id="o" style="font-size:4px"></pre>`,
+    script: `i.value=Array.from({length:300},(_,n)=>'row'+n+' quimby'+n).join('\\n');o.textContent=i.value`,
+  },
+  "many fields": {
+    html: `<div id="g"></div><p id="o"></p>`,
+    script: `for(let n=0;n<260;n++){const i=document.createElement('input');i.size=3;i.value=(1000+n)+'quimby';g.append(i)}o.textContent=[...g.children].map(x=>x.value).join(' | ')`,
+  },
+  "names inside a picture": {
+    html: field(
+      secret,
+      `<img width="200" height="40" src="${drawing(`<linearGradient id='quimby'><stop stop-color='red'/></linearGradient><g id='${secret}' class='${secret}' font-family='${secret}'><rect width='9' height='9' fill='url(%23quimby)'/></g>`)}">`,
+    ),
+    keeps: /fill=\\"url\(#name-1\)\\"/,
+  },
+  "a field in a closed shadow tree": {
+    html: `<div id="x"></div><p>Hi ${secret}</p>`,
+    script: `x.attachShadow({mode:'closed'}).innerHTML='<input value="'+secret+'">'`,
+  },
+});
+
+for (const [name, item] of changed)
+  test(`text of a field is hidden in another form: ${name}`, async () => {
+    await open(item);
+    const { text, note } = await copySnapshot(browser, page, "Full page");
+    expect(text).toMatch(item.keeps ?? /Words that stay/);
+    expect(plain(text)).not.toMatch(item.leak ?? leaked);
+    expect(note).toContain(fieldNote);
+  });
+
+test("the name of a picked file is typed text", async () => {
+  await open({
+    html: `<input id="i" type="file"><p id="o"></p><p id="n"></p>`,
+    script: `i.onchange=()=>{o.textContent=i.files[0].name;n.textContent=i.files[0].name.split('.')[0]}`,
+  });
+  await page.locator("#i").setInputFiles({
+    name: secret + ".pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("x"),
+  });
+  await expect(page.locator("#n")).toHaveText(secret);
+  const { text, note } = await copySnapshot(browser, page, "Full page");
+  expect(text).toContain("Choose file");
+  expect(text).not.toMatch(leaked);
+  expect(note).toContain(fieldNote);
+});
+
+test("a picture that a site drew from a typed text stays on the page", async () => {
+  await page.route("**/initials?*", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(pixel.split(",")[1] ?? "", "base64"),
+    }),
+  );
+  await open({
+    html: field(
+      secret,
+      `<img width="40" height="40" src="/initials?name=Quimby"><div style="width:40px;height:40px;background:url(/initials?name=larkspur)"></div><img width="40" height="40" src="/initials?size=40">`,
+    ),
+  });
+  await page.waitForLoadState("load");
+  const { text } = await copySnapshot(browser, page, "Full page");
+  const { body } = await Effect.runPromise(decodeWebSnapshot(text));
+
+  const pictures = nodesIn(body).filter(
+    (node) => node.kind === "element" && (node.image ?? node.backgroundAsset) !== undefined,
+  );
+
+  expect(pictures).toHaveLength(1);
+});
+
+async function copyWithDrawing(value: string): Promise<string> {
+  await open({
+    html: field(
+      value,
+      `<div style="width:200px;height:40px;background:url(&quot;${drawing(`<text y='20'>${value}</text>`)}&quot;)"></div>`,
+    ),
+  });
+
+  return (await copySnapshot(browser, page, "Full page")).text;
+}
+
+test("a background drawing with a typed text is copied without it", async () => {
+  const first = await copyWithDrawing(secret);
+  const second = await copyWithDrawing("Wendyx Marigold");
+  // The copy holds the drawing as a picture, where only its pixels could show the text.
+  expect(first).toContain("data:image/");
+  expect(second).toBe(first);
+});
+
+for (const [name, html] of Object.entries({
+  "a field": `<input id="i">`,
+  "a field of several lines": `<textarea id="i"></textarea>`,
+  "a password": `<input id="i" type="password">`,
+  "a line of an editor": `<div id="i" contenteditable style="width:400px"></div>`,
+}))
+  test(`the message is there and the length is not: ${name}`, async () => {
+    await open({ html });
+    await page.locator("#i").fill("Li");
+    const short = await copySnapshot(browser, page, "Full page");
+    await page.locator("#i").fill(secret);
+    const long = await copySnapshot(browser, page, "Full page");
+    expect(long.text).toBe(short.text);
+    expect(long.text).toMatch(/Sample text|••••••••/);
+    expect(short.note).toContain(fieldNote);
+    expect(long.note).toContain(fieldNote);
+  });
+
+test("the message stays away when nothing was typed", async () => {
+  await open({
+    html: `<input placeholder="Name"><textarea></textarea><div contenteditable></div>`,
+  });
+  const { note } = await copySnapshot(browser, page, "Full page");
+  expect(note).not.toContain("Text in fields");
+});
+
+test("a short value leaves ordinary words alone", async () => {
+  await open({ html: field("the", "Lift them with the other") });
+  const { text } = await copySnapshot(browser, page, "Full page");
+  expect(text).toContain("Lift them with sam other");
+});
+
+test("the color behind a page does not tell what was chosen", async () => {
+  await open({
+    html: `<style>body:has(#a:checked){background:rgb(1,2,3)!important;color:rgb(4,5,6)} html:has(#a:checked){background:rgb(7,8,9)}</style><input id="a" type="checkbox">`,
+  });
+  const before = await copySnapshot(browser, page, "Full page");
+  await page.locator("#a").check();
+  const after = await copySnapshot(browser, page, "Full page");
+  expect(after.text).not.toMatch(/rgb\((?:1, 2, 3|7, 8, 9)\)/);
+  expect(after.text).toBe(before.text);
+});
+
 for (const [name, item] of repeated)
   test(`text of a field is hidden where the page repeats it: ${name}`, async () => {
     await open(item);
     const { text, note } = await copySnapshot(browser, page, "Full page");
     expect(text).toMatch(item.keeps ?? /Words that stay/);
-    expect(decodeURIComponent(text)).not.toMatch(leaked);
+    expect(plain(text)).not.toMatch(leaked);
     expect(note).toContain(fieldNote);
   });
 

@@ -25,7 +25,7 @@ import {
 import { Schema, Struct } from "effect";
 import { choiceSources, neutralStyle, quiet, readChoices, type Choices } from "./choices.ts";
 import { splitCssLayers } from "./clean-css.ts";
-import { cleanLink, isPrivateName } from "./clean-link.ts";
+import { cleanLink, isDrawnFrom, isPrivateName } from "./clean-link.ts";
 import type { PageDrawing } from "./clean-svg.ts";
 import {
   attribute,
@@ -76,16 +76,19 @@ import {
   type DrawingBudget,
   type PictureBudget,
 } from "./pictures.ts";
-import { hideRepeated, repeatedText, standInFor, type RepeatedText } from "./repeated-text.ts";
+import { hideRepeated } from "./hide-repeated.ts";
+import { repeatedText, standInFor, type RepeatedText } from "./repeated-text.ts";
 import { readAuthored, readStyle, typedStyle, type StyleCache } from "./style.ts";
 import { leadingSpace, textLines } from "./text-lines.ts";
+import { evenLines, sampleText } from "./typed-lines.ts";
 import {
+  isFilled,
   isInTypedPlace,
   isTypedPlace,
   isTypedSource,
   placesBeside,
   typedSources,
-  typedValues,
+  typedTexts,
 } from "./typed-places.ts";
 import { faintest } from "./visibility-values.ts";
 import {
@@ -158,6 +161,8 @@ type Capture = {
   readonly beside: ReadonlySet<Element>;
   /** Looks that depend on a choice, for every document and shadow root with a form. */
   readonly choices: Map<Node, Choices> | undefined;
+  /** Color of all text of a page that changes its look with a choice. */
+  chosenColor: string | undefined;
   readonly backgrounds: BackgroundJob[];
   readonly deadline: number;
   nodes: number;
@@ -308,10 +313,12 @@ function push(capture: Capture, chars: number, lines = 0): void {
   capture.lines += lines;
   capture.chars += nodeChars + chars + lines * 40;
 
+  // Only what goes to the clipboard has to fit there. A page file is limited by what can be saved.
   if (
-    capture.nodes >= maxWebSnapshotNodes - 8 ||
-    capture.lines > maxWebSnapshotLines ||
-    capture.chars > longestText
+    capture.source === "live" &&
+    (capture.nodes >= maxWebSnapshotNodes - 8 ||
+      capture.lines > maxWebSnapshotLines ||
+      capture.chars > longestText)
   )
     capture.stopped = true;
 }
@@ -348,6 +355,11 @@ function choicesAt(element: Element, { choices }: Capture): Choices | undefined 
   return read;
 }
 
+const plainText = {
+  color: initialWebSnapshotStyle.color,
+  webkitTextFillColor: initialWebSnapshotStyle.webkitTextFillColor,
+};
+
 /** Read a style and count it when it is a new one. */
 function styleOf(
   capture: Capture,
@@ -371,7 +383,11 @@ function styleOf(
       parentDisplay: options.display,
       scale: options.scale,
       backgroundImage: options.backgroundImage ?? "none",
-      extra: fontFamily === css.fontFamily ? options.extra : { ...options.extra, fontFamily },
+      extra: {
+        ...options.extra,
+        ...(fontFamily !== css.fontFamily && { fontFamily }),
+        ...(css.color === capture.chosenColor && plainText),
+      },
       omissions: capture.omissions,
     },
     capture.styles,
@@ -457,7 +473,7 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
   let lines = textLines(node, {
     length,
     turn: place.space.turn,
-    most: maxWebSnapshotLines - capture.lines + 1,
+    most: live ? maxWebSnapshotLines - capture.lines + 1 : maxWebSnapshotLines,
   });
 
   if (lines.length === 0) return [];
@@ -1081,6 +1097,22 @@ const isPdf = (element: Element) =>
   /pdf/i.test(attribute(element, "type") ?? "") ||
   /\.pdf(?:[?#]|$)/i.test(attribute(element, "src") ?? attribute(element, "data") ?? "");
 
+/** The content of an element in which a person types, with the same words in every line. */
+function captureTypedLines(
+  nodes: readonly Node[],
+  inside: Place,
+  room: WebSnapshotRect,
+  capture: Capture,
+): WebSnapshotNode[] {
+  const children = captureChildren(nodes, inside, capture);
+
+  // The words of an inline element share their lines with those around it.
+  if (inside.css.display === "inline" || isTurned(inside.space.turn)) return children;
+  const width = capture.fonts.width(sampleText, inside.css) * inside.space.scale;
+
+  return evenLines(children, room, width);
+}
+
 /**
  * An element in which a person types. Only its boxes, its plain styles and neutral letters leave
  * the page. Whatever else an element can hold is unknown here, so it can not slip through.
@@ -1101,21 +1133,23 @@ function captureTyped(
   const { place, inside, rect, seen, closed } = options;
   const { css, style } = inside;
   const before = capture.nodes;
+  const content = insidePadding(rect, css, 1);
   push(capture, 0);
 
   if (closed) capture.omissions.add(typedText);
 
   const children = closed
     ? []
-    : captureChildren(
+    : captureTypedLines(
         shownChildren(element, { css, children: drawnChildren(element) }),
         inside,
+        content,
         capture,
       );
 
   const marker = closed
     ? undefined
-    : captureMarker(element, css, style, insidePadding(rect, css, 1), children, 1, inside, capture);
+    : captureMarker(element, css, style, content, children, 1, inside, capture);
 
   if (marker !== undefined) children.unshift(marker);
 
@@ -1531,6 +1565,7 @@ function captureImage(
   const alt = attribute(image, "alt")?.slice(0, maxWebSnapshotTitleChars);
   const label = name ?? (alt !== undefined && !isPrivateName(alt) ? alt : "Image");
   const address = image.currentSrc;
+  const typed = capture.source === "live" && isDrawnFrom(address, capture.repeated);
   push(capture, 0);
 
   if (/^data:image\/svg/i.test(address)) {
@@ -1543,7 +1578,9 @@ function captureImage(
     }
   }
 
-  const copied = copyPicture(image, rect, capture.pictures);
+  const copied = typed
+    ? ({ reason: "not-loaded" } as const)
+    : copyPicture(image, rect, capture.pictures);
 
   const base = {
     kind: "element",
@@ -1629,36 +1666,43 @@ function captureFrame(
   const style = typed ? typedStyle(own, own.fontFamily) : own;
   const opacity = outer.place.opacity * ownOpacity(css);
 
-  const children = captureChildren(
-    capture.source === "live" && opacity < faintest ? [] : drawnChildren(body),
-    {
-      win,
-      doc,
-      space: {
-        turn: space.turn,
-        scale: outer.scale,
-        pixel: outer.scale,
-        screenX: 0,
-        screenY: 0,
-        x: area.x,
-        y: area.y,
-      },
-      display: css.display,
-      style,
-      css,
-      parent: body,
-      clip: visibleArea,
-      outerClip: visibleArea,
-      container: area,
-      visible: css.visibility === "visible",
-      opacity,
-      painted: false,
-      typed,
-      choice: undefined,
-      depth: outer.place.depth + 1,
+  const inside: Place = {
+    win,
+    doc,
+    space: {
+      turn: space.turn,
+      scale: outer.scale,
+      pixel: outer.scale,
+      screenX: 0,
+      screenY: 0,
+      x: area.x,
+      y: area.y,
     },
-    capture,
-  );
+    display: css.display,
+    style,
+    css,
+    parent: body,
+    clip: visibleArea,
+    outerClip: visibleArea,
+    container: area,
+    visible: css.visibility === "visible",
+    opacity,
+    painted: false,
+    typed,
+    choice: undefined,
+    depth: outer.place.depth + 1,
+  };
+
+  const nodes = capture.source === "live" && opacity < faintest ? [] : drawnChildren(body);
+
+  const children = typed
+    ? captureTypedLines(
+        nodes,
+        inside,
+        insidePadding(placeBox(boxOf(body), inside.space), css, outer.scale),
+        capture,
+      )
+    : captureChildren(nodes, inside, capture);
 
   const colors = [css, ...(root === null ? [] : [win.getComputedStyle(root)])].map(
     ({ backgroundColor }) => backgroundColor,
@@ -1687,7 +1731,15 @@ async function finishBackgrounds(capture: Capture): Promise<void> {
         async ([address, box]) =>
           [
             address,
-            await loadBackground(address, box, capture.omissions, capture.drawings),
+            isDrawnFrom(address, capture.repeated)
+              ? undefined
+              : await loadBackground(
+                  address,
+                  box,
+                  capture.omissions,
+                  capture.drawings,
+                  pageOf(capture),
+                ),
           ] as const,
       ),
     ),
@@ -1867,23 +1919,30 @@ export async function measurePage(
   const sources = live ? findEverywhere(doc, typedSources + ", " + choiceSources) : [];
   const typedInto = sources.filter(isTypedSource);
   const beside = placesBeside(typedInto);
-  const { isIn, hide } = repeatedText(typedValues(typedInto));
+  const search = repeatedText(typedTexts(typedInto));
 
-  /** Every hidden text is named in the message. */
+  // A page can show a typed text in more ways than anyone can find, so the message always says so.
+  if (typedInto.some(isFilled)) omissions.add(typedText);
+
+  const noted = (isHidden: boolean) => {
+    if (isHidden) omissions.add(typedText);
+
+    return isHidden;
+  };
+
+  /** The label of a chosen option is hidden too, and then the message names it. */
   const repeated: RepeatedText = {
-    isIn: (text) => {
-      const found = isIn(text);
-
-      if (found) omissions.add(typedText);
-
-      return found;
-    },
+    isIn: (text) => noted(search.isIn(text)),
+    isWholeIn: (text) => noted(search.isWholeIn(text)),
     hide: (text) => {
-      const hidden = hide(text);
+      const hidden = search.hide(text);
 
-      if (hidden !== text) omissions.add(typedText);
+      return noted(hidden !== text) ? hidden : text;
+    },
+    hideTogether: (texts) => {
+      const hidden = search.hideTogether(texts);
 
-      return hidden;
+      return noted(hidden.some((text, index) => text !== texts[index])) ? hidden : texts;
     },
   };
 
@@ -1902,6 +1961,7 @@ export async function measurePage(
     choices: sources.some((found) => Element.prototype.matches.call(found, choiceSources))
       ? new Map()
       : undefined,
+    chosenColor: undefined,
     backgrounds: [],
     deadline: performance.now() + (options.longest ?? usualTime),
     nodes: 0,
@@ -1952,6 +2012,14 @@ export async function measurePage(
     choice: undefined,
     depth: 1,
   };
+
+  const rootChoice = live && choicesAt(root, capture)?.shows(root) === true;
+  const bodyChoice = !place.typed && choicesAt(body, capture)?.shows(body) === true;
+
+  if (rootChoice || bodyChoice) {
+    omissions.add(formChoices);
+    capture.chosenColor = bodyCss.color;
+  }
 
   // The browser shows a PDF in a part of its page that no script can look into.
   if (live && doc.contentType === "application/pdf") omissions.add("PDF documents");
@@ -2031,11 +2099,15 @@ export async function measurePage(
       capture.omissions.add("skewed, stretched or 3D transforms");
     const scale = own.scale * outer.scale * zoomOf(body);
     const typed = place.typed || (live && isTypedPlace(body, beside));
+    const showsChoice = !typed && bodyChoice;
+    const isBare = typed || showsChoice;
     const bareBox: Background = { css: "none" };
 
-    const background = typed ? bareBox : readBackground(bodyCss.backgroundImage, capture.omissions);
+    const background = isBare
+      ? bareBox
+      : readBackground(bodyCss.backgroundImage, capture.omissions);
 
-    const around = typed ? bareBox : readBackground(rootCss.backgroundImage, capture.omissions);
+    const around = isBare ? bareBox : readBackground(rootCss.backgroundImage, capture.omissions);
     const bare = background.css === "none" && around.address !== undefined;
     const paint = bare ? around : background;
 
@@ -2047,8 +2119,11 @@ export async function measurePage(
       extra: readAuthored(body, false),
     });
 
+    const neutral = () =>
+      neutralStyle(measured, initialWebSnapshotStyle, initialWebSnapshotStyle.backgroundColor);
+
     const style = {
-      ...(typed ? typedStyle(measured, measured.fontFamily) : measured),
+      ...(typed ? typedStyle(measured, measured.fontFamily) : showsChoice ? neutral() : measured),
       ...(mode === "viewport" && { display: "block", overflow: "hidden" }),
     };
 
@@ -2078,8 +2153,13 @@ export async function measurePage(
       typed,
     };
 
-    const children = captureChildren(drawnChildren(body), inner, capture);
-    const host = { css: bodyCss, content: insidePadding(rect, bodyCss, scale), place: inner };
+    const content = insidePadding(rect, bodyCss, scale);
+
+    const children = typed
+      ? captureTypedLines(drawnChildren(body), inner, content, capture)
+      : captureChildren(drawnChildren(body), inner, capture);
+
+    const host = { css: bodyCss, content, place: inner };
     const before = typed ? undefined : capturePseudo(body, "before", host, children, capture);
     const after = typed ? undefined : capturePseudo(body, "after", host, children, capture);
 
@@ -2127,8 +2207,8 @@ export async function measurePage(
 
   await finishBackgrounds(capture);
   const total = Element.prototype.querySelectorAll.call(target, "*").length + 1;
-  const rootColor = rootCss.backgroundColor;
-  const rootImage = readBackground(rootCss.backgroundImage, new Set());
+  const rootColor = rootChoice ? "" : rootCss.backgroundColor;
+  const rootImage = readBackground(rootChoice ? "none" : rootCss.backgroundImage, new Set());
 
   const snapshot: WebSnapshotDocument = {
     version: webSnapshotClipboardVersion,
@@ -2141,7 +2221,10 @@ export async function measurePage(
       rootImage.address === undefined && rootImage.css.length <= longestBackground
         ? rootImage.css
         : "none",
-    ...(mode === "element" && { backdropColor: backdropOf(target, doc, win) }),
+    ...(mode === "element" && {
+      backdropColor:
+        rootChoice || bodyChoice ? canvasColor(doc, win) : backdropOf(target, doc, win),
+    }),
     ...(capture.stopped && {
       copied: { elements: capture.elements, total: Math.max(total, capture.elements) },
     }),
