@@ -241,6 +241,35 @@ for (const count of [60, 400]) {
         });
       });
 
+    test("the field in a deep row is beside Lock and Hide, not under them", async ({ page }) => {
+      const nested = Array.from({ length: 9 }, (_, depth): Layer => ({
+        ...newLayer(
+          id("d" + String(depth)),
+          "Frame",
+          { x: 10, y: 10, width: 400 - depth * 20, height: 400 - depth * 20 },
+          depth === 0 ? null : id("d" + String(depth - 1)),
+        ),
+        name: "Deep " + String(depth),
+      }));
+
+      await open(page, [...nested, ...tiles(count - 9)]);
+      const panel = await layerPanel(page).boundingBox();
+      const lock = wholeRow(page, "d8").getByRole("button", { name: "Lock", exact: true });
+      await rowOf(page, "d8").dblclick();
+      await renameField(page).pressSequentially("Typed");
+      const field = await renameField(page).boundingBox();
+      const button = await lock.boundingBox();
+
+      if (panel === null || field === null || button === null) throw new Error("Expected a field");
+      expect(field.x).toBeGreaterThanOrEqual(panel.x);
+      expect(field.width).toBeGreaterThanOrEqual(96);
+      expect(field.x + field.width).toBeLessThanOrEqual(button.x);
+      await lock.click();
+      await expect(rowOf(page, "d8")).toHaveText("Typed");
+      const unlock = wholeRow(page, "d8").getByRole("button", { name: "Unlock", exact: true });
+      expect(await unlock.boundingBox()).toEqual(button);
+    });
+
     test("a row can be dropped anywhere across the panel", async ({ page }) => {
       await open(page, tiles(count));
       const source = await boxOf(page, '[data-row="t1"]');
@@ -318,8 +347,9 @@ for (const count of [60, 400]) {
       const fold = (label: string) =>
         wholeRow(page, "f3").getByRole("button", { name: label, exact: true }).click();
 
-      // In the middle of the visible rows, and as the first of them.
-      await inTurn([640, 458], async (distance) => {
+      // In the middle of the visible rows, and as the first of them. A list of 60 rows is too short
+      // for that: without the folded rows it ends above the place it was scrolled to.
+      await inTurn(count > 60 ? [640, 458] : [640], async (distance) => {
         await scrollList(page, distance);
         const start = await y("f3");
         await fold("Collapse");
@@ -329,7 +359,8 @@ for (const count of [60, 400]) {
       });
 
       // Folding everything takes the visible rows away. The frame they were in stays in view.
-      await scrollList(page, -426);
+      await scrollList(page, -count * 32);
+      await scrollList(page, 672);
       await page.keyboard.press("Alt+l");
       await expect(rowOf(page, "c1-1")).toHaveCount(0);
       await expect(page.locator(".row [aria-label='Collapse']")).toHaveCount(0);
