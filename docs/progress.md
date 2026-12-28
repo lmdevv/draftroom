@@ -924,6 +924,12 @@ Known gaps: a Stretch pin can differ from the frame by 1 px. A layer inside an i
 
 Tests: [own sizes](../packages/core/src/instance-own-size.test.ts), [handles and rooms](../apps/editor/e2e/instance-own-size.spec.ts) and [size fields](../apps/editor/e2e/instance-size.spec.ts).
 
+## Large files with many instances
+
+Component instances that an edit does not touch are no longer rebuilt. With 5,000 layers and 300 instances, a nudge went from 192 to 91 ms alone and from 358 to 178 ms in a room. [Random tests](../packages/core/src/settled-instances-random.test.ts) compare the short path with the full one.
+
+Known gaps: in a room, a nudge with instances takes about 1.1 to 1.5 times as long as without them. Moving a frame that holds instances, or editing a main component, still rebuilds those instances.
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

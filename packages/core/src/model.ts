@@ -1557,11 +1557,23 @@ export function validLayerBreakpoints(layer: Layer): boolean {
   return layer.activeBreakpoint === undefined || ids.has(layer.activeBreakpoint);
 }
 
-export function validTree(doc: Pick<Sheet, "layers">) {
+/** Lists of layers that hold together. Saving an edit checks the same list again. */
+const validTrees = new WeakSet<readonly Layer[]>();
+
+export function validTree({ layers }: Pick<Sheet, "layers">): boolean {
+  if (validTrees.has(layers)) return true;
+  const valid = checkTree(layers);
+
+  if (valid) validTrees.add(layers);
+
+  return valid;
+}
+
+function checkTree(layers: readonly Layer[]): boolean {
   const frames = new Set<LayerId>();
   const ids = new Set<LayerId>();
 
-  for (const layer of doc.layers) {
+  for (const layer of layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
 
     if (!validLayerBreakpoints(layer)) return false;

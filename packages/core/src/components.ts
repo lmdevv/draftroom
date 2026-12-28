@@ -1,7 +1,7 @@
 import { applyTextEdit } from "./rich-text.ts";
 import { Array as Arr, Effect, Equal, Predicate, Result, Schema, Struct } from "effect";
 import { borderInsets } from "./borders.ts";
-import { indexBranches } from "./copy.ts";
+import { branchReader, indexBranches } from "./copy.ts";
 import { flowAxis } from "./layer-style.ts";
 import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import {
@@ -60,6 +60,13 @@ import {
   lostShadowColorLinks,
   lostUnderlineColorLink,
 } from "./color-links.ts";
+import {
+  knownInstance,
+  rememberInstance,
+  sameItems,
+  sameOrNext,
+  type InstanceInputs,
+} from "./settled-instances.ts";
 import { nameFromText } from "./text-names.ts";
 import {
   applyMatrix,
@@ -532,8 +539,25 @@ export function reachableComponents(
   return result;
 }
 
+/** Accepted pages by the layers of the first one. Saving an edit checks the same layers again. */
+const acceptedPages = new WeakMap<readonly Layer[], readonly (readonly Layer[])[]>();
+
 /** Check references and reject recursive expansion before accepting a stored file. */
 export function validComponents(pages: Pages): boolean {
+  const all = pages.map(({ layers }) => layers);
+  const [first] = all;
+
+  if (first === undefined) return checkComponents(pages);
+
+  if (sameItems(acceptedPages.get(first) ?? [], all)) return true;
+  const valid = checkComponents(pages);
+
+  if (valid) acceptedPages.set(first, all);
+
+  return valid;
+}
+
+function checkComponents(pages: Pages): boolean {
   const index = componentIndex(pages);
 
   if (!index) return false;
@@ -3221,7 +3245,7 @@ function replaceBranches(
       }
     }
 
-    return !changed ? page : { ...page, layers };
+    return !changed || sameItems(layers, page.layers) ? page : { ...page, layers };
   });
 
   return { ...file, pages };
@@ -3466,6 +3490,10 @@ type SettleOptions = {
   readonly only?: ReadonlySet<LayerId>;
 };
 
+function isInstanceLayer(layer: Layer): boolean {
+  return layer.instanceOf !== undefined || layer.sourceNodeId !== undefined;
+}
+
 /**
  * Resolve inner sets first so outer slots see the final nested tree. Compare only the
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
@@ -3582,25 +3610,58 @@ function settleComponents(
           return currentLayer;
         };
 
+  const links =
+    resolveLinks === undefined
+      ? undefined
+      : {
+          numberVariables: next.numberVariables,
+          themeTokens: next.themeTokens,
+          themeModes: next.themeModes,
+        };
+
+  const indexFile = (current: DesignFile) => {
+    // A room settles a file against itself, and its layers are in these maps already.
+    const isPrevious = sameItems(current.pages, previous.pages);
+
+    const modes =
+      resolveLinks === undefined
+        ? undefined
+        : current.pages.map((page) => layerModes(page.layers, current.themeMode, validModes));
+
+    return {
+      pages: current.pages,
+      lookup: isPrevious ? branchReader(before, previousChildren) : indexBranches(current),
+      pageById: isPrevious
+        ? before
+        : new Map(
+            current.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer] as const)),
+          ),
+      modeOf: (id: LayerId) => modes?.findLast((page) => page.has(id))?.get(id) ?? null,
+    };
+  };
+
+  /** Whether the edit left every layer of this branch alone, and took none out of it. */
+  const isUntouched = (branch: readonly Layer[]) => {
+    let children = 0;
+
+    for (const layer of branch) {
+      if (before.get(layer.id) !== layer) return false;
+      children += previousChildren.get(layer.id)?.length ?? 0;
+    }
+
+    return children === branch.length - 1;
+  };
+
+  let indexed: ReturnType<typeof indexFile> | undefined;
+
   for (const id of index.ordered) {
     const group = instances.get(id);
     const main = index.mains.get(id);
 
     if (!main || !group) continue;
-    const lookup = indexBranches(next);
 
-    const pageById = new Map(
-      next.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer] as const)),
-    );
-
-    const modeByLayer =
-      resolveLinks === undefined
-        ? undefined
-        : new Map(
-            next.pages.flatMap((page) =>
-              Array.from(layerModes(page.layers, next.themeMode, validModes).entries()),
-            ),
-          );
+    if (indexed === undefined || !sameItems(indexed.pages, next.pages)) indexed = indexFile(next);
+    const { lookup, pageById, modeOf } = indexed;
 
     const replacements = new Map<LayerId, readonly Layer[]>();
     const rescuedAfter = new Map<LayerId, Layer[]>();
@@ -3620,6 +3681,35 @@ function settleComponents(
 
       if (!source) return Result.fail(new ComponentError({ reason: circularReason }));
 
+      const container = instance.parent === null ? undefined : pageById.get(instance.parent);
+
+      const parentMode =
+        resolveLinks === undefined
+          ? null
+          : instance.parent === null
+            ? (next.themeMode ?? null)
+            : modeOf(instance.parent);
+
+      const inputs: InstanceInputs | undefined =
+        resetContentSlotIds === undefined && isUntouched(old)
+          ? {
+              branch: old,
+              source,
+              main: main.id,
+              container,
+              mode: parentMode,
+              links,
+              dropsLostLinks: previous !== file,
+            }
+          : undefined;
+
+      const known = inputs === undefined ? undefined : knownInstance(inputs);
+
+      if (known !== undefined) {
+        replacements.set(instance.id, known);
+        continue;
+      }
+
       const inspected = inspectOldInstance(
         old,
         source,
@@ -3631,16 +3721,10 @@ function settleComponents(
       if (inspected === undefined)
         return Result.fail(new ComponentError({ reason: structureReason }));
 
-      const container = instance.parent === null ? undefined : pageById.get(instance.parent);
       const collected = collectOverrides(old, main, source, before, container, previous !== file);
       const root = variant ? instance : Struct.omit(instance, ["variantProps"]);
 
-      const parentMode =
-        modeByLayer === undefined
-          ? null
-          : instance.parent === null
-            ? (next.themeMode ?? null)
-            : (modeByLayer.get(instance.parent) ?? null);
+      const idsBefore = taken.size;
 
       const cloned = cloneInstance(
         root,
@@ -3664,7 +3748,13 @@ function settleComponents(
         validModes,
       );
 
-      replacements.set(instance.id, cloned.layers);
+      const oldById = new Map(old.map((layer) => [layer.id, layer]));
+      const layers = cloned.layers.map((layer) => sameOrNext(oldById.get(layer.id), layer));
+      replacements.set(instance.id, layers);
+
+      // Names for new layers depend on the whole file, and rescued content on what is around it.
+      if (inputs !== undefined && taken.size === idsBefore && cloned.lostSlots.length === 0)
+        rememberInstance(inputs, layers);
 
       const parts = new Set(inspected.structural.map((part) => part.id));
 
@@ -3681,9 +3771,8 @@ function settleComponents(
   }
 
   // A main and its instances can sit in different theme modes.
-  const settled = followTokens(
-    next,
-    (layer) => layer.instanceOf !== undefined || layer.sourceNodeId !== undefined,
+  const settled = mapLayers(followTokens(next, isInstanceLayer), (layer) =>
+    isInstanceLayer(layer) ? sameOrNext(before.get(layer.id), layer) : layer,
   );
 
   return settled.pages.every(validTree) && validComponents(settled.pages)
