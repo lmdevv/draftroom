@@ -10,6 +10,7 @@ import {
   colorLinkVersion,
   explicitPatch,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesItemStyles,
   namesNewColorLinks,
   normalizeReplica,
@@ -987,13 +988,15 @@ export class CollabClient {
       from: patch.opId,
       serverVersion,
       warning: cannotShare(
-        namesContentSlots(patch)
-          ? "component slots"
-          : namesItemStyles(patch)
-            ? "margins and other placement styles"
-            : namesNewColorLinks(patch, this.roomWithEdits)
-              ? "color token links"
-              : "linked shader colors and new shader values",
+        namesInstanceSizeOverrides(patch)
+          ? "instance size overrides"
+          : namesContentSlots(patch)
+            ? "component slots"
+            : namesItemStyles(patch)
+              ? "margins and other placement styles"
+              : namesNewColorLinks(patch, this.roomWithEdits)
+                ? "color token links"
+                : "linked shader colors and new shader values",
         serverVersion,
       ),
     };

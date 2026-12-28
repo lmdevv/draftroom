@@ -55,6 +55,8 @@ import {
   ordinaryLayer,
   textTokenBindingProperties,
   ThemeToken,
+  themeTokenValue,
+  tokenBindingProperties,
   tokenValue,
   validNumberBinding,
   validTypographyToken,
@@ -77,11 +79,13 @@ import {
   type ThemeMode,
   type ThemeModeId,
   type ThemeTokenId,
+  type TokenBindingProperty,
   type TypographyToken,
   type TypographyTokenId,
   type VariantId,
 } from "./model.ts";
-import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
+import { updateLayers } from "./resize.ts";
+import { applyType, assignNumber, assignTokenValues, followThemeTokens } from "./token-links.ts";
 import { deleteTokens } from "./token-batch.ts";
 import {
   followColorLinkFields,
@@ -1101,6 +1105,8 @@ const overrideLinks: Readonly<Record<OverrideLinkKey, SlotNumberProperty>> = {
   "numberBindings.gap": "gap",
   "numberBindings.lineGap": "lineGap",
   "numberBindings.padding": "padding",
+  "numberBindings.width": "width",
+  "numberBindings.height": "height",
   "numberBindings.radius": "radius",
   "numberBindings.topLeft": "topLeft",
   "numberBindings.topRight": "topRight",
@@ -1119,6 +1125,9 @@ const overrideTokens: Readonly<Record<OverrideTokenKey, SlotTokenProperty>> = {
   "tokenBindings.padding": "padding",
   "tokenBindings.gap": "gap",
   "tokenBindings.lineGap": "lineGap",
+  "tokenBindings.width": "width",
+  "tokenBindings.minWidth": "minWidth",
+  "tokenBindings.maxWidth": "maxWidth",
   "tokenBindings.fontFamily": "fontFamily",
   "tokenBindings.fontWeight": "fontWeight",
   "tokenBindings.fontSize": "fontSize",
@@ -1151,6 +1160,28 @@ function readSlotOverrideField(
       return override.opacity === undefined
         ? undefined
         : { field: "opacity", value: override.opacity };
+    case "width":
+      return override.width === undefined ? undefined : { field: "width", value: override.width };
+    case "height":
+      return override.height === undefined
+        ? undefined
+        : { field: "height", value: override.height };
+    case "widthSizing":
+      return override.widthSizing === undefined
+        ? undefined
+        : { field: "widthSizing", value: override.widthSizing };
+    case "heightSizing":
+      return override.heightSizing === undefined
+        ? undefined
+        : { field: "heightSizing", value: override.heightSizing };
+    case "offsetX":
+      return override.offsetX === undefined
+        ? undefined
+        : { field: "offsetX", value: override.offsetX };
+    case "offsetY":
+      return override.offsetY === undefined
+        ? undefined
+        : { field: "offsetY", value: override.offsetY };
     case "fill":
       return override.fill === undefined ? undefined : { field: "fill", value: override.fill };
     case "typography":
@@ -1220,6 +1251,8 @@ function readSlotOverrideField(
     case "numberBindings.gap":
     case "numberBindings.lineGap":
     case "numberBindings.padding":
+    case "numberBindings.width":
+    case "numberBindings.height":
     case "numberBindings.radius":
     case "numberBindings.topLeft":
     case "numberBindings.topRight":
@@ -1240,6 +1273,9 @@ function readSlotOverrideField(
     case "tokenBindings.padding":
     case "tokenBindings.gap":
     case "tokenBindings.lineGap":
+    case "tokenBindings.width":
+    case "tokenBindings.minWidth":
+    case "tokenBindings.maxWidth":
     case "tokenBindings.fontFamily":
     case "tokenBindings.fontWeight":
     case "tokenBindings.fontSize":
@@ -1269,6 +1305,18 @@ function writeSlotOverrideField(
       return { ...base, hidden: set.value };
     case "opacity":
       return { ...base, opacity: set.value };
+    case "width":
+      return { ...base, width: set.value };
+    case "height":
+      return { ...base, height: set.value };
+    case "widthSizing":
+      return { ...base, widthSizing: set.value };
+    case "heightSizing":
+      return { ...base, heightSizing: set.value };
+    case "offsetX":
+      return { ...base, offsetX: set.value };
+    case "offsetY":
+      return { ...base, offsetY: set.value };
     case "fill":
       return { ...base, fill: set.value };
     case "typography":
@@ -1306,6 +1354,8 @@ function writeSlotOverrideField(
     case "numberBindings.gap":
     case "numberBindings.lineGap":
     case "numberBindings.padding":
+    case "numberBindings.width":
+    case "numberBindings.height":
     case "numberBindings.radius":
     case "numberBindings.topLeft":
     case "numberBindings.topRight":
@@ -1325,6 +1375,9 @@ function writeSlotOverrideField(
     case "tokenBindings.padding":
     case "tokenBindings.gap":
     case "tokenBindings.lineGap":
+    case "tokenBindings.width":
+    case "tokenBindings.minWidth":
+    case "tokenBindings.maxWidth":
     case "tokenBindings.fontFamily":
     case "tokenBindings.fontWeight":
     case "tokenBindings.fontSize":
@@ -1362,6 +1415,12 @@ function unsetSlotOverrideField(
       break;
     case "hidden":
     case "opacity":
+    case "width":
+    case "height":
+    case "widthSizing":
+    case "heightSizing":
+    case "offsetX":
+    case "offsetY":
     case "fill":
     case "typography":
     case "exports":
@@ -1398,6 +1457,8 @@ function unsetSlotOverrideField(
     case "numberBindings.gap":
     case "numberBindings.lineGap":
     case "numberBindings.padding":
+    case "numberBindings.width":
+    case "numberBindings.height":
     case "numberBindings.radius":
     case "numberBindings.topLeft":
     case "numberBindings.topRight":
@@ -1422,6 +1483,9 @@ function unsetSlotOverrideField(
     case "tokenBindings.padding":
     case "tokenBindings.gap":
     case "tokenBindings.lineGap":
+    case "tokenBindings.width":
+    case "tokenBindings.minWidth":
+    case "tokenBindings.maxWidth":
     case "tokenBindings.fontFamily":
     case "tokenBindings.fontWeight":
     case "tokenBindings.fontSize":
@@ -3621,7 +3685,11 @@ function followOnce(
   return next;
 }
 
-function reconcileAllTokens(file: DesignFile): DesignFile {
+function reconcileAllTokens(
+  file: DesignFile,
+  lostNumbers?: () => ReadonlyMap<NumberVariableId, NumberVariable>,
+  lostTyped?: () => ReadonlyMap<ThemeTokenId, ThemeToken>,
+): DesignFile {
   const hasLinkedColor = file.pages.some(
     (page) => hasPageColorLink(page) || page.layers.some(hasColorLinks),
   );
@@ -3643,6 +3711,8 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
   const typed = new Map((file.themeTokens ?? []).map((t) => [t.id, t]));
+  let goneNumbers: ReadonlyMap<NumberVariableId, NumberVariable> | undefined;
+  let goneTyped: ReadonlyMap<ThemeTokenId, ThemeToken> | undefined;
   const validModes = new Set((file.themeModes ?? []).map((m) => m.id));
   const docMode = file.themeMode ?? null;
   const colorsByMode = new Map<ThemeModeId | null, string>();
@@ -3660,7 +3730,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
   const pages = Arr.map(file.pages, (page) => {
     const modes = layerModes(page.layers, file.themeMode, validModes);
 
-    const layers = page.layers.map((layer) => {
+    const layers = updateLayers(page.layers, (layer) => {
       const mode = modes.get(layer.id) ?? null;
       let next = followOnce(layer, colors, mode, colorsIn(mode));
 
@@ -3693,8 +3763,25 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
           if (id === undefined) continue;
           const variable = numbers.get(id);
 
+          if (variable === undefined) {
+            if (lostNumbers !== undefined && numberValue(next, prop) !== undefined) {
+              goneNumbers ??= lostNumbers();
+              const gone = goneNumbers.get(id);
+
+              if (
+                gone !== undefined &&
+                (!(prop === "width" || prop === "height") || canSize(gone))
+              ) {
+                const resolved = tokenValue(gone, mode);
+
+                if (numberValue(next, prop) !== resolved) next = assignNumber(next, prop, resolved);
+              }
+            }
+
+            continue;
+          }
+
           if (
-            variable === undefined ||
             ((prop === "width" || prop === "height") && !canSize(variable)) ||
             numberValue(next, prop) === undefined
           ) {
@@ -3718,7 +3805,25 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
         next = hasAny ? { ...next, numberBindings: kept } : Struct.omit(next, ["numberBindings"]);
       }
 
-      if (next.tokenBindings !== undefined) next = followThemeTokens(next, typed, mode);
+      if (next.tokenBindings !== undefined) {
+        if (lostTyped !== undefined) {
+          const goneValues = new Map<TokenBindingProperty, ThemeToken["value"]>();
+
+          for (const prop of tokenBindingProperties) {
+            const id = next.tokenBindings[prop];
+
+            if (id === undefined || typed.has(id)) continue;
+            goneTyped ??= lostTyped();
+            const gone = goneTyped.get(id);
+
+            if (gone !== undefined) goneValues.set(prop, themeTokenValue(gone, mode));
+          }
+
+          if (goneValues.size > 0) next = assignTokenValues(next, goneValues) ?? next;
+        }
+
+        next = followThemeTokens(next, typed, mode);
+      }
 
       return next;
     });
@@ -4096,6 +4201,8 @@ export function normalizeReplica(
 
   const settled = reconcileAllTokens(
     sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }),
+    () => lostNumberVariables(replica, validModeIds),
+    () => lostThemeTokens(replica, validModeIds),
   );
 
   return dropLostOverrideShaderLinks(settled);
@@ -6212,4 +6319,157 @@ export function hasNewColorLinksInReplica(replica: Replica): boolean {
   }
 
   return false;
+}
+
+const instanceSizeOverrideFields: ReadonlySet<LayerOverrideFieldKey> = new Set([
+  "width",
+  "height",
+  "widthSizing",
+  "heightSizing",
+  "offsetX",
+  "offsetY",
+  "numberBindings.width",
+  "numberBindings.height",
+  "tokenBindings.width",
+  "tokenBindings.minWidth",
+  "tokenBindings.maxWidth",
+]);
+
+function hasSizeOverride(override: SlotOverrides): boolean {
+  return (
+    override.width !== undefined ||
+    override.height !== undefined ||
+    override.widthSizing !== undefined ||
+    override.heightSizing !== undefined ||
+    override.offsetX !== undefined ||
+    override.offsetY !== undefined ||
+    override.numberBindings?.width !== undefined ||
+    override.numberBindings?.height !== undefined ||
+    override.tokenBindings?.width !== undefined ||
+    override.tokenBindings?.minWidth !== undefined ||
+    override.tokenBindings?.maxWidth !== undefined
+  );
+}
+
+function withoutSizeOverride(override: SlotOverrides): SlotOverrides {
+  if (!hasSizeOverride(override)) return override;
+
+  let next = Struct.omit(override, [
+    "width",
+    "height",
+    "widthSizing",
+    "heightSizing",
+    "offsetX",
+    "offsetY",
+  ]);
+
+  if (next.numberBindings !== undefined) {
+    const remaining = Struct.omit(next.numberBindings, ["width", "height"]);
+
+    next =
+      Object.keys(remaining).length === 0
+        ? Struct.omit(next, ["numberBindings"])
+        : { ...next, numberBindings: remaining };
+  }
+
+  if (next.tokenBindings !== undefined) {
+    const remaining = Struct.omit(next.tokenBindings, ["width", "minWidth", "maxWidth"]);
+
+    next =
+      Object.keys(remaining).length === 0
+        ? Struct.omit(next, ["tokenBindings"])
+        : { ...next, tokenBindings: remaining };
+  }
+
+  return next;
+}
+
+function patchOpUsesInstanceSizeOverrides(op: PatchOp): boolean {
+  if (op.op === "layer.create")
+    return Object.values(op.fields.overrides ?? {}).some(hasSizeOverride);
+
+  if (op.op === "layer.set")
+    return op.set.field === "overrides" && Object.values(op.set.value).some(hasSizeOverride);
+
+  if (op.op === "layer.override.set") return instanceSizeOverrideFields.has(op.set.field);
+
+  if (op.op === "layer.override.unset") return instanceSizeOverrideFields.has(op.field);
+
+  return false;
+}
+
+/** Whether a patch carries instance size overrides that apps before version 8 cannot read. */
+export function namesInstanceSizeOverrides(patch: Pick<SyncPatch, "ops">): boolean {
+  return patch.ops.some(patchOpUsesInstanceSizeOverrides);
+}
+
+/** Whether a room holds any live instance size override that apps before version 8 cannot read. */
+export function hasInstanceSizeOverrides(replica: Replica): boolean {
+  return Object.values(replica.layers).some(
+    (record) => record.alive && Object.values(record.fields.overrides ?? {}).some(hasSizeOverride),
+  );
+}
+
+/**
+ * Strip instance size overrides from deleted layers for an app before version 8. Only for a room
+ * without {@link hasInstanceSizeOverrides}.
+ */
+export function withoutDeletedInstanceSizeOverrides(replica: Replica): Replica {
+  const layers = { ...replica.layers };
+  let changed = false;
+
+  for (const record of Object.values(replica.layers)) {
+    if (record.alive) continue;
+    const { overrides } = record.fields;
+
+    if (overrides === undefined || !Object.values(overrides).some(hasSizeOverride)) continue;
+    const nextOverrides: Record<LayerId, SlotOverrides> = {};
+
+    for (const slot of Struct.keys(overrides)) {
+      const value = overrides[slot];
+
+      if (value === undefined) continue;
+      const cleaned = withoutSizeOverride(value);
+
+      if (Object.keys(cleaned).length > 0) nextOverrides[slot] = cleaned;
+    }
+
+    const fields =
+      Object.keys(nextOverrides).length === 0
+        ? Struct.omit(record.fields, ["overrides"])
+        : { ...record.fields, overrides: nextOverrides };
+
+    layers[record.id] = { ...record, fields };
+    changed = true;
+  }
+
+  return changed ? { ...replica, layers } : replica;
+}
+
+function lostNumberVariables(
+  replica: Replica,
+  validModeIds: ReadonlySet<ThemeModeId>,
+): ReadonlyMap<NumberVariableId, NumberVariable> {
+  const records = Object.values(replica.numberVariables);
+
+  if (records.every((record) => record.alive)) return new Map();
+  const gone = new Set(records.filter((record) => !record.alive).map((record) => record.id));
+  const restored = (record: (typeof records)[number]) => ({ ...record, alive: true });
+  const every = normalizeTokenFamily(records.map(restored), validModeIds);
+
+  return new Map(every.filter(({ id }) => gone.has(id)).map((item) => [item.id, item]));
+}
+
+function lostThemeTokens(
+  replica: Replica,
+  validModeIds: ReadonlySet<ThemeModeId>,
+): ReadonlyMap<ThemeTokenId, ThemeToken> {
+  const records = Object.values(replica.themeTokens ?? {});
+
+  if (records.every((record) => record.alive)) return new Map();
+  const gone = new Set(records.filter((record) => !record.alive).map((record) => record.id));
+  const restored = (record: (typeof records)[number]) => ({ ...record, alive: true });
+  const every = normalizeThemeTokens(records.map(restored), validModeIds);
+
+  return new Map(every.filter(({ id }) => gone.has(id)).map((item) => [item.id, item]));
 }
