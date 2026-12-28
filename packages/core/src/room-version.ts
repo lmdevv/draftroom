@@ -23,10 +23,16 @@ export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
 export const colorLinkVersion = RoomVersion.make(7);
 
 /**
+ * First version that understands component instance size overrides (`width`, `height`,
+ * `widthSizing`, `heightSizing`, `offsetX`, `offsetY`, and size variable/token links in `overrides`).
+ */
+export const instanceSizeVersion = RoomVersion.make(8);
+
+/**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(7);
+export const ROOM_VERSION = RoomVersion.make(8);
 
 /**
  * First version that reads shader colors with a token link and shader values beyond their former

@@ -7,7 +7,11 @@ import { formatCopiedCode } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
 import { isJsxComponentSource } from "./import-jsx.ts";
 import { layerCss } from "./layer-css.ts";
-import { collectVisibleSubtree, type LinkedComponentTarget } from "./export-html.ts";
+import {
+  collectVisibleSubtree,
+  linkedSizeWarnings,
+  type LinkedComponentTarget,
+} from "./export-html.ts";
 import { encodeImage } from "./raster.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 
@@ -179,7 +183,10 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 
       yield* writeClipboardText(code);
 
-      return options.format === "react" ? "Copied React" : "Copied Tailwind";
+      return [
+        options.format === "react" ? "Copied React" : "Copied Tailwind",
+        ...linkedSizeWarnings(scene, node, context?.linkedComponents),
+      ].join(" · ");
     }
 
     case "png": {

@@ -732,7 +732,7 @@ Copied code matches the canvas and pastes back with its vectors, pictures and te
 
 ## Tokens, fills and comments in shared rooms
 
-The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance refuses a token for its width, because its size follows the main component.
+The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance can link its own width and limits to a token too, and the main component keeps its size.
 
 Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
 
@@ -915,6 +915,20 @@ Outlines hide for a moment while nudging, undoing, redoing and changing Selectio
 Known gaps: two people who type in the same text at the same time still overwrite each other. Two people who each delete one of the last two paths of a drawing at the same moment can leave an empty container. The inspector shows the fill and stroke of a drawing only after a path inside is selected. Sharp stroke corners can be cut in exports, as with a path alone. The pen cannot split a path.
 
 Tests: [drawings](../apps/editor/e2e/drawings.spec.ts), [saving text](../apps/editor/e2e/text-saving.spec.ts), [text in rooms](../apps/editor/e2e/text-room.spec.ts), [canvas habits](../apps/editor/e2e/canvas-habits.spec.ts) and [rooms](../apps/editor/e2e/canvas-habits-room.spec.ts).
+
+## Instances with their own size
+
+An instance and the layers inside it can have their own size. Drag a handle, type a size or choose a sizing mode. The content follows its pins as in the same detached frame, during the drag and after it, in one undo step. **Reset size** returns to the main component's size. Editing the main component leaves own sizes alone. Files from before this feature open unchanged: none of 1,440 old states moved. Rooms use version 8 for the new sizes ([decision](decisions/0002-collaboration.md)).
+
+Known gaps: a Stretch pin can differ from the frame by 1 px. A layer inside an instance cannot be moved without resizing it. Code for a linked component says that the size is missing but does not contain it.
+
+Tests: [own sizes](../packages/core/src/instance-own-size.test.ts), [handles and rooms](../apps/editor/e2e/instance-own-size.spec.ts) and [size fields](../apps/editor/e2e/instance-size.spec.ts).
+
+## Large files with many instances
+
+Component instances that an edit does not touch are no longer rebuilt. With 5,000 layers and 300 instances, a nudge went from 192 to 91 ms alone and from 358 to 178 ms in a room. [Random tests](../packages/core/src/settled-instances-random.test.ts) compare the short path with the full one.
+
+Known gaps: in a room, a nudge with instances takes about 1.1 to 1.5 times as long as without them. Moving a frame that holds instances, or editing a main component, still rebuilds those instances.
 
 ## Next
 

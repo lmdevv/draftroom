@@ -3,6 +3,7 @@ import type { FillId, LayerRecord, PatchOp, Replica, SyncPatch } from "./collab-
 import {
   applyPatch,
   namesContentSlots,
+  namesInstanceSizeOverrides,
   namesNewColorLinks,
   normalizeReplica,
   shownFills,
@@ -22,6 +23,7 @@ import { itemStyleProperties, type OtherStyles } from "./other-styles.ts";
 import {
   CONTENT_SLOTS_ROOM_VERSION,
   colorLinkVersion,
+  instanceSizeVersion,
   itemStylesVersion,
   shaderLinkVersion,
   type RoomVersion,
@@ -353,6 +355,7 @@ export function canReadPatch(
   roomWithPatch: () => Replica | null,
 ): boolean {
   return (
+    (version >= instanceSizeVersion || !namesInstanceSizeOverrides(patch)) &&
     (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= itemStylesVersion || !namesItemStyles(patch)) &&

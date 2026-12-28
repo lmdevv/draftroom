@@ -633,4 +633,62 @@ describe("planComponentEdit", () => {
     assert.strictEqual(headerInstance(linked)?.layout?.gap, 12);
     assert.strictEqual(headerInstance(linked)?.numberBindings?.gap, spaceMd);
   });
+
+  it("sets and resets instance size overrides via update_props and reset_overrides", () => {
+    const file = buildComponentFixture();
+
+    const resized = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "update_props",
+          arguments: {
+            updates: [
+              {
+                nodeId: headerInstId,
+                overrides: {
+                  [cardId]: {
+                    width: 310,
+                    height: 150,
+                    widthSizing: { mode: "fixed", min: 180, max: 400 },
+                  },
+                },
+              },
+            ],
+          },
+        },
+        file,
+      ),
+    ).design;
+
+    assert.strictEqual(headerInstance(resized)?.width, 310);
+    assert.strictEqual(headerInstance(resized)?.height, 150);
+    assert.strictEqual(headerInstance(resized)?.widthSizing?.min, 180);
+
+    const resetWidthOnly = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "reset_overrides",
+          arguments: { nodeIds: [headerInstId], slots: [cardId], keys: ["width", "widthSizing"] },
+        },
+        resized,
+      ),
+    ).design;
+
+    assert.strictEqual(headerInstance(resetWidthOnly)?.width, 220);
+    assert.strictEqual(headerInstance(resetWidthOnly)?.height, 150);
+
+    const resetSize = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "reset_overrides",
+          arguments: { nodeIds: [headerInstId], keys: ["size"] },
+        },
+        resized,
+      ),
+    ).design;
+
+    assert.strictEqual(headerInstance(resetSize)?.width, 220);
+    assert.strictEqual(headerInstance(resetSize)?.height, 64);
+    assert.isUndefined(headerInstance(resetSize)?.overrides);
+  });
 });

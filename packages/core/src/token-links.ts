@@ -55,6 +55,10 @@ export function mapPages(
   const revised = Arr.map(pages, (page, index) => {
     if (skip?.(page, index) === true) return page;
     const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
+    const isKept = (layer: Layer) => update(layer, modes?.get(layer.id) ?? null) === layer;
+
+    // Without a change nothing resizes, so there is nothing for other layers to follow.
+    if (edit === undefined && page.layers.every(isKept)) return page;
 
     const layers = updateLayers(
       page.layers,
@@ -315,6 +319,7 @@ export function followThemeTokens(
   layer: Layer,
   tokens: ReadonlyMap<ThemeTokenId, ThemeToken>,
   mode: ThemeModeId | null,
+  keepMissing = false,
 ): Layer {
   let next = layer;
   const limits = new Map<TokenBindingProperty, ThemeToken["value"]>();
@@ -324,6 +329,8 @@ export function followThemeTokens(
 
     if (id === undefined) continue;
     const token = tokens.get(id);
+
+    if (keepMissing && token === undefined) continue;
 
     if (
       token?.kind !== tokenBindingKind[property] ||
@@ -511,7 +518,9 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
         result = assignNumber(result, key, tokenValue(variable, mode));
     }
 
-    return result.tokenBindings === undefined ? result : followThemeTokens(result, typed, mode);
+    return result.tokenBindings === undefined
+      ? result
+      : followThemeTokens(result, typed, mode, true);
   });
 
   return pages === file.pages ? file : { ...file, pages };

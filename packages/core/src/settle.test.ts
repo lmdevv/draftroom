@@ -199,9 +199,10 @@ it.effect("finds edits that an instance puts back", () =>
     const without = layers.filter((layer) => layer.id !== child.id);
     assert.equal(lost(without, [], [child.id]), child.id);
     assert.equal(lost(revise(child.id, { name: "Mine" }), [child.id]), child.id);
-    assert.equal(lost(revise(child.id, { width: 500 }), [child.id]), child.id);
+    assert.equal(lost(revise(child.id, { x: 500 }), [child.id]), child.id);
     assert.equal(lost([...layers, { ...loose, parent: copy }], [loose.id]), loose.id);
 
+    assert.isUndefined(lost(revise(child.id, { width: 500 }), [child.id]));
     assert.isUndefined(lost(revise(child.id, { text: "Mine", width: 500 }), [child.id]));
     assert.isUndefined(lost(revise(copy, { x: 5, fill: "#ff0000" }), [copy]));
     assert.isUndefined(lost(revise(label, { name: "Theirs" }), [label]));

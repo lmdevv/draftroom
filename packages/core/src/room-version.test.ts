@@ -5,6 +5,7 @@ import {
   canReadCommentAction,
   colorLinkVersion,
   CONTENT_SLOTS_ROOM_VERSION,
+  instanceSizeVersion,
   parseRoomVersion,
   ROOM_VERSION,
   RoomVersion,
@@ -15,15 +16,16 @@ describe("room version", () => {
   it("adds its version to a room address and keeps the rest of it", () => {
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/base/ws"),
-      "wss://rooms.example.test/base/ws?roomVersion=7",
+      "wss://rooms.example.test/base/ws?roomVersion=8",
     );
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/ws?region=eu"),
-      "wss://rooms.example.test/ws?region=eu&roomVersion=7",
+      "wss://rooms.example.test/ws?region=eu&roomVersion=8",
     );
-    assert.strictEqual(parseRoomVersion("7"), ROOM_VERSION);
+    assert.strictEqual(parseRoomVersion("8"), ROOM_VERSION);
     assert.strictEqual(CONTENT_SLOTS_ROOM_VERSION, RoomVersion.make(6));
     assert.strictEqual(colorLinkVersion, RoomVersion.make(7));
+    assert.strictEqual(instanceSizeVersion, RoomVersion.make(8));
     assert.strictEqual(parseRoomVersion("99"), RoomVersion.make(99));
   });
 

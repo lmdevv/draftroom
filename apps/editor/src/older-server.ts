@@ -1,5 +1,6 @@
 import {
   CommentAction,
+  namesInstanceSizeOverrides,
   namesNewColorLinks,
   ROOM_VERSION,
   type PatchOp,
@@ -53,6 +54,10 @@ export function designChangeKinds(
   roomWithEdit: () => Replica | null,
 ): string {
   const kinds = new Set(ops.map(designChangeKind));
+
+  if (namesInstanceSizeOverrides({ ops })) {
+    return "instance size overrides";
+  }
 
   if (namesNewColorLinks({ ops }, roomWithEdit)) {
     return "color token links";

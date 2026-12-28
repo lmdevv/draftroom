@@ -220,10 +220,20 @@ test("write_jsx keeps components inside inline tags and applies every property i
         "<Badge style={{ width: 300, height: 90, opacity: 0.5 }} />",
       );
 
-      expect(instance).toMatchObject({ opacity: 0.5, width: 140, height: 40 });
-      expect(instance?.overrides?.[badge.id]).toMatchObject({ opacity: 0.5 });
-      expect(note).toContain("Not applied to the instance of Badge: width, height.");
-      expect((await write('<Badge style={{ opacity: "0.5" }} />')).note).toBeUndefined();
+      expect(instance).toMatchObject({ opacity: 0.5, width: 300, height: 90 });
+      expect(instance?.overrides?.[badge.id]).toMatchObject({
+        opacity: 0.5,
+        width: 300,
+        height: 90,
+      });
+      expect(note).toBeUndefined();
+
+      const skipped = await write(
+        '<Badge style={{ backgroundColor: "#ff0000", opacity: "0.5" }} />',
+      );
+
+      expect(skipped.instance).toMatchObject({ opacity: 0.5, width: 140, height: 40 });
+      expect(skipped.note).toContain("Not applied to the instance of Badge: background-color.");
     });
   } finally {
     await client.close();

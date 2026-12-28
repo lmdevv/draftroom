@@ -489,19 +489,29 @@ describe("two people override one instance slot", () => {
 });
 
 describe("links of an instance", () => {
-  it.effect("refuses a size token, because the main component decides the size", () =>
+  it.effect("binds and follows container size tokens on an instance", () =>
     Effect.gen(function* () {
-      const file = yield* start;
+      let file = yield* start;
       const touched = { changed: [copy], removed: [] };
 
       for (const property of ["width", "minWidth", "maxWidth"] as const) {
         const bind = { kind: "bind", id: id("narrow"), layerId: copy, property } as const;
         const planned = yield* changeThemeToken(file, bind);
+        const settled = settleEdit(file, planned, false);
+        assert.isUndefined(findLostEdit(file, planned, settled, touched));
+        assert.strictEqual(layerOf(settled, copy).tokenBindings?.[property], id("narrow"));
         assert.strictEqual(
-          findLostEdit(file, planned, settleEdit(file, planned, false), touched),
-          copy,
+          layerOf(settled, copy).overrides?.[card]?.tokenBindings?.[property],
+          id("narrow"),
         );
+        file = settled;
       }
+
+      assert.strictEqual(layerOf(file, copy).width, 150);
+      assert.strictEqual(layerOf(file, copy).widthSizing?.min, 150);
+      assert.strictEqual(layerOf(file, copy).widthSizing?.max, 150);
+      assert.strictEqual(layerOf(file, card).width, 200);
+      yield* assertStable(file);
     }),
   );
 
