@@ -14,6 +14,7 @@ import {
   writeDesignWithComments,
   type CommentThread,
   type DesignFile,
+  type LayerId,
   type LocalFamily,
 } from "@draftroom/core";
 import { commentStore } from "./comment-store.ts";
@@ -457,7 +458,9 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     pendingComments.current = commentStore.getThreadsForExport();
     pendingSaveCopy.current = false;
 
-    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
+    const cover = session.get().directory.current.cover ?? null;
+
+    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite, cover }))) {
       pending.current = null;
       settleSave("failed");
     }
@@ -624,6 +627,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         send(request.Detach.make({}));
         setDiskCopy({ path: "", saved: blank, conflict: false });
         session.loadDesktop(blank);
+        session.showCover(new Set([openFileId()]), undefined);
         commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
@@ -780,6 +784,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
           setRecent(next.recent);
           setError("");
           session.loadDesktop(parsed.value.design);
+          session.showCover(new Set([openFileId()]), next.cover);
           commentStore.loadOpenedFileComments(
             session.get().directory.current.id,
             parsed.value.comments,
@@ -787,6 +792,15 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         };
 
         void applyOpen();
+      },
+      CoverChanged: (next) => {
+        const files = session.get().directory;
+
+        const ids = [files.current, ...files.files].flatMap(({ id }) =>
+          diskCopy(copies, id).path === next.path ? [id] : [],
+        );
+
+        if (ids.length > 0) session.showCover(new Set(ids), next.cover ?? undefined);
       },
       Exists: (next) => {
         const wasCopy = pendingSaveCopy.current;
@@ -1306,6 +1320,12 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
+    /** Keep the chosen thumbnail with the file on disk. Without one, it goes with the first save. */
+    chooseCover: (id: FileId, cover: LayerId) => {
+      const target = inRoom && id === openFileId() ? "" : diskCopy(copies, id).path;
+
+      if (target !== "") send(request.Cover.make({ path: target, cover }));
+    },
     captureReloadDocument,
     enterRoom,
     leaveRoom: () => {

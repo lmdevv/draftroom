@@ -148,6 +148,7 @@ import {
   changeFile,
   firstFile,
   inArchive,
+  withCover,
   type Directory,
   type FileEntry,
 } from "./file-directory.ts";
@@ -2098,6 +2099,14 @@ export const session = {
   /** Bring back the dashboard of a desktop tab. The open document is loaded on its own. */
   restoreDirectory: (directory: Directory) =>
     Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
+  /** Show the thumbnail choice that the desktop app keeps for these files. */
+  showCover: (files: ReadonlySet<FileId>, cover: LayerId | undefined) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        directory: withCover(current.directory, files, cover),
+      })),
+    ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) => {
     saveOpenEdit();

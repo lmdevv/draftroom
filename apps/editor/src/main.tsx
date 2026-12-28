@@ -2741,10 +2741,13 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles(directory, {
+
+        const problem = session.manageFiles(directory, {
           ...directory,
           current: { ...directory.current, cover: first.id },
         });
+
+        if (problem === null) desktop?.chooseCover(directory.current.id, first.id);
       }),
       // Both browser and desktop dashboards show file thumbnails; shared rooms stay without it.
       shown: () =>
@@ -3365,6 +3368,7 @@ function Editor() {
           design={design}
           warning={autosave === "ready" ? null : message}
           close={() => setDashboard(false)}
+          coverChosen={desktop?.chooseCover}
         />
       )}
       {snapshotDialog && (

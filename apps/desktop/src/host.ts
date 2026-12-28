@@ -35,6 +35,7 @@ import {
   type FigmaProxyFetch,
 } from "./figma-proxy.ts";
 import { figmaTokenStore } from "./figma-token.ts";
+import { thumbnailStore, type ThumbnailStore } from "./thumbnails.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts, type LocalFontAsset, type LocalFontScanOptions } from "./local-fonts.ts";
@@ -276,6 +277,7 @@ function createHost(
   settings: Effect.Success<ReturnType<typeof windowState>>,
   catalog: Effect.Success<ReturnType<typeof localFonts>>,
   recovery: ReturnType<typeof createRecoveryStore>,
+  thumbnails: ThumbnailStore,
   options?: DesktopHostOptions,
 ) {
   const key = Redacted.make(crypto.randomUUID());
@@ -369,13 +371,47 @@ function createHost(
     return parsed.ok ? { httpOrigin: parsed.httpOrigin, wsOrigin: parsed.wsOrigin } : undefined;
   }
 
+  /** The thumbnail choices for one tab. The other tabs hear about every change it makes. */
+  function sharedThumbnails(tabId: string): Pick<ThumbnailStore, "find" | "choose"> {
+    return {
+      find: thumbnails.find,
+      choose: (path, cover) =>
+        Effect.suspend(() => {
+          if ((thumbnails.peek(path) ?? null) !== cover) {
+            const payload = JSON.stringify(DesktopEvent.cases.CoverChanged.make({ path, cover }));
+
+            for (const [id, { socket }] of sessions) {
+              if (id !== tabId && socket?.readyState === WebSocket.OPEN) socket.send(payload);
+            }
+          }
+
+          return thumbnails.choose(path, cover);
+        }),
+    };
+  }
+
+  function knownCover(path: string) {
+    const cover = thumbnails.peek(path);
+
+    return cover === undefined ? {} : { cover };
+  }
+
+  /** A tab that was away does not know what other tabs chose since. */
+  function withKnownCovers(files: TabFiles, openPath: string): TabFiles {
+    return {
+      ...files,
+      current: { ...files.current, ...knownCover(openPath) },
+      files: files.files.map((file) => ({ ...file, ...knownCover(file.path) })),
+    };
+  }
+
   function getOrCreateSession(tabId: string): TabDocumentSession {
     const existing = sessions.get(tabId);
 
     if (existing !== undefined) return existing;
 
     const entry: TabDocumentSession = {
-      files: documents(settings, (message) => {
+      files: documents(settings, sharedThumbnails(tabId), (message) => {
         if (DesktopEvent.guards.Opened(message)) {
           entry.snapshot = {
             title: titleFromSource(message.source),
@@ -880,12 +916,22 @@ function createHost(
         ),
       );
 
+      if (thumbnails.problem !== undefined) {
+        const { problem } = thumbnails;
+        ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: problem })));
+      }
+
       if (portWarning !== undefined) {
         ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: portWarning })));
       }
 
       const restored = {
-        ...(entry.tabFiles !== undefined && { files: entry.tabFiles }),
+        ...(entry.tabFiles !== undefined && {
+          files: withKnownCovers(
+            entry.tabFiles,
+            entry.room === undefined ? (entry.snapshot?.path ?? "") : "",
+          ),
+        }),
         recent: settings.current().recent,
       };
 
@@ -1053,7 +1099,9 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
 
   const fonts = yield* localFonts(options?.localFonts);
   const recovery = createRecoveryStore(directory);
-  const host = createHost(directory, dist, html, settings, fonts, recovery, options);
+  const thumbnails = yield* thumbnailStore(directory);
+
+  const host = createHost(directory, dist, html, settings, fonts, recovery, thumbnails, options);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;

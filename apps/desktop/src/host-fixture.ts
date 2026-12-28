@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile, stat, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile, stat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,6 +27,11 @@ export function tempDir(prefix: string): Promise<string> {
 /** Recursively remove a temporary test directory. */
 export function removeTree(path: string): Promise<void> {
   return rm(path, { recursive: true, force: true });
+}
+
+/** Move a file or folder, as a file manager does. */
+export function moveTree(from: string, to: string): Promise<void> {
+  return rename(from, to);
 }
 
 /** Create a symbolic link inside a temporary test directory. */

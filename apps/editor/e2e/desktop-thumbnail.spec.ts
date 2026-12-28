@@ -3,7 +3,8 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { LayerId, newLayer, readDesign } from "@draftroom/core";
 import { startCollabServer } from "@draftroom/server";
 import { Effect, Redacted } from "effect";
-import { makeDir, writeFixture } from "../../desktop/src/host-fixture.ts";
+import { readText } from "../../desktop/src/disk.ts";
+import { makeDir, moveTree, writeFixture } from "../../desktop/src/host-fixture.ts";
 import { createE2eDb } from "./collab-fixture.ts";
 import { launchDesktop } from "./electron-launch.ts";
 import { button } from "./mcp-client.ts";
@@ -96,6 +97,119 @@ test("desktop artboard context menu sets the file thumbnail in the dashboard and
       globalThis.draftroomTestHarness?.queueUnsavedClose("discard");
     });
     await app.close();
+  }
+});
+
+/** The editor page of a tab that was not there before. */
+async function newEditorPage(app: ElectronApplication, before: readonly Page[]): Promise<Page> {
+  const find = () =>
+    app
+      .windows()
+      .find((page) => !page.isClosed() && page.url().includes("?tab=") && !before.includes(page));
+
+  await expect.poll(() => find() !== undefined, { timeout: 20_000 }).toBe(true);
+  const page = find();
+
+  if (page === undefined) throw new Error("Expected a new editor page");
+
+  return page;
+}
+
+async function openFile(app: ElectronApplication, page: Page, path: string) {
+  await app.evaluate((_electron, next) => {
+    globalThis.draftroomTestHarness?.queueOpen(next);
+  }, path);
+  await button(page, "Open document").click();
+  await expect(button(page, "Quay")).toBeVisible({ timeout: 20_000 });
+}
+
+async function chooseThumbnail(page: Page, name: string) {
+  await page.locator('[data-artboard="' + name + '"]').click({ button: "right" });
+  await pick(page, "Set as file thumbnail");
+}
+
+/** Look at the choice in the dashboard, and go back to the canvas. */
+async function expectCover(page: Page, name: string) {
+  await page.keyboard.press("Control+Shift+d");
+  const cover = page.getByLabel("Cover for Harbor Book", { exact: true });
+  await expect(cover).toHaveValue(name);
+  await expect(
+    button(page, "Open Harbor Book").locator('[data-name="' + name + '"]'),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cover).toHaveCount(0);
+}
+
+test("the chosen thumbnail stays with the file through tabs, Save As, a restart and a move", async () => {
+  const info = test.info();
+  const profileDir = info.outputPath("profile");
+  await makeDir(profileDir);
+  const file = info.outputPath("Harbor Book.draftroom");
+  const copy = info.outputPath("Harbor Copy.draftroom");
+  const moved = info.outputPath("Harbor Moved.draftroom");
+
+  await writeFixture(
+    file,
+    JSON.stringify({
+      version: 1,
+      name: "Harbor Book",
+      layers: [
+        artboard("Bay", 0, "#145061"),
+        artboard("Pier", 360, "#f7ba70"),
+        artboard("Quay", 720, "#8a3b2f"),
+      ],
+    }),
+  );
+
+  const first = await launchDesktop({ profileDir, entry: testEntry, extraArgs: [file] });
+
+  try {
+    const one = await newEditorPage(first, []);
+    await expect(button(one, "Quay")).toBeVisible({ timeout: 20_000 });
+    await chooseThumbnail(one, "Pier");
+
+    // The same file in a second tab shows the choice, and a new one there reaches the first tab.
+    await one.keyboard.press("Control+t");
+    const two = await newEditorPage(first, [one]);
+    await openFile(first, two, file);
+    await expectCover(two, "Pier");
+    await chooseThumbnail(two, "Quay");
+    await expectCover(two, "Quay");
+    await two.keyboard.press("Control+w").catch(() => undefined);
+    await expect.poll(() => two.isClosed()).toBe(true);
+    await expectCover(one, "Quay");
+
+    // A copy starts with the choice of the original, and then has its own.
+    await first.evaluate((_electron, path) => {
+      globalThis.draftroomTestHarness?.queueSave(path);
+    }, copy);
+    await one.keyboard.press("Control+Shift+s");
+    await expect.poll(() => readText(copy)).not.toBeNull();
+    await expectCover(one, "Quay");
+    await chooseThumbnail(one, "Pier");
+    await expectCover(one, "Pier");
+
+    // Another file in the same tab does not take over the choice of the last one.
+    await openFile(first, one, file);
+    await expectCover(one, "Quay");
+  } finally {
+    await first.close();
+  }
+
+  await moveTree(file, moved);
+  const second = await launchDesktop({ profileDir, entry: testEntry, extraArgs: [moved] });
+
+  try {
+    const page = await newEditorPage(second, []);
+    await expect(button(page, "Quay")).toBeVisible({ timeout: 20_000 });
+    await expectCover(page, "Quay");
+    await openFile(second, page, copy);
+    await expectCover(page, "Pier");
+    await page.keyboard.press("Control+Shift+d");
+    await expect(page.getByLabel("Cover for Harbor Book", { exact: true })).toHaveValue("Pier");
+    await page.screenshot({ path: info.outputPath("desktop-thumbnail-restart.png") });
+  } finally {
+    await second.close();
   }
 });
 

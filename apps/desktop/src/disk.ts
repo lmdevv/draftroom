@@ -65,6 +65,13 @@ export function bytes(path: string): Promise<Buffer> {
   return readFile(path);
 }
 
+/** Tell a file from every other one, also after it was moved on the same disk. */
+export async function fileIdentity(path: string): Promise<string> {
+  const { dev, ino, birthtimeNs } = await stat(path, { bigint: true });
+
+  return [dev, ino, birthtimeNs].join(":");
+}
+
 /** Whether something is at a path. Fails when that cannot be found out. */
 export async function pathExists(path: string): Promise<boolean> {
   try {

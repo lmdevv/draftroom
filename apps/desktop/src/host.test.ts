@@ -7,7 +7,7 @@ import { WebSocket } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/desktop-protocol";
-import { FileId, RoomId } from "@draftroom/core";
+import { FileId, LayerId, RoomId } from "@draftroom/core";
 import type { ArtworkEncryption } from "./artwork-key.ts";
 import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
@@ -1361,6 +1361,74 @@ it("reports a Figma token that cannot be read, removed or saved, and answers eve
     expect(once.headers.has("X-Figma-Token-Saved")).toBe(false);
   } finally {
     await app.close();
+    await temp.remove();
+  }
+});
+
+it("keeps the thumbnail of a file for later sessions and tells the other tabs about it", async () => {
+  const temp = await fixture();
+  const pier = LayerId.make("pier");
+  const quay = LayerId.make("quay");
+  const path = join(temp.root, "harbor.draftroom");
+  const copy = join(temp.root, "copy.draftroom");
+  await atomicWrite(path, source("Harbor"));
+  await atomicWrite(copy, source("Old copy"));
+  const first = await start(temp.root, temp.dist);
+
+  try {
+    const one = connect(first.url, "/desktop?tab=one");
+    const two = connect(first.url, "/desktop?tab=two");
+    await Promise.all([message(one), message(two)]);
+    const opened = await exchange(one, request.Open.make({ path }));
+    expect(opened).toMatchObject({ _tag: "Opened", path });
+    expect(opened).not.toHaveProperty("cover");
+    await exchange(two, request.Open.make({ path }));
+
+    const heard = message(two);
+    one.send(JSON.stringify(request.Cover.make({ path, cover: pier })));
+    expect(parseEvent(await heard)).toEqual({ _tag: "CoverChanged", path, cover: pier });
+
+    // The first tab is not told about its own choice, and a save never brings an old one back.
+    const save = { path, source: source("Harbor"), overwrite: false, cover: quay };
+    expect(await exchange(one, request.Save.make(save))).toMatchObject({ _tag: "Saved" });
+    expect(await exchange(two, request.Open.make({ path }))).toMatchObject({ cover: pier });
+
+    // A new place on disk gets the choice of the tab, also when it replaces another file.
+    const saveAs = { path: copy, source: source("Harbor"), overwrite: true, cover: pier };
+    expect(await exchange(one, request.Save.make(saveAs))).toMatchObject({ _tag: "Saved" });
+    const changed = message(one);
+    two.send(JSON.stringify(request.Cover.make({ path, cover: quay })));
+    expect(parseEvent(await changed)).toMatchObject({ _tag: "CoverChanged", cover: quay });
+
+    // A tab that comes back later shows what the other one chose meanwhile.
+    const current = { id: FileId.make("open"), folder: null, cover: pier };
+    const [millEntry] = millFile(path, false).files;
+
+    if (millEntry === undefined) throw new Error("Expected a file");
+    const away = { current, files: [{ ...millEntry, cover: pier }], folders: [] };
+    one.send(JSON.stringify(request.Files.make({ files: away })));
+    await exchange(one, request.Command.make({ command: "Save" }));
+    one.close();
+    await new Promise((done) => one.once("close", done));
+    const back = await restoredEvent(connect(first.url, "/desktop?tab=one"));
+    expect(back).toMatchObject({
+      _tag: "Restored",
+      path: copy,
+      files: { current: { cover: pier }, files: [{ path, cover: quay }] },
+    });
+  } finally {
+    await first.close();
+  }
+
+  const second = await start(temp.root, temp.dist);
+
+  try {
+    const ws = connect(second.url);
+    await message(ws);
+    expect(await exchange(ws, request.Open.make({ path }))).toMatchObject({ cover: quay });
+    expect(await exchange(ws, request.Open.make({ path: copy }))).toMatchObject({ cover: pier });
+  } finally {
+    await second.close();
     await temp.remove();
   }
 });
