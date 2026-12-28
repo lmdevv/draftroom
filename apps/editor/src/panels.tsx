@@ -1217,7 +1217,7 @@ function FrameControls({
           const newProp = negativeGapProperty(next);
 
           for (const child of children) {
-            if (child.hidden || child.pins != null || child.locked) continue;
+            if (child.hidden || child.pins != null) continue;
 
             const oldVal = child.otherStyles?.[oldProp];
 

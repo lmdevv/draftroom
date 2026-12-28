@@ -68,15 +68,17 @@ it("applies and clears negative stack gaps atomically across children", () => {
   assert.isUndefined(neg.get(a.id));
   assert.deepEqual(neg.get(b.id)?.otherStyles, { "margin-top": "-8px" });
   assert.deepEqual(neg.get(c.id)?.otherStyles, { "margin-top": "-8px" });
-  assert.isUndefined(neg.get(locked.id));
+  assert.deepEqual(neg.get(locked.id)?.otherStyles, { "margin-top": "-8px" });
 
   const nextCol: Layer = { ...col, ...neg.get(col.id) };
   const nextB: Layer = { ...b, ...neg.get(b.id) };
   const nextC: Layer = { ...c, ...neg.get(c.id) };
-  assert.strictEqual(effectiveStackGap(nextCol, [a, nextB, nextC]), -8);
+  const nextLocked: Layer = { ...locked, ...neg.get(locked.id) };
+  assert.strictEqual(effectiveStackGap(nextCol, [a, nextB, nextC, nextLocked]), -8);
 
-  const pos = stackGapEdits(nextCol, [a, nextB, nextC], 14);
+  const pos = stackGapEdits(nextCol, [a, nextB, nextC, nextLocked], 14);
   assert.strictEqual(pos.get(col.id)?.layout?.gap, 14);
   assert.deepEqual(pos.get(b.id)?.otherStyles, {});
   assert.deepEqual(pos.get(c.id)?.otherStyles, {});
+  assert.deepEqual(pos.get(locked.id)?.otherStyles, {});
 });

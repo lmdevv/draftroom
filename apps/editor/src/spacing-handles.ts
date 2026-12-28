@@ -353,11 +353,12 @@ export function dragSpacingLayout(
   const row = layout.direction === "row";
   const step = options.stepped === true ? spacingStep : 1;
 
-  const spaced = (from: number, travel: number) =>
-    Math.max(0, Math.round((from + travel * 2) / step) * step);
+  const spaced = (from: number, travel: number, least = 0) =>
+    Math.max(least, Math.round((from + travel * 2) / step) * step);
 
   if (kind === "gap") {
-    const gap = spaced(layout.gap, row ? localDelta.x : localDelta.y);
+    // Children that already overlap can be pulled further over each other.
+    const gap = spaced(layout.gap, row ? localDelta.x : localDelta.y, layout.gap < 0 ? -10_000 : 0);
 
     return {
       layout: { ...layout, gap },

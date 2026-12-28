@@ -1,5 +1,12 @@
 import type { CSSProperties, ReactElement } from "react";
-import { applyMatrix, type Command, type Layer, type Point } from "@draftroom/core";
+import {
+  applyMatrix,
+  effectiveStackGap,
+  stackGapEdits,
+  type Command,
+  type Layer,
+  type Point,
+} from "@draftroom/core";
 import { insideParent, localPoint, worldMatrix, type Scene } from "./geometry.ts";
 import {
   dragSpacingLayout,
@@ -55,6 +62,8 @@ export function spacingDrag(scene: Scene, layer: Layer, target: EventTarget, sta
   const layout = flexLayoutOf(layer);
 
   if (kind === undefined || layout === undefined) return undefined;
+  const children = scene.children.get(layer.id) ?? [];
+  const from = kind === "gap" ? { ...layout, gap: effectiveStackGap(layer, children) } : layout;
 
   const local = localPoint(layer);
   const toLocal = (world: Point) => local(insideParent(scene, layer.parent, world));
@@ -64,14 +73,17 @@ export function spacingDrag(scene: Scene, layer: Layer, target: EventTarget, sta
     const current = toLocal(end);
     const delta = { x: current.x - origin.x, y: current.y - origin.y };
 
-    const result = dragSpacingLayout(layout, kind, delta, {
+    const result = dragSpacingLayout(from, kind, delta, {
       symmetric: alt,
       stepped: shift,
     });
 
     const motion: Command = {
       kind: "change",
-      edits: new Map([[layer.id, { layout: result.layout }]]),
+      edits:
+        kind === "gap"
+          ? stackGapEdits(layer, children, result.value)
+          : new Map([[layer.id, { layout: result.layout }]]),
     };
 
     return {

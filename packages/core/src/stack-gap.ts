@@ -105,8 +105,8 @@ function withMarginPatch(
 
 /**
  * Build a single atomic edit batch that updates a flex stack's gap, encoding negative gaps as
- * leading negative margins on editable visible in-flow children after the first and clearing them
- * when switching back to a non-negative gap.
+ * leading negative margins on visible in-flow children after the first and clearing them when
+ * switching back to a non-negative gap. A gap belongs to the stack and moves locked children too.
  */
 export function stackGapEdits(
   stack: Layer,
@@ -129,7 +129,6 @@ export function stackGapEdits(
 
     if (effectiveStackGap(stack, children) < 0) {
       for (const child of flow.slice(1)) {
-        if (child.locked) continue;
         const patch = withoutMarginPatch(child, property);
 
         if (patch !== undefined) edits.set(child.id, patch);
@@ -142,14 +141,13 @@ export function stackGapEdits(
   edits.set(stack.id, { layout: { ...layout, gap: 0 } });
   const [first, ...following] = flow;
 
-  if (first !== undefined && !first.locked) {
+  if (first !== undefined) {
     const cleared = withoutMarginPatch(first, property);
 
     if (cleared !== undefined) edits.set(first.id, cleared);
   }
 
   for (const child of following) {
-    if (child.locked) continue;
     const patch = withMarginPatch(child, property, nextGap);
 
     if (patch !== undefined) edits.set(child.id, patch);

@@ -198,3 +198,36 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   await page.mouse.up();
   expect((await savedLayer(page, rotatedFlipped.id))?.layout?.gap).toBe(30);
 });
+
+test("the handle and the field show and write the same gap where children overlap", async ({
+  page,
+}) => {
+  await openSheet(page);
+  await page.getByRole("button", { name: "Row", exact: true }).click();
+  const field = page.getByLabel("Gap", { exact: true });
+  await field.fill("-20");
+  await field.press("Enter");
+  await expect(field).toHaveValue("-20");
+  const handle = page.locator('[data-spacing-handle="gap"]').first();
+  await expect(handle).toHaveAttribute("title", "Gap · -20px");
+  const start = await centerOf(handle);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 4, start.y, { steps: 4 });
+  await expect(page.getByTestId("spacing-reading")).toHaveText("Gap · -12px");
+  await page.mouse.up();
+  await expect(field).toHaveValue("-12");
+  const margins = async () => (await savedLayer(page, itemC.id))?.otherStyles;
+  expect(await margins()).toEqual({ "margin-left": "-12px" });
+
+  // One drag is one step, whether it changes one layer or all of them.
+  await page.keyboard.press("Control+z");
+  await expect(field).toHaveValue("-20");
+  const again = await centerOf(handle);
+  await page.mouse.move(again.x, again.y);
+  await page.mouse.down();
+  await page.mouse.move(again.x + 14, again.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(field).toHaveValue("8");
+  expect((await margins()) ?? {}).toEqual({});
+});
