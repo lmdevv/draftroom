@@ -16,6 +16,8 @@ const test = base.extend<{
     /** Keep the next reply back until `release`, for requests that carry no prompt. */
     hold: () => void;
     release: () => void;
+    /** Resolve a specific held prompt out of order when multiple requests run concurrently. */
+    releasePrompt: (prompt: string) => void;
   };
 }>({
   provider: async ({ page }, runFixture) => {
@@ -49,21 +51,31 @@ const test = base.extend<{
       prompt: "orbit",
     }).split(",")[1];
 
-    let release: (() => void) | undefined;
+    const heldResponses: { readonly prompt: string; readonly send: () => void }[] = [];
     let held = false;
 
     const pack: (() => void)[] = [];
 
     const provider = await artworkFixture((body, res) => {
-      if (held || body.prompt === "wait") {
+      const promptText = body.prompt ?? "";
+
+      if (held || promptText === "wait" || promptText.startsWith("wait:")) {
         held = false;
         const reply = body.model === cutout ? transparent : image;
 
-        release = () => {
-          res.end(
-            JSON.stringify({ created: 123, data: [{ b64_json: reply, media_type: "image/png" }] }),
-          );
-        };
+        heldResponses.push({
+          prompt: promptText,
+          send: () => {
+            if (!res.writableEnded) {
+              res.end(
+                JSON.stringify({
+                  created: 123,
+                  data: [{ b64_json: reply, media_type: "image/png" }],
+                }),
+              );
+            }
+          },
+        });
 
         return;
       }
@@ -134,7 +146,12 @@ const test = base.extend<{
         hold: () => {
           held = true;
         },
-        release: () => release?.(),
+        release: () => heldResponses.shift()?.send(),
+        releasePrompt: (targetPrompt) => {
+          const index = heldResponses.findIndex((entry) => entry.prompt === targetPrompt);
+
+          if (index >= 0) heldResponses.splice(index, 1)[0]?.send();
+        },
       });
     } finally {
       provider.close();
@@ -771,4 +788,46 @@ test("the desktop app proves its session with a header, and the browser editor s
     expect(authorization).toBe("Bearer " + session);
     expect(url).not.toContain(session);
   }
+});
+
+test("prompt stays usable during generation, multiple jobs run and cancel independently, and layers take short prompt names", async ({
+  page,
+  provider,
+}, info) => {
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+
+  // Start first slow generation: prompt stays filled and unlocked for a second generation.
+  await generate(page, "wait: red lighthouse");
+  await expect(prompt(page)).toBeEnabled();
+  await expect(prompt(page)).toHaveValue("wait: red lighthouse");
+  await expect(button(page, "Create")).toBeEnabled();
+
+  // Edit the prompt and start a second concurrent generation.
+  await generate(page, "wait: blue harbor boat");
+  await expect.poll(() => provider.requests.length).toBe(2);
+
+  const jobRows = bar(page).getByRole("listitem");
+  await expect(jobRows).toHaveCount(2);
+  await expect(jobRows.nth(0)).toContainText("Wait red lighthouse");
+  await expect(jobRows.nth(1)).toContainText("Wait blue harbor boat");
+  await page.screenshot({ path: info.outputPath("artwork-concurrent-1484x1066.png") });
+
+  // Cancel only the first job; the second keeps running.
+  await jobRows.nth(0).getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(jobRows).toHaveCount(1);
+  await expect(jobRows.nth(0)).toContainText("Wait blue harbor boat");
+
+  // Releasing the canceled first request places nothing; releasing the second places its named layer.
+  provider.releasePrompt("wait: red lighthouse");
+  provider.releasePrompt("wait: blue harbor boat");
+  await expect(jobRows).toHaveCount(0);
+  await expect(roots(page)).toHaveCount(1);
+  await expect(button(page, "Wait blue harbor boat")).toBeVisible();
+
+  // A third generation also names its layer cleanly from the prompt.
+  await generate(page, "a golden sea glass lantern on a pier");
+  await expect(roots(page)).toHaveCount(2);
+  await expect(button(page, "Golden sea glass lantern")).toBeVisible();
 });
