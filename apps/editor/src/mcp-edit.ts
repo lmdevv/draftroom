@@ -20,6 +20,7 @@ import {
   isInstanceContentSlot,
   type ImageFill,
   LayerId,
+  layerModes,
   lostEditReason,
   parentsFirst,
   settleEdit,
@@ -406,7 +407,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
         return yield* reject("Width and height required");
 
       const frame = newLayer(fresh(), "Frame", { x: 0, y: 0, width: 1, height: 1 });
-      const style = yield* stylePatch(frame, styles);
+      const style = yield* stylePatch(frame, styles, undefined, file, file.themeMode ?? null);
 
       const responsive = sheet.layers.some(
         (root) =>
@@ -573,12 +574,21 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
     case "update_styles": {
       const { updates } = call.arguments;
       const byId = new Map(sheet.layers.map((item) => [item.id, item]));
+      const modes = layerModes(sheet.layers, file.themeMode);
 
       for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
         const layer = yield* lookup(id);
         const parent = layer.parent === null ? undefined : byId.get(layer.parent);
         const outer = parent && { ...parent, ...edits.get(parent.id) };
-        const patch = yield* stylePatch({ ...layer, ...edits.get(id) }, styles, outer);
+
+        const patch = yield* stylePatch(
+          { ...layer, ...edits.get(id) },
+          styles,
+          outer,
+          file,
+          modes.get(id) ?? file.themeMode ?? null,
+        );
+
         edits.set(id, { ...edits.get(id), ...patch });
       }
 

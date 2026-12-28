@@ -714,7 +714,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred. A Recents view lists files by last use. Folders have a menu and accept dropped files and folders. New files get a random two-word name. See dashboard-recents-folders.spec.ts."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred. A Recents view lists files by last use. Folders have a menu and accept dropped files and folders. New files get a random two-word name. See dashboard-recents-folders.spec.ts. Changes to names, folders and the archive show in other open tabs."
     },
     {
       "id": "documents.safari-viewing",
@@ -809,13 +809,15 @@
       "acceptanceCriteria": [
         "After making edits and reloading the tab, the latest committed state is restored automatically.",
         "When storage throws a quota or unavailability error, in-memory editing continues and the user is warned to download a copy.",
-        "A corrupted stored payload does not get silently overwritten before the user chooses recovery."
+        "A corrupted stored payload does not get silently overwritten before the user chooses recovery.",
+        "Tabs with different files all save. The same file changed in two tabs keeps both versions.",
+        "Leaving a shared room never changes a local file that the room did not start from."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/pages.spec.ts",
         "parityComparison": null
       },
-      "notes": "The Chromium test simulates a quota error for document writes, continues editing, checks the previous local file and restores the new pages from a download. It also checks reload and corrupt storage. Direct comparison pending."
+      "notes": "The Chromium test simulates a quota error for document writes, continues editing, checks the previous local file and restores the new pages from a download. It also checks reload and corrupt storage. tab-files.spec.ts, tab-files-random.spec.ts and leave-room.spec.ts cover several tabs, reloads and rooms. local-files.test.ts covers full storage, a stop after every write and data from earlier versions. Direct comparison pending."
     },
     {
       "id": "documents.cover-and-icons",
@@ -1468,7 +1470,7 @@
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only. The canvas keeps showing a color picked in the token window until it is saved or discarded (paint-order-and-dropper.spec.ts)."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only. The canvas keeps showing a color picked in the token window until it is saved or discarded (paint-order-and-dropper.spec.ts). Color tokens link to every color: main and extra fills, borders and single sides, outlines, shadows, text strokes, underlines, gradient stops, shader colors, text runs, the page, Selection colors and the color picker. color-token-keyboard.spec.ts covers keyboard use and focus, color-tokens-everywhere.spec.ts the controls, color-tokens-room.spec.ts shared rooms, and copied-code.spec.ts compares linked gradients in exports with the canvas. packages/core/src/color-link-modes.test.ts covers mode switches and token deletion in instances and rooms."
     },
     {
       "id": "styles.spacing-and-radius-variables",

@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 
 const print = {
   ...newLayer(LayerId.make("print"), "Rectangle", { x: 0, y: 0, width: 320, height: 160 }),
@@ -56,7 +56,7 @@ test("width and height link proportionally for files and PNG shortcuts without c
   await open(page);
   await expect(width(page)).toHaveValue("640");
   await expect(height(page)).toHaveValue("320");
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
   await edit(page, "width", 401);
   await expect(height(page)).toHaveValue("201");
   await expect(scale(page)).toHaveValue("custom");
@@ -85,7 +85,7 @@ test("width and height link proportionally for files and PNG shortcuts without c
   await scale(page).selectOption("3");
   await expect(width(page)).toHaveValue("960");
   expect(await png(page)).toEqual([960, 480]);
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  expect(await savedText(page)).toBe(saved);
   await button(page, "Undo").click();
   await expect(page.locator('[data-id="print"]')).toHaveCount(0);
 });

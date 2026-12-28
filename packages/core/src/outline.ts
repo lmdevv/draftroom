@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { Color } from "./color.ts";
 import type { ParsedCssColor } from "./color-input.ts";
 import { paintColor } from "./paint-css.ts";
+import { ColorTokenId } from "./token-ids.ts";
 
 /** Supported CSS outline styles. */
 export const outlineStyles = ["solid", "dashed", "dotted", "double"] as const;
@@ -21,6 +22,7 @@ export const Outline = Schema.Struct({
   width,
   style: Schema.optionalKey(OutlineStyle),
   color: Color,
+  colorToken: Schema.optionalKey(ColorTokenId),
   opacity: Schema.optionalKey(opacity),
   offset: Schema.optionalKey(Schema.Finite),
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -147,6 +149,7 @@ export function parseOutlineShorthand(
   let result: Outline = {
     width: finalWidth,
     color: color?.color ?? "#000000",
+    ...(color?.colorToken !== undefined && { colorToken: color.colorToken }),
     enabled: true,
   };
 

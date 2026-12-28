@@ -181,7 +181,7 @@ function decodePng(png: Buffer) {
 }
 
 /** Verify identical dimensions and <= 1/255 channel delta (8-bit hex alpha quantization). */
-function expectPixelParity(actual: Buffer, expected: Buffer, label: string) {
+export function expectPixelParity(actual: Buffer, expected: Buffer, label: string) {
   if (actual.equals(expected)) return;
   const a = decodePng(actual);
   const b = decodePng(expected);

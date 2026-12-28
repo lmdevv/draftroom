@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, type ReactElement } from "react";
 import type { Color, DesignFile } from "@draftroom/core";
 import { ColorPicker } from "./color-picker.tsx";
 import { colorPreview } from "./color-preview.ts";
-import { tokenColorEdits, type EditedColorToken } from "./token-preview.ts";
+import { tokenColorPreview, type EditedColorToken } from "./token-preview.ts";
 
 /**
  * The color of a token form. A drag in the picker shows on every layer that uses the token, and
@@ -27,11 +27,11 @@ export function TokenColorField({
 
   function showDraft(color: Color) {
     if (!mounted.current || token === undefined) return;
-    const edits = tokenColorEdits(design, token, color);
+    const { layers, pageFill } = tokenColorPreview(design, token, color);
 
-    if (edits.size > 0) {
+    if (layers.size > 0 || pageFill !== undefined) {
       previewing.current = true;
-      colorPreview.setLayers(edits);
+      colorPreview.setAll(layers, pageFill);
     } else if (previewing.current) {
       previewing.current = false;
       colorPreview.clear();
@@ -71,7 +71,8 @@ export function TokenColorField({
         onPreview: ({ color }) => {
           if (mounted.current && color !== undefined && token !== undefined) {
             previewing.current = true;
-            colorPreview.setLayers(tokenColorEdits(design, token, color));
+            const { layers, pageFill } = tokenColorPreview(design, token, color);
+            colorPreview.setAll(layers, pageFill);
           }
         },
         onCancelPreview: () => showDraft(value),

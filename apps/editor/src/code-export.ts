@@ -20,10 +20,11 @@ import {
   type ShaderSurface,
 } from "@draftroom/core";
 import { innerRadius } from "./borders.ts";
-import { exportGradientCss, formatExportColor } from "./code-color.ts";
+import { exportGradientCss, exportLinkedColor } from "./code-color.ts";
 import {
   buildLayerPresentation,
   buildRunPresentation,
+  exportStackSurface,
   type ElementPresentation,
   type StyleEntry,
 } from "./code-style.ts";
@@ -578,7 +579,9 @@ function formatPathElement(
   pathAttrs.push(formatJsxAttr("d", ink.d));
 
   const fillColor =
-    ink.fill === "none" || ink.fill === "transparent" ? ink.fill : formatExportColor(ink.fill, 1);
+    ink.fill === "none" || ink.fill === "transparent"
+      ? ink.fill
+      : exportLinkedColor(ink.fill, { token: node.fillToken, opacity: 1, alpha: undefined });
 
   pathAttrs.push(formatJsxAttr("fill", fillColor));
 
@@ -587,7 +590,16 @@ function formatPathElement(
   }
 
   if (ink.stroke !== "none" && ink.strokeWidth > 0) {
-    pathAttrs.push(formatJsxAttr("stroke", formatExportColor(ink.stroke, 1)));
+    pathAttrs.push(
+      formatJsxAttr(
+        "stroke",
+        exportLinkedColor(ink.stroke, {
+          token: node.border?.colorToken,
+          opacity: 1,
+          alpha: undefined,
+        }),
+      ),
+    );
 
     if (ink.strokeWidth !== 1) pathAttrs.push("strokeWidth={" + String(ink.strokeWidth) + "}");
 
@@ -607,8 +619,9 @@ function formatPathElement(
   const children: string[] = [];
 
   if (surface !== undefined) {
-    // Re-resolve gradient stops to uppercase hex when single gradient fill on path
+    // Re-resolve gradient stops and extra fills with CSS variables when linked
     const entries: StyleEntry[] = [];
+    const stackedSurface = hasStack(node) ? exportStackSurface(node, shader) : undefined;
 
     const bgImg =
       !hasStack(node) &&
@@ -616,7 +629,7 @@ function formatPathElement(
       node.fill.kind !== "image" &&
       !isShaderFill(node.fill)
         ? exportGradientCss(node.fill, node.fillOpacity ?? 1)
-        : surface.backgroundImage;
+        : (stackedSurface?.backgroundImage ?? surface.backgroundImage);
 
     const raster =
       !hasStack(node) && isShaderFill(node.fill)
@@ -625,6 +638,7 @@ function formatPathElement(
 
     const rawSurface: CSSProperties = {
       ...surface,
+      ...(stackedSurface !== undefined && stackedSurface),
       ...(bgImg !== undefined && { backgroundImage: bgImg }),
       ...(raster !== undefined && raster),
     };

@@ -151,9 +151,11 @@ Use **Add fill** beside Fill or Color to place a translucent black paint above t
 
 **Fill %** changes the fill without fading children or borders. For gradients it scales each stop’s opacity. Set the border or text stroke opacity separately. Swapping solid paints exchanges their opacity values too.
 
-To reuse a solid fill or text color, select the layer and click **Create color token**. Name the color and choose **Save token**. Select another layer with a solid fill and choose that name under **Fill token**. The pencil edits the shared color across all pages in one undo step. Fill opacity stays local to each layer.
+Every color has a button with four circles: fills, borders and single sides, outlines, shadows, text strokes, underlines, gradient stops, shader colors, parts of a text, the page, Selection colors and the color picker. Click it to search the color tokens and link one. **Create color token** saves the current color as a token and links it in one undo step.
 
-Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
+A linked color shows the name of its token. The pencil edits the token on all pages. **Detach**, Backspace or picking another color removes the link and keeps the color. Opacity stays separate. Deleting a token keeps every color as it is, also in other modes. The control works with the keyboard alone.
+
+**Copy styles** keeps the links inside a document. In another document a link stays only if the same token shows the same color there. Copied code and HTML use `var(--color-<id>, <color>)`, so they work before you define the variable. MCP tools read and set the same links.
 
 The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. In small windows, open the tabs from **Left panel** in the zoom menu.
 
@@ -252,7 +254,9 @@ In the desktop app, each file has its own place on disk. A new file or a copy as
 
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
-All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. You can edit different files in several tabs, and each tab saves its own. If the same file changes in two tabs, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+
+When you leave a room you joined, its content becomes a new file in **My files**. A file you shared yourself stays the same file, unless you changed or archived it in the meantime.
 
 ## Connect a browser agent with WebMCP
 

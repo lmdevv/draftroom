@@ -19,6 +19,7 @@ import {
 import { startCollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
 import { inOrder } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 const ink = ColorTokenId.make("ink");
 
@@ -53,7 +54,7 @@ const rectangle = (id: LayerId, name: string, x: number, fill: Fill): Layer => (
 
 const recolor = async (page: Page, value: string) => {
   await button(page, "Swatch").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill(value);
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
@@ -81,10 +82,6 @@ async function open(page: Page, design: DesignFile, choose?: string) {
 
   if (choose !== undefined) await button(page, choose).click();
 }
-
-/** The document as the browser saved it. */
-const savedText = (page: Page) =>
-  page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
 
 async function savedLayer(page: Page, id: LayerId): Promise<Layer> {
   const raw = await savedText(page);

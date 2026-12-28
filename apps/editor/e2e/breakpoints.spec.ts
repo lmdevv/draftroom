@@ -8,6 +8,7 @@ import {
   type OtherStyles,
   type Sheet,
 } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const landing: Layer = {
   ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 520 }),
@@ -291,7 +292,7 @@ test("side-by-side preview compares all breakpoints live on canvas without mutat
   page,
 }, info) => {
   await openSheet(page, configuredSheet);
-  const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const before = await savedText(page);
 
   await page.getByRole("button", { name: "Landing", exact: true }).click();
   const toggle = page.getByRole("button", { name: "Side-by-side preview" });
@@ -336,7 +337,7 @@ test("side-by-side preview compares all breakpoints live on canvas without mutat
   );
 
   // Toggling preview does not touch saved document state
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+  expect(await savedText(page)).toBe(before);
 
   await page.keyboard.press("Shift+1");
   await page.screenshot({ path: info.outputPath("bp-side-by-side.png") });

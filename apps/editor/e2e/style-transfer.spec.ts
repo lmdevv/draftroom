@@ -1,7 +1,18 @@
-import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } from "@draftroom/core";
+import {
+  activePage,
+  ColorTokenId,
+  fromSheet,
+  LayerId,
+  newLayer,
+  readDesign,
+  ThemeModeId,
+  type DesignFile,
+  type Layer,
+  type Sheet,
+} from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page } from "@playwright/test";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 
 const poster = {
   ...newLayer(LayerId.make("poster"), "Frame", { x: 0, y: 0, width: 554, height: 340 }),
@@ -95,7 +106,7 @@ const node = (page: Page, id: string) => page.locator('[data-id="' + id + '"]');
 
 const status = (page: Page) => page.locator("output.status");
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
@@ -123,6 +134,16 @@ async function layers(page: Page) {
 
   return activePage(await Effect.runPromise(readDesign(raw))).layers;
 }
+
+/** A document with these layers on one page. */
+function fileOf(name: string, artwork: readonly Layer[]): DesignFile {
+  const blank = fromSheet({ version: 1, name, layers: [] });
+
+  return { ...blank, pages: [{ ...blank.pages[0], layers: artwork }] };
+}
+
+/** One linked color on the fill, the border and the shadow. */
+const onAllThree = (color: string, token?: ColorTokenId) => [0, 1, 2].map(() => [color, token]);
 
 async function copy(page: Page, name: string, key = copyKey) {
   await button(page, name).click();
@@ -278,6 +299,94 @@ test("inspector styles survive deletion and paste across documents without repla
   await page.screenshot({ path: info.outputPath("st-frame.png") });
   await button(page, "Undo").click();
   expect(await saved(page)).toBe(before);
+});
+
+test("copied styles keep their color tokens in one file and only the colors in another", async ({
+  page,
+}, info) => {
+  const sea = ColorTokenId.make("sea");
+  const night = ThemeModeId.make("night");
+  const box = { x: 40, y: 40, width: 120, height: 80 };
+  const link = { color: "#22646f", colorToken: sea };
+
+  const source: Layer = {
+    ...newLayer(LayerId.make("source"), "Rectangle", box),
+    name: "Source",
+    fill: link.color,
+    fillToken: sea,
+    border: { width: 4, ...link },
+    shadows: [
+      { ...link, inset: false, visible: true, x: 0, y: 6, blur: 0, spread: 0, opacity: 0.5 },
+    ],
+  };
+
+  const day: Layer = {
+    ...newLayer(LayerId.make("day"), "Ellipse", { ...box, x: 200 }),
+    name: "Day",
+  };
+
+  const room: Layer = {
+    ...newLayer(LayerId.make("room"), "Frame", { ...box, x: 360, width: 200, height: 160 }),
+    name: "Room",
+    themeMode: night,
+  };
+
+  const lamp: Layer = {
+    ...newLayer(LayerId.make("lamp"), "Rectangle", box, room.id),
+    name: "Lamp",
+  };
+
+  const tinted: DesignFile = {
+    ...fileOf("Tinted", [source, day, room, lamp]),
+    themeModes: [{ id: night, name: "Night" }],
+    colorTokens: [
+      {
+        id: sea,
+        name: "Sea",
+        value: "#22646f",
+        overrides: [{ modeId: night, value: "#9fe0ea" }],
+      },
+    ],
+  };
+
+  const load = async (design: DesignFile, shown: string) => {
+    await page.getByLabel("Open file").setInputFiles({
+      name: "design.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(design)),
+    });
+    await expect(button(page, shown)).toBeVisible();
+  };
+
+  const paints = async (id: string) => {
+    const found = (await layers(page)).find((layer) => layer.id === id);
+
+    return [
+      [found?.fill, found?.fillToken],
+      [found?.border?.color, found?.border?.colorToken],
+      [found?.shadows?.[0]?.color, found?.shadows?.[0]?.colorToken],
+    ];
+  };
+
+  await open(page);
+  await load(tinted, "Lamp");
+  await copy(page, "Source");
+  const before = await saved(page);
+  await button(page, "Day").click();
+  await button(page, "Lamp").click({ modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press(pasteKey);
+  await expect(status(page)).toHaveText("Pasted styles");
+  expect(await paints("day")).toEqual(onAllThree("#22646f", sea));
+  expect(await paints("lamp")).toEqual(onAllThree("#9fe0ea", sea));
+  await page.screenshot({ path: info.outputPath("st-tokens.png") });
+  await button(page, "Undo").click();
+  expect(await saved(page)).toBe(before);
+
+  await load(fileOf("Elsewhere", [day]), "Day");
+  await button(page, "Day").click();
+  await page.keyboard.press(pasteKey);
+  await expect(status(page)).toHaveText("Pasted styles");
+  expect(await paints("day")).toEqual(onAllThree("#22646f"));
 });
 
 test("an invalid or unrelated payload cannot replace styles or consume undo", async ({ page }) => {

@@ -15,6 +15,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { savedText } from "./menu.ts";
 
 type RecordedRequest = {
   readonly url: string;
@@ -411,7 +412,7 @@ test("offline catalog search, favourites, lazy previews, on-demand loading, hug 
     expect(afterWidth).not.toBe(beforeWidth);
 
     // Document JSON stores family-only reference, never a URL and never favourites.
-    const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1") ?? "");
+    const saved = await savedText(page).then((text) => text ?? "");
     expect(saved).toContain('"google:Playfair Display"');
     expect(saved).not.toContain("127.0.0.1");
     expect(saved).not.toContain("favourites");

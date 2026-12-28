@@ -1,6 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Predicate } from "effect";
-import { commit, editableRoots, LayerId, newLayer, readSheet, writeSheet } from "./index.ts";
+import {
+  commit,
+  editableRoots,
+  LayerId,
+  newLayer,
+  patchLayer,
+  readSheet,
+  writeSheet,
+} from "./index.ts";
 import type { Layer, Sheet } from "./model.ts";
 import { paintEdits, strokeOf, strokePatch, swapPaints, visibleStroke } from "./paints.ts";
 
@@ -446,7 +454,9 @@ it.effect(
 );
 
 function swapOnce(layer: Layer): Layer {
-  return { ...layer, ...swapPaints([layer]).get(layer.id) };
+  const patch = swapPaints([layer]).get(layer.id);
+
+  return patch === undefined ? layer : patchLayer(layer, patch);
 }
 
 it("swaps with the border again after it turned that border off", () => {

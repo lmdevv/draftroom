@@ -14,7 +14,7 @@ import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, readE2eText } from "./collab-fixture.ts";
 import { comparePixels } from "./compare-pixels.ts";
 import { enable, invoke } from "./mcp-client.ts";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 import { zoomBy } from "./zoom.ts";
 
 test.use({ viewport: { width: 1484, height: 1066 } });
@@ -140,7 +140,7 @@ test("Paper Mono loads lazily, powers the starter mono token, preserves JetBrain
   await button(page, "Use starter theme").click();
   await expect(page.getByRole("tabpanel", { name: "Theme" })).toContainText("84 tokens");
   await page.screenshot({ path: info.outputPath("paper-mono-starter-theme.png") });
-  const rawAfterStarter = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const rawAfterStarter = await savedText(page);
   const afterStarter = await Effect.runPromise(readDesign(rawAfterStarter ?? ""));
   expect(
     afterStarter.themeTokens?.find((token) => token.kind === "fontFamily" && token.name === "mono")
@@ -617,7 +617,7 @@ test("each page remembers its selection across switches and cross-page undo with
   await expect(rectRow).toHaveAttribute("aria-pressed", "true");
 
   // Saved document JSON does not store per-page selection memory.
-  const rawSaved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const rawSaved = await savedText(page);
   expect(rawSaved).not.toContain("selection");
 
   // Switch back to Canvas: both FORMA and Orbit 1 are selected again.

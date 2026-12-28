@@ -1,11 +1,14 @@
 import { ColorPicker } from "./color-picker.tsx";
+import type { ColorPanelTokenTarget } from "./color-panel-target.ts";
 import { colorPreview } from "./color-preview.ts";
-import { newShadow, type Layer, type Shadow } from "@draftroom/core";
+import { ColorTokenControl } from "./color-token-control.tsx";
+import { newShadow, type DesignFile, type Layer, type Shadow } from "@draftroom/core";
 import { Struct } from "effect";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
 import { NumberField } from "./inspector-fields.tsx";
 import { ReorderHandle, useReorderDrag } from "./reorder-list.tsx";
+import { session } from "./session.ts";
 import { ShadowTypeMenu } from "./shadow-type-menu.tsx";
 
 const metrics = [
@@ -19,9 +22,11 @@ const outerNames = { box: "Box shadow", drop: "Drop shadow", mixed: "Outer shado
 
 /** Edit the stack in CSS paint order. Hidden entries retain all their settings. */
 export function ShadowControls({
+  design,
   layers,
   shadows,
 }: {
+  design: DesignFile;
   layers: readonly Layer[];
   shadows: NonNullable<Layer["shadows"]>;
 }) {
@@ -69,10 +74,38 @@ export function ShadowControls({
         {shadows.map((shadow, index) => {
           const name = "Shadow " + String(index + 1);
 
-          const change = (patch: Partial<Shadow>, mergeKey?: string) =>
-            save(shadows.with(index, { ...shadow, ...patch }), mergeKey);
+          const change = (patch: Partial<Shadow>, mergeKey?: string, detachToken = false) => {
+            const base =
+              detachToken || (patch.color !== undefined && patch.colorToken === undefined)
+                ? Struct.omit(shadow, ["colorToken"])
+                : shadow;
+
+            save(shadows.with(index, { ...base, ...patch }), mergeKey);
+          };
 
           const move = (to: number) => moveShadow(index, to);
+
+          const shadowTokenTarget: ColorPanelTokenTarget = {
+            label: name + " token",
+            binding: shadow.colorToken,
+            tokens: design.colorTokens ?? [],
+            onSelect: (tokenId, resolved) => change({ color: resolved, colorToken: tokenId }),
+            onDetach: () => change({}, undefined, true),
+            onCreate: (id, tokenName) =>
+              session.createAndLinkColorToken({
+                id,
+                name: tokenName,
+                value: shadow.color,
+                edits: (tokenId) =>
+                  layerEdits(layers, () => ({
+                    shadows: shadows.with(index, {
+                      ...shadow,
+                      color: shadow.color,
+                      colorToken: tokenId,
+                    }),
+                  })),
+              }),
+          };
 
           return (
             <fieldset
@@ -149,22 +182,33 @@ export function ShadowControls({
                     />
                   ),
                 )}
-                <ColorPicker
-                  label={name}
-                  value={shadow.color}
-                  panel={{
-                    id: "shadow:" + String(index),
-                    opacity: shadow.opacity,
-                    place: {
-                      others: shadows.toSpliced(index, 1),
-                      settings: Struct.omit(shadow, ["color", "opacity"]),
-                    },
-                    onPreview: (next) =>
-                      previewShadows(shadows.with(index, { ...shadow, ...next })),
-                    onCommit: change,
-                  }}
-                  onCommit={(color) => change({ color })}
-                />
+                <div className="color-token-row">
+                  <ColorPicker
+                    label={name}
+                    value={shadow.color}
+                    panel={{
+                      id: "shadow:" + String(index),
+                      opacity: shadow.opacity,
+                      place: {
+                        others: shadows.toSpliced(index, 1),
+                        settings: Struct.omit(shadow, ["color", "colorToken", "opacity"]),
+                      },
+                      onPreview: (next) =>
+                        previewShadows(
+                          shadows.with(index, {
+                            ...(next.color !== undefined
+                              ? Struct.omit(shadow, ["colorToken"])
+                              : shadow),
+                            ...next,
+                          }),
+                        ),
+                      onCommit: change,
+                      token: shadowTokenTarget,
+                    }}
+                    onCommit={(color) => change({ color })}
+                  />
+                  <ColorTokenControl {...shadowTokenTarget} value={shadow.color} design={design} />
+                </div>
                 <NumberField
                   label={name + " opacity"}
                   caption="α %"

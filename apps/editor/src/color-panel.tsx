@@ -37,7 +37,10 @@ function sameLook(before: RegisteredTarget, now: RegisteredTarget): boolean {
     before.target.mixed === now.target.mixed &&
     before.target.opacity === now.target.opacity &&
     before.target.opacityMixed === now.target.opacityMixed &&
-    before.target.label === now.target.label
+    before.target.label === now.target.label &&
+    before.target.token?.binding === now.target.token?.binding &&
+    before.target.token?.mixed === now.target.token?.mixed &&
+    before.target.token?.tokens === now.target.token?.tokens
   );
 }
 

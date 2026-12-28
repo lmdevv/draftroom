@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 
 const quay =
   '<article layer-name="Quay" style="display:flex;flex-direction:column;gap:18px;padding:32px;width:440px;height:260px;background:#172e3d"><p layer-name="Masthead" style="font-family:serif;font-weight:700;font-size:46px;line-height:1.1;letter-spacing:-1px;color:#ffd898">Tide tables</p><p layer-name="Subhead" style="font-size:18px;color:#d9eff3">Low water at noon</p></article>';
@@ -15,7 +15,7 @@ const label = (page: Page, name: string) => page.locator('[data-name="' + name +
 const binding = (page: Page) => field(page, "Type token");
 
 const saved = async (page: Page) => {
-  const text = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const text = await savedText(page);
 
   if (text === null) throw new Error("Missing saved design");
 
@@ -141,25 +141,27 @@ test("word edits preserve both tokens, local changes detach just the overridden 
   page,
 }, info) => {
   const id = await start(page);
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Sand");
   await button(page, "Save token").click();
-  const color = field(page, "Fill token");
-  const paint = await color.inputValue();
+  const color = button(page, "Fill token");
+  const paint = await color.getAttribute("data-token-id");
+  expect(paint).toMatch(/^sand-/);
   await field(page, "Text content").fill("Falling tide");
   await field(page, "Text content").blur();
   await expect(binding(page)).toHaveValue(id);
   await expect(label(page, "Masthead")).toHaveText("Falling tide");
   await setMetric(page, "fontSize", "41");
   await expect(binding(page)).toHaveValue("");
-  await expect(color).toHaveValue(paint);
+  await expect(color).toHaveAttribute("data-token-id", paint ?? "");
   await button(page, "Undo").click();
   await button(page, "Masthead").click();
   await expect(binding(page)).toHaveValue(id);
   await field(page, "Fill hex").fill("#e5ab44");
   await field(page, "Fill hex").press("Enter");
   await expect(binding(page)).toHaveValue(id);
-  await expect(color).toHaveValue("");
+  await expect(color).not.toHaveAttribute("data-token-id");
   await page.setViewportSize({ width: 900, height: 780 });
   await binding(page).evaluate((node) => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("quay-type-narrow.png") });

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign, type NumberProperty } from "@draftroom/core";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 
 const slip =
   '<article layer-name="Slip" style="display:flex;width:420px;height:200px;gap:18px;padding:24px;background:#e2ebe4;border-radius:18px"><div layer-name="Stamp" style="width:100px;height:152px;background:#ee7347;border-radius:18px"></div><div layer-name="Pass" style="flex:1;height:152px;background:#273848;border-radius:18px"></div></article>';
@@ -15,7 +15,7 @@ const binding = (page: Page) => field(page, "Number variable");
 const frame = (page: Page) => page.locator('[data-name="Slip"]');
 
 async function saved(page: Page) {
-  const text = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const text = await savedText(page);
 
   if (text === null) throw new Error("Missing saved design");
 

@@ -4,6 +4,7 @@ import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } fro
 import { Effect } from "effect";
 import { scrollToRow } from "./layer-rows.ts";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -35,7 +36,7 @@ async function box(locator: Locator) {
 }
 
 async function storedLayers(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing persisted document");
 

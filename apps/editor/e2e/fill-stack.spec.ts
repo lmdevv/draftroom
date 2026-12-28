@@ -135,6 +135,7 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
 test("the active gradient uses canvas handles and a moved token still drives CSS", async ({
   page,
 }, info) => {
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Lagoon");
   await button(page, "Save token").click();

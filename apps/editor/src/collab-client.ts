@@ -9,6 +9,7 @@ import {
   ClientMessage,
   namesContentSlots,
   namesItemStyles,
+  namesNewColorLinks,
   normalizeReplica,
   OperationSeq,
   PageId,
@@ -153,6 +154,8 @@ export interface CollabCommentHooks {
 
 /** Callbacks supplied by the document session and presence store. */
 interface CollabHandlers {
+  /** This tab opens a room that did not start from the document it shows. */
+  readonly onJoin?: () => void;
   readonly onRemoteReplica: (replica: Replica, notice?: string) => void;
   /** The next replica uses other names for some fills, so saved undo steps have to follow. */
   readonly onFillsRenamed?: (renames: FillRenames) => void;
@@ -538,9 +541,8 @@ export class CollabClient {
     const activeHandlers = options?.handlers ?? this.handlers;
     this.reconfigure(config, options?.clientOptions ?? this.options);
 
-    if (options?.initialReplica !== undefined) {
-      this.confirmed = options.initialReplica;
-    }
+    if (options?.initialReplica === undefined) activeHandlers?.onJoin?.();
+    else this.confirmed = options.initialReplica;
 
     if (activeHandlers !== null) {
       await this.start(activeHandlers);
@@ -956,11 +958,16 @@ export class CollabClient {
     if (this.held === null && this.readable(patch)) this.sendPatch(patch);
   }
 
+  /** The room with every edit of this tab, or null while no copy of the room is here. */
+  private readonly roomWithEdits = (): Replica | null =>
+    this.confirmed === null ? null : rebasePending(this.confirmed, this.pending);
+
   /** Hold a patch that the server is known not to read, and everything after it. */
   private readable(patch: SyncPatch): boolean {
     const { serverVersion } = this;
 
-    if (serverVersion === null || canReadPatch(serverVersion, patch)) return true;
+    if (serverVersion === null || canReadPatch(serverVersion, patch, this.roomWithEdits))
+      return true;
 
     this.held = {
       from: patch.opId,
@@ -970,7 +977,9 @@ export class CollabClient {
           ? "component slots"
           : namesItemStyles(patch)
             ? "margins and other placement styles"
-            : "linked shader colors and new shader values",
+            : namesNewColorLinks(patch, this.roomWithEdits)
+              ? "color token links"
+              : "linked shader colors and new shader values",
         serverVersion,
       ),
     };
@@ -982,7 +991,7 @@ export class CollabClient {
     this.unanswered.push({
       kind: "patch",
       opId: patch.opId,
-      label: designChangeKinds(patch.ops),
+      label: designChangeKinds(patch.ops, this.roomWithEdits),
     });
     this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
   }

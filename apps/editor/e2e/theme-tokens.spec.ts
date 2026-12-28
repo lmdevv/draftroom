@@ -8,7 +8,7 @@ import {
   readDesign,
   type DesignFile,
 } from "@draftroom/core";
-import { showTab } from "./menu.ts";
+import { savedText, showTab } from "./menu.ts";
 
 const boardHtml =
   '<article layer-name="Card" style="display:flex;flex-direction:column;gap:12px;padding:16px;width:400px;height:260px;background:#f3f4f6;border-radius:10px"><div layer-name="Badge" style="width:120px;height:60px;background:#2563eb;border-radius:6px"></div><p layer-name="Heading" style="font-size:20px;color:#111827">Design tokens</p></article>';
@@ -20,7 +20,7 @@ const field = (page: Page, name: string) => page.getByLabel(name, { exact: true 
 const panel = (page: Page, name: string) => page.getByRole("tabpanel", { name, exact: true });
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 
@@ -151,7 +151,8 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   const card = page.locator('[data-name="Card"]');
   await showTab(page, "Design");
   await button(page, "Card").click();
-  await field(page, "Fill token").selectOption({ label: "accent" });
+  await button(page, "Fill token").click();
+  await page.getByRole("menuitem", { name: "accent" }).click();
   await field(page, "Radius token").selectOption({ label: "card · 16 px" });
   await field(page, "Padding token").selectOption({ label: "room · 24 px" });
   await field(page, "Gap token").selectOption({ label: "room · 24 px" });

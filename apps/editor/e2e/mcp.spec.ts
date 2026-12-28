@@ -16,7 +16,7 @@ import { expect, test } from "@playwright/test";
 import { Redacted, Schema } from "effect";
 import { transformWithOxc } from "vite";
 import { zoomBy } from "./zoom.ts";
-import { chooseLayer, showTab } from "./menu.ts";
+import { chooseLayer, savedText, showTab } from "./menu.ts";
 
 test("MCP reads live nested layers, measured styles, selection and viewport across document changes", async ({
   page,
@@ -634,7 +634,7 @@ test("MCP scopes an edit to the selected text and rejects partial writes", async
   try {
     await page.keyboard.press("Escape");
     const before = await invoke(client, "get_node_info", { nodeIds: ["poster"] });
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const original = await saved();
 
     async function invalid(name: string, args: Schema.JsonObject) {
@@ -1128,7 +1128,7 @@ test("MCP manages page icons and dividers atomically without changing the active
     expect(await list()).toEqual(desired);
     expect(await invoke(client, "get_selection")).toEqual(view);
     await page.screenshot({ path: info.outputPath("mcp-page-list.png") });
-    const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const before = await savedText(page);
 
     const invalid = async (name: string, args: Schema.JsonObject) => {
       expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
@@ -1153,7 +1153,7 @@ test("MCP manages page icons and dividers atomically without changing the active
       removeDividerIds: [proofId],
     });
     expect(await list()).toEqual(desired);
-    expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+    expect(await savedText(page)).toBe(before);
     await button(page, "Undo").click();
     await expect.poll(list).toEqual(["canvas", draftId, proofId]);
     await button(page, "Redo").click();
@@ -1396,7 +1396,7 @@ test("mixed-page batches reject partial changes and undo text, styles and deleti
   try {
     await page.keyboard.press("Escape");
     const { pageId, stop, mark } = await remoteBoard(client);
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const first = await saved();
 
     const invalid = async (name: string, args: Schema.JsonObject) => {
@@ -1517,7 +1517,7 @@ test("cross-page moves keep branch IDs, resolve later moves in order and preserv
       Schema.Struct({ page: Schema.Struct({ rootNodeId: Schema.String }) }),
     )(basic).page;
 
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const original = await saved();
 
     const failed = await client.callTool({
@@ -2297,18 +2297,19 @@ test("MCP paint overrides detach a color token and undo restores its reference",
   try {
     await page.keyboard.press("Escape");
     await button(page, "FORMA").click();
+    await button(page, "Fill token").click();
     await button(page, "Create color token").click();
     await page.getByLabel("Color token name").fill("Press ink");
     await button(page, "Save token").click();
-    const binding = page.getByLabel("Fill token", { exact: true });
-    const id = await binding.inputValue();
+    const binding = button(page, "Fill token");
+    const id = await binding.getAttribute("data-token-id");
     expect(id).toMatch(/^press-ink-/);
     await invoke(client, "update_styles", {
       updates: [{ nodeIds: ["FORMA"], styles: { color: "#b74928" } }],
     });
     const text = page.locator('[data-id="FORMA"]');
     await expect(text).toHaveCSS("color", "rgb(183, 73, 40)");
-    await expect(binding).toHaveValue("");
+    await expect(binding).not.toHaveAttribute("data-token-id");
     const read = () => invoke(client, "get_node_info", { nodeIds: ["FORMA"] });
 
     const detached = readBindingEntries(await read());
@@ -2322,7 +2323,7 @@ test("MCP paint overrides detach a color token and undo restores its reference",
     });
     await button(page, "FORMA").click();
     await expect(text).toHaveCSS("color", "rgb(32, 33, 30)");
-    await expect(binding).toHaveValue(id);
+    await expect(binding).toHaveAttribute("data-token-id", id ?? "");
   } finally {
     await client.close();
   }
@@ -2471,7 +2472,7 @@ test("MCP reads inherited color, typography and number bindings across pages and
 
   try {
     await page.keyboard.press("Escape");
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const before = await saved();
     const view = await invoke(client, "get_selection");
     const theme = { themeMode: "night", themeModes: [{ id: "night", name: "Night" }] };
@@ -2624,7 +2625,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
     await button(page, "Redo").click();
     const restored = await read();
     expect(restored).toMatchObject(expected);
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const snapshot = await saved();
 
     const invalid = [

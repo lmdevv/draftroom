@@ -197,7 +197,7 @@ test("drags fill rows with landing line, Escape, no-op, keyboard, picker ID trac
   expect(orderedFills(afterDrag)).toEqual([
     { fill: "#2a9d8f", fillOpacity: 0.8, fillEnabled: false },
     { fill: "#e63946", fillOpacity: 0.5, fillEnabled: true, fillBlendMode: "multiply" },
-    { fill: "#457b9d", fillOpacity: 1, fillEnabled: true },
+    { fill: "#457b9d", fillToken: oceanToken, fillOpacity: 1, fillEnabled: true },
   ]);
   expect(afterDrag.fillToken).toBe(oceanToken);
   expect(afterDrag.fill).toBe("#457b9d");

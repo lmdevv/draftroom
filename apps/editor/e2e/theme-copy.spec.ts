@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { chooseLayer, expectItems, menuItem, pick } from "./menu.ts";
+import { chooseLayer, expectItems, menuItem, pick, savedText } from "./menu.ts";
 
 const card =
   '<article layer-name="Card" style="display:flex;gap:16px;padding:24px;width:360px;height:140px;background:#163744;border-radius:16px"><p layer-name="Heading" style="font-size:28px;color:#e9f6e9">Bulletin</p></article>';
@@ -11,7 +11,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 
@@ -37,6 +37,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   await addCard(page);
 
   // Create color token, number variable, typography token, theme mode, per-mode override, and alias in File A.
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
@@ -56,15 +57,16 @@ test("copies all token types, aliases, modes and overrides between files with co
   await button(page, "Save mode").click();
   const nightMode = await field(page, "Frame mode").inputValue();
 
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#0f172a");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
 
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Canvas Tint");
   await button(page, "Save token").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption({ label: "Surface" });
   await button(page, "Save token").click();
   await field(page, "Document mode").selectOption(nightMode);
@@ -76,6 +78,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   // Open File B with a pre-existing conflicting "Surface" token and "Night" mode.
   await button(page, "New document").click();
   await addCard(page);
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
@@ -108,7 +111,8 @@ test("copies all token types, aliases, modes and overrides between files with co
   expect(afterPaste.typographyTokens?.map((t) => t.name)).toEqual(["Title"]);
 
   // Bind the pasted alias token on Card to verify the per-mode Night override applies immediately.
-  await field(page, "Fill token").selectOption({ label: "Canvas Tint" });
+  await button(page, "Fill token").click();
+  await page.getByRole("menuitem", { name: "Canvas Tint" }).click();
   await expect(page.locator('[data-name="Card"]')).toHaveCSS("background-color", "rgb(15, 23, 42)");
   await button(page, "Copy theme").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("theme-copy-pasted.png") });
@@ -160,6 +164,7 @@ test("canvas, page, and main menus copy and paste themes and respect viewer mode
 
   // Create a token and copy the theme from the canvas right-click menu.
   await addCard(page);
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Harbor");
   await button(page, "Save token").click();

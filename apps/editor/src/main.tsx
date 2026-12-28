@@ -649,6 +649,9 @@ function Editor() {
 
   useEffect(() => {
     const handlers = {
+      onJoin: () => {
+        session.joinRoom();
+      },
       onRemoteReplica: (
         replica: Parameters<typeof session.applyRemoteReplica>[0],
         notice?: string,
@@ -1247,7 +1250,8 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover, .ct-edit), :popover-open") !==
+        null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1274,8 +1278,9 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-        null
+      document.querySelector(
+        "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+      ) !== null
     )
       return;
     const surface = stage.querySelector(".stage");
@@ -2465,8 +2470,7 @@ function Editor() {
       return;
     }
 
-    collab.leaveRoom();
-    session.leaveRoom();
+    session.closeRoom();
 
     if (desktopKey === undefined) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -2638,7 +2642,10 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
+        session.manageFiles(directory, {
+          ...directory,
+          current: { ...directory.current, cover: first.id },
+        });
       }),
       // Only My files has thumbnails.
       shown: () =>
@@ -3784,6 +3791,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
+          design={design}
           doc={sheet}
           tool={
             viewer

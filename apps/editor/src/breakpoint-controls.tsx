@@ -1,4 +1,4 @@
-import { RichText } from "./rich-text.tsx";
+import { RichText } from "./text-runs.tsx";
 import "./breakpoint-controls.css";
 import { useRef, useState, type ReactElement, type ReactNode, type SubmitEvent } from "react";
 import { Check, Columns3, Minus, Plus } from "lucide-react";

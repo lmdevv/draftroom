@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect, type Schema } from "effect";
 import { readDesign } from "@draftroom/core";
-import { chooseLayer, showTab } from "./menu.ts";
+import { chooseLayer, savedText, showTab } from "./menu.ts";
 
 const tern =
   '<article layer-name="Tern" style="display:flex;gap:20px;padding:24px;width:416px;height:144px;background:#163744;border-radius:16px"><div layer-name="Marker" style="width:40px;height:96px;background:#63dec2;border-radius:8px"></div><p layer-name="Route" style="font-size:26px;color:#e9f6e9">Channel 12</p></article>';
@@ -11,7 +11,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 
@@ -40,6 +40,7 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await page.goto("/");
   await button(page, "New document").click();
   await addFrame(page);
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Ocean / Deep");
   await button(page, "Save token").click();
@@ -55,16 +56,17 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await field(page, "Theme mode name").fill("Lagoon");
   await button(page, "Save mode").click();
   const mode = await field(page, "Frame mode").inputValue();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill("#115e67");
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
   const frame = page.locator('[data-name="Tern"]');
   await expect(frame).toHaveCSS("background-color", "rgb(17, 94, 103)");
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption({ label: "Ocean / Deep" });
   await field(page, "Alias of").evaluate((node) => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tern-tokens-alias.png") });
@@ -108,14 +110,15 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await expect(field(page, "Document mode")).toHaveValue(mode);
   expect(await saved(page)).toEqual(imported);
   await addFrame(page);
-  await field(page, "Fill token").selectOption({ label: "Surface" });
+  await button(page, "Fill token").click();
+  await page.getByRole("menuitem", { name: "Surface" }).click();
   await expect(frame).toHaveCSS("background-color", "rgb(17, 94, 103)");
   await page.setViewportSize({ width: 900, height: 760 });
   await field(page, "Document mode").evaluate((node) => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tern-tokens-narrow.png") });
   await field(page, "Frame mode").selectOption("base");
   await expect(frame).toHaveCSS("background-color", "rgb(22, 55, 68)");
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Alias of").selectOption("");
   await button(page, "Save token").click();
   expect((await saved(page)).colorTokens?.[1]?.alias).toBeUndefined();

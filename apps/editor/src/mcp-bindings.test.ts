@@ -24,6 +24,7 @@ import {
   type TypographyToken,
 } from "@draftroom/core";
 import { bindingReader } from "./mcp-bindings.ts";
+import { describePages } from "./mcp-search.ts";
 
 const night = ThemeModeId.make("night");
 
@@ -721,12 +722,20 @@ describe("bindingReader", () => {
     assert.strictEqual(read(scopedFrame).effectiveModeId, night);
     assert.strictEqual(scopedResult.effectiveModeId, night);
     assert.strictEqual(scopedResult.bindings.fill?.value, "#f0f4ff");
-    assert.strictEqual(scopedResult.bindings.typography?.value.fontSize, 36);
-    assert.deepEqual(scopedResult.bindings.typography?.value.typography, defaultStyle.typography);
+    assert.strictEqual(scopedResult.bindings.typography?.kind, "typography");
+
+    if (scopedResult.bindings.typography?.kind === "typography") {
+      assert.strictEqual(scopedResult.bindings.typography.value.fontSize, 36);
+      assert.deepEqual(scopedResult.bindings.typography.value.typography, defaultStyle.typography);
+    }
 
     assert.strictEqual(siblingResult.effectiveModeId, null);
     assert.strictEqual(siblingResult.bindings.fill?.value, "#22222a");
-    assert.strictEqual(siblingResult.bindings.typography?.value.fontSize, defaultStyle.fontSize);
+    assert.strictEqual(siblingResult.bindings.typography?.kind, "typography");
+
+    if (siblingResult.bindings.typography?.kind === "typography") {
+      assert.strictEqual(siblingResult.bindings.typography.value.fontSize, defaultStyle.fontSize);
+    }
 
     // Compile-time and runtime verification of JSON compatibility without casts.
     const jsonResult: Schema.JsonObject = scopedResult;
@@ -735,5 +744,114 @@ describe("bindingReader", () => {
     assert.isTrue(Schema.is(Schema.JsonObject)(jsonBindings));
     assert.deepEqual(JSON.parse(JSON.stringify(scopedResult)), scopedResult);
     assert.deepEqual(JSON.parse(JSON.stringify(siblingResult)), siblingResult);
+  });
+
+  it("reports color token bindings across every layer color site and page fill", () => {
+    const base = fromSheet({ version: 1, name: "All Colors", layers: [] });
+
+    const card: Layer = {
+      ...newLayer(LayerId.make("card"), "Frame", box),
+      fill: "#112233",
+      fillToken: brandColor,
+      fillStack: {
+        above: [
+          { fill: "#112233", fillToken: semanticColor, fillEnabled: true, fillOpacity: 1 },
+          {
+            fill: {
+              kind: "linear",
+              angle: 90,
+              stops: [
+                { color: "#112233", colorToken: brandColor, opacity: 1, position: 0 },
+                { color: "#112233", colorToken: ctaColor, opacity: 1, position: 100 },
+              ],
+            },
+            fillEnabled: true,
+            fillOpacity: 1,
+          },
+        ],
+        below: [],
+      },
+      border: {
+        width: 2,
+        color: "#112233",
+        colorToken: brandColor,
+        sides: {
+          right: { width: 2, color: "#112233", colorToken: semanticColor },
+          bottom: { width: 0, color: "#112233" },
+          left: { width: 2, color: "#112233", colorToken: ctaColor },
+        },
+      },
+      outline: { width: 1, color: "#112233", colorToken: ctaColor },
+      shadows: [
+        {
+          x: 0,
+          y: 2,
+          blur: 4,
+          spread: 0,
+          inset: false,
+          visible: true,
+          color: "#112233",
+          colorToken: brandColor,
+          opacity: 0.5,
+        },
+      ],
+    };
+
+    const textLayer: Layer = {
+      ...newLayer(LayerId.make("title"), "Text", box),
+      text: "Hello world",
+      fill: "#112233",
+      fillToken: brandColor,
+      textStroke: { width: 1, color: "#112233", colorToken: semanticColor, enabled: true },
+      typography: {
+        ...baseTypography,
+        decoration: "underline",
+        underline: { color: "#112233", colorToken: ctaColor },
+      },
+      runs: [{ start: 0, end: 5, color: "#112233", colorToken: semanticColor }],
+    };
+
+    const file: DesignFile = {
+      ...base,
+      colorTokens: [
+        { id: brandColor, name: "Brand", value: "#112233" },
+        { id: semanticColor, name: "Semantic", value: "#112233", alias: brandColor },
+        { id: ctaColor, name: "CTA", value: "#112233", alias: semanticColor },
+      ],
+      pages: [
+        {
+          ...base.pages[0],
+          fill: { color: "#112233", colorToken: brandColor, opacity: 1 },
+          layers: [card, textLayer],
+        },
+      ],
+    };
+
+    const read = bindingReader(file);
+    const cardBindings = read(card).bindings;
+    assert.strictEqual(cardBindings.fill?.id, brandColor);
+    assert.strictEqual(cardBindings["fillStack.above[0]"]?.id, semanticColor);
+    assert.strictEqual(cardBindings["fillStack.above[1].stops[0]"]?.id, brandColor);
+    assert.strictEqual(cardBindings["fillStack.above[1].stops[1]"]?.id, ctaColor);
+    assert.strictEqual(cardBindings["border.top"]?.id, brandColor);
+    assert.strictEqual(cardBindings["border.right"]?.id, semanticColor);
+    assert.strictEqual(cardBindings["border.left"]?.id, ctaColor);
+    assert.strictEqual(cardBindings.outline?.id, ctaColor);
+    assert.strictEqual(cardBindings["shadows[0]"]?.id, brandColor);
+
+    const textBindings = read(textLayer).bindings;
+    assert.strictEqual(textBindings.textStroke?.id, semanticColor);
+    assert.strictEqual(textBindings.underline?.id, ctaColor);
+    assert.strictEqual(textBindings["runs[0]"]?.id, semanticColor);
+
+    const pages = describePages(file);
+    const firstPage = pages[0];
+    assert.isTrue(firstPage?.type === "page");
+
+    if (firstPage?.type === "page") {
+      assert.strictEqual(firstPage.fill?.colorToken, brandColor);
+      assert.strictEqual(firstPage.fillBinding?.id, brandColor);
+      assert.strictEqual(firstPage.fillBinding?.name, "Brand");
+    }
   });
 });

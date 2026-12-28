@@ -1,4 +1,4 @@
-import { RichText } from "./rich-text.tsx";
+import { RichText } from "./text-runs.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";

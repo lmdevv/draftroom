@@ -1,4 +1,5 @@
 import {
+  layerColorBindings,
   layerModes,
   numberProperties,
   themeTokenValue,
@@ -8,11 +9,9 @@ import {
   type DesignFile,
   type Layer,
   type ModeValue,
-  type NumberProperty,
   type NumberVariable,
   type ThemeModeId,
   type ThemeToken,
-  type TokenBindingProperty,
   type TypographyToken,
 } from "@draftroom/core";
 
@@ -24,15 +23,13 @@ type Binding<
   readonly alias: Token["id"] | null;
 };
 
-type Bindings = {
-  fill?: Binding<"color", ColorToken>;
-  typography?: Binding<"typography", TypographyToken>;
-} & Partial<
-  Record<
-    NumberProperty | TokenBindingProperty,
-    Binding<"number", NumberVariable> | Binding<ThemeToken["kind"], ThemeToken>
-  >
->;
+type AnyBinding =
+  | Binding<"color", ColorToken>
+  | Binding<"typography", TypographyToken>
+  | Binding<"number", NumberVariable>
+  | Binding<ThemeToken["kind"], ThemeToken>;
+
+type Bindings = Record<string, AnyBinding>;
 
 function describe<const Kind extends string, Id extends string, Value>(
   kind: Kind,
@@ -85,12 +82,15 @@ export function bindingReader(file: DesignFile) {
   return (layer: Layer) => {
     const effectiveModeId = modes.get(layer.id) ?? null;
     const bindings: Bindings = {};
-    const fill = layer.fillToken === undefined ? undefined : colors.get(layer.fillToken);
+
+    for (const [property, tokenId] of layerColorBindings(layer)) {
+      const token = colors.get(tokenId);
+
+      if (token) bindings[property] = describe("color", token, effectiveModeId);
+    }
 
     const type =
       layer.typographyToken === undefined ? undefined : typography.get(layer.typographyToken);
-
-    if (fill) bindings.fill = describe("color", fill, effectiveModeId);
 
     if (type) bindings.typography = describe("typography", type, effectiveModeId);
 

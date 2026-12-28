@@ -9,6 +9,7 @@ import {
   ThemeTokenId,
   type DesignFile,
 } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 export const viewport = { width: 1484, height: 1066 };
 
@@ -27,7 +28,7 @@ export const tokenRow = (page: Page, name: string) =>
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 export async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

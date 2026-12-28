@@ -1,13 +1,18 @@
 import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
-import { shaderMetadata } from "./shader-render.ts";
+import { shaderMetadata, shaderSurface } from "./shader-render.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
+import {
+  applyLinkedBorderOverlayCss,
+  applyLinkedColorCss,
+  applyLinkedRunCss,
+  cssLinkedColor,
+} from "./color-token-css.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
-  colorSpaceOf,
   cssDeclarations,
   freePlacement,
   googleFamilyName,
@@ -370,49 +375,17 @@ function cssVarRef(prefix: string, id: string | undefined, fallback: string) {
  * A layer can export as several elements, and each token belongs on the one whose styles already
  * have its property. A path has no box paint, since its shape carries the fill.
  */
-function applyTsxTokenVars(node: Layer, styles: CSSProperties): CSSProperties {
+function applyTsxTokenVars(
+  node: Layer,
+  styles: CSSProperties,
+  pixelRatio = 1,
+  time?: number,
+): CSSProperties {
+  const next: CSSProperties = applyLinkedColorCss(node, styles, shaderSurface(pixelRatio, time));
   const tokens = node.tokenBindings;
   const numbers = node.numberBindings;
 
-  if (node.fillToken === undefined && tokens === undefined && numbers === undefined) return styles;
-  const next: CSSProperties = { ...styles };
-
-  const painted = node.kind === "Text" ? styles.color : styles.backgroundColor;
-
-  if (
-    painted !== undefined &&
-    node.fillEnabled !== false &&
-    Predicate.isString(node.fill) &&
-    !hasStack(node) &&
-    (node.fillToken !== undefined || tokens?.fillOpacity !== undefined)
-  ) {
-    const colorExpr =
-      node.fillToken !== undefined
-        ? "var(--color-" + node.fillToken + ", " + node.fill + ")"
-        : node.fill;
-
-    const alpha = node.fillOpacity ?? 1;
-    const alphaPct = String(Number((alpha * 100).toFixed(4))) + "%";
-
-    const fillOpacityExpr =
-      tokens?.fillOpacity !== undefined
-        ? "var(--opacity-" + tokens.fillOpacity + ", " + alphaPct + ")"
-        : alphaPct;
-
-    const paint =
-      alpha === 1 && tokens?.fillOpacity === undefined
-        ? colorExpr
-        : "color-mix(in " +
-          colorSpaceOf(node.fill) +
-          ", " +
-          colorExpr +
-          " " +
-          fillOpacityExpr +
-          ", transparent)";
-
-    if (node.kind === "Text") next.color = paint;
-    else next.backgroundColor = paint;
-  }
+  if (tokens === undefined && numbers === undefined) return next;
 
   if (tokens?.opacity !== undefined && next.opacity !== undefined) {
     const pct = String(Number((node.opacity * 100).toFixed(4))) + "%";
@@ -591,11 +564,12 @@ function render(
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
-  const preservedBlends = new Map<HTMLElement, string>();
+  const preservedDecls = new Map<HTMLElement, [string, string][]>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const slotBindings = new Map<Element, string>();
   const linked = new Map<Element, LinkedInstance>();
   const liveShaderBindings = new Map<Element, LiveShaderBinding>();
+  const emitTokenVars = target === "tsx" || target === "html";
 
   function binding(layer: Layer, kind: "text" | "boolean") {
     return definitions.find(
@@ -607,18 +581,33 @@ function render(
     if (target === "jsx" || target === "tsx")
       props.set(element, { ...props.get(element), ...properties });
     else {
-      for (const [name, value] of declarations(properties)) element.style.setProperty(name, value);
+      for (const [name, value] of declarations(properties)) {
+        element.style.setProperty(name, value);
+
+        // JSDOM drops CSS Color 4 values like `color-mix()` or `background-blend-mode`; keep them in the output HTML.
+        if (
+          target === "html" &&
+          element.style.getPropertyValue(name) === "" &&
+          (name === "background-blend-mode" || value.includes("var(--"))
+        ) {
+          const list = preservedDecls.get(element) ?? [];
+          list.push([name, value]);
+          preservedDecls.set(element, list);
+        }
+      }
 
       if (target === "html" && Predicate.isString(properties.WebkitBackdropFilter))
         webkitBackdrops.set(element, properties.WebkitBackdropFilter);
-
-      if (
-        target === "html" &&
-        Predicate.isString(properties.backgroundBlendMode) &&
-        element.style.getPropertyValue("background-blend-mode") === ""
-      )
-        preservedBlends.set(element, properties.backgroundBlendMode);
     }
+  }
+
+  function styleForTarget(node: Layer, properties: CSSProperties): CSSProperties {
+    if (target === "tsx") return applyTsxTokenVars(node, properties, pixelRatio, time);
+
+    if (target === "html")
+      return applyLinkedColorCss(node, properties, shaderSurface(pixelRatio, time));
+
+    return properties;
   }
 
   function branch(node: Layer, parent?: Layer): HTMLElement {
@@ -737,18 +726,47 @@ function render(
       if (bpTarget.varyWidth) baseLayerStyle.width = undefined;
     }
 
-    const baseStyle: CSSProperties = {
-      ...(text && { margin: 0 }),
-      boxSizing: "border-box",
-      ...baseLayerStyle,
-    };
+    style(
+      element,
+      styleForTarget(node, {
+        ...(text && { margin: 0 }),
+        boxSizing: "border-box",
+        ...baseLayerStyle,
+      }),
+    );
 
-    style(element, target === "tsx" ? applyTsxTokenVars(node, baseStyle) : baseStyle);
+    const edge = emitTokenVars
+      ? applyLinkedBorderOverlayCss(node, borderOverlay(node))
+      : borderOverlay(node);
 
-    const edge = borderOverlay(node);
+    if (node.path) {
+      const svg = pathElement(doc, node, node.path, style, pixelRatio, time);
 
-    if (node.path) element.append(pathElement(doc, node, node.path, style, pixelRatio, time));
-    else if (node.kind === "Frame") {
+      if (emitTokenVars) {
+        const pathEl = svg.querySelector("path");
+
+        if (pathEl !== null) {
+          if (node.fillToken !== undefined && Predicate.isString(node.fill) && !hasStack(node)) {
+            const currentFill = pathEl.getAttribute("fill");
+
+            if (currentFill !== null && currentFill !== "none" && currentFill !== "transparent")
+              pathEl.setAttribute("fill", cssLinkedColor(node.fill, node.fillToken, 1));
+          }
+
+          if (node.border?.colorToken !== undefined) {
+            const currentStroke = pathEl.getAttribute("stroke");
+
+            if (currentStroke !== null && currentStroke !== "none")
+              pathEl.setAttribute(
+                "stroke",
+                cssLinkedColor(node.border.color, node.border.colorToken, 1),
+              );
+          }
+        }
+      }
+
+      element.append(svg);
+    } else if (node.kind === "Frame") {
       const content = edge ? doc.createElement("div") : element;
 
       if (content !== element) {
@@ -836,7 +854,7 @@ function render(
         ...typeStyle(type, node.runs),
       };
 
-      style(element, target === "tsx" ? applyTsxTokenVars(node, textStyles) : textStyles);
+      style(element, styleForTarget(node, textStyles));
 
       const copy = doc.createElement("span");
       style(copy, {
@@ -886,7 +904,10 @@ function render(
             if (run.decoration === undefined) part.dataset.draftroomInheritedDecoration = "";
           }
 
-          style(part, runStyle(run, type));
+          style(
+            part,
+            emitTokenVars ? applyLinkedRunCss(run, type, runStyle(run, type)) : runStyle(run, type),
+          );
           part.textContent = run.text;
           copy.append(part);
         }
@@ -982,16 +1003,17 @@ function render(
     }
   }
 
-  for (const [element, value] of preservedBlends) {
-    const current = element.getAttribute("style") ?? "";
+  for (const [element, list] of preservedDecls) {
+    let current = element.getAttribute("style") ?? "";
 
-    if (!current.includes("background-blend-mode:")) {
-      const separator = current === "" || current.trimEnd().endsWith(";") ? " " : "; ";
-      element.setAttribute(
-        "style",
-        (current === "" ? "" : current + separator) + "background-blend-mode: " + value + ";",
-      );
+    for (const [name, value] of list) {
+      if (!current.includes(name + ":")) {
+        const separator = current === "" || current.trimEnd().endsWith(";") ? " " : "; ";
+        current = (current === "" ? "" : current + separator) + name + ": " + value + ";";
+      }
     }
+
+    element.setAttribute("style", current);
   }
 
   return {

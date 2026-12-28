@@ -1,6 +1,6 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 
 function tile(name: string, x: number, fill: string, parent?: Layer) {
   const size = parent === undefined ? 240 : parent.width - x * 2;
@@ -59,7 +59,7 @@ test("collapse keeps the selected branch open, and a branch closed by hand marks
   const bounds = page.locator(".bounds");
   await expect(bounds).toBeVisible();
   const position = await bounds.boundingBox();
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const before = await saved();
   await page.keyboard.press("Alt+l");
   await expect(rows(page)).toHaveText(["Dawn", "Sky", "Sun", "Dusk"]);
