@@ -801,3 +801,82 @@ test.describe("floating windows move by title, clamp, reset on double-click, and
     await expect(shortcuts).toHaveCount(0);
   });
 });
+
+test.describe("color fields accept loose text", () => {
+  const sheet: Sheet = {
+    version: 1,
+    name: "LooseColors",
+    layers: [
+      {
+        ...newLayer(LayerId.make("swatch"), "Rectangle", {
+          x: 100,
+          y: 100,
+          width: 160,
+          height: 120,
+        }),
+        name: "Swatch",
+        fill: "#6346ed",
+      },
+      {
+        ...newLayer(LayerId.make("mate"), "Rectangle", { x: 300, y: 100, width: 160, height: 120 }),
+        name: "Mate",
+        fill: "#6346ed",
+      },
+    ],
+  };
+
+  test("accepts semicolons, declarations, quotes, and spaces in fill hex, picker value, and Selection colors", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Swatch").click();
+    const swatch = page.locator('[data-id="swatch"]');
+    const fillHex = page.getByLabel("Fill hex", { exact: true });
+
+    await fillHex.fill("red;");
+    await fillHex.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgb(255, 0, 0)");
+
+    await fillHex.fill("  '#0f0;'  ");
+    await fillHex.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgb(0, 255, 0)");
+
+    await fillHex.fill("background: blue;");
+    await fillHex.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgb(0, 0, 255)");
+
+    await fillHex.fill('  "rgb(1 2 3);"  ');
+    await fillHex.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgb(1, 2, 3)");
+
+    // Invalid multi-declaration input still reverts to the saved color.
+    await fillHex.fill("background: red; color: blue;");
+    await fillHex.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgb(1, 2, 3)");
+
+    // Floating color picker's Color value field also accepts loose CSS text.
+    await button(page, "Color").click();
+
+    const valueField = page.locator("dialog.color-popover").getByLabel("Color value", {
+      exact: true,
+    });
+
+    await valueField.fill("color: rgb(12 34 56 / 50%);");
+    await valueField.press("Enter");
+    await expect(swatch).toHaveCSS("background-color", "rgba(12, 34, 56, 0.5)");
+    await page.keyboard.press("Escape");
+
+    // Selection colors also accepts loose color text.
+    await button(page, "Swatch").click();
+    await button(page, "Mate").click({ modifiers: ["Shift"] });
+    const selInput = page.getByLabel("Selection color #6346ED", { exact: true });
+    await selInput.fill("background: #f59e0b;");
+    await selInput.press("Enter");
+    await expect(page.locator('[data-id="mate"]')).toHaveCSS(
+      "background-color",
+      "rgb(245, 158, 11)",
+    );
+  });
+});

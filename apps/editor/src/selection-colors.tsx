@@ -21,7 +21,7 @@ import { selectionChrome } from "./selection-chrome.ts";
 import "./selection-colors.css";
 
 function parseColorInput(raw: string): Color | undefined {
-  return parseOpaqueCssColor(raw, { allowBareHex: true });
+  return parseOpaqueCssColor(raw, { allowBareHex: true, loose: true });
 }
 
 function parseOpacityPercent(raw: string): number | undefined {

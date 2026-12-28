@@ -74,7 +74,7 @@ export function ShaderColorRow({
     const trimmed = raw.trim();
 
     if (trimmed === "") return;
-    const candidate = parseOpaqueCssColor(trimmed, { allowBareHex: true });
+    const candidate = parseOpaqueCssColor(trimmed, { allowBareHex: true, loose: true });
 
     if (candidate === undefined) return;
     const nextHex = joinShaderHex(toSrgbHex(candidate), alphaPercent ?? 100);

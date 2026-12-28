@@ -839,7 +839,7 @@ export function FloatingColorPanel({
     setValueDraft(null);
 
     if (valueDraft === null) return;
-    const edit = readColorEdit(valueDraft, shownValue, bottomNotation);
+    const edit = readColorEdit(valueDraft, shownValue, bottomNotation, { loose: true });
 
     if (edit === undefined) return;
     const next = edit.color === undefined ? undefined : exactly(edit.color);

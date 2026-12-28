@@ -370,15 +370,52 @@ function parseLchFunction(body: string): ParsedCssColor | undefined {
   return { color: cieLabToOklch([l, c * Math.cos(rad), c * Math.sin(rad)]), opacity };
 }
 
+/** Strip surrounding CSS declaration syntax, trailing punctuation, quotes and extra whitespace. */
+function unwrapLooseColor(input: string): string {
+  let text = input.trim();
+  let strippedProperty = false;
+
+  for (let step = 0; step < 6; step++) {
+    const before = text;
+    text = text.trim();
+
+    if (
+      text.length >= 2 &&
+      ((text.startsWith('"') && text.endsWith('"')) ||
+        (text.startsWith("'") && text.endsWith("'")) ||
+        (text.startsWith("`") && text.endsWith("`")))
+    ) {
+      text = text.slice(1, -1).trim();
+    }
+
+    text = text.replace(/[\s;,]+$/, "").trim();
+    text = text.replace(/\s*!important\s*$/i, "").trim();
+    text = text.replace(/[\s;,]+$/, "").trim();
+
+    if (!strippedProperty) {
+      const property = /^(?:--[a-z0-9_-]+|[a-z][a-z0-9_-]*)\s*:\s*/i.exec(text);
+
+      if (property !== null) {
+        text = text.slice(property[0].length).trim();
+        strippedProperty = true;
+      }
+    }
+
+    if (text === before) break;
+  }
+
+  return text.replace(/^([a-z-]+)\s+\(/i, "$1(");
+}
+
 /**
  * Parse a CSS Color 4 string (hex, named CSS color, rgb/rgba, hsl/hsla, Display P3,
  * OKLCH, OKLab, CIE LCH or CIE Lab) without losing wide-gamut coordinates.
  */
 export function parseCssColor(
   input: string,
-  options?: { readonly allowBareHex?: boolean },
+  options?: { readonly allowBareHex?: boolean; readonly loose?: boolean },
 ): ParsedCssColor | undefined {
-  const trimmed = input.trim();
+  const trimmed = options?.loose === true ? unwrapLooseColor(input) : input.trim();
 
   if (trimmed === "") return undefined;
   const lower = trimmed.toLowerCase();
@@ -428,7 +465,7 @@ export function parseCssColor(
 /** Parse an opaque CSS color for paint fields whose alpha is edited separately. */
 export function parseOpaqueCssColor(
   input: string,
-  options?: { readonly allowBareHex?: boolean },
+  options?: { readonly allowBareHex?: boolean; readonly loose?: boolean },
 ): Color | undefined {
   const parsed = parseCssColor(input, options);
 
@@ -449,8 +486,10 @@ export function parseColorNotation(
   input: string,
   notation: ColorNotation | "p3",
   fallbackOpacity = 1,
+  options?: { readonly loose?: boolean },
 ): ParsedCssColor | undefined {
-  const entry = parseNotation(input, notation);
+  const cleaned = options?.loose === true ? unwrapLooseColor(input) : input;
+  const entry = parseNotation(cleaned, notation);
 
   return entry && { color: entry.color, opacity: entry.opacity ?? fallbackOpacity };
 }
@@ -477,8 +516,10 @@ export function readColorEdit(
   input: string,
   shown: string,
   notation: ColorNotation | "p3",
+  options?: { readonly loose?: boolean },
 ): Partial<ParsedCssColor> | undefined {
-  const written = splitOpacity(input);
+  const cleaned = options?.loose === true ? unwrapLooseColor(input) : input;
+  const written = splitOpacity(cleaned);
   const before = splitOpacity(shown);
   const sameOpacity = written.opacity === undefined || written.opacity === before.opacity;
 
@@ -490,7 +531,9 @@ export function readColorEdit(
   }
 
   return parseNotation(
-    sameOpacity && written.opacity !== undefined ? input.slice(0, input.lastIndexOf("/")) : input,
+    sameOpacity && written.opacity !== undefined
+      ? cleaned.slice(0, cleaned.lastIndexOf("/"))
+      : cleaned,
     notation,
   );
 }
