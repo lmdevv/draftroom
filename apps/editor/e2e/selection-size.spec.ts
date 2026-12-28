@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator } from "@playwright/test";
-import { button } from "./mcp-client.ts";
+import { button, savedText } from "./mcp-client.ts";
 import { zoomBy } from "./zoom.ts";
 
 const card = {
@@ -156,7 +156,7 @@ test("fit-content width and height display rounded whole pixels while stored dim
   await page.screenshot({ path: info.outputPath("fit-content-rounded-1484x1066.png") });
 
   // Stored document width and height remain exact fractions without being rounded on display.
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

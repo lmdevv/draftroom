@@ -1,7 +1,7 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
-import { pick } from "./menu.ts";
+import { pick, savedText } from "./menu.ts";
 
 const north: Layer = {
   ...newLayer(LayerId.make("north"), "Frame", { x: 0, y: 0, width: 380, height: 280 }),
@@ -65,7 +65,7 @@ function title(page: Page, name: string) {
 }
 
 function saved(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return savedText(page);
 }
 
 async function bounds(locator: Locator) {

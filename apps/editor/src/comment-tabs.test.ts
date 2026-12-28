@@ -90,6 +90,18 @@ describe("comments of a local file open in two tabs", () => {
     expect(second.store.getSnapshot().notice).toMatch(/not found|deleted/i);
   });
 
+  it("only loses a thread to a room that sent all its comments", () => {
+    openTab().add("Not in the room yet");
+    const room = new CommentStore();
+    room.leaveRoomFor(fileId, false);
+    expect(room.getThreadsForExport().map((thread) => thread.messages[0].body)).toEqual([
+      "Not in the room yet",
+    ]);
+    const complete = new CommentStore();
+    complete.leaveRoomFor(fileId, true);
+    expect(complete.getThreadsForExport()).toEqual([]);
+  });
+
   it("keeps threads added in both tabs", () => {
     const first = openTab();
     const second = openTab();

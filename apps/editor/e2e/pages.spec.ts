@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign, activePage } from "@draftroom/core";
 import { zoomBy } from "./zoom.ts";
-import { addPage, expectItems, menuItem, pick } from "./menu.ts";
+import { addPage, expectItems, menuItem, pick, savedText } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -18,7 +18,7 @@ async function action(page: Page, name: string) {
 }
 
 async function savedFile(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing document");
 
@@ -147,7 +147,7 @@ test("unreadable multi-page autosave and invalid imports keep the original data 
   });
   await expect(page.locator("output.status")).toHaveText("Invalid Draftroom file");
   await expect(tab(page, "Page 2")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(damaged);
+  expect(await savedText(page)).toBe(damaged);
 });
 
 test("keyboard page actions skip disabled items and do not trigger canvas shortcuts", async ({

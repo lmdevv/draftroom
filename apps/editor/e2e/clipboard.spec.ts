@@ -1,7 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 
 const source = {
   ...newLayer(LayerId.make("sand"), "Frame", { x: 0, y: 0, width: 320, height: 260 }),
@@ -61,7 +61,7 @@ const outlineOf = (page: Page, id: string | null | undefined) =>
 
 const read = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 async function layers(page: Page) {
   const raw = await saved(page);

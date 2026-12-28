@@ -649,6 +649,9 @@ function Editor() {
 
   useEffect(() => {
     const handlers = {
+      onJoin: () => {
+        session.joinRoom();
+      },
       onRemoteReplica: (
         replica: Parameters<typeof session.applyRemoteReplica>[0],
         notice?: string,
@@ -2465,8 +2468,7 @@ function Editor() {
       return;
     }
 
-    collab.leaveRoom();
-    session.leaveRoom();
+    session.closeRoom();
 
     if (desktopKey === undefined) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -2638,7 +2640,10 @@ function Editor() {
     "set-cover": {
       run: idle(() => {
         if (first === undefined) return;
-        session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
+        session.manageFiles(directory, {
+          ...directory,
+          current: { ...directory.current, cover: first.id },
+        });
       }),
       // Only My files has thumbnails.
       shown: () =>

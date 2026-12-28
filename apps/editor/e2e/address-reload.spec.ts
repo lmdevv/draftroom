@@ -2,6 +2,7 @@ import { Redacted, Schema } from "effect";
 import { fromSheet, LayerId, newLayer, RoomId, type Layer } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { expect, test, type Page } from "@playwright/test";
+import { openFromLibrary } from "./file-library.ts";
 import { inTurn } from "./in-turn.ts";
 import { createE2eDb } from "./collab-fixture.ts";
 
@@ -295,7 +296,9 @@ test.describe("shared files", () => {
       ...more,
     }).toString();
 
-  test("after leaving a room, a reload opens the local file and keeps it", async ({ page }) => {
+  test("after leaving a room, a reload opens the file made from it, and the earlier file is kept", async ({
+    page,
+  }) => {
     const room = await createRoom("Room", [box("shared")]);
     await page.goto("/");
     await openFile(page, "My work", [box("mine")]);
@@ -308,7 +311,9 @@ test.describe("shared files", () => {
     await page.getByTestId("leave-room-button").click();
     await row(page, "shared").click();
     await settle(page);
-    expect(await address(page)).toEqual({});
+    const left = await address(page);
+    expect(left).toMatchObject({ node: "shared" });
+    expect(left).not.toHaveProperty("room");
 
     const visits = [
       () => page.reload(),
@@ -320,9 +325,12 @@ test.describe("shared files", () => {
 
     await inTurn(visits, async (visit) => {
       await visit();
-      await expect(row(page, "mine")).toBeVisible();
-      await expect(page.getByLabel("Document name")).toHaveValue("My work");
+      await expect(row(page, "shared")).toBeVisible();
+      await expect(page.getByLabel("Document name")).toHaveValue("Room");
     });
+    await openFromLibrary(page, "My work");
+    await expect(row(page, "mine")).toBeVisible();
+    await expect(row(page, "shared")).toHaveCount(0);
   });
 
   for (const kind of ["share", "layer"] as const)
@@ -391,7 +399,7 @@ test.describe("shared files", () => {
     await page.getByTestId("leave-room-button").click();
     await row(page, "other").click();
     await settle(page);
-    expect(await address(page)).toEqual({});
+    expect(await address(page)).not.toHaveProperty("room");
 
     await paste(page, joined);
     await settle(page);

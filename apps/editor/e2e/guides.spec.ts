@@ -3,6 +3,7 @@ import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroo
 import { Effect } from "effect";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const buoy = {
   ...newLayer(LayerId.make("buoy"), "Rectangle", { x: 0, y: 0, width: 80, height: 80 }),
@@ -44,7 +45,7 @@ async function open(page: Page, layers: Sheet["layers"] = [buoy, marker]) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing Buoys file");
 

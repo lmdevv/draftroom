@@ -64,6 +64,46 @@ export const Folders = Schema.Array(Folder).check(Schema.makeFilter(validFolders
 
 const isFolders = Schema.is(Folders);
 
+/** Whether following the parents of `id` comes back to a folder that was already passed. */
+function inCycle(parents: ReadonlyMap<FolderId, FolderId | null>, id: FolderId): boolean {
+  const passed = new Set<FolderId>();
+  let cursor: FolderId | null = id;
+
+  while (cursor !== null) {
+    if (passed.has(cursor)) return true;
+    passed.add(cursor);
+    cursor = parents.get(cursor) ?? null;
+  }
+
+  return false;
+}
+
+/**
+ * Make one valid collection of the folders that several tabs changed on their own. A folder without
+ * a reachable parent goes to the top, and the later one of two equal names gets a number.
+ */
+export function repairFolders(folders: readonly Folder[]): readonly Folder[] {
+  if (validFolders(folders)) return folders;
+  const parents = new Map(folders.map((folder) => [folder.id, folder.parent]));
+
+  for (const { id, parent } of folders) {
+    if (parent !== null && (!parents.has(parent) || inCycle(parents, id))) parents.set(id, null);
+  }
+
+  const taken = new Set<string>();
+
+  return folders.map((folder) => {
+    const parent = parents.get(folder.id) ?? null;
+    let { name } = folder;
+
+    for (let copy = 2; taken.has((parent ?? "") + "/" + name.toLowerCase()); copy += 1)
+      name = folder.name + " " + String(copy);
+    taken.add((parent ?? "") + "/" + name.toLowerCase());
+
+    return { ...folder, name, parent };
+  });
+}
+
 /** Resolve breadcrumb folders from outermost root down to `id`, returning `[]` for root or unknown IDs. */
 export function folderPath(folders: readonly Folder[], id: FolderId | null): readonly Folder[] {
   if (id === null) return [];

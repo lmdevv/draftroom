@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { activePage, readDesign, type DesignFile, type Layer } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 /** The three sliders of the color picker by their accessible names. */
 export type PickerSlider = "Saturation and brightness" | "Hue" | "Opacity";
@@ -42,7 +43,7 @@ export async function openDesign(page: Page, design: DesignFile) {
 
 /** The document as the browser saved it. */
 export async function savedDesign(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 
