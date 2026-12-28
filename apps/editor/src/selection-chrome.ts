@@ -20,8 +20,6 @@ export type SelectionChromeController = {
   readonly subscribe: (listener: () => void) => () => void;
   readonly hideTemporarily: () => void;
   readonly revealOnPointerMove: (x: number, y: number) => void;
-  readonly hold: (key: string) => void;
-  readonly release: (key: string) => void;
 };
 
 /**
@@ -33,67 +31,40 @@ export function createSelectionChrome(
   durationMs: number = SELECTION_CHROME_HIDE_MS,
 ): SelectionChromeController {
   const listeners = new Set<() => void>();
-  const holds = new Set<string>();
-  let timed = false;
+  let hidden = false;
   let cancelTimer: (() => void) | null = null;
   let lastPointer: { readonly x: number; readonly y: number } | null = null;
-
-  function isHidden(): boolean {
-    return timed || holds.size > 0;
-  }
 
   function emit() {
     for (const listener of listeners) listener();
   }
 
   function clearTimer() {
-    if (cancelTimer === null) return;
-    cancelTimer();
+    cancelTimer?.();
     cancelTimer = null;
   }
 
-  function hideTemporarily() {
-    const before = isHidden();
+  function show() {
+    if (!hidden) return;
     clearTimer();
-    timed = true;
+    hidden = false;
+    emit();
+  }
 
-    cancelTimer = clock.schedule(() => {
-      cancelTimer = null;
+  function hideTemporarily() {
+    clearTimer();
+    cancelTimer = clock.schedule(show, durationMs);
 
-      if (!timed) return;
-      const was = isHidden();
-      timed = false;
-
-      if (was !== isHidden()) emit();
-    }, durationMs);
-
-    if (before !== isHidden()) emit();
+    if (hidden) return;
+    hidden = true;
+    emit();
   }
 
   function revealOnPointerMove(x: number, y: number) {
     const moved = lastPointer === null || lastPointer.x !== x || lastPointer.y !== y;
     lastPointer = { x, y };
 
-    if (!moved || !timed) return;
-    const before = isHidden();
-    clearTimer();
-    timed = false;
-
-    if (before !== isHidden()) emit();
-  }
-
-  function hold(key: string) {
-    const before = isHidden();
-    holds.add(key);
-
-    if (before !== isHidden()) emit();
-  }
-
-  function release(key: string) {
-    const before = isHidden();
-    holds.delete(key);
-
-    if (before !== isHidden()) emit();
+    if (moved) show();
   }
 
   function subscribe(listener: () => void): () => void {
@@ -105,12 +76,10 @@ export function createSelectionChrome(
   }
 
   return {
-    hidden: isHidden,
+    hidden: () => hidden,
     subscribe,
     hideTemporarily,
     revealOnPointerMove,
-    hold,
-    release,
   };
 }
 

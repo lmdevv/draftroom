@@ -734,7 +734,8 @@ export function Canvas({
 
   useEffect(() => {
     function reveal(event: globalThis.PointerEvent) {
-      selectionChrome.revealOnPointerMove(event.clientX, event.clientY);
+      // A drag in the color picker changes a color, and the outlines would cover it.
+      if (event.buttons === 0) selectionChrome.revealOnPointerMove(event.clientX, event.clientY);
     }
 
     window.addEventListener("pointermove", reveal, { passive: true });
@@ -829,6 +830,7 @@ export function Canvas({
     if (
       readOnly ||
       picker !== null ||
+      event.defaultPrevented ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(

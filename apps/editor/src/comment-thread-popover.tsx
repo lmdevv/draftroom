@@ -35,7 +35,7 @@ import {
 } from "@draftroom/core";
 import { useCommentAttachmentUrl } from "./comment-attachments.ts";
 import { readCommentImageFile } from "./comment-geometry.ts";
-import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
+import { useEnterKey, useFloatingWindow } from "./floating-window.ts";
 import type { MenuAnchor } from "./menu.tsx";
 
 function LazyAttachmentThumb({
@@ -209,6 +209,7 @@ export function CommentThreadPopover({
   });
 
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
   const replyFileRef = useRef<HTMLInputElement>(null);
   const canChangeStatus = canComment && (role === "editor" || role === "admin");
 
@@ -227,23 +228,6 @@ export function CommentThreadPopover({
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
-
-        return;
-      }
-
-      if (
-        event.key === "Enter" &&
-        !event.repeat &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        !threadMenuOpen &&
-        pickerFor === null &&
-        !needsEnterKey(event.target)
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
       }
     }
 
@@ -252,11 +236,23 @@ export function CommentThreadPopover({
     return () => {
       window.removeEventListener("keydown", handleKey);
     };
-  }, [onClose, pickerFor, suppressEscape, threadMenuOpen]);
+  }, [onClose, suppressEscape]);
+
+  const edited = thread.messages.find((message) => message.id === editingId);
+  const editChanged = edited !== undefined && edited.body !== editDraft;
+
+  // Enter closes the window. With a draft it leads back to the text.
+  useEnterKey(
+    () => {
+      if (editChanged) editInputRef.current?.focus();
+      else if (replyBody !== "" || replyAttachments.length > 0) replyInputRef.current?.focus();
+      else onClose();
+    },
+    !suppressEscape && !threadMenuOpen && pickerFor === null,
+  );
 
   const handleRemoved = useEffectEvent(() => {
-    const edited = thread.messages.find((message) => message.id === editingId);
-    const typed = edited === undefined || edited.body === editDraft ? [] : [editDraft];
+    const typed = editChanged ? [editDraft] : [];
 
     if (replyBody.trim().length > 0) typed.push(replyBody);
     onRemoved(thread.id, typed.join("\n\n"));
@@ -451,6 +447,7 @@ export function CommentThreadPopover({
               {editingId === msg.id ? (
                 <div className="comment-edit-form">
                   <textarea
+                    ref={editInputRef}
                     className="comment-textarea"
                     aria-label="Edit comment message"
                     maxLength={MAX_COMMENT_BODY_LENGTH}

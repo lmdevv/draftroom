@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import {
   collectSelectionColors,
   ownFillUse,
@@ -10,6 +10,7 @@ import {
   type ColorToken,
   type Layer,
   type LayerId,
+  type Patch,
   type SelectionColorEntry,
 } from "@draftroom/core";
 import { ColorSwatchButton, useOpenColor } from "./color-swatch.tsx";
@@ -33,6 +34,12 @@ function parseOpacityPercent(raw: string): number | undefined {
   if (!Number.isFinite(value)) return undefined;
 
   return Math.max(0, Math.min(100, value));
+}
+
+/** Change the colors, without outlines over them for a moment. */
+function recolored(edits: ReadonlyMap<LayerId, Patch>, mergeKey?: string) {
+  dispatchEdits(edits, mergeKey);
+  selectionChrome.hideTemporarily();
 }
 
 /** The uses that the open picker edits, and the name of their row. */
@@ -60,15 +67,6 @@ export function SelectionColorsControls({
 }): ReactElement | null {
   const openId = useOpenColor();
   const [held, setHeld] = useState<HeldColor | null>(null);
-  const pickerActive = openId !== null && openId.startsWith("selection-color:");
-
-  useEffect(() => {
-    if (!pickerActive) return undefined;
-    selectionChrome.hold("selection-colors");
-
-    return () => selectionChrome.release("selection-colors");
-  }, [pickerActive]);
-
   const hasChildren = roots.some((layer) => (scene.children.get(layer.id)?.length ?? 0) > 0);
 
   if (roots.length <= 1 && !hasChildren) return null;
@@ -101,10 +99,12 @@ export function SelectionColorsControls({
       label,
       value: entry.color,
       onPreview: ({ color }) => {
-        if (color !== undefined) colorPreview.setLayers(recolor(entry, color));
+        if (color === undefined) return;
+        colorPreview.setLayers(recolor(entry, color));
+        selectionChrome.hideTemporarily();
       },
       onCommit: ({ color }, mergeKey) => {
-        if (color !== undefined) dispatchEdits(recolor(entry, color), mergeKey);
+        if (color !== undefined) recolored(recolor(entry, color), mergeKey);
       },
       capture: () =>
         new Map(
@@ -128,7 +128,7 @@ export function SelectionColorsControls({
           if (fillToken !== undefined) edits.set(layerId, { ...patch, fillToken });
         }
 
-        dispatchEdits(edits);
+        recolored(edits);
       },
     };
   }
@@ -182,8 +182,7 @@ export function SelectionColorsControls({
                       parsed !== undefined &&
                       parsed.toLowerCase() !== entry.color.toLowerCase()
                     ) {
-                      dispatchEdits(recolor(entry, parsed));
-                      selectionChrome.hideTemporarily();
+                      recolored(recolor(entry, parsed));
                     } else {
                       event.currentTarget.value = display;
                     }
@@ -225,10 +224,9 @@ export function SelectionColorsControls({
                     const parsed = parseOpacityPercent(event.currentTarget.value);
 
                     if (parsed !== undefined && parsed !== opacityPercent) {
-                      dispatchEdits(
+                      recolored(
                         replaceSelectionColorOpacity(scope, entry.color, parsed / 100, entry.uses),
                       );
-                      selectionChrome.hideTemporarily();
                     } else {
                       event.currentTarget.value = shownOpacity;
                     }

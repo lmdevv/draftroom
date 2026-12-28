@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Copy, Trash2, X } from "lucide-react";
-import { Predicate, Schema } from "effect";
+import { Equal, Predicate, Schema } from "effect";
 import {
   ColorTokenId,
   isLineHeight,
@@ -673,7 +673,9 @@ export function ThemeTokenPopover({
       if (needsEnterKey(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
-      saveAndClose();
+      // Only a window without any input closes unsaved.
+      flushFocusedInput();
+      saveAndClose({ dismissEmpty: Equal.equals(draftRef.current, initialDraft) });
     }
   });
 

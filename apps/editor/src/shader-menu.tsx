@@ -117,7 +117,9 @@ export function ShaderMenu({
           if (only !== undefined && kinds.length === 1) onSelect(only);
         } else if (!event.repeat && !needsEnterKey(target)) {
           event.preventDefault();
-          leave();
+
+          if (query === "") leave();
+          else searchRef.current?.focus();
         }
 
         break;

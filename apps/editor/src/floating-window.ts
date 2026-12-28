@@ -69,9 +69,41 @@ export function needsEnterKey(target: EventTarget | null): boolean {
   return target.closest(enterRoles) !== null;
 }
 
+/** Run something for a plain Enter that no field, button or menu takes, before the canvas gets it. */
+export function useEnterKey(press: () => void, enabled = true) {
+  const handle = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !enabled ||
+      event.key !== "Enter" ||
+      event.repeat ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.isComposing ||
+      needsEnterKey(event.target)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    press();
+  });
+
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => handle(event);
+    window.addEventListener("keydown", listen, true);
+
+    return () => window.removeEventListener("keydown", listen, true);
+  }, []);
+}
+
 /** Whether a pointer event inside a floating window title bar hit an interactive control. */
 function isInteractiveHandleTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(handleControls) !== null;
+}
+
+/** The focus stays where it was, so that a person can go on typing. */
+function keepFocus(event: ReactMouseEvent<HTMLElement>) {
+  if (!isInteractiveHandleTarget(event.target)) event.preventDefault();
 }
 
 type DragState = {
@@ -163,7 +195,6 @@ export function useFloatingWindow({
     event.preventDefault();
     event.stopPropagation();
 
-    if (panel.hasAttribute("tabindex") || panel.tabIndex >= 0) panel.focus({ preventScroll: true });
     const rect = panel.getBoundingClientRect();
 
     dragRef.current = {
@@ -218,6 +249,7 @@ export function useFloatingWindow({
     style,
     dragging,
     handleProps: {
+      onMouseDown: keepFocus,
       onPointerDown,
       onPointerMove,
       onPointerUp: endDrag,

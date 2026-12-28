@@ -8,7 +8,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { readCommentImageFile } from "./comment-geometry.ts";
-import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
+import { useEnterKey, useFloatingWindow } from "./floating-window.ts";
 
 type ComposerProps = {
   readonly anchor: CommentAnchor;
@@ -59,30 +59,13 @@ export function CommentComposer({
     textareaRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    function handleKey(event: KeyboardEvent) {
-      if (
-        event.key !== "Enter" ||
-        event.repeat ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        needsEnterKey(event.target)
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
-    }
-
-    window.addEventListener("keydown", handleKey);
-
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onCancel]);
-
   const canSubmit = body.trim().length > 0 || attachments.length > 0;
+
+  // Enter closes an empty window. With a draft it leads back to the text.
+  useEnterKey(() => {
+    if (body === "" && attachments.length === 0) onCancel();
+    else textareaRef.current?.focus();
+  });
 
   async function addFiles(files: readonly File[]) {
     setError(null);

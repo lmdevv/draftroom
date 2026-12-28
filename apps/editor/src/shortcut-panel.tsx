@@ -27,12 +27,13 @@ export function ShortcutPanel({ close }: { readonly close: () => void }) {
 
     const closesOnEnter =
       event.key === "Enter" &&
+      query === "" &&
       !event.repeat &&
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
       !event.isComposing &&
-      !needsEnterKey(event.target);
+      (event.target === search.current || !needsEnterKey(event.target));
 
     if (event.key !== "Escape" && !toggles && !closesOnEnter) return;
     event.preventDefault();

@@ -76,17 +76,20 @@ describe("selectionChrome", () => {
     expect(chrome.hidden()).toBe(false);
   });
 
-  it("stays hidden across pointer movement while held for Selection colors", () => {
-    const { clock } = fakeClock();
+  it("comes back after the last of several changes", () => {
+    const { clock, advance } = fakeClock();
     const chrome = createSelectionChrome(clock, 650);
 
-    chrome.hold("selection-colors");
-    expect(chrome.hidden()).toBe(true);
+    for (let change = 0; change < 5; change++) {
+      chrome.hideTemporarily();
+      advance(500);
+      expect(chrome.hidden()).toBe(true);
+    }
 
-    chrome.revealOnPointerMove(250, 300);
-    expect(chrome.hidden()).toBe(true);
-
-    chrome.release("selection-colors");
+    advance(150);
     expect(chrome.hidden()).toBe(false);
+
+    chrome.hideTemporarily();
+    expect(chrome.hidden()).toBe(true);
   });
 });
