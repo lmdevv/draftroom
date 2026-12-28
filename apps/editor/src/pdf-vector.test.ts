@@ -1,6 +1,5 @@
-import { LayerId, LocalFamily, newLayer, type Layer } from "@draftroom/core";
+import { LayerId, newLayer, type Layer } from "@draftroom/core";
 import { describe, expect, it } from "vitest";
-import { FontId } from "./desktop-protocol.ts";
 import { indexScene } from "./geometry.ts";
 import {
   backdropWarningText,
@@ -50,19 +49,12 @@ describe("vector PDF quality and print CSS", () => {
     expect(hasTransparentPixel(transparent)).toBe(true);
   });
 
-  it("emits exact CSS @page sizing, print-color-adjust and local @font-face rules", () => {
-    const fontId = FontId.make("00000000-0000-4000-8000-000000000001");
-
-    const css = printPageStyles(240, 144, [
-      { id: fontId, family: LocalFamily.make("local:Mill Type"), weight: 700, italic: true },
-    ]);
+  it("emits exact CSS @page sizing and print-color-adjust", () => {
+    const css = printPageStyles(240, 144);
 
     expect(css).toContain("@page { size: 240px 144px; margin: 0; }");
     expect(css).toContain("width: 240px; height: 144px; overflow: hidden;");
     expect(css).toContain("-webkit-print-color-adjust: exact; print-color-adjust: exact;");
-    expect(css).toContain('font-family: "local:Mill Type"');
-    expect(css).toContain("font-style: italic; font-weight: 700;");
-    expect(css).toContain('url("/fonts/00000000-0000-4000-8000-000000000001")');
   });
 
   it("scales pixel blur radii in backdrop-filter CSS while leaving percentage and angle filters intact", () => {

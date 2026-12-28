@@ -16,7 +16,11 @@ import {
 } from "@draftroom/core";
 import { loadGoogleFontCatalog, lookupGoogleFont } from "./google-fonts-catalog.ts";
 import { googleFontCache } from "./google-fonts-cache.ts";
-import { getGoogleFontsSnapshot, subscribeGoogleFonts } from "./google-fonts-loader.ts";
+import {
+  drawnGoogleFace,
+  getGoogleFontsSnapshot,
+  subscribeGoogleFonts,
+} from "./google-fonts-loader.ts";
 import {
   isUserOpenTypeFeature,
   parseFontTables,
@@ -31,6 +35,8 @@ export type InspectorAxis = {
   readonly min: number;
   readonly max: number;
   readonly defaultValue: number;
+  /** The font on the page has this axis, so its two ends really look different. */
+  readonly drawn: boolean;
 };
 
 /** Variable axes, weight range and OpenType features discovered from the active font file. */
@@ -100,12 +106,11 @@ async function parseBundledFont(
 }
 
 async function parseGoogleFaceBytes(
+  bytes: Uint8Array | undefined,
   family: string,
   style: "normal" | "italic",
   version: number,
 ): Promise<ParsedFontTables | undefined> {
-  const bytes = googleFontCache.cachedFaceBytes(family, style);
-
   if (bytes === undefined) return undefined;
 
   const key =
@@ -168,6 +173,7 @@ export function useFontCapabilities(
             min: axis.min,
             max: axis.max,
             defaultValue: axis.defaultValue,
+            drawn: true,
           });
         }
 
@@ -183,9 +189,16 @@ export function useFontCapabilities(
       if (isGoogleFamily(family)) {
         const bare = googleFamilyName(family);
 
+        const face = drawnGoogleFace(bare, style);
+
         const [catalog, tables] = await Promise.all([
           Effect.runPromise(loadGoogleFontCatalog.pipe(Effect.orElseSucceed(() => undefined))),
-          parseGoogleFaceBytes(bare, style, store.version),
+          parseGoogleFaceBytes(
+            face ?? googleFontCache.cachedFaceBytes(bare, style),
+            bare,
+            style,
+            store.version,
+          ),
         ]);
 
         if (cancelled) return;
@@ -214,6 +227,7 @@ export function useFontCapabilities(
               min: axis.min,
               max: axis.max,
               defaultValue: axis.defaultValue,
+              drawn: face !== undefined,
             });
           }
         }
@@ -236,6 +250,7 @@ export function useFontCapabilities(
               min: axis.min,
               max: axis.max,
               defaultValue: axis.defaultValue,
+              drawn: false,
             });
           }
         }

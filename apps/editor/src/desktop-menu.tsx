@@ -1,6 +1,8 @@
+import { useMemo } from "react";
 import { type DesignFile } from "@draftroom/core";
 import type { useDesktop } from "./desktop-bridge.ts";
 import type { DesktopCommand } from "./desktop-protocol.ts";
+import { missingLocalFonts } from "./local-faces.ts";
 import "./desktop.css";
 
 type Desktop = NonNullable<ReturnType<typeof useDesktop>>;
@@ -20,17 +22,10 @@ const menuCommands: readonly (typeof DesktopCommand.Type)[] = [
 
 /** Chromium supplies the platform popup, keyboard navigation and native focus behavior. */
 export function DesktopMenu({ desktop, design }: { desktop: Desktop; design: DesignFile }) {
-  const available = new Set<string>(desktop.families);
-  const missing = new Set<string>();
-
-  for (const page of design.pages) {
-    for (const layer of page.layers) {
-      const family = layer.typography?.family;
-
-      if (family?.startsWith("local:") === true && !available.has(family))
-        missing.add(family.slice(6));
-    }
-  }
+  const missing = useMemo(
+    () => (desktop.fontsPending ? [] : missingLocalFonts(design.pages, desktop.families)),
+    [design.pages, desktop.families, desktop.fontsPending],
+  );
 
   return (
     <>
@@ -76,8 +71,17 @@ export function DesktopMenu({ desktop, design }: { desktop: Desktop; design: Des
             <button onClick={desktop.keep}>Keep mine</button>
           </div>
         )}
-        {missing.size > 0 && (
-          <output>Missing font · {[...missing].join(", ")}. Using sans-serif.</output>
+        {missing.length > 0 && (
+          <div>
+            <output>Missing font · {missing.join(", ")}. Using sans-serif.</output>
+            <button
+              onClick={() => {
+                void desktop.refreshFonts();
+              }}
+            >
+              Reload fonts
+            </button>
+          </div>
         )}
       </div>
     </>

@@ -600,7 +600,7 @@ function revise(item: Page, update: Pick<typeof PageUpdate.Type, "name" | "icon"
   return next;
 }
 
-class InvalidPageEdit extends Schema.TaggedError<
+export class InvalidPageEdit extends Schema.TaggedError<
   InvalidPageEdit,
   { readonly brand: unique symbol }
 >()("InvalidPageEdit", { reason: Schema.String }) {}

@@ -86,12 +86,13 @@ export const exportLayer = Effect.fn("layer.export")(function* (
 
   switch (options.format) {
     case "svg": {
-      const { svg: source, missingFonts } = yield* exportSvg(scene, layer);
+      const { svg: source, missingFonts, embeddedFonts } = yield* exportSvg(scene, layer);
 
       return {
         name: outputName,
         blob: new Blob([source], { type: "image/svg+xml;charset=utf-8" }),
         missingFonts,
+        embeddedFonts,
       };
     }
 
@@ -108,12 +109,13 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     }
 
     case "html": {
-      const { html, missingFonts } = yield* exportHtml(scene, layer);
+      const { html, missingFonts, embeddedFonts } = yield* exportHtml(scene, layer);
 
       return {
         name: outputName,
         blob: new Blob([html], { type: "text/html;charset=utf-8" }),
         missingFonts,
+        embeddedFonts,
       };
     }
 
