@@ -152,10 +152,24 @@ test("hundreds of thousands of hidden elements do not hold up a copy", async () 
   expect(milliseconds).toBeLessThan(12_000);
 });
 
-test("says that a PDF stays on the page", async () => {
-  await open('<embed type="application/pdf" src="about:blank" width="400" height="400">');
-  expect((await copySnapshot(browser, page, "Full page")).note).toContain("PDF");
-});
+const pdf =
+  "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj " +
+  "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj trailer<</Root 1 0 R>>";
+
+for (const [place, body, contentType] of [
+  ["a tab", pdf, "application/pdf"],
+  [
+    "a page",
+    '<embed type="application/pdf" src="about:blank" width="400" height="400">',
+    "text/html",
+  ],
+] as const)
+  test(`says that the PDF in ${place} was not copied`, async () => {
+    await open(body, contentType);
+    expect((await copySnapshot(browser, page, "Full page")).note).toContain(
+      "Not copied: PDF documents",
+    );
+  });
 
 test("a drawing without a page around it gets no picker", async () => {
   await open(
@@ -169,4 +183,30 @@ test("a drawing without a page around it gets no picker", async () => {
 test("a data file can be copied as the browser shows it", async () => {
   await open("<r><a>text</a></r>", "application/xml");
   expect((await copyWithKeys()).text).toContain("text");
+});
+
+test("the message after a copy can be read", async () => {
+  await page.setViewportSize({ width: 1_000, height: 700 });
+  await copySnapshot(browser, page, "Full page");
+  // A part inside of the dark box, where the first line stands.
+  const picture = await page.screenshot({ clip: { x: 780, y: 624, width: 190, height: 20 } });
+
+  const brightest = await page.evaluate(
+    async (data) => {
+      const image = await createImageBitmap(await (await fetch(data)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d");
+      context?.drawImage(image, 0, 0);
+
+      const pixels = context?.getImageData(0, 0, image.width, image.height).data;
+
+      return Array.from(pixels ?? []).reduce(
+        (most, value, index) => (index % 4 === 0 ? Math.max(most, value) : most),
+        0,
+      );
+    },
+    "data:image/png;base64," + picture.toString("base64"),
+  );
+
+  expect(brightest).toBeGreaterThan(200);
 });

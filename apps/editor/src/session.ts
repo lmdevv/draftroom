@@ -1340,13 +1340,15 @@ function withSnapshotOmissions(next: State, { omissions, copied }: SnapshotLosse
   if (next.autosave !== "ready") return next;
 
   const notes = [
+    // The desktop app says nothing about a change that it saves later.
+    ...(next.message === "" ? [] : [next.message]),
     ...(copied === undefined
       ? []
       : [`Copied the first ${String(copied.elements)} of ${String(copied.total)} elements`]),
     ...(omissions.length === 0 ? [] : ["Web snapshot omitted " + omissions.join(", ")]),
   ];
 
-  return { ...next, message: [next.message, ...notes].join(" · ") };
+  return { ...next, message: notes.join(" · ") };
 }
 
 /** A page that cannot be saved would be gone after the next reload. */

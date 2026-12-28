@@ -1953,6 +1953,8 @@ export async function measurePage(
     depth: 1,
   };
 
+  // The browser shows a PDF in a part of its page that no script can look into.
+  if (live && doc.contentType === "application/pdf") omissions.add("PDF documents");
   const title = doc.title.trim().slice(0, maxWebSnapshotTitleChars);
   const pageTitle = title === "" || (live && isPrivateName(title)) ? undefined : title;
   let node: WebSnapshotElementNode;
