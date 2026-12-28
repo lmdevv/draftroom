@@ -15,6 +15,7 @@ import {
   withShaderColorToken,
   type ColorToken,
   type ColorTokenId,
+  type DesignFile,
   type Layer,
   type LayerId,
   type ShaderColorParam,
@@ -57,6 +58,7 @@ import {
 } from "./shader-palette.ts";
 import { onShaderAssetReady, shaderImageError } from "./shader-gl.ts";
 import { ShaderSliderField } from "./shader-slider.tsx";
+import { session } from "./session.ts";
 import "./segments.css";
 import "./shader-controls.css";
 
@@ -269,7 +271,12 @@ function useImageDimensions(
 }
 
 /** The commands of one color row, for every selected shader. */
-function colorEdits(slot: string, updateShaders: UpdateShaders) {
+function colorEdits(
+  slot: string,
+  updateShaders: UpdateShaders,
+  layers: readonly Layer[],
+  index: number,
+) {
   return {
     onCommit: (hex: string) => updateShaders((shader) => withShaderColor(shader, slot, hex)),
     onCommitOpacity: (percent: number) =>
@@ -288,6 +295,23 @@ function colorEdits(slot: string, updateShaders: UpdateShaders) {
             : shader;
 
         return withShaderColorToken(updated, slot, tokenId);
+      }),
+    onCreateToken: (id: ColorTokenId, name: string, rgb: string) =>
+      session.createAndLinkColorToken({
+        id,
+        name,
+        value: rgb,
+        edits: (tokenId) =>
+          layerEdits(layers, (item) => {
+            const fill = orderedFills(item)[index]?.fill;
+
+            if (fill === undefined || !isShaderFill(fill)) return {};
+
+            return paintPatch(item, index, {
+              fill: withShaderColorToken(setShaderColorSlot(fill, slot, rgb), slot, tokenId),
+              fillEnabled: true,
+            });
+          }),
       }),
   };
 }
@@ -329,6 +353,9 @@ function DropperButton({ sample }: { readonly sample: () => void }): ReactElemen
 
 type SectionsProps = {
   readonly editing: ShaderEditing;
+  readonly layers: readonly Layer[];
+  readonly paintIndex: number;
+  readonly design?: DesignFile;
   readonly colorTokens: readonly ColorToken[];
   /** The shaders as they are now, for changes that take a while. */
   readonly seen: () => readonly SeenShader[];
@@ -364,6 +391,9 @@ const withParam = (key: string, value: ShaderParamValue) => (shader: ShaderFill)
 
 function ShaderSections({
   editing,
+  layers,
+  paintIndex,
+  design,
   colorTokens,
   seen,
   standaloneSections,
@@ -776,6 +806,10 @@ function ShaderSections({
     const param = paramsByKey.get(key);
 
     if (param === undefined || param.type !== "color") return null;
+    const boundTokenId = shared(shaders, (item) => item.colorTokens?.[key]);
+
+    const boundTokenMixed =
+      boundTokenId === undefined && shaders.some((item) => item.colorTokens?.[key] !== undefined);
 
     return (
       <ShaderColorRow
@@ -787,9 +821,11 @@ function ShaderSections({
 
           return Predicate.isString(raw) ? raw : param.default;
         })}
-        boundTokenId={shared(shaders, (item) => item.colorTokens?.[key])}
+        boundTokenId={boundTokenId}
+        boundTokenMixed={boundTokenMixed}
         colorTokens={colorTokens}
-        {...colorEdits(key, updateShaders)}
+        {...(design !== undefined && { design })}
+        {...colorEdits(key, updateShaders, layers, paintIndex)}
       />
     );
   }
@@ -871,8 +907,13 @@ function ShaderSections({
                       target={listTarget(slot, "Shader color " + number)}
                       value={value}
                       boundTokenId={boundTokenId}
+                      boundTokenMixed={
+                        boundTokenId === undefined &&
+                        shaders.some((item) => item.colorTokens?.[slot] !== undefined)
+                      }
                       colorTokens={colorTokens}
-                      {...colorEdits(slot, updateShaders)}
+                      {...(design !== undefined && { design })}
+                      {...colorEdits(slot, updateShaders, layers, paintIndex)}
                       onMoveUp={() =>
                         updateShaders((shader) => reorderShaderColors(shader, realIdx, realIdx + 1))
                       }
@@ -993,8 +1034,13 @@ function ShaderSections({
             )}
             value={value}
             boundTokenId={boundTokenId}
+            boundTokenMixed={
+              boundTokenId === undefined &&
+              shaders.some((item) => item.colorTokens?.[colorParam.key] !== undefined)
+            }
             colorTokens={colorTokens}
-            {...colorEdits(colorParam.key, updateShaders)}
+            {...(design !== undefined && { design })}
+            {...colorEdits(colorParam.key, updateShaders, layers, paintIndex)}
           />
         ) : null}
         {section.last === undefined ? null : renderColorParam(section.last)}
@@ -1241,6 +1287,7 @@ type ShaderInspectorProps = {
   readonly text: boolean;
   readonly fillEnabled: boolean | undefined;
   readonly fillOpacity: number | undefined;
+  readonly design?: DesignFile;
   readonly colorTokens: readonly ColorToken[];
   readonly fillChoices: readonly Choice<string>[];
   readonly onChangeFillType: (kind: string) => void;
@@ -1298,6 +1345,7 @@ export function ShaderInspector({
   text,
   fillEnabled,
   fillOpacity,
+  design,
   colorTokens,
   fillChoices,
   onChangeFillType,
@@ -1359,6 +1407,9 @@ export function ShaderInspector({
       <ShaderSections
         key={[first.kind, ...surfaces.map((item) => item.id)].join(" ")}
         editing={editing}
+        layers={surfaces}
+        paintIndex={0}
+        {...(design !== undefined && { design })}
         colorTokens={colorTokens}
         seen={() => seenShaders(surfaces, 0)}
         standaloneSections
@@ -1409,8 +1460,13 @@ export function ShaderInspector({
               target={shaderColorTarget(editing, "colorBack", "Shader background")}
               value={backValue}
               boundTokenId={backTokenId}
+              boundTokenMixed={
+                backTokenId === undefined &&
+                shaders.some((item) => item.colorTokens?.colorBack !== undefined)
+              }
               colorTokens={colorTokens}
-              {...colorEdits("colorBack", updateShaders)}
+              {...(design !== undefined && { design })}
+              {...colorEdits("colorBack", updateShaders, surfaces, 0)}
               {...(!backCleared && {
                 onRemove: () =>
                   updateShaders((shader) => {
@@ -1476,6 +1532,7 @@ export function ShaderControls({
   shader,
   layers,
   index,
+  design,
   colorTokens = emptyColorTokens,
   sample,
 }: {
@@ -1485,6 +1542,7 @@ export function ShaderControls({
   /** The layers that have this shader, and which of their fills it is. */
   readonly layers: readonly Layer[];
   readonly index: number;
+  readonly design?: DesignFile;
   readonly colorTokens?: readonly ColorToken[];
   readonly sample: () => void;
 }): ReactElement {
@@ -1511,6 +1569,9 @@ export function ShaderControls({
       <ShaderSections
         key={[shader.kind, index, ...layers.map((item) => item.id)].join(" ")}
         editing={editing}
+        layers={layers}
+        paintIndex={index}
+        {...(design !== undefined && { design })}
         colorTokens={colorTokens}
         seen={() => seenShaders(layers, index)}
         standaloneSections={false}
@@ -1527,7 +1588,8 @@ export function ShaderControls({
             value={backValue}
             boundTokenId={shader.colorTokens?.colorBack}
             colorTokens={colorTokens}
-            {...colorEdits("colorBack", editing.update)}
+            {...(design !== undefined && { design })}
+            {...colorEdits("colorBack", editing.update, layers, index)}
           />
         </div>
       ) : null}

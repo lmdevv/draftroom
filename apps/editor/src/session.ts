@@ -75,6 +75,8 @@ import {
   importTokens,
   exportTokens,
   type BreakpointCommand,
+  type Color,
+  type ColorTokenId,
   type DesignFile,
   type NumberVariableId,
   type NumberConversionEdit,
@@ -1878,6 +1880,60 @@ export const session = {
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
+  createAndLinkColorToken: (() => {
+    const run = designAction(
+      (
+        design,
+        {
+          id,
+          name,
+          value,
+          edits,
+          pageFill,
+        }: {
+          readonly kind: "define";
+          readonly id: ColorTokenId;
+          readonly name: string;
+          readonly value: Color;
+          readonly edits?: (tokenId: ColorTokenId) => ReadonlyMap<LayerId, Patch>;
+          readonly pageFill?: { readonly pageId: PageId; readonly opacity: number };
+        },
+      ) =>
+        changeColorToken(design, { kind: "define", id, name, value }).pipe(
+          Effect.flatMap((next) => {
+            if (pageFill !== undefined) {
+              return Effect.succeed(
+                changePage(next, {
+                  kind: "fill",
+                  id: pageFill.pageId,
+                  fill: { color: value, colorToken: id, opacity: pageFill.opacity },
+                }),
+              );
+            }
+
+            if (edits === undefined) return Effect.succeed(next);
+            const changes = edits(id);
+
+            if (changes.size === 0) return Effect.succeed(next);
+            const shown = shownLayers(project(next));
+
+            return commit(project(next), { kind: "change", edits: changes }, shown).pipe(
+              Effect.mapError(() => ({ reason: "Could not link the new color token." })),
+              Effect.map((sheet) => withSheet(next, sheet, shown)),
+            );
+          }),
+          Effect.map((next) => reconcileTokens(next, design)),
+        ),
+    );
+
+    return (input: {
+      readonly id: ColorTokenId;
+      readonly name: string;
+      readonly value: Color;
+      readonly edits?: (tokenId: ColorTokenId) => ReadonlyMap<LayerId, Patch>;
+      readonly pageFill?: { readonly pageId: PageId; readonly opacity: number };
+    }) => run({ kind: "define", ...input });
+  })(),
   typographyToken: designAction(changeTypographyToken),
   themeToken: designAction((design, command: ThemeTokenCommand) =>
     changeThemeToken(design, command, shownLayers(project(design))),

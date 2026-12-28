@@ -1606,7 +1606,7 @@ export function Inspector({
   addsFlex,
   removeLayout,
 }: Details) {
-  const { colorTokens, typographyTokens, numberVariables, themeTokens } = design;
+  const { typographyTokens, numberVariables, themeTokens } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
   const rendered = useRenderedLayers(layers, stage);
@@ -1866,7 +1866,7 @@ export function Inspector({
         {css}
         {selection.size === 0 ? (
           <>
-            <PageFillControls page={activePage(design)} />
+            <PageFillControls design={design} />
             <section>
               <label className="canvas-option">
                 <input
@@ -2253,7 +2253,7 @@ export function Inspector({
         <SelectionColorsControls
           scene={scene}
           roots={layers}
-          colorTokens={colorTokens}
+          design={design}
           onSelectLayers={selectLayers}
         />
         {texts.length > 0 ? (

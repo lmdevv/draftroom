@@ -1,9 +1,17 @@
 import { Equal, Struct } from "effect";
 import { useRef, useState } from "react";
 import { AlignHorizontalSpaceAround, ArrowLeftRight, Minus, Plus, RotateCcw } from "lucide-react";
-import { gradientMixOf, gradientReach, type GradientBox, type GradientMix } from "@draftroom/core";
-import type { ColorPanelChange } from "./color-panel-target.ts";
+import {
+  gradientMixOf,
+  gradientReach,
+  type ColorTokenId,
+  type DesignFile,
+  type GradientBox,
+  type GradientMix,
+} from "@draftroom/core";
+import type { ColorPanelChange, ColorPanelTokenTarget } from "./color-panel-target.ts";
 import { ColorPicker } from "./color-picker.tsx";
+import { ColorTokenControl } from "./color-token-control.tsx";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import {
   addStop,
@@ -54,16 +62,24 @@ const MIDPOINT_SNAP_PX = 2;
 /** Commit each stop, midpoint, mixing, or direction change in one history entry. */
 export function GradientControls({
   slot,
+  design,
   change,
   preview,
+  onCreateStopToken,
   gradient,
   size,
 }: {
   /** The fill that holds the gradient, for the color picker. */
   slot: { readonly id: string; readonly others: unknown };
+  readonly design: DesignFile;
   /** Layers with the same gradient can differ in size, so each one gets its own result. */
   change: (paint: (size: GradientBox) => Gradient, mergeKey?: string) => void;
   preview?: (paint: (size: GradientBox) => Gradient) => void;
+  readonly onCreateStopToken: (
+    stopIndex: number,
+    id: ColorTokenId,
+    name: string,
+  ) => string | undefined;
   gradient: Gradient;
   size: GradientBox;
 }) {
@@ -84,8 +100,9 @@ export function GradientControls({
 
   function edit(
     index: number,
-    patch: Partial<Pick<ColorStop, "color" | "opacity" | "position">>,
+    patch: Partial<Pick<ColorStop, "color" | "colorToken" | "opacity" | "position">>,
     mergeKey?: string,
+    detachToken = false,
   ) {
     if (patch.position !== undefined) {
       setStops(moveStopPosition(stops, index, patch.position), mergeKey);
@@ -94,14 +111,29 @@ export function GradientControls({
     }
 
     setStops(
-      stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop)),
+      stops.map((stop, i) => {
+        if (i !== index) return stop;
+
+        const base =
+          detachToken || (patch.color !== undefined && patch.colorToken === undefined)
+            ? Struct.omit(stop, ["colorToken"])
+            : stop;
+
+        return { ...base, ...patch };
+      }),
       mergeKey,
     );
   }
 
   function previewStop(index: number, patch: ColorPanelChange) {
     if (preview === undefined) return;
-    const nextStops = stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
+
+    const nextStops = stops.map((stop, i) =>
+      i === index
+        ? { ...(patch.color !== undefined ? Struct.omit(stop, ["colorToken"]) : stop), ...patch }
+        : stop,
+    );
+
     preview(() => ({ ...gradient, stops: nextStops }));
   }
 
@@ -422,23 +454,36 @@ export function GradientControls({
       {stops.map((stop, i) => {
         const name = "Stop " + String(i + 1);
 
+        const stopTokenTarget: ColorPanelTokenTarget = {
+          label: name + " token",
+          binding: stop.colorToken,
+          tokens: design.colorTokens ?? [],
+          onSelect: (tokenId, resolved) => edit(i, { color: resolved, colorToken: tokenId }),
+          onDetach: () => edit(i, {}, undefined, true),
+          onCreate: (id, tokenName) => onCreateStopToken(i, id, tokenName),
+        };
+
         return (
           <div className="stop-row" key={i}>
-            <ColorPicker
-              label={name}
-              value={stop.color}
-              panel={{
-                id: slot.id + ":stop:" + String(i),
-                opacity: stop.opacity,
-                place: {
-                  others: [slot.others, stops.toSpliced(i, 1)],
-                  settings: Struct.omit(stop, ["color", "opacity"]),
-                },
-                onPreview: (next) => previewStop(i, next),
-                onCommit: (next, mergeKey) => edit(i, next, mergeKey),
-              }}
-              onCommit={(color) => edit(i, { color })}
-            />
+            <div className="color-token-row">
+              <ColorPicker
+                label={name}
+                value={stop.color}
+                panel={{
+                  id: slot.id + ":stop:" + String(i),
+                  opacity: stop.opacity,
+                  place: {
+                    others: [slot.others, stops.toSpliced(i, 1)],
+                    settings: Struct.omit(stop, ["color", "colorToken", "opacity"]),
+                  },
+                  onPreview: (next) => previewStop(i, next),
+                  onCommit: (next, mergeKey) => edit(i, next, mergeKey),
+                  token: stopTokenTarget,
+                }}
+                onCommit={(color) => edit(i, { color })}
+              />
+              <ColorTokenControl {...stopTokenTarget} value={stop.color} design={design} />
+            </div>
             <NumberField
               label={name + " position"}
               caption="%"

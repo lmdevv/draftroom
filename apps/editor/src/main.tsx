@@ -3673,6 +3673,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
+          design={design}
           doc={sheet}
           tool={
             viewer

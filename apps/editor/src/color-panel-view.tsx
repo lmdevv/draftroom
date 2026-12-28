@@ -62,6 +62,7 @@ import {
   type ColorPanelTarget,
   type SavedPaints,
 } from "./color-panel-target.ts";
+import { ColorTokenMenu } from "./color-token-menu.tsx";
 import { writeClipboardText } from "./copy-layer.ts";
 import { historyStep } from "./history-keys.ts";
 import { session as editorSession } from "./session.ts";
@@ -1332,6 +1333,11 @@ export function FloatingColorPanel({
               )}
             </div>
           </div>
+          {target.token !== undefined ? (
+            <div className="cp-token-row">
+              <ColorTokenMenu {...target.token} value={paint} compact />
+            </div>
+          ) : null}
         </div>
       </div>
     </dialog>

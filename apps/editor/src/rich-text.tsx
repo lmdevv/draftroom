@@ -1,5 +1,7 @@
 import {
+  activePage,
   applyTextEdit,
+  layerModes,
   readRangePaint,
   sliceTextRuns,
   replaceTextRange,
@@ -12,6 +14,7 @@ import {
   typographyOf,
   validTextRuns,
   verticalAlignCss,
+  type DesignFile,
   type Layer,
   type Patch,
   type Point,
@@ -40,8 +43,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ColorSwatchButton } from "./color-panel.tsx";
-import type { ColorPanelChange } from "./color-panel-target.ts";
+import type { ColorPanelChange, ColorPanelTokenTarget } from "./color-panel-target.ts";
+import { ColorTokenControl } from "./color-token-control.tsx";
 import { historyStep } from "./history-keys.ts";
+import { session } from "./session.ts";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
 import {
@@ -140,9 +145,11 @@ function placesItself(layer: Layer, element: HTMLElement) {
 
 /** Keep all text and formatting changes local until focus leaves both editor and toolbar. */
 export function InlineText({
+  design,
   layer,
   finish,
 }: {
+  design: DesignFile;
   layer: Layer;
   finish: (patch?: Patch) => void;
 }): ReactNode {
@@ -164,11 +171,27 @@ export function InlineText({
 
   const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : undefined;
   const fallbackOpacity = Predicate.isString(layer.fill) ? (layer.fillOpacity ?? 1) : 1;
+  const fallbackToken = Predicate.isString(layer.fill) ? layer.fillToken : undefined;
+  const activeModeId = layerModes(activePage(design).layers, design.themeMode).get(layer.id);
+
+  const activeThemeMode =
+    activeModeId === undefined
+      ? undefined
+      : (design.themeModes ?? []).find((mode) => mode.id === activeModeId);
 
   const renderedRuns =
     previewPaint === null
       ? runs
-      : styleRangePaint(text, runs, start, end, previewPaint, fallbackColor, fallbackOpacity);
+      : styleRangePaint(
+          text,
+          runs,
+          start,
+          end,
+          previewPaint,
+          fallbackColor,
+          fallbackOpacity,
+          fallbackToken,
+        );
 
   const type = typographyOf(layer);
 
@@ -197,7 +220,69 @@ export function InlineText({
     Strikethrough: selected.every((run) => runStyle(run, type).textDecoration === "line-through"),
   };
 
-  const rangePaint = readRangePaint(selected, fallbackColor, fallbackOpacity);
+  const rangePaint = readRangePaint(selected, fallbackColor, fallbackOpacity, fallbackToken);
+
+  const rangeTokenTarget: ColorPanelTokenTarget = {
+    label: "Range color token",
+    binding: rangePaint.colorToken,
+    mixed: rangePaint.colorTokenMixed,
+    tokens: design.colorTokens ?? [],
+    mode: activeThemeMode,
+    onSelect: (tokenId, resolved) => {
+      note("color", end);
+      setDraft((current) => ({
+        text: current.text,
+        runs: styleRangePaint(
+          current.text,
+          current.runs,
+          start,
+          end,
+          { color: resolved, colorToken: tokenId },
+          fallbackColor,
+          fallbackOpacity,
+          fallbackToken,
+        ),
+      }));
+    },
+    onDetach: () => {
+      note("color", end);
+      setDraft((current) => ({
+        text: current.text,
+        runs: styleRangePaint(
+          current.text,
+          current.runs,
+          start,
+          end,
+          { colorToken: null },
+          fallbackColor,
+          fallbackOpacity,
+          fallbackToken,
+        ),
+      }));
+    },
+    onCreate: (id, name) => {
+      const err = session.colorToken({ kind: "define", id, name, value: rangePaint.color });
+
+      if (err !== undefined) return err;
+      note("color", end);
+      setDraft((current) => ({
+        text: current.text,
+        runs: styleRangePaint(
+          current.text,
+          current.runs,
+          start,
+          end,
+          { color: rangePaint.color, colorToken: id },
+          fallbackColor,
+          fallbackOpacity,
+          fallbackToken,
+        ),
+      }));
+
+      return undefined;
+    },
+  };
+
   const key = String(start) + "-" + String(end);
 
   const weightValue =
@@ -348,12 +433,13 @@ export function InlineText({
     input.current?.focus();
   }
 
-  /** The editor continues in its toolbar and in the color picker that the toolbar opens. */
+  /** The editor continues in its toolbar, color token menu, and color picker that the toolbar opens. */
   function continues(target: EventTarget | null) {
     return (
       target === input.current ||
       (target instanceof Node && bar.current?.contains(target) === true) ||
-      (target instanceof Element && target.closest(".color-popover, .eyedropper") !== null)
+      (target instanceof Element &&
+        target.closest(".color-popover, .ct-popover, .eyedropper") !== null)
     );
   }
 
@@ -609,6 +695,7 @@ export function InlineText({
                 label: "Range",
                 value: rangePaint.color,
                 mixed: rangePaint.colorMixed,
+                token: rangeTokenTarget,
                 ...(rangePaint.opacity !== undefined && {
                   opacity: rangePaint.opacity,
                   opacityMixed: rangePaint.opacityMixed,
@@ -647,12 +734,14 @@ export function InlineText({
                       next,
                       fallbackColor,
                       fallbackOpacity,
+                      fallbackToken,
                     ),
                   }));
                 },
                 onStep: (forward) => step(forward ? "redo" : "undo"),
               }}
             />
+            <ColorTokenControl {...rangeTokenTarget} value={rangePaint.color} compact />
             <form
               onSubmit={(event) => {
                 event.preventDefault();

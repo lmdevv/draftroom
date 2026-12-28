@@ -1,17 +1,18 @@
-import { useContext, useState, type ReactElement } from "react";
-import { ArrowDown, ArrowUp, Link2, Minus } from "lucide-react";
+import { useState, type ReactElement } from "react";
+import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import {
   parseOpaqueCssColor,
-  tokenValue,
   toSrgbHex,
   type ColorToken,
   type ColorTokenId,
+  type DesignFile,
 } from "@draftroom/core";
 import { NumberInput } from "./number-input.tsx";
 import { ColorSwatchButton } from "./color-panel.tsx";
-import type { ColorPanelTarget } from "./color-panel-target.ts";
+import type { ColorPanelTarget, ColorPanelTokenTarget } from "./color-panel-target.ts";
+import { ColorTokenControl } from "./color-token-control.tsx";
+import { session } from "./session.ts";
 import { joinShaderHex, splitShaderHex } from "./shader-hex.ts";
-import { ActiveMode } from "./token-controls.tsx";
 
 type Props = {
   readonly ariaLabel: string;
@@ -19,11 +20,14 @@ type Props = {
   readonly target: ColorPanelTarget;
   readonly value: string | undefined;
   readonly boundTokenId?: ColorTokenId | undefined;
+  readonly boundTokenMixed?: boolean;
   readonly colorTokens: readonly ColorToken[];
+  readonly design?: DesignFile;
   readonly onCommit: (hex: string) => void;
   /** Mixed colors keep their own hue, so the opacity comes without one. */
   readonly onCommitOpacity: (percent: number) => void;
   readonly onBindToken?: (tokenId: ColorTokenId | null, resolvedRgbHex?: string) => void;
+  readonly onCreateToken?: (id: ColorTokenId, name: string, rgb: string) => string | undefined;
   readonly onRemove?: () => void;
   readonly removeLabel?: string;
   readonly removeDisabled?: boolean;
@@ -37,17 +41,20 @@ type Props = {
 
 /**
  * Single shader color row with swatch, uppercase hex input, alpha percentage,
- * color token link menu, optional reorder buttons, and optional remove button.
+ * color token link control, optional reorder buttons, and optional remove button.
  */
 export function ShaderColorRow({
   ariaLabel,
   target,
   value,
   boundTokenId,
+  boundTokenMixed = false,
   colorTokens,
+  design,
   onCommit,
   onCommitOpacity,
   onBindToken,
+  onCreateToken,
   onRemove,
   removeLabel,
   removeDisabled = false,
@@ -58,8 +65,6 @@ export function ShaderColorRow({
   moveUpDisabled = false,
   moveDownDisabled = false,
 }: Props): ReactElement {
-  const mode = useContext(ActiveMode);
-  const [tokenMenuOpen, setTokenMenuOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState<string | null>(null);
 
   const parsed = value === undefined ? undefined : splitShaderHex(value);
@@ -69,6 +74,26 @@ export function ShaderColorRow({
 
   const boundToken =
     boundTokenId === undefined ? undefined : colorTokens.find((token) => token.id === boundTokenId);
+
+  const tokenTarget: ColorPanelTokenTarget | undefined =
+    onBindToken !== undefined
+      ? {
+          label: "Link " + ariaLabel.toLowerCase() + " to color token",
+          binding: boundTokenId,
+          mixed: boundTokenMixed,
+          tokens: colorTokens,
+          hexOnly: true,
+          onSelect: (id, resolved) => onBindToken(id, resolved),
+          onDetach: () => onBindToken(null),
+          onCreate: (id, name) =>
+            onCreateToken !== undefined
+              ? onCreateToken(id, name, rgb)
+              : session.colorToken({ kind: "define", id, name, value: rgb }),
+        }
+      : undefined;
+
+  const panelTarget: ColorPanelTarget =
+    tokenTarget === undefined ? target : { ...target, token: tokenTarget };
 
   function commitHexText(raw: string) {
     const trimmed = raw.trim();
@@ -86,7 +111,7 @@ export function ShaderColorRow({
     <div className="shader-color-entry">
       <div className="shader-color-line">
         <div className="field shader-color-hex">
-          <ColorSwatchButton ariaLabel={ariaLabel} title={value ?? "Mixed"} target={target} />
+          <ColorSwatchButton ariaLabel={ariaLabel} title={value ?? "Mixed"} target={panelTarget} />
           <input
             type="text"
             aria-label={ariaLabel + " hex"}
@@ -126,26 +151,6 @@ export function ShaderColorRow({
           />
           <span className="shader-unit">%</span>
         </div>
-        {onBindToken !== undefined ? (
-          <button
-            type="button"
-            className="fill-toggle shader-token-btn"
-            aria-label={"Link " + ariaLabel.toLowerCase() + " to color token"}
-            aria-expanded={tokenMenuOpen}
-            aria-pressed={boundToken !== undefined}
-            title={
-              boundToken !== undefined
-                ? "Linked to " + boundToken.name
-                : colorTokens.length > 0
-                  ? "Link color token"
-                  : "No color tokens yet"
-            }
-            disabled={colorTokens.length === 0 && boundToken === undefined}
-            onClick={() => setTokenMenuOpen((open) => !open)}
-          >
-            <Link2 aria-hidden="true" />
-          </button>
-        ) : null}
         {onMoveUp !== undefined ? (
           <button
             type="button"
@@ -182,52 +187,15 @@ export function ShaderColorRow({
             <Minus aria-hidden="true" />
           </button>
         ) : null}
+        {tokenTarget !== undefined ? (
+          <ColorTokenControl
+            {...tokenTarget}
+            value={rgb}
+            badgeClassName="shader-token-badge"
+            {...(design !== undefined && { design })}
+          />
+        ) : null}
       </div>
-      {boundToken !== undefined && !tokenMenuOpen ? (
-        <div className="shader-token-badge">
-          <span>{boundToken.name}</span>
-          {onBindToken !== undefined ? (
-            <button type="button" className="shader-token-detach" onClick={() => onBindToken(null)}>
-              Detach
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {tokenMenuOpen && onBindToken !== undefined ? (
-        <div className="shader-token-menu" role="menu" aria-label={ariaLabel + " tokens"}>
-          {boundToken !== undefined ? (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onBindToken(null);
-                setTokenMenuOpen(false);
-              }}
-            >
-              Detach token
-            </button>
-          ) : null}
-          {colorTokens.map((token) => {
-            const resolved = toSrgbHex(tokenValue(token, mode?.id));
-
-            return (
-              <button
-                key={token.id}
-                type="button"
-                role="menuitem"
-                data-active={token.id === boundTokenId ? "true" : undefined}
-                onClick={() => {
-                  onBindToken(token.id, resolved);
-                  setTokenMenuOpen(false);
-                }}
-              >
-                <span className="shader-token-swatch" style={{ backgroundColor: resolved }} />
-                <span>{token.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
     </div>
   );
 }

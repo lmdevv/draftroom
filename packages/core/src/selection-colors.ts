@@ -24,6 +24,8 @@ export type SelectionColorEntry = {
   readonly opacity: number | undefined;
   readonly layerCount: number;
   readonly layerIds: readonly LayerId[];
+  /** Shared token ID when every use in this entry is linked to the same color token. */
+  readonly sharedTokenId?: ColorTokenId;
   readonly tokenIds: readonly ColorTokenId[];
   readonly tokenNames: readonly string[];
   /** Every place that has this color. A place keeps its name when its color changes. */
@@ -472,12 +474,19 @@ function entryOf(color: Color, uses: readonly Use[], held: boolean): SelectionCo
   const tokenIds = uses.flatMap(({ tokenId }) => (tokenId === undefined ? [] : [tokenId]));
   const names = uses.flatMap(({ token }) => (token === undefined ? [] : [token]));
   const layerIds = Array.from(new Set(uses.map(({ layerId }) => layerId)));
+  const firstTokenId = uses[0]?.tokenId;
+
+  const sharedTokenId =
+    firstTokenId !== undefined && uses.every((use) => use.tokenId === firstTokenId)
+      ? firstTokenId
+      : undefined;
 
   return {
     color,
     opacity: sharedOpacity(uses),
     layerCount: layerIds.length,
     layerIds,
+    ...(sharedTokenId !== undefined && { sharedTokenId }),
     tokenIds: Array.from(new Set(tokenIds)),
     tokenNames: Array.from(new Set(names)),
     uses: new Set(uses.map(({ key }) => key)),
