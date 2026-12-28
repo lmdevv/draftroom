@@ -14,6 +14,7 @@ import {
 } from "@draftroom/core";
 import { round } from "@draftroom/page-snapshot";
 import { Equal, Option, Predicate, Schema } from "effect";
+import { flatLine, shadedLine } from "./control-look.ts";
 import { parseRadius } from "./corners.ts";
 import { importBackgrounds } from "./import-backgrounds.ts";
 import { importColor, importStroke } from "./import-paint.ts";
@@ -23,9 +24,6 @@ type SnapshotBorder = { readonly border: Border | undefined; readonly skipped: b
 
 type SnapshotRadius = { readonly radius: Layer["radius"]; readonly supported: boolean };
 
-/** Styles that a browser draws with two shades of one color. */
-const shadedBorders = new Set(["groove", "ridge", "inset", "outset"]);
-
 /** Border of an element, with an edge of its own for every side that differs. */
 export function snapshotBorder(
   style: WebSnapshotStyle,
@@ -33,19 +31,16 @@ export function snapshotBorder(
 ): SnapshotBorder {
   let skipped = false;
 
-  function readEdge(widthRaw: string, styleRaw: string, colorRaw: string): BorderEdge {
-    const kind = styleRaw.trim().toLowerCase();
-    const color = importColor(colorRaw);
+  function readEdge(side: "Top" | "Right" | "Bottom" | "Left"): BorderEdge {
+    const kind = style[`border${side}Style`].trim().toLowerCase();
+    const color = importColor(shadedLine(style[`border${side}Color`], kind, side));
     const paint = color ?? current;
 
     if (kind === "" || kind === "none" || kind === "hidden" || kind === "initial")
       return importStroke(0, paint);
 
-    const pattern = shadedBorders.has(kind)
-      ? "solid"
-      : borderStyles.find((value) => value === kind);
-
-    const size = pixels(widthRaw);
+    const pattern = borderStyles.find((value) => value === flatLine(kind));
+    const size = pixels(style[`border${side}Width`]);
 
     if (!pattern || size === undefined || size < 0) {
       skipped = true;
@@ -59,16 +54,10 @@ export function snapshotBorder(
     return pattern === "solid" ? stroke : { ...stroke, style: pattern };
   }
 
-  const top = readEdge(style.borderTopWidth, style.borderTopStyle, style.borderTopColor);
-  const right = readEdge(style.borderRightWidth, style.borderRightStyle, style.borderRightColor);
-
-  const bottom = readEdge(
-    style.borderBottomWidth,
-    style.borderBottomStyle,
-    style.borderBottomColor,
-  );
-
-  const left = readEdge(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor);
+  const top = readEdge("Top");
+  const right = readEdge("Right");
+  const bottom = readEdge("Bottom");
+  const left = readEdge("Left");
   const sides = [right, bottom, left];
 
   if (top.width === 0 && sides.every((edge) => edge.width === 0))

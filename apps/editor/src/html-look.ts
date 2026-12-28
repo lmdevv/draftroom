@@ -5,10 +5,18 @@ import {
   round,
   type ListNumbers,
 } from "@draftroom/page-snapshot";
+import { controlLook, flatLine, shadedLine } from "./control-look.ts";
 import { isInlineLevel, isLifted } from "./html-clean.ts";
 import type { Drawing } from "./html-drawing.ts";
 import { fillUp, type RowNotes } from "./html-rows.ts";
 import { parseTableStructure } from "./import-inline-flow.ts";
+import {
+  layTable,
+  tableTracks,
+  verticalPlaces,
+  type TableLine,
+  type TablePart,
+} from "./table-grid.ts";
 
 const sides = ["top", "right", "bottom", "left"] as const;
 
@@ -17,14 +25,6 @@ const pixelsOf = (value: string) => Number.parseFloat(value) || 0;
 const px = (value: number) => String(round(value)) + "px";
 
 const isClear = (color: string) => color === "transparent" || /,\s*0\)$/.test(color);
-
-/** Layers have no lines that only look pressed or raised. */
-const flat: ReadonlyMap<string, string> = new Map([
-  ["inset", "solid"],
-  ["outset", "solid"],
-  ["groove", "solid"],
-  ["ridge", "solid"],
-]);
 
 const hasBackground = ({ style }: HTMLElement) =>
   style.backgroundColor !== "" || style.backgroundImage !== "";
@@ -36,49 +36,20 @@ const hasBorder = ({ style }: HTMLElement) =>
       style.getPropertyValue(`border-${side}-width`) !== "",
   );
 
-type Rgb = readonly [number, number, number];
-
-/** Change the strongest part of a color by a third and the others with it. */
-function relight(color: Rgb, by: number): Rgb {
-  const most = Math.max(...color);
-  const wanted = Math.min(255, Math.max(0, most + by * 0.33 * 255));
-  const part = (value: number) => (most === 0 ? wanted : (value * wanted) / most);
-
-  return [part(color[0]), part(color[1]), part(color[2])];
-}
-
-const isNear = (color: Rgb, to: number, reach: number) =>
-  color.reduce((sum, part) => sum + (part - to) ** 2, 0) <= 3 * reach ** 2;
-
-/**
- * Color of the lit or the shaded side of a pressed or raised line, as Chromium mixes it. A nearly
- * black line has nothing darker, so both of its sides are lighter.
- */
-function shade(color: string, dark: boolean): string {
-  const [red = 0, green = 0, blue = 0, alpha = 1] = (color.match(/[\d.]+/g) ?? []).map(Number);
-  const base: Rgb = [red, green, blue];
-  const black = isNear(base, 0, 32);
-  const lighter = black ? relight(base, 1) : base;
-  const lit = isNear(lighter, 255, 20) ? lighter : relight(lighter, 1);
-  const mixed = dark ? (black ? lighter : relight(base, -1)) : lit;
-
-  return `rgba(${mixed.map(Math.round).join(", ")}, ${String(alpha)})`;
-}
+const capital = { top: "Top", right: "Right", bottom: "Bottom", left: "Left" } as const;
 
 function setBorder(
   style: CSSStyleDeclaration,
   side: (typeof sides)[number],
-  { width, line, color }: Pick<Edge, "width" | "line" | "color">,
+  { width, line, color }: TableLine,
 ) {
-  const lit = (side === "top" || side === "left") === (line === "outset");
-  const shown = line === "inset" || line === "outset" ? shade(color, !lit) : color;
   style.setProperty(`border-${side}-width`, px(width));
-  style.setProperty(`border-${side}-style`, width === 0 ? "none" : (flat.get(line) ?? line));
-  style.setProperty(`border-${side}-color`, shown);
+  style.setProperty(`border-${side}-style`, width === 0 ? "none" : flatLine(line));
+  style.setProperty(`border-${side}-color`, shadedLine(color, line, capital[side]));
 }
 
-function bakePadding(style: CSSStyleDeclaration, css: CSSStyleDeclaration, more = 0) {
-  const values = sides.map((side) => pixelsOf(css.getPropertyValue(`padding-${side}`)) + more);
+function bakePadding(style: CSSStyleDeclaration, css: CSSStyleDeclaration) {
+  const values = sides.map((side) => pixelsOf(css.getPropertyValue(`padding-${side}`)));
   style.padding = values.map(px).join(" ");
 }
 
@@ -88,29 +59,9 @@ export type ControlNotes = {
   readonly hints: WeakMap<Element, string>;
   /** Lists for which the browser draws an arrow. */
   readonly arrows: WeakSet<Element>;
+  /** Boxes and sliders that the page draws itself, so nothing of the browser is in them. */
+  readonly bare: WeakSet<Element>;
 };
-
-/**
- * Chromium computes one color for a control without styles and paints another one. These are the
- * painted ones for its light and dark look, by the computed background.
- */
-const paintedControls: ReadonlyMap<string, { readonly fill: string; readonly line: string }> =
-  new Map([
-    ["SELECT rgb(239, 239, 239)", { fill: "rgb(255, 255, 255)", line: "rgb(118, 118, 118)" }],
-    ["SELECT rgb(107, 107, 107)", { fill: "rgb(59, 59, 59)", line: "rgb(133, 133, 133)" }],
-    ["button rgb(239, 239, 239)", { fill: "rgb(239, 239, 239)", line: "rgb(118, 118, 118)" }],
-    ["button rgb(107, 107, 107)", { fill: "rgb(107, 107, 107)", line: "rgb(107, 107, 107)" }],
-    [
-      "button rgba(239, 239, 239, 0.3)",
-      { fill: "rgba(216, 216, 216, 0.44)", line: "rgba(153, 153, 153, 0.46)" },
-    ],
-    ["button rgba(19, 1, 1, 0.3)", { fill: "rgb(54, 54, 54)", line: "rgb(54, 54, 54)" }],
-    [
-      "field rgba(239, 239, 239, 0.3)",
-      { fill: "rgba(245, 245, 245, 0.68)", line: "rgba(128, 128, 128, 0.37)" },
-    ],
-    ["field rgba(59, 59, 59, 0.3)", { fill: "rgb(59, 59, 59)", line: "rgb(98, 98, 98)" }],
-  ]);
 
 const buttonTypes = new Set(["button", "file", "reset", "submit"]);
 
@@ -144,19 +95,11 @@ function bakeControl(
     !hasBorder(element) &&
     style.borderTopLeftRadius === "";
 
-  const look =
-    tagName === "SELECT"
-      ? "SELECT"
-      : tagName === "BUTTON" || buttonTypes.has(type)
-        ? "button"
-        : "field";
-
-  const paint = native ? paintedControls.get(look + " " + css.backgroundColor) : undefined;
-
   if (box.width > 0 && box.height > 0)
     notes.sizes.set(element, { width: round(box.width), height: round(box.height) });
 
   if (drawn) {
+    if (css.appearance === "none") notes.bare.add(element);
     const toggle = toggles.has(type);
     const side = Math.min(box.width, box.height);
 
@@ -181,9 +124,6 @@ function bakeControl(
     return;
   }
 
-  const thick = native ? pixelsOf(css.borderTopWidth) - 1 : 0;
-  const painted = native && thick > 0;
-
   for (const property of ["color", "font-size", "font-style", "font-weight", "letter-spacing"])
     style.setProperty(property, css.getPropertyValue(property));
 
@@ -193,28 +133,24 @@ function bakeControl(
 
   style.lineHeight = css.lineHeight === "normal" ? px(fonts.metrics(css).height) : css.lineHeight;
 
-  if (style.backgroundColor === "" && !isClear(css.backgroundColor))
-    style.backgroundColor = paint?.fill ?? css.backgroundColor;
+  const arrow = tagName === "SELECT" && css.appearance !== "none";
 
-  for (const side of sides)
-    setBorder(style, side, {
-      width: painted ? 1 : pixelsOf(css.getPropertyValue(`border-${side}-width`)),
-      line: native ? "solid" : css.getPropertyValue(`border-${side}-style`),
-      color: paint?.line ?? css.getPropertyValue(`border-${side}-color`),
-    });
+  const kind =
+    tagName === "SELECT"
+      ? "list"
+      : tagName === "BUTTON" || buttonTypes.has(type)
+        ? "button"
+        : "field";
 
-  bakePadding(style, css, painted ? thick : 0);
+  const { radius, backgroundColor, ...look } = controlLook(kind, css, { native, arrow });
 
-  if (painted && style.borderRadius === "" && type !== "file") style.borderRadius = "2px";
+  if (style.backgroundColor === "" && !isClear(backgroundColor))
+    style.backgroundColor = backgroundColor;
+  Object.assign(style, look);
 
-  if (tagName === "SELECT" && css.appearance !== "none") {
-    notes.arrows.add(element);
+  if (radius !== undefined && type !== "file") style.borderRadius = radius;
 
-    // The browser keeps some room beside the chosen option that no style shows.
-    style.paddingLeft = px(pixelsOf(style.paddingLeft) + (painted ? 3 : 4));
-    style.paddingRight = px(pixelsOf(style.paddingRight) + (painted ? 3 : 4));
-  }
-
+  if (arrow) notes.arrows.add(element);
   const hint = drawing.pseudo(element, "::placeholder");
 
   if (hint !== undefined) notes.hints.set(element, hint);
@@ -247,29 +183,6 @@ function wrapInline(element: HTMLElement, notes: RowNotes) {
   }
 }
 
-type Edge = {
-  readonly width: number;
-  readonly line: string;
-  readonly color: string;
-  readonly rank: number;
-};
-
-const lineRanks = ["inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
-
-/** The line that wins where borders of a table meet: hidden, then the widest, then its style. */
-function strongest(edges: readonly Edge[]): Edge | undefined {
-  if (edges.some(({ line }) => line === "hidden")) return undefined;
-
-  return edges
-    .filter(({ width, line }) => width > 0 && line !== "none")
-    .toSorted(
-      (a, b) =>
-        b.width - a.width ||
-        lineRanks.indexOf(b.line) - lineRanks.indexOf(a.line) ||
-        b.rank - a.rank,
-    )[0];
-}
-
 const inheritedStyles = [
   "color",
   "font-family",
@@ -281,203 +194,71 @@ const inheritedStyles = [
   "text-transform",
 ] as const;
 
-const verticalPlaces: ReadonlyMap<string, string> = new Map([
-  ["middle", "center"],
-  ["bottom", "flex-end"],
-]);
+const noLine: TableLine = { width: 0, line: "none", color: "transparent" };
 
-/** Positions of the lines between tracks, from the cells that start or end there. */
-function trackEdges(
-  count: number,
-  cells: readonly {
-    readonly from: number;
-    readonly to: number;
-    readonly low: number;
-    readonly high: number;
-  }[],
-  spacing: number,
-): readonly number[] {
-  const sizes = Array.from({ length: count }, () => 0);
+function linesOf(css: CSSStyleDeclaration | undefined): TablePart {
+  const read = (side: (typeof sides)[number]): TableLine =>
+    css === undefined
+      ? noLine
+      : {
+          width: pixelsOf(css.getPropertyValue(`border-${side}-width`)),
+          line: css.getPropertyValue(`border-${side}-style`),
+          color: css.getPropertyValue(`border-${side}-color`),
+        };
 
-  for (const { from, to, low, high } of cells.toSorted((a, b) => a.to - a.from - (b.to - b.from))) {
-    const covered = sizes.slice(from, to);
-    const open = covered.filter((size) => size === 0).length;
-
-    if (open === 0) continue;
-
-    const rest =
-      high - low - spacing * (to - from - 1) - covered.reduce((sum, size) => sum + size, 0);
-
-    for (let index = from; index < to; index += 1)
-      if (sizes[index] === 0) sizes[index] = Math.max(0.01, rest / open);
-  }
-
-  return sizes;
+  return {
+    lines: { top: read("top"), right: read("right"), bottom: read("bottom"), left: read("left") },
+  };
 }
 
 /** Turn a table into a grid with the tracks, lines and alignment that Chromium gave it. */
 function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
   const css = drawing.css(table);
-  const { cells, caption, colCount } = parseTableStructure(table);
+  const { cells, caption } = parseTableStructure(table);
 
   if (css === undefined || css.display === "none" || cells.length === 0) return;
   const doc = table.ownerDocument;
   fillUp(table, drawing, notes);
-  const rowCount = Math.max(...cells.map(({ rowStart, rowSpan }) => rowStart + rowSpan - 1));
   const collapsed = css.borderCollapse === "collapse";
   const [spaceX = 0, spaceY = spaceX] = css.borderSpacing.split(" ").map(pixelsOf);
   const gapX = collapsed ? 0 : spaceX;
   const gapY = collapsed ? 0 : spaceY;
+  const parts = new Map<Element, TablePart>();
+
+  const partOf = (element: Element) => {
+    const known = parts.get(element) ?? linesOf(drawing.css(element));
+    parts.set(element, known);
+
+    return known;
+  };
 
   const places = cells.flatMap((cell) => {
     const box = drawing.box(cell.element);
     const style = drawing.css(cell.element);
+    const { rowElement, sectionElement } = cell;
 
-    return box === undefined || style === undefined ? [] : [{ ...cell, box, style }];
+    return box === undefined || style === undefined
+      ? []
+      : [
+          {
+            ...cell,
+            ...linesOf(style),
+            box,
+            style,
+            row: partOf(rowElement),
+            group: sectionElement === undefined ? undefined : partOf(sectionElement),
+          },
+        ];
   });
 
-  const at = new Map<string, (typeof places)[number]>();
+  if (places.length === 0) return;
 
-  for (const place of places)
-    for (let row = 0; row < place.rowSpan; row += 1)
-      for (let column = 0; column < place.colSpan; column += 1)
-        at.set(`${String(place.rowStart + row)}:${String(place.colStart + column)}`, place);
-
-  const edgeOf = (element: Element, side: (typeof sides)[number], rank: number): Edge => {
-    const style = drawing.css(element);
-
-    return {
-      width: pixelsOf(style?.getPropertyValue(`border-${side}-width`) ?? ""),
-      line: style?.getPropertyValue(`border-${side}-style`) ?? "none",
-      color: style?.getPropertyValue(`border-${side}-color`) ?? "",
-      rank,
-    };
-  };
-
-  /** Borders of everything that meets on one side of a cell. */
-  const meeting = (
-    place: (typeof places)[number],
-    side: (typeof sides)[number],
-  ): Edge | undefined => {
-    const { rowStart, rowSpan, colStart, colSpan, element, rowElement, sectionElement } = place;
-    const lastRow = rowStart + rowSpan - 1;
-    const lastColumn = colStart + colSpan - 1;
-
-    const beside = {
-      top: [rowStart - 1, colStart],
-      right: [rowStart, lastColumn + 1],
-      bottom: [lastRow + 1, colStart],
-      left: [rowStart, colStart - 1],
-    } as const;
-
-    const other = at.get(beside[side].join(":"));
-
-    const facing = { left: "right", right: "left", top: "bottom", bottom: "top" } as const;
-    const flatSide = side === "left" || side === "right";
-    const edges = [edgeOf(element, side, 4)];
-
-    if (!flatSide || other === undefined) {
-      edges.push(edgeOf(rowElement, side, 3));
-
-      if (sectionElement !== undefined && (flatSide || other?.sectionElement !== sectionElement))
-        edges.push(edgeOf(sectionElement, side, 2));
-    }
-
-    if (other === undefined) edges.push(edgeOf(table, side, 1));
-    else {
-      edges.push(edgeOf(other.element, facing[side], 4));
-
-      if (!flatSide) {
-        edges.push(edgeOf(other.rowElement, facing[side], 3));
-
-        if (other.sectionElement !== undefined && other.sectionElement !== sectionElement)
-          edges.push(edgeOf(other.sectionElement, facing[side], 2));
-      }
-    }
-
-    return strongest(edges);
-  };
-
-  const columns = trackEdges(
-    colCount,
-    places.map(({ colStart, colSpan, box }) => ({
-      from: colStart - 1,
-      to: colStart - 1 + colSpan,
-      low: box.left,
-      high: box.right,
-    })),
+  const { columns, rows, lines } = layTable(places, {
+    table: partOf(table),
+    collapsed,
     gapX,
-  ).slice();
-
-  const rows = trackEdges(
-    rowCount,
-    places.map(({ rowStart, rowSpan, box }) => ({
-      from: rowStart - 1,
-      to: rowStart - 1 + rowSpan,
-      low: box.top,
-      high: box.bottom,
-    })),
     gapY,
-  ).slice();
-
-  const lines = new Map(
-    places.map((place) => {
-      const { colStart, rowStart } = place;
-
-      // Each line belongs to one cell, so two of them never lie next to each other.
-      return [
-        place.element,
-        {
-          top: rowStart === 1 ? meeting(place, "top") : undefined,
-          left: colStart === 1 ? meeting(place, "left") : undefined,
-          right: meeting(place, "right"),
-          bottom: meeting(place, "bottom"),
-        },
-      ] as const;
-    }),
-  );
-
-  if (collapsed) {
-    // Chromium centers a line on the edge of the cells, and a layer draws it inside.
-    const widest = (pick: (place: (typeof places)[number]) => number | undefined) =>
-      Math.max(0, ...places.map((place) => pick(place) ?? 0));
-
-    for (let index = 0; index < colCount; index += 1) {
-      const after = widest((place) =>
-        place.colStart + place.colSpan - 2 === index
-          ? lines.get(place.element)?.right?.width
-          : undefined,
-      );
-
-      const before = widest((place) =>
-        index === 0
-          ? lines.get(place.element)?.left?.width
-          : place.colStart + place.colSpan - 1 === index
-            ? lines.get(place.element)?.right?.width
-            : undefined,
-      );
-
-      columns[index] = (columns[index] ?? 0) + after / 2 + (index === 0 ? before : -before) / 2;
-    }
-
-    for (let index = 0; index < rowCount; index += 1) {
-      const after = widest((place) =>
-        place.rowStart + place.rowSpan - 2 === index
-          ? lines.get(place.element)?.bottom?.width
-          : undefined,
-      );
-
-      const before = widest((place) =>
-        index === 0
-          ? lines.get(place.element)?.top?.width
-          : place.rowStart + place.rowSpan - 1 === index
-            ? lines.get(place.element)?.bottom?.width
-            : undefined,
-      );
-
-      rows[index] = (rows[index] ?? 0) + after / 2 + (index === 0 ? before : -before) / 2;
-    }
-  }
+  });
 
   const attribute = table.getAttribute("width")?.trim() ?? "";
 
@@ -494,7 +275,7 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
   for (const place of places) {
     const { element: cell, style: drawn, rowElement, sectionElement } = place;
     const { style } = cell;
-    const own = lines.get(cell);
+    const own = lines.get(place);
 
     for (const around of [rowElement, sectionElement]) {
       if (around === undefined) continue;
@@ -517,10 +298,7 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
 
     if (cell.tagName === "TH") style.fontWeight = drawn.fontWeight;
 
-    for (const side of sides) {
-      const edge = collapsed ? own?.[side] : edgeOf(cell, side, 0);
-      setBorder(style, side, edge ?? { width: 0, line: "none", color: "transparent" });
-    }
+    for (const side of sides) setBorder(style, side, own?.[side] ?? noLine);
 
     bakePadding(style, drawn);
     style.textAlign = drawn.textAlign.replace("-webkit-", "");
@@ -550,27 +328,19 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
     for (const name of ["width", "height"]) cell.removeAttribute(name);
   }
 
-  const ownBorder = sides.map((side) => edgeOf(table, side, 0));
+  const around = partOf(table).lines;
 
-  for (const [index, side] of sides.entries())
-    setBorder(
-      table.style,
-      side,
-      collapsed
-        ? { width: 0, line: "none", color: "transparent" }
-        : (ownBorder[index] ?? { width: 0, line: "none", color: "transparent" }),
-    );
+  for (const side of sides) setBorder(table.style, side, collapsed ? noLine : around[side]);
 
   if (table.style.backgroundColor === "" && !isClear(css.backgroundColor))
     table.style.backgroundColor = css.backgroundColor;
   const grid = caption === undefined ? table : doc.createElement("div");
   grid.style.display = "grid";
+  grid.style.alignItems = "stretch";
 
-  grid.style.gridTemplateColumns = columns
-    .map((size) => (sized ? `minmax(0px, ${String(round(size))}fr)` : `minmax(${px(size)}, auto)`))
-    .join(" ");
+  grid.style.gridTemplateColumns = tableTracks(columns, sized);
 
-  if (tall) grid.style.gridTemplateRows = rows.map((size) => `minmax(${px(size)}, auto)`).join(" ");
+  if (tall) grid.style.gridTemplateRows = tableTracks(rows, false);
   grid.style.columnGap = px(gapX);
   grid.style.rowGap = px(gapY);
 
@@ -585,6 +355,14 @@ function bakeTable(table: HTMLElement, drawing: Drawing, notes: RowNotes) {
 
   if (caption === undefined) return;
   grid.setAttribute("layer-name", "Table body");
+
+  // The caption stands outside of the box that the table draws.
+  for (const property of Array.from(table.style)) {
+    if (!/^(?:background|border|box-shadow)/.test(property)) continue;
+    grid.style.setProperty(property, table.style.getPropertyValue(property));
+    table.style.removeProperty(property);
+  }
+
   table.style.display = "flex";
   table.style.flexDirection = "column";
   table.style.padding = "0px";
@@ -611,7 +389,13 @@ function bakeList(
   if (css === undefined || css.display !== "block") return;
   const doc = list.ownerDocument;
   const room = pixelsOf(css.paddingLeft);
-  const items: { readonly item: HTMLElement; readonly marker: HTMLElement }[] = [];
+
+  const items: {
+    readonly item: HTMLElement;
+    readonly marker: HTMLElement;
+    readonly own: number;
+  }[] = [];
+
   let slot = 0;
 
   for (const item of Array.from(list.children)) {
@@ -634,6 +418,7 @@ function bakeList(
     }
 
     const mark = doc.createElement("div");
+    let own = 0;
 
     if (marker.kind === "bullet") {
       const { size, top, before } = bulletBox(metrics);
@@ -654,22 +439,21 @@ function bakeList(
         "data-draftroom-kind",
         marker.bullet === "square" ? "Rectangle" : "Ellipse",
       );
-      slot = Math.max(slot, before);
+      own = before;
     } else {
       const space = fonts.width(" ", style);
-      const width = Math.ceil(fonts.width(marker.text, style)) + 1;
+      const width = fonts.width(marker.text, style);
       mark.setAttribute("layer-name", "List number");
       mark.textContent = marker.text;
-      mark.style.textAlign = "right";
       mark.style.color = color;
       mark.style.whiteSpace = "pre";
       mark.style.flexShrink = "0";
       mark.style.marginRight = px(space);
-      mark.style.width = px(width);
-      slot = Math.max(slot, width + space);
+      own = width + space;
     }
 
-    items.push({ item, marker: mark });
+    slot = Math.max(slot, own);
+    items.push({ item, marker: mark, own });
   }
 
   if (list.style.paddingLeft === "" && room > 0) list.style.paddingLeft = px(room);
@@ -682,9 +466,8 @@ function bakeList(
   list.style.flexDirection = "column";
   list.style.alignItems = "stretch";
 
-  for (const { item, marker } of items) {
+  for (const { item, marker, own } of items) {
     const row = doc.createElement("div");
-    const own = pixelsOf(marker.style.width) + pixelsOf(marker.style.marginRight);
     row.setAttribute("layer-name", item.getAttribute("layer-name") ?? "List item");
     row.style.display = "flex";
     row.style.alignItems = "baseline";

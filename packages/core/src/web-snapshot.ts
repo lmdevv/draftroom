@@ -238,6 +238,10 @@ export const WebSnapshotStyle = Schema.Struct({
   wordSpacing: optionalBoundedCss,
   clipPath: optionalBoundedCss,
   maskImage: optionalBoundedCss,
+  accentColor: optionalBoundedCss,
+  borderCollapse: optionalBoundedCss,
+  /** Present where the browser draws a control. */
+  appearance: optionalBoundedCss,
 });
 
 export type WebSnapshotStyle = typeof WebSnapshotStyle.Type;
@@ -337,6 +341,8 @@ export type WebSnapshotTextNode = {
   readonly lines?: readonly WebSnapshotTextLine[];
   /** Width of the visible space in front of the first letter. */
   readonly lead?: number;
+  /** Width of the visible space behind the last letter. */
+  readonly trail?: number;
 };
 
 /** A forced line break. */
@@ -465,6 +471,7 @@ const WireNode = Schema.Union([
     text: Schema.String.check(Schema.isMaxLength(maxWebSnapshotTextChars)),
     lines: Schema.optionalKey(Schema.Array(Schema.Tuple([count, wireRect]))),
     lead: Schema.optionalKey(nonNegativeFinite),
+    trail: Schema.optionalKey(nonNegativeFinite),
   }),
   Schema.Struct({ kind: Schema.Literal("break"), ...wirePlace }),
   Schema.Struct({
@@ -569,13 +576,14 @@ function toWire(doc: WebSnapshotDocument): Omit<WireDocument, "nodes"> & {
 
     if (node.kind !== "element") {
       if (node.kind === "text") {
-        const { lines, text, lead } = node;
+        const { lines, text, lead, trail } = node;
 
         nodes.push({
           kind: "text",
           ...place,
           text,
           ...(lead !== undefined && { lead }),
+          ...(trail !== undefined && { trail }),
           ...(lines !== undefined && {
             lines: lines.map(({ start, rect }) => [start, toWireRect(rect)] as const),
           }),
@@ -666,6 +674,7 @@ const fromWire = Effect.fnUntraced(function* (wire: WireDocument) {
         rect,
         style,
         ...(node.lead !== undefined && { lead: node.lead }),
+        ...(node.trail !== undefined && { trail: node.trail }),
         ...(node.lines !== undefined && {
           lines: node.lines.map(([start, line]) => ({ start, rect: fromWireRect(line) })),
         }),

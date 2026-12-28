@@ -61,6 +61,7 @@ export function prepareMarkup(root: HTMLElement, options: PrepareOptions): Prepa
     sizes: new WeakMap<Element, { readonly width: number; readonly height: number }>(),
     hints: new WeakMap<Element, string>(),
     arrows: new WeakSet<Element>(),
+    bare: new WeakSet<Element>(),
     split: () => {
       split = true;
     },

@@ -1446,6 +1446,7 @@ function parse(
       skipped = true;
     const control = describeFormControl(element);
     const isControl = control !== undefined;
+    const bare = prepared?.bare.has(element) === true;
     const isFieldset = tagName === "FIELDSET";
     const isDetails = tagName === "DETAILS";
     const isSummary = tagName === "SUMMARY";
@@ -1896,7 +1897,10 @@ function parse(
       h = givenH ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
     }
 
-    const controlAppearance = control !== undefined ? appearanceOf(control, w, h) : undefined;
+    const controlAppearance =
+      control !== undefined
+        ? appearanceOf(control, w, h, { align: type.typography.align, bare })
+        : undefined;
 
     if (controlAppearance !== undefined)
       layout = hasPadding(style, lengthCtx)
@@ -2400,9 +2404,10 @@ function parse(
 
     if (control !== undefined) {
       layers.push(
-        ...buildFormControlChildren(node, control, textType, fresh, {
+        ...buildFormControlChildren(node, control, textProperties(textType), fresh, {
           hint: prepared?.hints.get(element),
           arrow: prepared?.arrows.has(element) === true,
+          bare,
         }),
       );
     } else if (isDetails) {

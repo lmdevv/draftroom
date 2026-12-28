@@ -25,6 +25,12 @@ import {
 import { missingPictures, round } from "@draftroom/page-snapshot";
 import { Array as Arr, Effect, Option, Schema, Struct } from "effect";
 import type { GoogleFontCatalog } from "./google-fonts-catalog.ts";
+import {
+  buildFormControlChildren,
+  controlAppearance,
+  isDrawnControl,
+  type FormControlDescriptor,
+} from "./import-forms.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows } from "./import-paint.ts";
 import { importSvg } from "./import-svg.ts";
@@ -36,6 +42,10 @@ import {
   paddingFields,
   type Arrangement,
 } from "./snapshot-arrange.ts";
+import { paintedStyle, snapshotControl } from "./snapshot-controls.ts";
+import { hasBoxes } from "./snapshot-lines.ts";
+import { withLayoutNote, withMargins, withTracks } from "./snapshot-notes.ts";
+import { structurePage } from "./snapshot-structure.ts";
 import {
   decodeImageFill,
   imageFitFromBackgroundSize,
@@ -47,13 +57,7 @@ import {
   snapshotOutline,
   snapshotRadius,
 } from "./snapshot-paint.ts";
-import {
-  drawsBox,
-  isInline,
-  lineHeightOf,
-  readParagraph,
-  type TextPiece,
-} from "./snapshot-text.ts";
+import { drawsBox, isInline, readParagraph, type TextPiece } from "./snapshot-text.ts";
 import {
   nonNegativePixels,
   pixels,
@@ -141,8 +145,6 @@ const contextOf = (
   style: node.style,
   inner: insideBox(node.rect, node.style, insets),
 });
-
-const controlColor = "#4f46e5";
 
 const tableTags = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "CAPTION"]);
 
@@ -381,6 +383,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 ) {
   const { catalog } = options;
   const omissions = new Set<string>(doc.omissions);
+  const { body, notes } = structurePage(doc.body);
   const layers: Layer[] = [];
 
   const placeIn = (rect: WebSnapshotRect, parent: Parent | undefined): Point =>
@@ -726,236 +729,50 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     });
   });
 
-  /** Lines, boxes and pictures of a paragraph at the places where the page showed them. */
-  const addPieces = Effect.fnUntraced(function* (
-    paragraph: ReturnType<typeof readParagraph>,
-    parent: Parent,
-  ) {
-    for (const box of paragraph.boxes) {
-      const { fields } = readSurface(box, "Rectangle");
-
-      for (const rect of box.lines ?? [box.rect]) {
-        const at = placeIn(rect, parent);
-
-        layers.push({
-          ...newLayer(
-            fresh(),
-            "Rectangle",
-            { ...at, width: Math.max(1, rect.width), height: Math.max(1, rect.height) },
-            parent.layer.id,
-          ),
-          ...fields,
-          name: box.name ?? "Highlight",
-        });
-      }
-    }
-
-    for (const piece of paragraph.text) addText(piece, parent, freeSlot);
-
-    for (const atom of paragraph.atoms) yield* visit(atom, parent, freeSlot);
-  });
-
-  /** Shapes that a browser draws for a control, in the colors of Draftroom. */
-  const addControl = (node: WebSnapshotElementNode, frame: Layer, content: WebSnapshotRect) => {
-    const { width, height } = frame;
-    const { inputType = "", level = 0 } = node;
-
-    const addPart = (
-      kind: "Rectangle" | "Ellipse",
-      name: string,
-      box: { x: number; y: number; width: number; height: number },
-      fill: string,
-      radius: number,
-    ) => {
-      layers.push({
-        ...newLayer(
-          fresh(),
-          kind,
-          { ...box, width: Math.max(1, box.width), height: Math.max(1, box.height) },
-          frame.id,
-        ),
-        name,
-        fill,
-        radius,
-      });
-    };
-
-    if (inputType === "checkbox" || inputType === "radio") {
-      if (node.checked !== true) return;
-      const inset = Math.max(2, Math.round(Math.min(width, height) * 0.25));
-      const size = Math.max(4, Math.round(Math.min(width, height) - inset * 2));
-      const edge = borderInsets(frame.border);
-
-      addPart(
-        inputType === "radio" ? "Ellipse" : "Rectangle",
-        "Checked mark",
-        {
-          x: (width - size) / 2 - edge.left,
-          y: (height - size) / 2 - edge.top,
-          width: size,
-          height: size,
-        },
-        controlColor,
-        inputType === "radio" ? 0 : 2,
-      );
-
-      return;
-    }
-
-    if (inputType === "color") {
-      addPart(
-        "Rectangle",
-        "Color",
-        { x: 4, y: 4, width: width - 8, height: height - 8 },
-        importColor(node.inputColor ?? "")?.color ?? "#94a3b8",
-        2,
-      );
-
-      return;
-    }
-
-    const slider = inputType === "range";
-    // Browsers draw a bar in half of the height that they reserve for it.
-    const thick = slider ? 6 : Math.max(4, Math.min(content.height, height) / 2);
-    const thumb = 16;
-    const y = (height - thick) / 2;
-    const reach = slider ? thumb / 2 + (width - thumb) * level : width * level;
-    addPart("Rectangle", "Track", { x: 0, y, width, height: thick }, "#e2e8f0", thick / 2);
-
-    if (reach > 0)
-      addPart(
-        "Rectangle",
-        "Level",
-        { x: 0, y, width: reach, height: thick },
-        controlColor,
-        thick / 2,
-      );
-
-    if (slider)
-      addPart(
-        "Ellipse",
-        "Handle",
-        { x: reach - thumb / 2, y: (height - thumb) / 2, width: thumb, height: thumb },
-        controlColor,
-        0,
-      );
-  };
-
+  /** A form control, drawn by the same code that draws it for pasted markup. */
   const addField = (
     node: WebSnapshotElementNode,
+    descriptor: FormControlDescriptor,
     parent: Parent | undefined,
     slot: Slot,
-  ): Layer => {
-    const { style, tagName, inputType = "" } = node;
+  ): void => {
+    const { style } = node;
     const surface = readSurface(node, "Frame");
-    const toggle = inputType === "checkbox" || inputType === "radio";
-    const drawn = toggle || ["range", "progress", "meter", "color"].includes(inputType);
-    const text = (node.inputText ?? "").trim();
-    const align = snapshotType(style, catalog).fields.typography?.align;
+    const letters = (pixels(style.fontSize) ?? 16) * 1.17;
+    const text = snapshotType(style, catalog, letters).fields;
+    const base = readFrame(node, parent, slot, "Frame", false);
+    const { width, height } = base;
+    const native = isDrawnControl(descriptor) && style.appearance !== undefined;
 
-    const base: Layer = {
-      ...readFrame(node, parent, slot, "Frame", false),
-      ...surface.fields,
-      overflow: drawn ? "visible" : "hidden",
-      layout: drawn
-        ? freeLayout
-        : {
-            direction: "row",
-            align: tagName === "TEXTAREA" ? "start" : "center",
-            justify: justifyFor(align),
-            gap: 0,
-            ...paddingFields(style),
-          },
+    const { fill, border, radius, layout, overflow } = controlAppearance(
+      descriptor,
+      width,
+      height,
+      { align: text.typography?.align, bare: !native },
+    );
+
+    const frame: Layer = {
+      ...base,
+      ...(native
+        ? {
+            fillEnabled: fill !== undefined,
+            ...(fill !== undefined && { fill }),
+            ...(border !== undefined && { border }),
+            radius: radius ?? 0,
+          }
+        : surface.fields),
+      overflow,
+      layout: native ? layout : { ...layout, ...paddingFields(style) },
     };
 
-    const frame: Layer =
-      toggle && base.border === undefined && base.fillEnabled !== true
-        ? {
-            ...base,
-            fill: "#ffffff",
-            fillEnabled: true,
-            border: { width: 1.5, color: "#94a3b8" },
-            radius: inputType === "radio" ? Math.round(Math.min(base.width, base.height) / 2) : 4,
-          }
-        : base;
-
-    layers.push(frame);
-    const content = insideBox(node.rect, style, surface.insets);
-
-    if (drawn) {
-      addControl(node, frame, content);
-
-      return frame;
-    }
-
-    const own = { ...style, whiteSpace: tagName === "TEXTAREA" ? "pre-wrap" : "nowrap" };
-
-    const shown =
-      node.inputColor === undefined
-        ? own
-        : { ...own, color: node.inputColor, webkitTextFillColor: node.inputColor };
-
-    if (text !== "") {
-      const letters = (pixels(style.fontSize) ?? 16) * 1.17;
-      const context = contextOf(node, frame, surface.insets);
-
-      addText(
-        {
-          text,
-          runs: [],
-          style: shown,
-          // A list keeps some room of its own beside the padding.
-          rect: { ...content, height: lineHeightOf(style, letters) },
-          letters,
-          lines: tagName === "TEXTAREA" ? 2 : 1,
-          cut: false,
-        },
-        context,
-        { ...freeSlot, flows: true },
-        {
-          widthSizing: {
-            mode: tagName === "TEXTAREA" ? "fill" : "hug",
-            min: null,
-            max: null,
-          },
-        },
-      );
-    }
-
-    // The arrow of a list belongs to the browser, unless the page draws its own.
-    if (tagName === "SELECT" && node.backgroundAsset === undefined && content.width > 24) {
-      const size = 8;
-
-      layers.push({
-        ...newLayer(
-          fresh(),
-          "Path",
-          {
-            x: frame.width - surface.insets.left - surface.insets.right - size - 6,
-            y: (frame.height - surface.insets.top - surface.insets.bottom - size / 2) / 2,
-            width: size,
-            height: size / 2,
-          },
-          frame.id,
-        ),
-        name: "Arrow",
-        path: {
-          width: size,
-          height: size / 2,
-          closed: false,
-          nodes: [
-            { x: 0, y: 0 },
-            { x: size / 2, y: size / 2 },
-            { x: size, y: 0 },
-          ],
-        },
-        fillEnabled: false,
-        border: { width: 1.5, color: importColor(style.color)?.color ?? "#334155" },
-        pins: { horizontal: "end", vertical: "center" },
-      });
-    }
-
-    return frame;
+    layers.push(
+      frame,
+      ...buildFormControlChildren(frame, descriptor, text, fresh, {
+        hint: node.inputColor,
+        arrow: style.appearance !== undefined && node.backgroundAsset === undefined,
+        bare: !native,
+      }),
+    );
   };
 
   /** Children of an element that arranges them itself. */
@@ -985,7 +802,14 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         ).text;
 
         if (piece !== undefined) addText(piece, context, slot);
-      } else yield* visit(child, context, slot);
+      } else {
+        const start = layers.length;
+        yield* visit(child, context, slot);
+        const added = layers[start];
+
+        if (slot.flows && added !== undefined)
+          layers[start] = withLayoutNote(added, notes.get(child));
+      }
     }
 
     for (const child of byPaintOrder(node, positioned)) yield* visit(child, context, freeSlot);
@@ -996,7 +820,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     const room = insideBox(node.rect, node.style, context.insets);
     let lines: WebSnapshotNode[] = [];
 
-    const finish = Effect.fnUntraced(function* () {
+    const finish = () => {
       const nodes = lines;
       lines = [];
 
@@ -1005,7 +829,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const [text] = paragraph.text;
 
       if (!paragraph.whole || text === undefined) {
-        yield* addPieces(paragraph, context);
+        for (const piece of paragraph.text) addText(piece, context, freeSlot);
 
         return;
       }
@@ -1017,27 +841,30 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         context,
         freeSlot,
       );
-    });
+    };
 
     for (const child of byPaintOrder(node, node.children)) {
-      if (isInline(child)) {
+      if (isInline(child) && !hasBoxes([child])) {
         lines.push(child);
         continue;
       }
 
-      yield* finish();
+      finish();
       yield* visit(child, context, freeSlot);
     }
 
-    yield* finish();
+    finish();
   });
 
   const visit: (
     node: WebSnapshotNode,
     parent: Parent | undefined,
     slot: Slot,
-  ) => Effect.Effect<void> = Effect.fnUntraced(function* (node, parent, slot) {
-    if (node.kind === "break" || node.style.display === "none") return;
+  ) => Effect.Effect<void> = Effect.fnUntraced(function* (measured, parent, slot) {
+    if (measured.kind === "break" || measured.style.display === "none") return;
+
+    const node =
+      measured.kind === "element" ? { ...measured, style: paintedStyle(measured) } : measured;
 
     if (node.kind === "svg") {
       if (parent !== undefined) yield* addSvg(node, parent, slot);
@@ -1111,8 +938,10 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       return;
     }
 
-    if (node.inputType !== undefined || ["INPUT", "TEXTAREA", "SELECT"].includes(tagName)) {
-      addField(node, parent, slot);
+    const control = snapshotControl(node);
+
+    if (control !== undefined) {
+      addField(node, control, parent, slot);
 
       return;
     }
@@ -1144,7 +973,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
     const surface = readSurface(node, "Frame");
     const content = insideBox(rect, style, surface.insets);
-    const lines = !arranged && children.every(isInline);
+    const lines = !arranged && children.every(isInline) && !hasBoxes(children);
     const paragraph = lines ? readParagraph(children, style, content) : undefined;
     const text = paragraph?.whole === true ? paragraph.text[0] : undefined;
 
@@ -1233,14 +1062,14 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
             rect:
               child.kind === "text"
                 ? (readParagraph([child], child.style, content).text[0]?.rect ?? child.rect)
-                : child.rect,
+                : withMargins(child.rect, notes.get(child)),
             style: child.kind === "text" ? undefined : child.style,
           })),
           content,
         )
       : undefined;
 
-    if (arranged && arrangement?.layout === undefined && flowing.length > 0)
+    if (arranged && arrangement?.layout === undefined && flowing.length > 0 && !notes.has(measured))
       omissions.add("some automatic layouts");
 
     const frame: Layer = {
@@ -1250,13 +1079,14 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       overflow: overflowOf(style),
     };
 
-    layers.push(frame);
+    layers.push(withTracks(frame, notes.get(measured)));
     const context = contextOf(node, frame, surface.insets);
 
     if (arrangement !== undefined)
       yield* addArranged(node, context, flowing, positioned, arrangement);
-    else if (paragraph !== undefined && text === undefined) yield* addPieces(paragraph, context);
-    else yield* addFlowing(node, context);
+    else if (paragraph !== undefined && text === undefined) {
+      for (const piece of paragraph.text) addText(piece, context, freeSlot);
+    } else yield* addFlowing(node, context);
   });
 
   /** Color behind everything that a page or a picked element leaves transparent. */
@@ -1277,7 +1107,6 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     };
   };
 
-  const { body } = doc;
   const width = Math.max(1, round(doc.viewportWidth));
   const height = Math.max(1, round(doc.contentHeight));
 
@@ -1328,7 +1157,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       ? arrange(
           body.style,
           flowing.map((child) => ({
-            rect: child.rect,
+            rect: withMargins(child.rect, notes.get(child)),
             style: child.kind === "text" ? undefined : child.style,
           })),
           insideBox(body.rect, body.style, surface.insets),

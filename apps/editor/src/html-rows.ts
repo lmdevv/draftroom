@@ -2,6 +2,7 @@ import { round, textLines, upright } from "@draftroom/page-snapshot";
 import { isInlineLevel, isLifted } from "./html-clean.ts";
 import type { Drawing } from "./html-drawing.ts";
 import { hasOwnBoxLook } from "./import-inline-flow.ts";
+import { startsLine } from "./snapshot-lines.ts";
 
 /** Part of a text on one line. */
 type TextLeaf = {
@@ -197,12 +198,7 @@ function readRows(nodes: readonly Node[], drawing: Drawing, mirrored: boolean) {
   const add = (leaf: Leaf) => {
     const row = rows.at(-1);
     const before = row?.leaves.at(-1);
-    const middle = leaf.rect.top + leaf.rect.height / 2;
-
-    const lower =
-      before !== undefined &&
-      middle > before.rect.top + before.rect.height / 2 + 2 &&
-      (mirrored ? leaf.rect.right > before.rect.left + 1 : leaf.rect.left < before.rect.right - 1);
+    const lower = before !== undefined && startsLine(before.rect, leaf.rect, mirrored);
 
     if (row === undefined || breaks > 0 || lower)
       rows.push({
@@ -594,6 +590,27 @@ function extent(row: Row, drawing: Drawing) {
   };
 }
 
+/** The edge of the block beside a run of lines, without the margin that keeps them apart. */
+function besideRun(node: Node | undefined, step: "before" | "after", drawing: Drawing) {
+  for (
+    let next = step === "before" ? node?.previousSibling : node?.nextSibling;
+    next != null;
+    next = step === "before" ? next.previousSibling : next.nextSibling
+  ) {
+    if (!(next instanceof HTMLElement) || isLifted(next)) continue;
+    const css = drawing.css(next);
+    const box = drawing.box(next);
+
+    if (css === undefined || box === undefined || css.display === "none") continue;
+
+    return step === "before"
+      ? box.bottom + pixelsOf(css.marginBottom)
+      : box.top - pixelsOf(css.marginTop);
+  }
+
+  return undefined;
+}
+
 const alignments: ReadonlyMap<string, string> = new Map([
   ["center", "center"],
   ["-webkit-center", "center"],
@@ -695,12 +712,32 @@ function splitRun(
   const inner = {
     left: outer.left + pixelsOf(css.borderLeftWidth) + pixelsOf(css.paddingLeft),
     right: outer.right - pixelsOf(css.borderRightWidth) - pixelsOf(css.paddingRight),
+    top: outer.top + pixelsOf(css.borderTopWidth) + pixelsOf(css.paddingTop),
+    bottom: outer.bottom - pixelsOf(css.borderBottomWidth) - pixelsOf(css.paddingBottom),
   };
 
   const hasBox = ({ leaves }: Row) =>
     leaves.some((leaf) => leaf.kind === "box" || boxAround(leaf, element, drawing) !== undefined);
 
   const strut = pixelsOf(css.lineHeight);
+  const edges = new Map<Row, { readonly top: number; readonly bottom: number }>();
+  let edge = besideRun(nodes[0], "before", drawing) ?? inner.top;
+
+  // Only the first and the last line touch something with a measured edge.
+  for (const [index, row] of rows.entries()) {
+    const top = edge + row.blank * strut;
+    const low = Math.max(extent(row, drawing).bottom, top + strut);
+
+    const end =
+      index === rows.length - 1
+        ? (besideRun(nodes.at(-1), "after", drawing) ??
+          (["", "auto"].includes(element.style.height) ? inner.bottom : low))
+        : low;
+
+    edge = Math.max(end, extent(row, drawing).bottom);
+    edges.set(row, { top, bottom: edge });
+  }
+
   const blocks: (HTMLElement | SVGSVGElement)[] = [];
   const single = new Set<Row>();
   const lines: HTMLElement[] = [];
@@ -712,7 +749,9 @@ function splitRun(
   };
 
   const fillLine = (line: HTMLElement, row: Row) => {
-    const { top, bottom } = extent(row, drawing);
+    const boxesOnly = row.leaves.every((leaf) => leaf.kind === "box");
+    const own = edges.get(row);
+    const { top, bottom } = boxesOnly && own !== undefined ? own : extent(row, drawing);
     const placed = new Map<HTMLElement | SVGSVGElement, number>();
 
     for (const leaf of row.leaves) {
@@ -722,7 +761,8 @@ function splitRun(
       const picture =
         leaf.element instanceof SVGSVGElement || leaf.element.textContent.trim() === "";
 
-      if (align !== "baseline" || picture) placed.set(leaf.element, leaf.rect.top - top);
+      if (align !== "baseline" || picture || boxesOnly)
+        placed.set(leaf.element, leaf.rect.top - top);
     }
 
     const items = itemsOf(row.leaves, element, paragraph);
@@ -748,8 +788,7 @@ function splitRun(
       box.style.marginBottom = "0px";
     }
 
-    if (row.leaves.every((leaf) => leaf.kind === "box") && strut > bottom - top)
-      line.style.minHeight = px(strut);
+    if (boxesOnly) line.style.minHeight = px(bottom - top);
   };
 
   const whole = element.childNodes.length === nodes.length;
@@ -793,16 +832,14 @@ function splitRun(
     if (row.leaves.length === 1 && alone?.kind === "box" && justify === "flex-start" && !whole) {
       const { element: box, rect } = alone;
       const { style } = box;
-      const drawn = drawing.css(box);
-      const above = pixelsOf(drawn?.marginTop ?? "");
-      const below = pixelsOf(drawn?.marginBottom ?? "");
+      const { top, bottom } = edges.get(row) ?? rect;
       const before = rtl ? inner.right - rect.right : rect.left - inner.left;
       style.margin = "0px";
 
       if (Math.abs(before) > 0.2)
         style.setProperty(rtl ? "margin-right" : "margin-left", px(before));
-      style.marginTop = px(row.blank * strut + above);
-      style.marginBottom = px(below + Math.max(0, strut - rect.height - above - below));
+      style.marginTop = px(rect.top - top + row.blank * strut);
+      style.marginBottom = px(Math.max(0, bottom - rect.bottom));
       blocks.push(box);
       single.add(row);
       continue;

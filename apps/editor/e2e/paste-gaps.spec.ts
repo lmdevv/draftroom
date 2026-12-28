@@ -208,15 +208,15 @@ test("all requested form controls become editable frames with text or drawings a
   await expect(object(page, "Prog").locator('[data-name="Bar"]')).toHaveCount(1);
   await expect(object(page, "MeterOk").locator('[data-name="Bar"]')).toHaveCSS(
     "background-color",
-    "rgb(22, 163, 74)",
+    "rgb(16, 124, 16)",
   );
   await expect(object(page, "MeterWarn").locator('[data-name="Bar"]')).toHaveCSS(
     "background-color",
-    "rgb(234, 179, 8)",
+    "rgb(255, 185, 0)",
   );
   await expect(object(page, "MeterLow").locator('[data-name="Bar"]')).toHaveCSS(
     "background-color",
-    "rgb(220, 38, 38)",
+    "rgb(216, 59, 1)",
   );
 
   // Fieldset + legend and details + summary (closed hides body, open shows body)

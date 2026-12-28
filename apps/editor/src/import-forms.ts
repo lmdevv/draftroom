@@ -5,10 +5,12 @@ import {
   type FrameLayout,
   type Layer,
   type LayerId,
+  type Typography,
   type VectorPath,
 } from "@draftroom/core";
+import { round } from "@draftroom/page-snapshot";
+import { Predicate } from "effect";
 import { importColor } from "./import-paint.ts";
-import { textProperties, type ImportedType } from "./import-type.ts";
 
 /** Chromium's standard placeholder ink color. */
 const placeholderGray = "#757575";
@@ -19,6 +21,23 @@ const defaultAccentBlue = "#0075ff";
 const controlBorder: Border = { width: 1, color: "#767676", style: "solid" };
 
 const trackBorder: Border = { width: 1, color: "#b2b2b2", style: "solid" };
+
+const meterBorder: Border = { width: 1, color: "#cbcbcb", style: "solid" };
+
+const swatchBorder: Border = { width: 1, color: "#777777", style: "solid" };
+
+/** Type and paint of the text in a control. */
+type ControlText = Partial<Layer> & Pick<Layer, "fontSize" | "fill">;
+
+/** What the browser adds to a control that its styles do not say. */
+type ControlExtras = {
+  /** Color of the hint in an empty field. */
+  readonly hint: string | undefined;
+  /** The browser draws the arrow of a list. */
+  readonly arrow: boolean;
+  /** The page draws the control itself. */
+  readonly bare: boolean;
+};
 
 /** Semantic metadata extracted from a native HTML form control for conversion to native layers. */
 export type FormControlDescriptor =
@@ -92,13 +111,17 @@ function parseFiniteAttr(element: Element, name: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function accentColorOf(element: HTMLElement): string {
-  const raw = element.style.getPropertyValue("accent-color").trim();
+/** Color of the filled part of a control. */
+export function accentOf(css: string): string {
+  const raw = css.trim();
 
   if (raw === "" || raw.toLowerCase() === "auto") return defaultAccentBlue;
 
   return importColor(raw)?.color ?? defaultAccentBlue;
 }
+
+const accentColorOf = (element: HTMLElement) =>
+  accentOf(element.style.getPropertyValue("accent-color"));
 
 /**
  * Compute Chromium's semantic `<meter>` bar color (green = optimal, amber = suboptimal, red = poor)
@@ -129,11 +152,11 @@ export function computeMeterColor(
 
   const distance = Math.abs(regionOf(value) - regionOf(optimum));
 
-  if (distance === 0) return "#16a34a";
+  if (distance === 0) return "#107c10";
 
-  if (distance === 1) return "#eab308";
+  if (distance === 1) return "#ffb900";
 
-  return "#dc2626";
+  return "#d83b01";
 }
 
 /** Inspect an HTML element and extract its native form control descriptor, if it is one. */
@@ -295,12 +318,35 @@ type ControlAppearance = {
   readonly overflow: "hidden" | "visible" | "scroll";
 };
 
-/** Arrange the parts of a control. Only what the browser draws itself gets its paint from here. */
+/** Whether the browser draws the whole control, and not only a box around its text. */
+export const isDrawnControl = ({ kind }: FormControlDescriptor): boolean =>
+  ["checkbox", "color", "meter", "progress", "radio", "range"].includes(kind);
+
+const alignedSides: ReadonlyMap<string, FrameLayout["justify"]> = new Map([
+  ["center", "center"],
+  ["right", "end"],
+]);
+
+/**
+ * Arrange the parts of a control. Only what the browser draws itself gets its paint from here.
+ *
+ * @param align - Side of a field that its text stands at.
+ */
 export function controlAppearance(
   descriptor: FormControlDescriptor,
   width: number,
   height: number,
+  {
+    align = "left",
+    bare,
+  }: { readonly align?: Typography["align"] | undefined; readonly bare: boolean },
 ): ControlAppearance {
+  if (bare && isDrawnControl(descriptor))
+    return {
+      layout: { direction: "free", align: "start", justify: "start", gap: 0, padding: 0 },
+      overflow: "visible",
+    };
+
   switch (descriptor.kind) {
     case "checkbox":
       return {
@@ -321,6 +367,8 @@ export function controlAppearance(
         overflow: "hidden",
       };
     case "range":
+    case "progress":
+    case "meter":
       return {
         layout: { direction: "free", align: "start", justify: "start", gap: 0, padding: 0 },
         overflow: "visible",
@@ -335,8 +383,8 @@ export function controlAppearance(
           align: "center",
           justify: "center",
           gap: 0,
-          padding: 2,
-          paddingSides: { right: 4, bottom: 2, left: 4 },
+          padding: 5,
+          paddingSides: { right: 4, bottom: 5, left: 4 },
         },
         overflow: "hidden",
       };
@@ -345,15 +393,7 @@ export function controlAppearance(
         layout: { direction: "row", align: "center", justify: "start", gap: 6, padding: 0 },
         overflow: "visible",
       };
-    case "progress":
-    case "meter":
-      return {
-        fill: "#efefef",
-        border: trackBorder,
-        radius: Math.max(1, Math.round(height / 2)),
-        layout: { direction: "free", align: "start", justify: "start", gap: 0, padding: 0 },
-        overflow: "hidden",
-      };
+
     case "select":
       return descriptor.listbox
         ? {
@@ -377,7 +417,7 @@ export function controlAppearance(
           : {
               direction: "row",
               align: "center",
-              justify: descriptor.buttonLike ? "center" : "start",
+              justify: descriptor.buttonLike ? "center" : (alignedSides.get(align) ?? "start"),
               gap: 0,
               padding: 0,
             },
@@ -388,11 +428,18 @@ export function controlAppearance(
   return descriptor satisfies never;
 }
 
+type Box = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
 function makePathLayer(
   id: LayerId,
   parentId: LayerId,
   name: string,
-  box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+  box: Box,
   path: VectorPath,
   paint: { readonly fill?: string; readonly stroke?: Border },
 ): Layer {
@@ -441,15 +488,24 @@ export function buildDetailsTriangle(
 export function buildFormControlChildren(
   parent: Layer,
   descriptor: FormControlDescriptor,
-  textType: ImportedType,
+  text: ControlText,
   fresh: () => LayerId,
-  look: { readonly hint: string | undefined; readonly arrow: boolean },
+  look: ControlExtras,
 ): readonly Layer[] {
+  if (look.bare && isDrawnControl(descriptor)) return [];
   const insets = borderInsets(parent.border);
   const innerW = Math.max(1, parent.width - insets.left - insets.right);
   const innerH = Math.max(1, parent.height - insets.top - insets.bottom);
-  const textProps = textProperties(textType);
-  const lineH = Math.max(1, Math.ceil(textType.fontSize * 1.2));
+  const lineH = Math.max(1, Math.ceil(text.fontSize * 1.2));
+
+  const bar = (box: Box, name: string, fill: string, border: Border | undefined): Layer => ({
+    ...newLayer(fresh(), "Rectangle", box, parent.id),
+    name,
+    fill,
+    fillEnabled: true,
+    ...(border !== undefined && { border }),
+    radius: Math.max(1, Math.round(box.height / 2)),
+  });
 
   switch (descriptor.kind) {
     case "checkbox": {
@@ -483,7 +539,7 @@ export function buildFormControlChildren(
 
     case "radio": {
       if (!descriptor.checked) return [];
-      const dot = Math.max(4, Math.round(Math.min(innerW, innerH) * 0.58));
+      const dot = Math.max(4, Math.round(Math.min(innerW, innerH) * 0.64));
 
       return [
         {
@@ -496,50 +552,21 @@ export function buildFormControlChildren(
     }
 
     case "range": {
-      const trackH = Math.max(4, Math.min(8, Math.round(innerH * 0.35)));
-      const trackY = Math.round((innerH - trackH) / 2);
-      const trackRadius = Math.max(1, Math.round(trackH / 2));
-      const thumbSize = Math.max(10, Math.min(innerH, 16));
-      const thumbX = Math.round(descriptor.fraction * Math.max(0, innerW - thumbSize));
-      const thumbY = Math.round((innerH - thumbSize) / 2);
-      const activeW = Math.round(descriptor.fraction * innerW);
+      const thumbSize = Math.min(innerH, 16);
+      const thumbX = round(descriptor.fraction * Math.max(0, innerW - thumbSize));
+      const track = { x: 1, y: innerH / 4, width: Math.max(1, innerW - 2), height: innerH / 2 };
+      const filled = thumbX + thumbSize / 2 - track.x;
 
       const children: Layer[] = [
-        {
-          ...newLayer(
-            fresh(),
-            "Rectangle",
-            { x: 0, y: trackY, width: innerW, height: trackH },
-            parent.id,
-          ),
-          name: "Track",
-          fill: "#efefef",
-          fillEnabled: true,
-          border: trackBorder,
-          radius: trackRadius,
-        },
+        bar(track, "Track", "#efefef", trackBorder),
+        bar({ ...track, width: Math.max(1, filled) }, "Fill", descriptor.accent, undefined),
       ];
-
-      if (activeW >= 1) {
-        children.push({
-          ...newLayer(
-            fresh(),
-            "Rectangle",
-            { x: 0, y: trackY, width: activeW, height: trackH },
-            parent.id,
-          ),
-          name: "Fill",
-          fill: descriptor.accent,
-          fillEnabled: true,
-          radius: trackRadius,
-        });
-      }
 
       children.push({
         ...newLayer(
           fresh(),
           "Ellipse",
-          { x: thumbX, y: thumbY, width: thumbSize, height: thumbSize },
+          { x: thumbX, y: (innerH - thumbSize) / 2, width: thumbSize, height: thumbSize },
           parent.id,
         ),
         name: "Thumb",
@@ -560,6 +587,7 @@ export function buildFormControlChildren(
             parent.id,
           ),
           name: "Swatch",
+          border: swatchBorder,
           fill: descriptor.swatch,
           fillEnabled: true,
           widthSizing: { mode: "fill", min: null, max: null },
@@ -569,9 +597,9 @@ export function buildFormControlChildren(
     }
 
     case "file": {
-      const uiFont = Math.min(textType.fontSize, 13);
+      const uiFont = Math.min(text.fontSize, 13);
       const uiLine = Math.max(1, Math.ceil(uiFont * 1.2));
-      const uiType = { ...textProps, fontSize: uiFont };
+      const uiType = { ...text, fontSize: uiFont };
       const buttonLabel = descriptor.multiple ? "Choose Files" : "Choose File";
       const buttonId = fresh();
 
@@ -616,42 +644,26 @@ export function buildFormControlChildren(
       return [buttonFrame, buttonText, statusText];
     }
 
-    case "progress": {
-      const barW = Math.round(innerW * descriptor.fraction);
-
-      if (barW < 1) return [];
-      const barX = descriptor.indeterminate ? Math.round(innerW * 0.25) : 0;
-
-      return [
-        {
-          ...newLayer(
-            fresh(),
-            "Rectangle",
-            { x: barX, y: 0, width: barW, height: innerH },
-            parent.id,
-          ),
-          name: "Bar",
-          fill: descriptor.accent,
-          fillEnabled: true,
-          radius: Math.max(1, Math.round(innerH / 2)),
-        },
-      ];
-    }
-
+    // The browser draws a bar in half of the height that it reserves for it.
+    case "progress":
     case "meter": {
-      const barW = Math.round(innerW * descriptor.fraction);
+      const track = { x: 0, y: innerH / 4, width: innerW, height: innerH / 2 };
+      const meter = descriptor.kind === "meter";
+      const width = round(innerW * descriptor.fraction);
+      const x = !meter && descriptor.indeterminate ? round(innerW * 0.25) : 0;
+      const empty = bar(track, "Track", "#efefef", meter ? meterBorder : trackBorder);
 
-      if (barW < 1) return [];
-
-      return [
-        {
-          ...newLayer(fresh(), "Rectangle", { x: 0, y: 0, width: barW, height: innerH }, parent.id),
-          name: "Bar",
-          fill: descriptor.barColor,
-          fillEnabled: true,
-          radius: Math.max(1, Math.round(innerH / 2)),
-        },
-      ];
+      return width < 1
+        ? [empty]
+        : [
+            empty,
+            bar(
+              { ...track, x, width },
+              "Bar",
+              meter ? descriptor.barColor : descriptor.accent,
+              undefined,
+            ),
+          ];
     }
 
     case "select": {
@@ -686,7 +698,7 @@ export function buildFormControlChildren(
 
           layers.push({
             ...newLayer(fresh(), "Text", { x: 0, y: 0, width: innerW, height: lineH }, rowId),
-            ...textProps,
+            ...text,
             ...(opt.selected && { fill: "#ffffff", fillEnabled: true, fillOpacity: 1 }),
             name: opt.label || "Option",
             text: opt.label,
@@ -705,7 +717,7 @@ export function buildFormControlChildren(
           { x: 0, y: 0, width: Math.max(1, innerW - 18), height: lineH },
           parent.id,
         ),
-        ...textProps,
+        ...text,
         name: descriptor.chosen || "Option",
         text: descriptor.chosen,
         widthSizing: { mode: "hug", min: null, max: null },
@@ -729,7 +741,13 @@ export function buildFormControlChildren(
           lineCap: "round",
           lineJoin: "round",
         },
-        { stroke: { width: 1.5, color: textType.fill, style: "solid" } },
+        {
+          stroke: {
+            width: 1.5,
+            color: Predicate.isString(text.fill) ? text.fill : "#000000",
+            style: "solid",
+          },
+        },
       );
 
       return look.arrow ? [label, chevron] : [label];
@@ -750,7 +768,7 @@ export function buildFormControlChildren(
           { x: 0, y: 0, width: Math.max(1, innerW), height: lineH },
           parent.id,
         ),
-        ...textProps,
+        ...text,
         ...(showingPlaceholder && {
           fill: hint?.color ?? placeholderGray,
           fillEnabled: true,

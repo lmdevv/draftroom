@@ -47,15 +47,11 @@ export type TextPiece = {
 
 export type Paragraph = {
   readonly text: readonly TextPiece[];
-  /** Inline elements that draw a box around their part of the text. */
-  readonly boxes: readonly WebSnapshotElementNode[];
-  /** Pictures, buttons and other boxes that stand in the text. */
-  readonly atoms: readonly WebSnapshotNode[];
   /** One text says it all, and it can wrap in the width of its element. */
   readonly whole: boolean;
 };
 
-const clear = /(?:,\s*0(?:\.0+)?|\/\s*0%?)\)$/;
+const clear = /(?:^rgba\(.*,\s*0(?:\.0+)?|\/\s*0%?)\)$/;
 
 const hasColor = (color: string) => color !== "" && color !== "transparent" && !clear.test(color);
 
@@ -80,7 +76,7 @@ export function drawsBox({ style, backgroundAsset }: WebSnapshotElementNode): bo
 }
 
 /** Elements whose content runs in the lines of the text around them. */
-function isInlineBox(node: WebSnapshotElementNode): boolean {
+export function isInlineBox(node: WebSnapshotElementNode): boolean {
   return (
     node.style.display === "inline" &&
     node.image === undefined &&
@@ -273,7 +269,7 @@ function lineBox(
 }
 
 /** Pieces of one line that stand next to each other and can share a layer. */
-function piecesOfRow({ fragments }: Row, walls: readonly WebSnapshotRect[]): readonly Fragment[][] {
+function piecesOfRow({ fragments }: Row): readonly Fragment[][] {
   const pieces: Fragment[][] = [];
 
   for (const fragment of fragments.toSorted((a, b) => a.rect.x - b.rect.x)) {
@@ -284,8 +280,7 @@ function piecesOfRow({ fragments }: Row, walls: readonly WebSnapshotRect[]): rea
       piece === undefined ||
       before === undefined ||
       differs(before.style, fragment.style) ||
-      Math.abs(fragment.rect.x - endOf(before.rect)) > 1.5 ||
-      walls.some((wall) => holds(wall, before.rect) !== holds(wall, fragment.rect));
+      Math.abs(fragment.rect.x - endOf(before.rect)) > 1.5;
 
     if (separate) pieces.push([fragment]);
     else piece.push(fragment);
@@ -293,13 +288,6 @@ function piecesOfRow({ fragments }: Row, walls: readonly WebSnapshotRect[]): rea
 
   return pieces;
 }
-
-const holds = (box: WebSnapshotRect, rect: WebSnapshotRect) => {
-  const x = rect.x + rect.width / 2;
-  const y = rect.y + rect.height / 2;
-
-  return x > box.x && x < endOf(box) && y > box.y && y < box.y + box.height;
-};
 
 /** The style that most of the letters have. */
 function mainStyle(fragments: readonly Fragment[]): WebSnapshotStyle | undefined {
@@ -328,11 +316,11 @@ const afterSpace = (rect: WebSnapshotRect, { lead, style }: Fragment): WebSnapsh
 });
 
 /** Cut a text into layers that stand exactly where the page showed them. */
-function cutText(rows: readonly Row[], walls: readonly WebSnapshotRect[]): readonly TextPiece[] {
+function cutText(rows: readonly Row[]): readonly TextPiece[] {
   const found: { rows: Fragment[][]; rect: WebSnapshotRect; style: WebSnapshotStyle }[] = [];
 
   for (const row of rows) {
-    const pieces = piecesOfRow(row, walls);
+    const pieces = piecesOfRow(row);
 
     for (const piece of pieces) {
       const style = mainStyle(piece);
@@ -392,8 +380,9 @@ function cutText(rows: readonly Row[], walls: readonly WebSnapshotRect[]): reado
 }
 
 /**
- * Turn neighbors that stand in lines into text. It stays one text when a layer can show it. Boxes,
- * pictures or other sizes in the text cut it into pieces at their measured places.
+ * Turn neighbors that stand in lines into text. It stays one text when a layer can show it. Other
+ * sizes in the text cut it into pieces at their measured places. Boxes and pictures already have
+ * rows of their own.
  *
  * @param around - Style of the element that holds the text.
  * @param width - Room for the lines, with its start.
@@ -405,9 +394,6 @@ export function readParagraph(
 ): Paragraph {
   const fragments: Fragment[] = [];
   const parts: Part[] = [];
-  const boxes: WebSnapshotElementNode[] = [];
-  const atoms: WebSnapshotNode[] = [];
-  const inline = { padded: false };
 
   const collect = (list: readonly WebSnapshotNode[], href: SafeUrl | undefined): void => {
     for (const node of list) {
@@ -431,15 +417,7 @@ export function readParagraph(
         continue;
       }
 
-      if (node.kind === "svg" || !isInlineBox(node)) {
-        atoms.push(node);
-        continue;
-      }
-
-      if (drawsBox(node)) boxes.push(node);
-
-      if ((pixels(node.style.paddingLeft) ?? 0) > 0 || (pixels(node.style.paddingRight) ?? 0) > 0)
-        inline.padded = true;
+      if (node.kind === "svg") continue;
       const link = Schema.is(SafeUrl)(node.href) ? node.href : href;
       collect(node.children, link);
     }
@@ -449,7 +427,7 @@ export function readParagraph(
   const filled = fragments.filter(({ text }) => text.trim() !== "");
   const [first] = filled;
 
-  if (first === undefined) return { text: [], boxes, atoms, whole: false };
+  if (first === undefined) return { text: [], whole: false };
   const rows = rowsOf(fragments);
   const same = filled.every(({ style }) => !differs(style, first.style));
   const base = filled.every(({ style }) => style === first.style) ? first.style : around;
@@ -479,20 +457,9 @@ export function readParagraph(
     });
   });
 
-  const whole =
-    same &&
-    flush &&
-    joined &&
-    !inline.padded &&
-    !differs(first.style, around) &&
-    boxes.length === 0 &&
-    atoms.length === 0;
+  const whole = same && flush && joined && !differs(first.style, around);
 
-  if (!whole) {
-    const walls = boxes.flatMap((box) => box.lines ?? [box.rect]);
-
-    return { text: cutText(rows, walls), boxes, atoms, whole: false };
-  }
+  if (!whole) return { text: cutText(rows), whole: false };
 
   const letters = first.rect.height;
   const box = bounds(filled.map(({ rect }) => rect));
@@ -508,8 +475,6 @@ export function readParagraph(
         cut: false,
       },
     ],
-    boxes,
-    atoms,
     whole: true,
   };
 }

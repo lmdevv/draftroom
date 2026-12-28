@@ -111,6 +111,31 @@ export function isImportTag(tag: string) {
   return inline.has(tag) || blocks.has(tag);
 }
 
+/** Attributes that React spells in another way than HTML. */
+export const reactAttributes: ReadonlyMap<string, string> = new Map([
+  ["defaultValue", "value"],
+  ["defaultChecked", "checked"],
+  ["htmlFor", "for"],
+  ["colSpan", "colspan"],
+  ["rowSpan", "rowspan"],
+  ["cellPadding", "cellpadding"],
+  ["cellSpacing", "cellspacing"],
+  ["vAlign", "valign"],
+  ["bgColor", "bgcolor"],
+]);
+
+/** Attributes of tables that change what a browser draws, as emails use them. */
+export const tableAttributes = [
+  "cellpadding",
+  "cellspacing",
+  "border",
+  "align",
+  "valign",
+  "bgcolor",
+  "width",
+  "height",
+] as const;
+
 /**
  * Starts HTML that was converted from copied code. There, every declaration is explicit, so an
  * empty box or a missing size means exactly what CSS says.

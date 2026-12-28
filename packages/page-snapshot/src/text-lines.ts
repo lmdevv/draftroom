@@ -43,6 +43,18 @@ export function leadingSpace(node: Text, from: number, to: number): number {
   return Math.max(0, ...Array.from(range.getClientRects(), ({ width }) => width));
 }
 
+/** Width of the space behind the last letter, which a page only draws in front of other content. */
+export function trailingSpace(node: Text, from: number, to: number): number {
+  const spaces = /\s*$/.exec(node.data.slice(from, to))?.[0].length ?? 0;
+
+  if (spaces === 0 || spaces === to - from) return 0;
+  const range = new Range();
+  range.setStart(node, to - spaces);
+  range.setEnd(node, to);
+
+  return Math.max(0, ...Array.from(range.getClientRects(), ({ width }) => width));
+}
+
 /**
  * Find the lines of a text and the character each one starts with. The browser only tells the
  * boxes, so each start is found by asking for shorter and shorter parts of the text. A part never

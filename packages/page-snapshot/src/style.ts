@@ -108,6 +108,9 @@ const optional: readonly (readonly [StyleName, string, readonly string[]])[] = [
   ["maskImage", "mask-image", ["none"]],
   ["lineClamp", "-webkit-line-clamp", ["none"]],
   ["objectFit", "object-fit", ["fill"]],
+  ["accentColor", "accent-color", ["auto"]],
+  ["appearance", "appearance", ["none"]],
+  ["borderCollapse", "border-collapse", ["separate"]],
   ["backgroundBlendMode", "background-blend-mode", ["normal"]],
 ];
 

@@ -64,7 +64,7 @@ import {
   type PictureBudget,
 } from "./pictures.ts";
 import { readAuthored, readStyle, type StyleCache } from "./style.ts";
-import { leadingSpace, textLines } from "./text-lines.ts";
+import { leadingSpace, textLines, trailingSpace } from "./text-lines.ts";
 
 type ElementNode = {
   -readonly [Name in keyof WebSnapshotElementNode]: WebSnapshotElementNode[Name];
@@ -395,6 +395,7 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
 
   const vertical = place.css.writingMode !== "horizontal-tb";
   const lead = turned || vertical ? 0 : round(leadingSpace(node, from, to) * place.space.pixel);
+  const trail = turned || vertical ? 0 : round(trailingSpace(node, from, to) * place.space.pixel);
   const nodes: WebSnapshotTextNode[] = [];
 
   const add = (part: string, rows: typeof placed, style: WebSnapshotStyle) => {
@@ -418,6 +419,7 @@ function captureText(node: Text, place: Place, capture: Capture): readonly WebSn
       style,
       ...(rows.length > 1 && { lines: rows }),
       ...(lead > 0 && nodes.length === 0 && { lead }),
+      ...(trail > 0 && text.endsWith(part) && { trail }),
     });
   };
 

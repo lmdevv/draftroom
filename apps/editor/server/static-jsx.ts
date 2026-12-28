@@ -9,7 +9,14 @@ import {
 } from "oxc-parser";
 import { SafeUrl } from "@draftroom/core";
 import { readTailwindClasses } from "../src/code-tailwind.ts";
-import { codeMarker, ignoredAttribute, isImportTag, markReset } from "../src/html-tags.ts";
+import {
+  codeMarker,
+  ignoredAttribute,
+  isImportTag,
+  markReset,
+  reactAttributes,
+  tableAttributes,
+} from "../src/html-tags.ts";
 import { decodeJsxEntities, jsxText } from "../src/jsx-text.ts";
 import { jsxNestingProblem } from "./jsx-nesting.ts";
 import { inlineStyle, propertyName, staticValue } from "./jsx-style.ts";
@@ -82,14 +89,6 @@ const attributes = new Set([
   "hidden",
 ]);
 
-const htmlAttrAliases: ReadonlyMap<string, string> = new Map([
-  ["defaultValue", "value"],
-  ["defaultChecked", "checked"],
-  ["htmlFor", "for"],
-  ["colSpan", "colspan"],
-  ["rowSpan", "rowspan"],
-]);
-
 const instanceLayerAttributes = new Set([
   "id",
   "aria-label",
@@ -123,6 +122,13 @@ const drawingAttributes: ReadonlyMap<string, string> = new Map([
   ["vectorEffect", "vector-effect"],
 ]);
 
+const tableNames: ReadonlyMap<string, string> = new Map([
+  ...tableAttributes.map((name) => [name, name] as const),
+  ...Array.from(reactAttributes).filter(([, name]) =>
+    tableAttributes.some((known) => known === name),
+  ),
+]);
+
 /** Attributes that copied code writes on one element only. */
 const elementAttributes: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
   ["svg", drawingAttributes],
@@ -136,6 +142,7 @@ const elementAttributes: ReadonlyMap<string, ReadonlyMap<string, string>> = new 
     ]),
   ],
   ["span", new Map([["aria-hidden", "aria-hidden"]])],
+  ...["table", "tr", "td", "th"].map((tag) => [tag, tableNames] as const),
 ]);
 
 const isSafeUrl = Schema.is(SafeUrl);
@@ -627,7 +634,7 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
         return yield* invalid("Use supported, unique attributes and literal inline styles");
 
       if (text === null) continue;
-      const htmlKey = htmlAttrAliases.get(key) ?? key;
+      const htmlKey = reactAttributes.get(key) ?? key;
       parts.push(" ", htmlKey, '="', text, '"');
     }
 

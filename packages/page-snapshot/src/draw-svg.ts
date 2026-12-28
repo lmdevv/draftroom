@@ -379,7 +379,7 @@ export function drawPageSvg(
   if (group.childNodes.length === 0) return undefined;
 
   if (defs.childNodes.length > 0) root.append(defs);
-  root.append(group);
+  root.append(...group.childNodes);
 
   return cleanSvg(new XMLSerializer().serializeToString(output), omissions);
 }

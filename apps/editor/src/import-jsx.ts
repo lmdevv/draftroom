@@ -1,7 +1,14 @@
 import { Predicate } from "effect";
 import { cssDeclaration } from "@draftroom/core";
 import { readTailwindClasses } from "./code-tailwind.ts";
-import { codeMarker, ignoredAttribute, markReset, omittedTag } from "./html-tags.ts";
+import {
+  codeMarker,
+  ignoredAttribute,
+  markReset,
+  omittedTag,
+  reactAttributes,
+  tableAttributes,
+} from "./html-tags.ts";
 import { decodeJsxEntities, jsxText } from "./jsx-text.ts";
 
 const voidHtmlTags = new Set(["br", "col", "hr", "img", "input"]);
@@ -14,11 +21,7 @@ const attrAliases: ReadonlyMap<string, string> = new Map([
   ["strokeLinecap", "stroke-linecap"],
   ["strokeLinejoin", "stroke-linejoin"],
   ["vectorEffect", "vector-effect"],
-  ["defaultValue", "value"],
-  ["defaultChecked", "checked"],
-  ["htmlFor", "for"],
-  ["colSpan", "colspan"],
-  ["rowSpan", "rowspan"],
+  ...reactAttributes,
 ]);
 
 const passthroughAttrs = new Set([
@@ -63,6 +66,7 @@ const passthroughAttrs = new Set([
   "start",
   "colspan",
   "rowspan",
+  ...tableAttributes,
   "hidden",
   "xmlns",
   "viewBox",
@@ -76,8 +80,6 @@ const passthroughAttrs = new Set([
   "stroke-linecap",
   "stroke-linejoin",
   "vector-effect",
-  "width",
-  "height",
   "overflow",
   "preserveAspectRatio",
 ]);
