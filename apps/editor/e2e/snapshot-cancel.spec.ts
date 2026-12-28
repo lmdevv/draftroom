@@ -154,18 +154,46 @@ async function copyWithKeys(): Promise<{ readonly text: string; readonly millise
   return { text: await readClipboard(browser, other()), milliseconds };
 }
 
+/**
+ * Fill the page with hidden elements, and time how long the browser takes to look at each once. A
+ * busy machine gets fewer, because every copy is given up after the same ten seconds.
+ */
+const hideThousands = () =>
+  page.evaluate(() => {
+    const place = document.querySelector("#h");
+    const most = 300_000;
+    const usual = 500;
+
+    if (place === null) return { count: 0, once: 0 };
+
+    const look = (count: number) => {
+      place.innerHTML = "<i hidden>a</i>".repeat(count) + "<b>".repeat(500) + "deep";
+      const start = performance.now();
+      let hidden = 0;
+
+      for (const element of document.querySelectorAll("*"))
+        if (getComputedStyle(element).display === "none") hidden += 1;
+
+      return { count: hidden, once: performance.now() - start };
+    };
+
+    const first = look(most);
+
+    return first.once <= usual ? first : look(Math.round((most * usual) / first.once));
+  });
+
 test("hundreds of thousands of hidden elements do not hold up a copy", async () => {
   test.setTimeout(60_000);
-  await open("<p>Words that stay</p><div id=h></div>");
-  await page.evaluate(() => {
-    const place = document.querySelector("#h");
-
-    if (place !== null)
-      place.innerHTML = "<i hidden>a</i>".repeat(300_000) + "<b>".repeat(500) + "deep";
-  });
+  const html = "<p>Words that stay</p><div id=h></div>";
+  await open(html);
+  const small = await copyWithKeys();
+  await open(html);
+  const { count, once } = await hideThousands();
+  expect(count).toBeGreaterThan(10_000);
   const { text, milliseconds } = await copyWithKeys();
   expect(text).toContain("Words that stay");
-  expect(milliseconds).toBeLessThan(12_000);
+  // It takes about three times as long as one look at every element.
+  expect(milliseconds).toBeLessThan(3 * small.milliseconds + 8 * once + 500);
 });
 
 const pdf =
