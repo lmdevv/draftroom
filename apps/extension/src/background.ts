@@ -107,6 +107,15 @@ async function isWanted(
 }
 
 /**
+ * How long the page of the extension stays after it wrote. The browser takes the text a little later
+ * than it says so, and drops it when the page is gone by then.
+ */
+const takingTime = 1_000;
+
+/** How a copy ended. Another one can start when the page of this one is `closed`. */
+type SnapshotWrite = { readonly copied: boolean; readonly closed: Promise<void> };
+
+/**
  * Write a snapshot to the clipboard in a page of the extension that only exists for this moment.
  * The page is asked last of all, because everything before takes time in which a person can cancel.
  */
@@ -114,9 +123,11 @@ export async function copySnapshot(
   api: ChromeExtensionApi,
   { text, copy }: CopyRequest,
   sender: MessageSender,
-): Promise<boolean> {
+): Promise<SnapshotWrite> {
+  const close = () => api.offscreen.closeDocument().catch(() => undefined);
+
   // A worker that was stopped halfway can leave its page behind.
-  await api.offscreen.closeDocument().catch(() => undefined);
+  await close();
 
   try {
     await api.offscreen.createDocument({
@@ -125,21 +136,26 @@ export async function copySnapshot(
       justification: "Copy the picked part of the page without the page seeing it.",
     });
 
-    if (!(await isWanted(api, copy, sender))) return false;
-    const answer = await api.runtime.sendMessage({ kind: "write", text });
+    if (await isWanted(api, copy, sender)) {
+      const answer = await api.runtime.sendMessage({ kind: "write", text });
 
-    return answer?.copied === true;
+      if (answer?.copied === true)
+        return {
+          copied: true,
+          closed: new Promise((resolve) => setTimeout(resolve, takingTime)).then(close),
+        };
+    }
   } catch {
-    return false;
-  } finally {
-    await api.offscreen.closeDocument().catch(() => undefined);
+    // The page could not be opened, or it did not answer.
   }
+
+  return { copied: false, closed: close() };
 }
 
 const api = getChromeApi();
 
 if (api !== undefined) {
-  let last: Promise<boolean> = Promise.resolve(true);
+  let closed: Promise<void> = Promise.resolve();
 
   api.action.onClicked.addListener((tab) => {
     void activateSnapshotOnTab(api, tab);
@@ -152,9 +168,10 @@ if (api !== undefined) {
     if (!isCopyRequest(message, sender, api.runtime.id)) return false;
 
     // Two tabs could copy at the same time, but there is only one page to write from.
-    last = last.then(() => copySnapshot(api, message, sender));
+    const write = closed.then(() => copySnapshot(api, message, sender));
+    closed = write.then((done) => done.closed);
     // The page may be gone, and then nobody waits for the answer.
-    void last.then((copied) => answer({ copied })).catch(() => undefined);
+    void write.then(({ copied }) => answer({ copied })).catch(() => undefined);
 
     return true;
   });

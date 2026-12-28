@@ -9,7 +9,8 @@
         "e2e/fixtures/react-form.ts",
         "e2e/fixtures/react-steps.ts",
         "e2e/fixtures/clean-page.ts",
-        "e2e/fixtures/fuzz-page.ts"
+        "e2e/fixtures/fuzz-page.ts",
+        "e2e/fixtures/measure-page.ts"
       ]
     },
     "packages/core": {

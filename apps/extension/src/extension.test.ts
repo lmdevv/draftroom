@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { webSnapshotClipboardMarker } from "@draftroom/core";
 import {
   activateSnapshotOnTab,
@@ -175,14 +175,26 @@ describe("copying outside the page", () => {
     expect(isCopyRequest({ kind: "write", text }, { id: "own", tab }, "own")).toBe(false);
   });
 
-  it("writes in a page of its own and closes it again", async () => {
-    const works = recordingChromeApi(false, { copied: true });
-    expect(await copySnapshot(works.api, request, sender)).toBe(true);
-    expect(works.messages).toEqual([{ kind: "write", text }]);
-    expect(works.pages).toEqual(["close", "open offscreen.html", "close"]);
+  it("writes in a page of its own and closes it when the browser has the text", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const works = recordingChromeApi(false, { copied: true });
+      const { copied, closed } = await copySnapshot(works.api, request, sender);
+      expect(copied).toBe(true);
+      expect(works.messages).toEqual([{ kind: "write", text }]);
+      // A page that closes at once can take the text with it.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(works.pages).toEqual(["close", "open offscreen.html"]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await closed;
+      expect(works.pages).toEqual(["close", "open offscreen.html", "close"]);
+    } finally {
+      vi.useRealTimers();
+    }
 
     const silent = recordingChromeApi();
-    expect(await copySnapshot(silent.api, request, sender)).toBe(false);
+    expect((await copySnapshot(silent.api, request, sender)).copied).toBe(false);
     expect(silent.pages.at(-1)).toBe("close");
   });
 
@@ -200,7 +212,7 @@ describe("copying outside the page", () => {
     await Promise.all(
       answers.map(async (answer) => {
         const left = recordingChromeApi(false, { copied: true }, answer);
-        expect(await copySnapshot(left.api, request, sender)).toBe(false);
+        expect((await copySnapshot(left.api, request, sender)).copied).toBe(false);
         expect(left.messages).toEqual([]);
         expect(left.pages.at(-1)).toBe("close");
       }),

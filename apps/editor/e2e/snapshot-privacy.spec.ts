@@ -410,6 +410,24 @@ for (const [name, item] of unseen)
     expect(text).not.toMatch(leaked);
   });
 
+const titles = [
+  ["quimby@private.test - Inbox", undefined],
+  ["Reset 8f3c2a91d7e64b05", undefined],
+  ["Order 4111 1111 of quimby", undefined],
+  ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", undefined],
+  ["Prices for 2026", "Prices for 2026"],
+] as const;
+
+for (const [title, kept] of titles)
+  test(`the title of a page ${kept === undefined ? "with a secret stays" : "is copied"}: ${title}`, async () => {
+    await open({ html: "", script: `document.title=${JSON.stringify(title)}` });
+    const { text } = await copySnapshot(browser, page, "Full page");
+    const snapshot = Effect.runSync(decodeWebSnapshot(text));
+    expect(snapshot.title).toBe(kept);
+
+    if (kept === undefined) expect(text).not.toContain(title);
+  });
+
 test("text that a person can see stays in the copy", async () => {
   await open({
     html: `<h1 style="color:transparent;background:linear-gradient(red,blue);background-clip:text">Painted</h1>
