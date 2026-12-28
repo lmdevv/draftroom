@@ -337,7 +337,9 @@ export type { LayerOrder } from "./order.ts";
 
 export {
   applyShaderPreset,
+  clearShaderImage,
   defaultShaderFill,
+  isClearedShaderImage,
   isShaderKind,
   legacyShaderDefaultFit,
   legacyShaderKinds,
@@ -356,6 +358,7 @@ export {
   ShaderGroup,
   shaderGroupLabels,
   shaderGroups,
+  shaderImageSrc,
   shaderIntensityBounds,
   ShaderKind,
   shaderKinds,
