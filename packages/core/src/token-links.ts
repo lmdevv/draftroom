@@ -55,6 +55,10 @@ export function mapPages(
   const revised = Arr.map(pages, (page, index) => {
     if (skip?.(page, index) === true) return page;
     const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
+    const isKept = (layer: Layer) => update(layer, modes?.get(layer.id) ?? null) === layer;
+
+    // Without a change nothing resizes, so there is nothing for other layers to follow.
+    if (edit === undefined && page.layers.every(isKept)) return page;
 
     const layers = updateLayers(
       page.layers,

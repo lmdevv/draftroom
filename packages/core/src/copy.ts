@@ -84,28 +84,12 @@ export function copyLayers(
   return { layers, roots };
 }
 
-/**
- * Indexes every layer across all pages once and returns a lookup for any layer's full subtree.
- * Matches exact raw IDs and yields original layer references in root-first, sibling-ordered traversal.
- */
-export function indexBranches(file: DesignFile): (id: string) => readonly Layer[] | undefined {
-  const byId = new Map<string, Layer>();
-  const children = new Map<LayerId, Layer[]>();
-
-  for (const page of file.pages) {
-    for (const layer of page.layers) {
-      byId.set(layer.id, layer);
-
-      if (layer.parent !== null) {
-        const siblings = children.get(layer.parent);
-
-        if (siblings === undefined) children.set(layer.parent, [layer]);
-        else siblings.push(layer);
-      }
-    }
-  }
-
-  return (id: string): readonly Layer[] | undefined => {
+/** Read branches in tree order from maps of a file's layers and of the children of each parent. */
+export function branchReader<Id extends string>(
+  byId: ReadonlyMap<Id, Layer>,
+  children: ReadonlyMap<LayerId, readonly Layer[]>,
+): (id: Id) => readonly Layer[] | undefined {
+  return (id: Id): readonly Layer[] | undefined => {
     const root = byId.get(id);
 
     if (root === undefined) return undefined;
@@ -131,4 +115,28 @@ export function indexBranches(file: DesignFile): (id: string) => readonly Layer[
 
     return branch;
   };
+}
+
+/**
+ * Indexes every layer across all pages once and returns a lookup for any layer's full subtree.
+ * Matches exact raw IDs and yields original layer references in root-first, sibling-ordered traversal.
+ */
+export function indexBranches(file: DesignFile): (id: string) => readonly Layer[] | undefined {
+  const byId = new Map<string, Layer>();
+  const children = new Map<LayerId, Layer[]>();
+
+  for (const page of file.pages) {
+    for (const layer of page.layers) {
+      byId.set(layer.id, layer);
+
+      if (layer.parent !== null) {
+        const siblings = children.get(layer.parent);
+
+        if (siblings === undefined) children.set(layer.parent, [layer]);
+        else siblings.push(layer);
+      }
+    }
+  }
+
+  return branchReader(byId, children);
 }
