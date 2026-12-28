@@ -1648,7 +1648,10 @@ function parse(
     };
 
     const isInlineBoxElement =
-      inline.has(tagName) && tagName !== "BR" && hasInlineBoxLook(element, lengthCtx, current);
+      !code &&
+      inline.has(tagName) &&
+      tagName !== "BR" &&
+      hasInlineBoxLook(element, lengthCtx, current);
 
     const isPureInlineDisplay =
       isInlineBoxElement &&
@@ -1703,6 +1706,11 @@ function parse(
       defaultButtonBorder ??
       defaultFieldsetBorder;
 
+    const hint = element.getAttribute("data-draftroom-kind");
+
+    // In copied code only a text layer names a font on the element that holds the text.
+    const labelled = (hint === "Text" && tagName === "P") || (code && style.fontFamily !== "");
+
     const flatten =
       !isControl &&
       !img &&
@@ -1723,10 +1731,11 @@ function parse(
           child.style.display !== "none" &&
           !child.hasAttribute("data-paper-locked") &&
           !child.hasAttribute("data-draftroom-locked") &&
-          !hasInlineBoxLook(child, lengthCtx, current),
+          (labelled || !hasInlineBoxLook(child, lengthCtx, current)),
       );
 
     const hasInlineBoxesInside =
+      !code &&
       !isControl &&
       !img &&
       !isFieldset &&
@@ -1741,11 +1750,6 @@ function parse(
       children.some(isBoxInlineChild);
 
     const allInlineChildren = hasInlineBoxesInside && children.every(isInlineFlowChild);
-
-    const hint = element.getAttribute("data-draftroom-kind");
-
-    // In copied code only a text layer names a font on the element that holds the text.
-    const labelled = (hint === "Text" && tagName === "P") || (code && style.fontFamily !== "");
 
     const plain =
       flatten &&
@@ -3093,7 +3097,7 @@ function parse(
 
       const childAlignCtx: ParentAlignContext | undefined = automatic
         ? {
-            alignItems: inlineStyleValue(content, "align-items"),
+            alignItems: inlineStyleValue(content, "align-items") || (code ? "start" : ""),
             justifyItems: gridDisplay(layoutStyle)
               ? inlineStyleValue(content, "justify-items")
               : "",

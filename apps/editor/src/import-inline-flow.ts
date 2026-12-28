@@ -110,23 +110,6 @@ function hasNonZeroRadius(style: CSSStyleDeclaration, ctx: CssLengthContext): bo
   );
 }
 
-function isExplicitDimension(value: string): boolean {
-  const trimmed = value.trim().toLowerCase();
-
-  return trimmed !== "" && trimmed !== "auto" && trimmed !== "none";
-}
-
-function hasExplicitDimension(style: CSSStyleDeclaration): boolean {
-  return (
-    isExplicitDimension(style.width) ||
-    isExplicitDimension(style.height) ||
-    isExplicitDimension(style.minWidth) ||
-    isExplicitDimension(style.maxWidth) ||
-    isExplicitDimension(style.minHeight) ||
-    isExplicitDimension(style.maxHeight)
-  );
-}
-
 function isNonEmptyCss(raw: string): boolean {
   const lower = raw.trim().toLowerCase();
 
@@ -162,13 +145,19 @@ export function hasInlineBoxLook(
 
   if (hasNonZeroPadding(style, ctx)) return true;
 
-  const bgColor = importColor(style.backgroundColor);
+  const clipsToText =
+    style.backgroundClip === "text" ||
+    style.getPropertyValue("-webkit-background-clip").trim().toLowerCase() === "text";
 
-  if (bgColor !== undefined && bgColor.opacity > 0) return true;
+  if (!clipsToText) {
+    const bgColor = importColor(style.backgroundColor);
 
-  const bgImage = style.backgroundImage.trim().toLowerCase();
+    if (bgColor !== undefined && bgColor.opacity > 0) return true;
 
-  if (bgImage !== "" && bgImage !== "none" && bgImage !== "initial") return true;
+    const bgImage = style.backgroundImage.trim().toLowerCase();
+
+    if (bgImage !== "" && bgImage !== "none" && bgImage !== "initial") return true;
+  }
 
   if (importBorder(style, currentColor).border !== undefined) return true;
 
@@ -177,8 +166,6 @@ export function hasInlineBoxLook(
   if (hasNonZeroRadius(style, ctx)) return true;
 
   if (importShadows(style, currentColor).shadows !== undefined) return true;
-
-  if (hasExplicitDimension(style)) return true;
 
   if (hasNonZeroMargin(style, ctx, !boxDisplay)) return true;
 
@@ -224,6 +211,8 @@ export function hasInlineBoxLook(
 
 /** Whether a child element in a block container participates in an inline formatting context. */
 export function isInlineFlowChild(child: HTMLElement | SVGSVGElement): boolean {
+  if (child.style.position === "absolute" || child.style.position === "fixed") return false;
+
   if (child instanceof SVGSVGElement) {
     const display = child.style.display.trim().toLowerCase();
 

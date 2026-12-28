@@ -349,7 +349,7 @@ test("replacement rejects partial input and accepts the HTML clipboard rendition
   await reject('<svg><path d="M0 0Q"/></svg>', "Invalid or unsupported SVG. No layers changed.");
   await reject("Draftroom layers v1\n[]", "Invalid Draftroom layers. Nothing pasted.");
   await reject(
-    "<div>Parcel<input type='file'></div>",
+    "<div>Parcel<input type='password'></div>",
     "Cannot paste incomplete or protected markup here.",
   );
 
