@@ -1241,6 +1241,104 @@ describe("copied code matches the canvas", () => {
     expect(off.tw).not.toMatch(/underline|decoration/);
   });
 
+  it("emits color token CSS variables for every linked color in React CSS, Tailwind v4, and SVG paths", async () => {
+    const ink = ColorTokenId.make("ink");
+    const accent = ColorTokenId.make("accent");
+    const paper = ColorTokenId.make("paper");
+
+    const card: Layer = {
+      ...newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 200, height: 120 }),
+      fill: "#112233",
+      fillToken: ink,
+      fillStack: {
+        above: [
+          { fill: "#cc4422", fillToken: accent, fillEnabled: true, fillOpacity: 0.5 },
+          {
+            fill: {
+              kind: "linear",
+              angle: 90,
+              stops: [
+                { color: "#112233", colorToken: ink, opacity: 1, position: 0 },
+                { color: "#cc4422", colorToken: accent, opacity: 0.5, position: 100 },
+              ],
+            },
+            fillEnabled: true,
+            fillOpacity: 1,
+          },
+        ],
+        below: [],
+      },
+      border: {
+        width: 2,
+        color: "#112233",
+        colorToken: ink,
+        sides: {
+          right: { width: 3, color: "#cc4422", colorToken: accent, opacity: 0.5 },
+          bottom: { width: 1, color: "#f5f5f7", colorToken: paper },
+          left: { width: 0, color: "#112233" },
+        },
+      },
+      outline: { width: 2, style: "dashed", color: "#cc4422", colorToken: accent, offset: 4 },
+      shadows: [
+        {
+          x: 0,
+          y: 4,
+          blur: 8,
+          spread: 0,
+          inset: false,
+          visible: true,
+          color: "#112233",
+          colorToken: ink,
+          opacity: 0.5,
+        },
+      ],
+    };
+
+    const title: Layer = {
+      ...newLayer(LayerId.make("title"), "Text", { x: 0, y: 0, width: 160, height: 40 }, card.id),
+      text: "Hello world",
+      fill: "#112233",
+      fillToken: ink,
+      textStroke: { width: 1, color: "#cc4422", colorToken: accent, opacity: 1, enabled: true },
+      typography: {
+        ...typographyOf(
+          newLayer(LayerId.make("t0"), "Text", { x: 0, y: 0, width: 10, height: 10 }),
+        ),
+        decoration: "underline",
+        underline: { color: "#cc4422", colorToken: accent, opacity: 0.5 },
+      },
+      runs: [{ start: 0, end: 5, color: "#cc4422", colorToken: accent }],
+    };
+
+    const scene = sceneOf(card, title);
+    const react = formatCopiedCode(scene, card, "inline", { now: fixedDate }).code;
+    const tw = formatCopiedCode(scene, card, "tailwind", { now: fixedDate }).code;
+
+    for (const output of [react, tw]) {
+      expect(output).toContain("var(--color-ink");
+      expect(output).toContain("var(--color-accent");
+      expect(output).toContain("var(--color-paper");
+    }
+
+    expect(react).toContain("borderTopColor: 'var(--color-ink, #112233)'");
+    expect(react).toContain(
+      "borderRightColor: 'color-mix(in srgb, var(--color-accent, #CC4422) 50%, transparent)'",
+    );
+    expect(react).toContain("outline: '2px dashed var(--color-accent, #CC4422)'");
+    expect(react).toContain(
+      "boxShadow: 'color-mix(in srgb, var(--color-ink, #112233) 50%, transparent) 0px 4px 8px'",
+    );
+    expect(react).toContain("WebkitTextStrokeColor: 'var(--color-accent, #CC4422)'");
+    expect(react).toContain(
+      "textDecorationColor: 'color-mix(in srgb, var(--color-accent, #CC4422) 50%, transparent)'",
+    );
+
+    const compiled = await compileTailwindFromTsx(tw);
+    expect(compiled).toContain("var(--color-ink,#112233)");
+    expect(compiled).toContain("var(--color-accent,#CC4422)");
+    expect(compiled).toContain("var(--color-paper,#F5F5F7)");
+  });
+
   it("keeps only what opens the layer in the header link", () => {
     const link =
       "https://ana:pass@example.com/app?invite=s1#4f0c&room=r1&token=s2&page=p1&node=n1" +

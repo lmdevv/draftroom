@@ -151,7 +151,8 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   const card = page.locator('[data-name="Card"]');
   await showTab(page, "Design");
   await button(page, "Card").click();
-  await field(page, "Fill token").selectOption({ label: "accent" });
+  await button(page, "Fill token").click();
+  await page.getByRole("menuitem", { name: "accent" }).click();
   await field(page, "Radius token").selectOption({ label: "card · 16 px" });
   await field(page, "Padding token").selectOption({ label: "room · 24 px" });
   await field(page, "Gap token").selectOption({ label: "room · 24 px" });

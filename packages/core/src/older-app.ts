@@ -3,6 +3,7 @@ import type { FillId, LayerRecord, PatchOp, Replica, SyncPatch } from "./collab-
 import {
   applyPatch,
   namesContentSlots,
+  namesNewColorLinks,
   normalizeReplica,
   shownFills,
   type ShownFills,
@@ -19,6 +20,7 @@ import {
 import { itemStyleProperties, type OtherStyles } from "./other-styles.ts";
 import {
   CONTENT_SLOTS_ROOM_VERSION,
+  colorLinkVersion,
   itemStylesVersion,
   shaderLinkVersion,
   type RoomVersion,
@@ -338,9 +340,19 @@ export function namesItemStyles(patch: SyncPatch): boolean {
   return patch.ops.some(setsItemStyles);
 }
 
-/** Whether a side with this version can read every shader, style and content slot in the patch. */
-export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
+/**
+ * Whether a side with this version can read every shader, style, content slot and color token
+ * link in the patch.
+ *
+ * @param roomWithPatch - The room once it has the patch.
+ */
+export function canReadPatch(
+  version: RoomVersion,
+  patch: SyncPatch,
+  roomWithPatch: () => Replica | null,
+): boolean {
   return (
+    (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
     (version >= itemStylesVersion || !namesItemStyles(patch)) &&
     (version >= shaderLinkVersion ||

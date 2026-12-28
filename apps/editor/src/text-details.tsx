@@ -3,6 +3,8 @@ import { Eye, EyeOff, X } from "lucide-react";
 import { Schema, Struct } from "effect";
 import {
   type Color,
+  type ColorTokenId,
+  type DesignFile,
   FontAxisTag,
   FontFeatureTag,
   isUnderlineVisible,
@@ -17,11 +19,13 @@ import {
   type Typography,
 } from "@draftroom/core";
 import { ColorSwatchButton } from "./color-swatch.tsx";
-import type { ColorPanelChange } from "./color-panel-target.ts";
+import type { ColorPanelChange, ColorPanelTokenTarget } from "./color-panel-target.ts";
+import { ColorTokenControl } from "./color-token-control.tsx";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { restorePaints, savePaints } from "./inspector-selection.ts";
+import { layerEdits, restorePaints, savePaints } from "./inspector-selection.ts";
 import { isDefaultOnOpenTypeFeature, openTypeFeatureLabel } from "./opentype-tables.ts";
+import { session } from "./session.ts";
 
 const isFeatureTag = Schema.is(FontFeatureTag);
 
@@ -304,7 +308,12 @@ export function TextDetailsPanel({
 
 /** An underline without a color of its own takes the color of its text. */
 function automaticUnderline(type: Typography): Typography {
-  const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
+  const rest = Struct.omit(type.underline ?? {}, [
+    "color",
+    "colorToken",
+    "opacity",
+    "colorEnabled",
+  ]);
 
   return Object.keys(rest).length > 0
     ? { ...type, underline: rest }
@@ -318,7 +327,12 @@ export type TypeEdit = (type: Typography, ink: Color) => Typography;
 function paintUnderline({ color, opacity }: ColorPanelChange): TypeEdit {
   return (type, ink) => {
     const { color: own = ink, opacity: before = 1 } = type.underline ?? {};
-    const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
+
+    const rest =
+      color !== undefined
+        ? Struct.omit(type.underline ?? {}, ["color", "colorToken", "opacity", "colorEnabled"])
+        : Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
+
     const next = opacity ?? before;
 
     return {
@@ -329,10 +343,34 @@ function paintUnderline({ color, opacity }: ColorPanelChange): TypeEdit {
   };
 }
 
+function linkUnderlineToken(tokenId: ColorTokenId, resolvedColor: Color): TypeEdit {
+  return (type) => {
+    const rest = Struct.omit(type.underline ?? {}, ["color", "colorToken", "colorEnabled"]);
+
+    return {
+      ...type,
+      decoration: "underline",
+      underline: { ...rest, color: resolvedColor, colorToken: tokenId },
+    };
+  };
+}
+
+function detachUnderlineToken(): TypeEdit {
+  return (type) => {
+    if (type.underline?.colorToken === undefined) return type;
+
+    return {
+      ...type,
+      underline: Struct.omit(type.underline, ["colorToken"]),
+    };
+  };
+}
+
 /** Dedicated Underline section with thickness, offset, color, opacity, hide/show and removal in one undo step per edit. */
 export function UnderlineSection({
   typography,
   fallbackColor,
+  design,
   read,
   preview,
   change,
@@ -340,6 +378,8 @@ export function UnderlineSection({
 }: {
   readonly typography: Typography;
   readonly fallbackColor: Color;
+  /** Design file for color token linking (omitted when editing a typography token). */
+  readonly design?: DesignFile;
   /** The edited layers, unless a token is edited. */
   readonly layers?: readonly Layer[];
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
@@ -353,6 +393,37 @@ export function UnderlineSection({
   const offset = read((type) => type.underline?.offset ?? null);
   const underline = typography.underline ?? {};
   const colorValue = underline.color ?? fallbackColor;
+  const underlineToken = read((type) => type.underline?.colorToken);
+
+  const underlineTokenMixed =
+    layers !== undefined &&
+    underlineToken === undefined &&
+    layers.some((item) => typographyOf(item).underline?.colorToken !== undefined);
+
+  const underlineTokenTarget: ColorPanelTokenTarget | undefined =
+    layers !== undefined && design !== undefined
+      ? {
+          label: "Underline token",
+          binding: underlineToken,
+          mixed: underlineTokenMixed,
+          tokens: design.colorTokens ?? [],
+          onSelect: (tokenId, resolved) => change(linkUnderlineToken(tokenId, resolved)),
+          onDetach: () => change(detachUnderlineToken()),
+          onCreate: (id, name) =>
+            session.createAndLinkColorToken({
+              id,
+              name,
+              value: colorValue,
+              edits: (tokenId) =>
+                layerEdits(layers, (item) => ({
+                  typography: linkUnderlineToken(tokenId, colorValue)(
+                    typographyOf(item),
+                    colorValue,
+                  ),
+                })),
+            }),
+        }
+      : undefined;
 
   function commitUnderline(patch: Partial<TextUnderline>) {
     change((type) => {
@@ -507,96 +578,122 @@ export function UnderlineSection({
             }}
           />
         </label>
-        <div
-          className={
-            colorVisible === false
-              ? "field underline-color-field fill-off"
-              : "field underline-color-field"
-          }
-        >
-          <span>Color</span>
-          <ColorSwatchButton
-            ariaLabel="Underline color"
-            target={{
-              id: "underline-color",
-              label: "Underline",
-              value: colorValue,
-              mixed: color === undefined,
-              opacity: underline.opacity ?? 1,
-              opacityMixed: read((type) => type.underline?.opacity ?? 1) === undefined,
-              ...(layers !== undefined && {
-                capture: () => savePaints(layers, (layer) => typographyOf(layer).underline ?? {}),
-                onRestore: (saved) =>
-                  restorePaints(layers, saved, (layer, { color: own, opacity = 1 }) => {
-                    const type = typographyOf(layer);
+        <div className="color-token-row underline-color-row">
+          <div
+            className={
+              colorVisible === false
+                ? "field underline-color-field fill-off"
+                : "field underline-color-field"
+            }
+          >
+            <span>Color</span>
+            <ColorSwatchButton
+              ariaLabel="Underline color"
+              target={{
+                id: "underline-color",
+                label: "Underline",
+                value: colorValue,
+                mixed: color === undefined,
+                opacity: underline.opacity ?? 1,
+                opacityMixed: read((type) => type.underline?.opacity ?? 1) === undefined,
+                ...(underlineTokenTarget !== undefined && { token: underlineTokenTarget }),
+                ...(layers !== undefined && {
+                  capture: () =>
+                    savePaints(layers, (layer) => {
+                      const entry = typographyOf(layer).underline;
 
-                    return {
-                      typography:
-                        own === undefined
-                          ? automaticUnderline(type)
-                          : paintUnderline({ color: own, opacity })(type, own),
-                    };
-                  }),
-              }),
-              onPreview: (next) => preview?.(paintUnderline(next)),
-              onCommit: (next, mergeKey) => change(paintUnderline(next), mergeKey),
-            }}
-          />
-          <input
-            type="text"
-            aria-label="Underline color hex"
-            key={"hex-" + String(color)}
-            title={color === undefined ? "Mixed" : undefined}
-            placeholder={color === undefined ? "–" : "Auto"}
-            defaultValue={color ?? ""}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.currentTarget.value = color ?? "";
-                event.currentTarget.blur();
-              } else if (event.key === "Enter") {
-                event.currentTarget.blur();
-              }
-            }}
-            onBlur={(event) => {
-              const trimmed = event.currentTarget.value.trim();
+                      return {
+                        ...(entry?.color !== undefined && { color: entry.color }),
+                        ...(entry?.opacity !== undefined && { opacity: entry.opacity }),
+                        ...(entry?.colorToken !== undefined && { fillToken: entry.colorToken }),
+                      };
+                    }),
+                  onRestore: (saved) =>
+                    restorePaints(
+                      layers,
+                      saved,
+                      (layer, { color: own, opacity = 1, fillToken }) => {
+                        const type = typographyOf(layer);
 
-              if (trimmed === "") {
-                if (color != null) clearColor();
+                        if (own === undefined) return { typography: automaticUnderline(type) };
+                        const next = paintUnderline({ color: own, opacity })(type, own);
 
-                return;
-              }
+                        return {
+                          typography:
+                            fillToken !== undefined && next.underline !== undefined
+                              ? { ...next, underline: { ...next.underline, colorToken: fillToken } }
+                              : next,
+                        };
+                      },
+                    ),
+                }),
+                onPreview: (next) => preview?.(paintUnderline(next)),
+                onCommit: (next, mergeKey) => change(paintUnderline(next), mergeKey),
+              }}
+            />
+            <input
+              type="text"
+              aria-label="Underline color hex"
+              key={"hex-" + String(color)}
+              title={color === undefined ? "Mixed" : undefined}
+              placeholder={color === undefined ? "–" : "Auto"}
+              defaultValue={color ?? ""}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.currentTarget.value = color ?? "";
+                  event.currentTarget.blur();
+                } else if (event.key === "Enter") {
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={(event) => {
+                const trimmed = event.currentTarget.value.trim();
 
-              const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
+                if (trimmed === "") {
+                  if (color != null) clearColor();
 
-              if (parsed !== undefined && parsed !== color) {
-                change(paintUnderline({ color: parsed }));
-              } else {
-                event.currentTarget.value = color ?? "";
-              }
-            }}
-          />
-          {color !== null ? (
-            <>
-              <button
-                type="button"
-                className="fill-toggle"
-                aria-label="Show underline color"
-                aria-pressed={colorVisible ?? "mixed"}
-                title={colorVisible === true ? "Hide underline color" : "Show underline color"}
-                onClick={toggleColorVisible}
-              >
-                {colorVisible === true ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                className="fill-toggle"
-                aria-label="Remove underline color"
-                title="Remove underline color"
-                onClick={clearColor}
-              >
-                <X aria-hidden="true" />
-              </button>
-            </>
+                  return;
+                }
+
+                const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
+
+                if (parsed !== undefined && parsed !== color) {
+                  change(paintUnderline({ color: parsed }));
+                } else {
+                  event.currentTarget.value = color ?? "";
+                }
+              }}
+            />
+            {color !== null ? (
+              <>
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  aria-label="Show underline color"
+                  aria-pressed={colorVisible ?? "mixed"}
+                  title={colorVisible === true ? "Hide underline color" : "Show underline color"}
+                  onClick={toggleColorVisible}
+                >
+                  {colorVisible === true ? (
+                    <Eye aria-hidden="true" />
+                  ) : (
+                    <EyeOff aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  aria-label="Remove underline color"
+                  title="Remove underline color"
+                  onClick={clearColor}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+          </div>
+          {underlineTokenTarget !== undefined && design !== undefined ? (
+            <ColorTokenControl {...underlineTokenTarget} value={colorValue} design={design} />
           ) : null}
         </div>
         <NumberField

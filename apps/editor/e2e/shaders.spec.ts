@@ -1689,7 +1689,7 @@ test("a shader saved without sizes keeps its old ones, and its color can follow 
   await expect(button(page, "Cover")).toHaveAttribute("aria-pressed", "true");
 
   // Link a color token to a shader color slot and verify value updates.
-  await button(page, "Link shader paper to color token").click();
+  await button(page, "Shader paper token").click();
   await page.getByRole("menuitem", { name: "Brand Accent" }).click();
   await expect(field(page, "Shader paper hex")).toHaveValue("FF3366");
   await expect(page.locator(".shader-token-badge")).toContainText("Brand Accent");

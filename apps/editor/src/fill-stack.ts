@@ -25,7 +25,12 @@ export function paintLayer(layer: Layer, index: number | undefined): Layer {
 }
 
 /** Route fill edits to their selected row while keeping stroke and geometry changes on the layer. */
-export function paintPatch(layer: Layer, index: number | undefined, patch: Patch): Patch {
+export function paintPatch(
+  layer: Layer,
+  index: number | undefined,
+  patch: Patch,
+  detachFillToken = false,
+): Patch {
   const primary = primaryIndex(layer);
 
   if (index === undefined || index === primary || !layer.fillStack) return patch;
@@ -33,11 +38,16 @@ export function paintPatch(layer: Layer, index: number | undefined, patch: Patch
   const row = rows[index];
 
   if (!row) return {};
-  const { fill, fillEnabled, fillOpacity, fillBlendMode, ...rest } = patch;
+  const { fill, fillToken, fillEnabled, fillOpacity, fillBlendMode, ...rest } = patch;
   const nextMode = fillBlendMode ?? row.fillBlendMode;
+
+  const nextToken = detachFillToken
+    ? undefined
+    : (fillToken ?? (fill !== undefined ? undefined : row.fillToken));
 
   rows[index] = {
     fill: fill ?? row.fill,
+    ...(nextToken !== undefined && { fillToken: nextToken }),
     fillEnabled: fillEnabled ?? row.fillEnabled,
     fillOpacity: fillOpacity ?? row.fillOpacity,
     ...(nextMode !== undefined && nextMode !== "normal" && { fillBlendMode: nextMode }),
@@ -95,6 +105,7 @@ export function changeStack(layer: Layer, action: Action) {
       index,
       patch: {
         fill: promoted.fill,
+        ...(promoted.fillToken !== undefined && { fillToken: promoted.fillToken }),
         fillEnabled: promoted.fillEnabled,
         fillOpacity: promoted.fillOpacity,
         fillBlendMode: promoted.fillBlendMode ?? "normal",

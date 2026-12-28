@@ -1,12 +1,16 @@
 import { assert, describe, it } from "vitest";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  ColorTokenId,
   commit,
   edgeVisible,
   FontAxisTag,
   FontFeatureTag,
+  fromSheet,
   LayerId,
   newLayer,
+  ThemeModeId,
+  type DesignFile,
   type Layer,
   type Patch,
   type Sheet,
@@ -1046,5 +1050,141 @@ describe("stylePatch text layout and shadow updates", () => {
       color: "#e11d48",
       opacity: 0.5,
     });
+  });
+
+  it("binds and detaches color tokens via var(--color-*) across every color style", () => {
+    const brand = ColorTokenId.make("brand");
+    const accent = ColorTokenId.make("accent");
+    const night = ThemeModeId.make("night");
+
+    const file: DesignFile = {
+      ...fromSheet({ version: 1, name: "Tokens", layers: [rect, text] }),
+      themeModes: [{ id: night, name: "Night" }],
+      colorTokens: [
+        {
+          id: brand,
+          name: "Brand",
+          value: "#112233",
+          overrides: [{ modeId: night, value: "#ddeeff" }],
+        },
+        { id: accent, name: "Accent", value: "#cc4422" },
+      ],
+    };
+
+    const rectPatch = Effect.runSync(
+      stylePatch(
+        rect,
+        {
+          backgroundColor: "var(--color-brand)",
+          border: "2px solid var(--color-accent)",
+          outline: "1px dashed color-mix(in srgb, var(--color-brand) 50%, transparent)",
+          boxShadow: "0px 4px 8px color-mix(in srgb, var(--color-accent) 40%, transparent)",
+        },
+        undefined,
+        file,
+        night,
+      ),
+    );
+
+    assert.strictEqual(rectPatch.fill, "#ddeeff");
+    assert.strictEqual(rectPatch.fillToken, brand);
+    assert.strictEqual(rectPatch.border?.color, "#cc4422");
+    assert.strictEqual(rectPatch.border?.colorToken, accent);
+    assert.strictEqual(rectPatch.outline?.color, "#ddeeff");
+    assert.strictEqual(rectPatch.outline?.colorToken, brand);
+    assert.strictEqual(rectPatch.outline?.opacity, 0.5);
+    assert.strictEqual(rectPatch.shadows?.[0]?.color, "#cc4422");
+    assert.strictEqual(rectPatch.shadows?.[0]?.colorToken, accent);
+    assert.strictEqual(rectPatch.shadows?.[0]?.opacity, 0.4);
+
+    // Extra fills and gradient stops via backgroundImage
+    const bgPatch = Effect.runSync(
+      stylePatch(
+        rect,
+        {
+          backgroundImage:
+            "linear-gradient(var(--color-brand), var(--color-brand)), linear-gradient(90deg, var(--color-brand) 0%, var(--color-accent) 100%)",
+        },
+        undefined,
+        file,
+        null,
+      ),
+    );
+
+    assert.strictEqual(bgPatch.fill, "#112233");
+    assert.strictEqual(bgPatch.fillToken, brand);
+    const secondFill = bgPatch.fillStack?.below[0]?.fill;
+    assert.isTrue(secondFill !== undefined && !Predicate.isString(secondFill));
+
+    if (
+      secondFill !== undefined &&
+      !Predicate.isString(secondFill) &&
+      secondFill.kind === "linear"
+    ) {
+      assert.strictEqual(secondFill.stops[0]?.colorToken, brand);
+      assert.strictEqual(secondFill.stops[1]?.colorToken, accent);
+    }
+
+    // Text stroke and underline
+    const textPatch = Effect.runSync(
+      stylePatch(
+        text,
+        {
+          color: "var(--color-brand)",
+          WebkitTextStroke: "2px var(--color-accent)",
+          textDecoration: "underline",
+          textDecorationColor: "var(--color-accent)",
+        },
+        undefined,
+        file,
+        null,
+      ),
+    );
+
+    assert.strictEqual(textPatch.fillToken, brand);
+    assert.strictEqual(textPatch.textStroke?.colorToken, accent);
+    assert.strictEqual(textPatch.typography?.underline?.colorToken, accent);
+
+    // Setting a literal color detaches border/outline/underline/textStroke colorToken
+    const detached = Effect.runSync(
+      stylePatch(
+        { ...rect, ...rectPatch },
+        { borderColor: "#000000", outlineColor: "#000000" },
+        undefined,
+        file,
+        night,
+      ),
+    );
+
+    assert.isUndefined(detached.border?.colorToken);
+    assert.isUndefined(detached.outline?.colorToken);
+
+    // The CSS that Draftroom exports has a fallback, which can be a function of its own.
+    const exported = Effect.runSync(
+      stylePatch(
+        rect,
+        {
+          backgroundColor: "var(--color-brand, color(display-p3 1 0 0))",
+          border: "2px solid var(--color-accent, rgb(204, 68, 34))",
+          boxShadow:
+            "0px 4px 8px color-mix(in display-p3, var(--color-accent, color(display-p3 1 0 0)) 40%, transparent)",
+        },
+        undefined,
+        file,
+        null,
+      ),
+    );
+
+    assert.strictEqual(exported.fillToken, brand);
+    assert.strictEqual(exported.border?.colorToken, accent);
+    assert.strictEqual(exported.shadows?.[0]?.colorToken, accent);
+    assert.strictEqual(exported.shadows?.[0]?.opacity, 0.4);
+
+    // Unknown token ID rejects cleanly
+    const failed = Effect.runSync(
+      Effect.flip(stylePatch(rect, { borderColor: "var(--color-missing)" }, undefined, file, null)),
+    );
+
+    assert.strictEqual(failed.property, "borderColor");
   });
 });

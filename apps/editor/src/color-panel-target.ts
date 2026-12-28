@@ -1,6 +1,19 @@
 import { Equal } from "effect";
-import type { Color, ColorTokenId, Layer, LayerId } from "@draftroom/core";
+import type { Color, ColorToken, ColorTokenId, Layer, LayerId, ThemeMode } from "@draftroom/core";
 import { colorPreview } from "./color-preview.ts";
+
+/** Color token binding actions offered inside the floating color picker for a target paint. */
+export type ColorPanelTokenTarget = {
+  readonly label: string;
+  readonly binding: ColorTokenId | undefined;
+  readonly mixed?: boolean;
+  readonly tokens: readonly ColorToken[];
+  readonly mode?: ThemeMode | undefined;
+  readonly hexOnly?: boolean;
+  readonly onSelect: (tokenId: ColorTokenId, resolvedColor: Color) => void;
+  readonly onDetach: () => void;
+  readonly onCreate: (id: ColorTokenId, name: string) => string | undefined;
+};
 
 /** What the picker changed. A part that was not edited is left out, so it is never written. */
 export type ColorPanelChange = {
@@ -58,6 +71,8 @@ export type ColorPanelTarget = {
   readonly onRestore?: (saved: SavedPaints) => void;
   /** Undo and redo for paints with a history of their own. */
   readonly onStep?: (forward: boolean) => void;
+  /** Optional color token link controls exposed inside the floating picker. */
+  readonly token?: ColorPanelTokenTarget;
 };
 
 /** Drop everything that a drag shows but has not saved. */
