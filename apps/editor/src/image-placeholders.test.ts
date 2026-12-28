@@ -1,9 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { PageId } from "@draftroom/core";
+import { LayerId, newLayer, PageId, type Layer } from "@draftroom/core";
 import {
+  arrangeArtwork,
   artworkPlaceholderSize,
   defaultUploadPlaceholderSize,
+  landingSpot,
+  measureImageFile,
   measureImageHeader,
+  nextArtworkSpot,
   prunePlaceholderBatches,
   removePlaceholderBatch,
   resolvePlaceholders,
@@ -174,5 +178,118 @@ describe("image placeholders", () => {
     const resolved = resolvePlaceholders([batch], fileA, pageA);
     expect(resolved[0]).toMatchObject({ x: 400, y: 0, width: 360, height: 240, source: "artwork" });
     expect(resolved[1]).toMatchObject({ x: 792, y: 0, width: 360, height: 240, source: "artwork" });
+  });
+});
+
+/** A photo with an Exif orientation, and optionally a long block of other data before its size. */
+function photo(width: number, height: number, orientation: number, little = false, filler = 0) {
+  const tiff = new Uint8Array(26);
+  const view = new DataView(tiff.buffer);
+  tiff.set(new TextEncoder().encode(little ? "II" : "MM"));
+  view.setUint16(2, 42, little);
+  view.setUint32(4, 8, little);
+  view.setUint16(8, 1, little);
+  view.setUint16(10, 0x0112, little);
+  view.setUint16(12, 3, little);
+  view.setUint32(14, 1, little);
+  view.setUint16(18, orientation, little);
+  const exif = Uint8Array.from([...new TextEncoder().encode("Exif\0\0"), ...tiff]);
+  const length = exif.byteLength + 2;
+
+  const parts: BlobPart[] = [
+    Uint8Array.of(0xff, 0xd8, 0xff, 0xe1, length >> 8, length & 255),
+    exif,
+  ];
+
+  for (let left = filler; left > 0; left -= 65_533) {
+    const block = new Uint8Array(65_537);
+    block.set([0xff, 0xe2, 0xff, 0xff]);
+    parts.push(block);
+  }
+
+  parts.push(jpegHeader(width, height).slice(2));
+
+  return new Blob(parts);
+}
+
+const measured = async (image: Blob) =>
+  measureImageHeader(new Uint8Array(await image.arrayBuffer()));
+
+describe("photo sizes", () => {
+  test("a photo that is shown turned has its width and height swapped", async () => {
+    expect(await measured(photo(400, 300, 1))).toEqual({ width: 400, height: 300 });
+    expect(await measured(photo(400, 300, 3))).toEqual({ width: 400, height: 300 });
+    expect(await measured(photo(400, 300, 6))).toEqual({ width: 300, height: 400 });
+    expect(await measured(photo(400, 300, 8, true))).toEqual({ width: 300, height: 400 });
+  });
+
+  test("a size behind more than 64 KB of other data is found", async () => {
+    expect(await measureImageFile(photo(400, 300, 6, false, 300_000))).toEqual({
+      width: 300,
+      height: 400,
+    });
+    expect(await measureImageFile(photo(400, 300, 1, false, 2_000_000))).toEqual({
+      width: 400,
+      height: 300,
+    });
+    expect(await measureImageFile(photo(400, 300, 1, false, 6_000_000))).toBeUndefined();
+    expect(await measureImageFile(new Blob(["no picture"]))).toBeUndefined();
+  });
+});
+
+const frame = (x: number, width = 320): Layer =>
+  newLayer(LayerId.make("frame" + String(x)), "Frame", { x, y: 0, width, height: 320 });
+
+describe("places of generated artwork", () => {
+  const size = { width: 320, height: 320 };
+
+  const request = (id: string, x: number, count = 1): ImagePlaceholderBatch => ({
+    id,
+    file: fileA,
+    pageId: pageA,
+    at: { x, y: 0 },
+    gap: 32,
+    align: "top-left",
+    source: "artwork",
+    items: Array.from({ length: count }, (_, index) => ({
+      id: id + String(index),
+      label: id,
+      size,
+    })),
+  });
+
+  test("a new request goes behind the layers and every running request", () => {
+    const first = nextArtworkSpot([], []);
+    const running = [request("a", first.x)];
+    const second = nextArtworkSpot([], running);
+    expect(second.x).toBeGreaterThanOrEqual(first.x + 320);
+    const pack = [...running, request("b", second.x, 4)];
+    expect(nextArtworkSpot([], pack).x).toBeGreaterThanOrEqual(second.x + 4 * 320 + 3 * 32);
+    expect(nextArtworkSpot([frame(5000)], pack).x).toBeGreaterThan(5320);
+  });
+
+  test("a picture lands on its placeholder in whatever order the requests finish", () => {
+    const [a, b, c] = [request("a", 0), request("b", 360), request("c", 720)];
+    expect(landingSpot("c", [size], [a, b, c], [])).toEqual({ x: 720, y: 0 });
+    expect(landingSpot("a", [size], [a, b], [frame(720)])).toEqual({ x: 0, y: 0 });
+    expect(landingSpot("b", [size], [b], [frame(720), frame(0)])).toEqual({ x: 360, y: 0 });
+  });
+
+  test("a place that something else took meanwhile moves behind everything", () => {
+    const [a, b] = [request("a", 0), request("b", 360)];
+    const layers = [frame(100, 60)];
+    const [movedA, sameB] = arrangeArtwork([a, b], layers);
+    expect(sameB).toBe(b);
+    expect(movedA?.at.x).toBeGreaterThanOrEqual(680);
+    expect(landingSpot("a", [size], [a, b], layers)).toEqual(movedA?.at);
+  });
+
+  test("a picture larger than its placeholder does not cover a neighbor", () => {
+    const [a, b] = [request("a", 0), request("b", 360)];
+    const spot = landingSpot("a", [{ width: 1024, height: 1024 }], [a, b], [frame(720)]);
+    expect(spot.x).toBeGreaterThanOrEqual(1040);
+    // It may reach over a running request, which moves out of the way.
+    expect(landingSpot("a", [{ width: 600, height: 600 }], [a, b], [])).toEqual({ x: 0, y: 0 });
+    expect(arrangeArtwork([b], [frame(0, 600)])[0]?.at.x).toBeGreaterThanOrEqual(600);
   });
 });

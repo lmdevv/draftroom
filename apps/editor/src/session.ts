@@ -6,7 +6,7 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { measureImageHeader } from "./image-placeholders.ts";
+import { measureImageFile } from "./image-placeholders.ts";
 import {
   Duration,
   Effect,
@@ -1035,13 +1035,11 @@ const placeImages = Effect.fn("document.images")(function* (
           return Effect.void;
 
         return Effect.tryPromise({
-          try: () => file.slice(0, 65536).arrayBuffer(),
+          try: () => measureImageFile(file),
           catch: () => undefined,
         }).pipe(
-          Effect.tap((header) =>
+          Effect.tap((measured) =>
             Effect.sync(() => {
-              const measured = measureImageHeader(new Uint8Array(header));
-
               if (measured !== undefined) {
                 reportMeasure(index, {
                   width: measured.width / density,

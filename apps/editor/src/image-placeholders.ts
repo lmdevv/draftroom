@@ -1,4 +1,6 @@
-import type { PageId, Point } from "@draftroom/core";
+import type { Box, Layer, PageId, Point } from "@draftroom/core";
+import { nextArtboardX } from "./artboard.ts";
+import { enclosingBox } from "./hierarchy.ts";
 import type { Ratio } from "./openrouter-protocol.ts";
 
 export type PlaceholderSize = {
@@ -108,6 +110,80 @@ export function resolvePlaceholders(
   }
 
   return result;
+}
+
+/** Free space between new artwork and what is already on the page. */
+const artworkGutter = 40;
+
+function rowBox(at: Point, gap: number, sizes: readonly PlaceholderSize[]): Box {
+  return {
+    ...at,
+    width: sizes.reduce((sum, size) => sum + size.width + gap, -gap),
+    height: Math.max(0, ...sizes.map((size) => size.height)),
+  };
+}
+
+const batchBox = (batch: ImagePlaceholderBatch) =>
+  rowBox(
+    batch.at,
+    batch.gap,
+    batch.items.map((item) => item.size ?? defaultArtworkPlaceholderSize),
+  );
+
+const overlap = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+const rootsOf = (layers: readonly Layer[]) => layers.filter((layer) => layer.parent === null);
+
+/** The place at the end of the row, after every layer and every running request. */
+export function nextArtworkSpot(
+  layers: readonly Layer[],
+  running: readonly ImagePlaceholderBatch[],
+): Point {
+  const ends = running.map(batchBox).map((box) => Math.ceil(box.x + box.width + artworkGutter));
+
+  return { x: Math.max(nextArtboardX(layers), ...ends), y: 0 };
+}
+
+/**
+ * Move the places of running requests out of the way of layers that came meanwhile. Each keeps
+ * its place while that is free, so requests can finish in any order.
+ */
+export function arrangeArtwork(
+  running: readonly ImagePlaceholderBatch[],
+  layers: readonly Layer[],
+): readonly ImagePlaceholderBatch[] {
+  if (running.length === 0) return running;
+  const taken = rootsOf(layers).map((layer) => enclosingBox([layer]));
+  const arranged = [...running];
+
+  for (const [index, batch] of running.entries()) {
+    if (taken.some((box) => overlap(box, batchBox(batch))))
+      arranged[index] = { ...batch, at: nextArtworkSpot(layers, arranged) };
+  }
+
+  return arranged;
+}
+
+/**
+ * Where finished artwork goes: onto its placeholder, or to the end of the row when the pictures
+ * came out larger and something else is there.
+ */
+export function landingSpot(
+  id: string,
+  sizes: readonly PlaceholderSize[],
+  running: readonly ImagePlaceholderBatch[],
+  layers: readonly Layer[],
+): Point {
+  const batch = arrangeArtwork(running, layers).find((item) => item.id === id);
+  const others = running.filter((item) => item.id !== id);
+
+  if (batch === undefined) return nextArtworkSpot(layers, others);
+  const landing = rowBox(batch.at, batch.gap, sizes);
+
+  return rootsOf(layers).some((layer) => overlap(enclosingBox([layer]), landing))
+    ? nextArtworkSpot(layers, others)
+    : batch.at;
 }
 
 /** Update the measured size of one item in an in-flight placeholder batch. */
@@ -272,9 +348,34 @@ function isJpegSof(marker: number): boolean {
   );
 }
 
+const orientationTag = 0x0112;
+
+/** Read from the Exif data of a photo whether it is shown lying on its side. */
+function isExifSideways(exif: Uint8Array): boolean {
+  if (!asciiAt(exif, 0, "Exif\0\0")) return false;
+  const tiff = exif.subarray(6);
+  const little = asciiAt(tiff, 0, "II");
+  const u16 = little ? readUint16LE : readUint16BE;
+  const u32 = little ? readUint32LE : readUint32BE;
+  const directory = u32(tiff, 4);
+
+  if (directory + 2 > tiff.length) return false;
+  const entries = Math.min(u16(tiff, directory), Math.floor((tiff.length - directory - 2) / 12));
+
+  for (let index = 0; index < entries; index += 1) {
+    const entry = directory + 2 + index * 12;
+
+    // Orientations 5 to 8 turn the picture by a quarter.
+    if (u16(tiff, entry) === orientationTag) return u16(tiff, entry + 8) >= 5;
+  }
+
+  return false;
+}
+
 function measureJpeg(bytes: Uint8Array): PlaceholderSize | undefined {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
   let offset = 2;
+  let sideways = false;
 
   while (offset + 1 < bytes.length) {
     while (offset < bytes.length && bytes[offset] === 0xff) offset += 1;
@@ -295,8 +396,14 @@ function measureJpeg(bytes: Uint8Array): PlaceholderSize | undefined {
     if (isJpegSof(marker)) {
       if (length < 7) return undefined;
 
-      return validSize(readUint16BE(bytes, offset + 5), readUint16BE(bytes, offset + 3));
+      const width = readUint16BE(bytes, offset + 5);
+      const height = readUint16BE(bytes, offset + 3);
+
+      return sideways ? validSize(height, width) : validSize(width, height);
     }
+
+    if (marker === 0xe1 && !sideways)
+      sideways = isExifSideways(bytes.subarray(offset + 2, offset + length));
 
     offset += length;
   }
@@ -307,4 +414,23 @@ function measureJpeg(bytes: Uint8Array): PlaceholderSize | undefined {
 /** Read intrinsic pixel dimensions from common raster headers before full browser decode finishes. */
 export function measureImageHeader(bytes: Uint8Array): PlaceholderSize | undefined {
   return measurePng(bytes) ?? measureGif(bytes) ?? measureWebp(bytes) ?? measureJpeg(bytes);
+}
+
+/** Color profiles, previews and edits of a photo can push its size far into a JPEG file. */
+const headerSizes = [64 * 1024, 512 * 1024, 4 * 1024 * 1024];
+
+/** Read the size a picture is shown at from the start of its file. */
+export async function measureImageFile(file: Blob): Promise<PlaceholderSize | undefined> {
+  const measure = async (step: number): Promise<PlaceholderSize | undefined> => {
+    const limit = headerSizes[step];
+
+    if (limit === undefined) return undefined;
+    const bytes = new Uint8Array(await file.slice(0, limit).arrayBuffer());
+    const size = measureImageHeader(bytes);
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+
+    return size === undefined && jpeg && file.size > limit ? await measure(step + 1) : size;
+  };
+
+  return await measure(0);
 }

@@ -12,7 +12,14 @@ import {
 import { createPortal } from "react-dom";
 import { Effect, Schema, Predicate } from "effect";
 import { ArrowUp, Ellipsis, KeyRound, WandSparkles, X } from "lucide-react";
-import { flowAxis, type ImageFill, type Layer, type LayerId, type Sheet } from "@draftroom/core";
+import {
+  flowAxis,
+  type ImageFill,
+  type Layer,
+  type LayerId,
+  type Point,
+  type Sheet,
+} from "@draftroom/core";
 import { ArtworkSettings } from "./artwork-settings.tsx";
 import { choices, modelNames } from "./artwork-models.ts";
 import { connection, liveBatch } from "./live-artwork.ts";
@@ -29,8 +36,12 @@ import {
   type ImageTarget,
   type Preview,
 } from "./generate-image.ts";
-import { nextArtboardX } from "./artboard.ts";
-import { artworkPlaceholderSize, type ImagePlaceholderBatch } from "./image-placeholders.ts";
+import {
+  artworkPlaceholderSize,
+  landingSpot,
+  nextArtworkSpot,
+  type ImagePlaceholderBatch,
+} from "./image-placeholders.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { orderedFills, paintPatch } from "./fill-stack.ts";
@@ -60,20 +71,38 @@ type ActiveJob = {
   readonly placeholder?: ImagePlaceholderBatch;
 };
 
+/** A request that can still be stopped, and the place kept for its pictures. */
+type Running = {
+  readonly controller: AbortController;
+  readonly placeholder: ImagePlaceholderBatch | undefined;
+};
+
+/** The places kept on the page that is shown. */
+function placesOnPage(running: Iterable<Running>): readonly ImagePlaceholderBatch[] {
+  const { file, design } = session.get();
+
+  return Array.from(running).flatMap(({ placeholder }) =>
+    placeholder?.file === file && placeholder.pageId === design.activePageId ? [placeholder] : [],
+  );
+}
+
 /** A double click or a held Enter key must not pay for the same artwork again. */
 const repeatDelayMs = 1000;
 
+/** Space between the pictures of one request. */
+const artworkGap = 32;
+
 /** Place on the page as it is now, because it can change while a paid request runs. */
-function place(previews: readonly Preview[], focus: Props["focus"]) {
+function place(previews: readonly Preview[], at: Point, focus: Props["focus"]) {
   const { sheet } = session.get();
-  let x = nextArtboardX(sheet.layers);
+  let { x } = at;
 
   const ids: LayerId[] = [];
 
   const layers = previews.flatMap(({ layers: [root, ...children] }) => {
     ids.push(root.id);
-    const positioned = { ...root, x, y: 0 };
-    x += root.width + 32;
+    const positioned = { ...root, x, y: at.y };
+    x += root.width + artworkGap;
 
     return [positioned, ...children];
   });
@@ -132,7 +161,7 @@ export function ArtworkBar({
   const [ratio, setRatio] = useState<Ratio>("1:1");
   const [jobs, setJobs] = useState<readonly ActiveJob[]>([]);
   const [error, setError] = useState("");
-  const controllers = useRef(new Map<string, AbortController>());
+  const requests = useRef(new Map<string, Running>());
   const lastAttempt = useRef(0);
   const prompt = useRef<HTMLInputElement>(null);
   const choice = choices[mode][selected[mode]] ?? choices[mode][0];
@@ -157,17 +186,17 @@ export function ArtworkBar({
     : unavailable(choice) || prompts[mode].trim() === "";
 
   function cancelJob(id: string) {
-    const controller = controllers.current.get(id);
+    const request = requests.current.get(id);
 
-    if (controller === undefined) return;
-    controllers.current.delete(id);
-    controller.abort();
+    if (request === undefined) return;
+    requests.current.delete(id);
+    request.controller.abort();
     setJobs((current) => current.filter((job) => job.id !== id));
   }
 
   function cancelAll() {
-    for (const controller of controllers.current.values()) controller.abort();
-    controllers.current.clear();
+    for (const { controller } of requests.current.values()) controller.abort();
+    requests.current.clear();
     setJobs([]);
   }
 
@@ -195,7 +224,7 @@ export function ArtworkBar({
   useLayoutEffect(() => {
     if (!open) return undefined;
     const controller = new AbortController();
-    const activeControllers = controllers.current;
+    const activeRequests = requests.current;
 
     Effect.runFork(
       connection("status").pipe(
@@ -217,8 +246,8 @@ export function ArtworkBar({
     return () => {
       controller.abort();
 
-      for (const token of activeControllers.values()) token.abort();
-      activeControllers.clear();
+      for (const request of activeRequests.values()) request.controller.abort();
+      activeRequests.clear();
       setJobs([]);
     };
   }, [open]);
@@ -238,33 +267,34 @@ export function ArtworkBar({
   function perform<A>(
     { label, key, placeholder }: Omit<ActiveJob, "id">,
     action: Effect.Effect<A, { readonly reason: string }>,
-    success: (value: A) => void,
+    success: (value: A, places: readonly ImagePlaceholderBatch[]) => void,
   ) {
     const file = session.get().file;
     const id = crypto.randomUUID();
     const token = new AbortController();
-    controllers.current.set(id, token);
+    requests.current.set(id, { controller: token, placeholder });
     setError("");
     setJobs((current) => [
       ...current,
       placeholder === undefined ? { id, label, key } : { id, label, key, placeholder },
     ]);
 
-    function complete(done: () => void) {
-      if (controllers.current.get(id) !== token) return;
-      controllers.current.delete(id);
+    function complete(done: (places: readonly ImagePlaceholderBatch[]) => void) {
+      if (requests.current.get(id)?.controller !== token) return;
+      const places = placesOnPage(requests.current.values());
+      requests.current.delete(id);
       setJobs((current) => current.filter((job) => job.id !== id));
 
       if (session.get().file !== file || collab.isReadOnly())
         setError("This file can no longer be edited. No artwork was placed.");
-      else done();
+      else done(places);
     }
 
     Effect.runFork(
       action.pipe(
         Effect.match({
           onFailure: ({ reason }) => complete(() => setError(reason)),
-          onSuccess: (value) => complete(() => success(value)),
+          onSuccess: (value) => complete((places) => success(value, places)),
         }),
       ),
       { signal: token.signal },
@@ -329,8 +359,8 @@ export function ArtworkBar({
           id: batchId,
           file: snapshot.file,
           pageId: snapshot.design.activePageId,
-          at: { x: nextArtboardX(snapshot.sheet.layers), y: 0 },
-          gap: 32,
+          at: nextArtworkSpot(snapshot.sheet.layers, placesOnPage(requests.current.values())),
+          gap: artworkGap,
           align: "top-left",
           source: "artwork",
           items: choice.models.map((modelId, i) => ({
@@ -352,7 +382,7 @@ export function ArtworkBar({
           ),
         ),
       ),
-      ({ previews, failures }) => {
+      ({ previews, failures }, places) => {
         const cut = currentRemoving ? previews[0]?.fill : undefined;
 
         const notes = failures.map(({ model, reason }) => modelNames[model] + " — " + reason);
@@ -360,7 +390,9 @@ export function ArtworkBar({
         if (cut && currentTarget && replaceImage(currentTarget, cut))
           setTool((current) => (current === "cutout" ? "create" : current));
         else {
-          place(previews, focus);
+          const sizes = previews.map(({ layers: [root] }) => root);
+          const { layers } = session.get().sheet;
+          place(previews, landingSpot(batchId, sizes, places, layers), focus);
 
           if (cut) notes.push(displacedReason);
         }

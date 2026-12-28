@@ -153,6 +153,51 @@ test("dropped picture shows a sized placeholder at the pointer without entering 
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
 });
 
+test("a turned photo with a long header gets a placeholder of the size it is shown at", async ({
+  page,
+}) => {
+  const url = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 240;
+    canvas.height = 144;
+    canvas.getContext("2d")?.fillRect(0, 0, 240, 144);
+
+    return canvas.toDataURL("image/jpeg");
+  });
+
+  const plain = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+
+  // Exif data with orientation 6, which means a quarter turn, then 130 KB of a color profile.
+  const exif = Buffer.from(
+    "ffe100224578696600004d4d002a000000080001011200030000000100060000" + "00".repeat(4),
+    "hex",
+  );
+
+  const block = Buffer.alloc(65_537);
+  block.set([0xff, 0xe2, 0xff, 0xff]);
+  await installDecodeGate(page);
+  await page.locator(".stage").dispatchEvent("drop", {
+    dataTransfer: await transferFiles(page, [
+      {
+        name: "Pier.jpg",
+        mimeType: "image/jpeg",
+        buffer: Buffer.concat([plain.subarray(0, 2), exif, block, block, plain.subarray(2)]),
+      },
+    ]),
+    clientX: 700,
+    clientY: 500,
+  });
+
+  const placeholder = page.getByTestId("image-placeholder");
+  await expect(placeholder).toHaveAttribute("data-measured", "true");
+  await expect(placeholder).toHaveCSS("width", "144px");
+  await expect(placeholder).toHaveCSS("height", "240px");
+  await releaseDecodeGate(page);
+  const placed = page.locator('[data-name="Pier"]');
+  await expect(placed).toHaveCSS("width", "144px");
+  await expect(placed).toHaveCSS("height", "240px");
+});
+
 test("multiple chosen pictures each get a placeholder and failure clears them with the error message", async ({
   page,
 }) => {

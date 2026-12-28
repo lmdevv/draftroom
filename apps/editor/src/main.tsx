@@ -14,6 +14,7 @@ import { transitionPageView, type PageView } from "./page-views.ts";
 import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import {
+  arrangeArtwork,
   prunePlaceholderBatches,
   removePlaceholderBatch,
   resolvePlaceholders,
@@ -569,14 +570,23 @@ function Editor() {
     );
   }, [activeFile, design.activePageId]);
 
+  const shownArtwork = useMemo(
+    () =>
+      arrangeArtwork(
+        prunePlaceholderBatches(artworkPlaceholders, activeFile, design.activePageId),
+        sheet.layers,
+      ),
+    [artworkPlaceholders, activeFile, design.activePageId, sheet.layers],
+  );
+
   const canvasPlaceholders = useMemo(
     () =>
       resolvePlaceholders(
-        [...uploadPlaceholders, ...artworkPlaceholders],
+        [...uploadPlaceholders, ...shownArtwork],
         activeFile,
         design.activePageId,
       ),
-    [uploadPlaceholders, artworkPlaceholders, activeFile, design.activePageId],
+    [uploadPlaceholders, shownArtwork, activeFile, design.activePageId],
   );
 
   const main = useRef<HTMLElement>(null);
