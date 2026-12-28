@@ -21,6 +21,8 @@ const HOST_FIGMA_TOKEN_PATH = "/api/figma-token";
 
 const HOST_FETCH_IMAGE_PATH = "/api/fetch-image";
 
+const TOKEN_SAVED_HEADER = "X-Figma-Token-Saved";
+
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 const FILE_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -60,6 +62,7 @@ const decodeDesktopTokenStatus = Schema.decodeUnknownOption(
     Schema.Struct({
       available: Schema.Boolean,
       saved: Schema.Boolean,
+      unreadable: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 );
@@ -68,6 +71,8 @@ const decodeDesktopTokenStatus = Schema.decodeUnknownOption(
 type DesktopFigmaTokenStatus = {
   readonly available: boolean;
   readonly saved: boolean;
+  /** Something is saved, but no token comes out of it any more. */
+  readonly unreadable?: boolean;
 };
 
 const unavailableDesktopTokenStatus: DesktopFigmaTokenStatus = {
@@ -102,14 +107,23 @@ export async function getDesktopFigmaTokenStatus(options?: {
   }
 }
 
+type RemovedFigmaToken =
+  | { readonly ok: true; readonly status: DesktopFigmaTokenStatus }
+  | { readonly ok: false; readonly reason: string };
+
 /** Delete any Figma token stored in the desktop app's protected OS keyring. */
 export async function removeDesktopFigmaToken(options?: {
   readonly fetchImpl?: FigmaFetchLike;
   readonly authKey?: Redacted.Redacted;
-}): Promise<DesktopFigmaTokenStatus> {
+}): Promise<RemovedFigmaToken> {
+  const failed: RemovedFigmaToken = {
+    ok: false,
+    reason: "Could not remove the saved token. It is still on this computer. Try again.",
+  };
+
   const authKey = options?.authKey ?? desktopKey;
 
-  if (authKey === undefined) return unavailableDesktopTokenStatus;
+  if (authKey === undefined) return failed;
   const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
 
   try {
@@ -120,12 +134,14 @@ export async function removeDesktopFigmaToken(options?: {
       referrerPolicy: "no-referrer",
     });
 
-    if (!response.ok) return unavailableDesktopTokenStatus;
+    if (!response.ok) return failed;
     const parsed = decodeDesktopTokenStatus(await response.text());
 
-    return Option.isSome(parsed) ? parsed.value : unavailableDesktopTokenStatus;
+    return Option.isSome(parsed) && !parsed.value.saved
+      ? { ok: true, status: parsed.value }
+      : failed;
   } catch {
-    return unavailableDesktopTokenStatus;
+    return failed;
   }
 }
 
@@ -222,6 +238,8 @@ type FetchFigmaImagesOptions = {
 type FetchFigmaImagesResult = {
   readonly resolved: ReadonlyMap<LayerId, ResolvedFigmaImage>;
   readonly unresolved: readonly MissingFigmaImage[];
+  /** Whether the keyring took the token, when it was asked to. */
+  readonly tokenSaved?: boolean;
 };
 
 type AppliedFigmaImages = {
@@ -337,6 +355,16 @@ export const fetchFigmaImages = Effect.fn("figma.fetchImages")(function* (
       fetchError("NetworkFailed", "Could not reach api.figma.com. Check your connection."),
   });
 
+  if (response.status === 401 && useSavedToken && secret === "") {
+    const answer = yield* Effect.promise(() => response.text().catch(() => ""));
+
+    if (answer.includes('"MissingToken"'))
+      return yield* fetchError(
+        "MissingToken",
+        "The saved token cannot be read. Remove it or enter a new one.",
+      );
+  }
+
   if (response.status === 401 || response.status === 403) {
     return yield* fetchError(
       "Unauthorized",
@@ -450,7 +478,11 @@ export const fetchFigmaImages = Effect.fn("figma.fetchImages")(function* (
     });
   }
 
-  const result: FetchFigmaImagesResult = { resolved, unresolved };
+  const result: FetchFigmaImagesResult = {
+    resolved,
+    unresolved,
+    ...(rememberToken && { tokenSaved: response.headers.get(TOKEN_SAVED_HEADER) === "true" }),
+  };
 
   return result;
 });

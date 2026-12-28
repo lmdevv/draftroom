@@ -29,6 +29,16 @@ export type FigmaImagesSubmission = {
   readonly useSavedToken?: boolean;
 };
 
+/** What came of a fetch, and whether the keyring took the token when it was asked to. */
+export type FigmaImagesOutcome = { readonly tokenSaved?: boolean } & (
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string }
+);
+
+/** Said after a fetch whose token the keyring refused. */
+export const tokenNotSavedNotice =
+  "The system keyring refused the token, so it is only kept for this session.";
+
 /**
  * Small modal dialog that asks for a Figma personal access token to fetch missing pasted images.
  * In a browser (or desktop without OS protected storage), tokens stay in tab memory only.
@@ -41,9 +51,7 @@ export function FigmaImagesDialog({
   close,
 }: {
   readonly pending: PendingFigmaImages;
-  readonly onFetch: (
-    submission: FigmaImagesSubmission,
-  ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+  readonly onFetch: (submission: FigmaImagesSubmission) => Promise<FigmaImagesOutcome>;
   readonly close: () => void;
 }): ReactElement {
   const titleId = useId();
@@ -58,6 +66,7 @@ export function FigmaImagesDialog({
   const [savedInMemory, setSavedInMemory] = useState(hasSessionFigmaToken());
   const [keyringAvailable, setKeyringAvailable] = useState(false);
   const [savedInKeyring, setSavedInKeyring] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
   const [rememberChecked, setRememberChecked] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -81,6 +90,7 @@ export function FigmaImagesDialog({
       if (!active) return;
       setKeyringAvailable(status.available);
       setSavedInKeyring(status.saved);
+      setUnreadable(status.unreadable === true);
     };
 
     void loadStatus();
@@ -89,6 +99,8 @@ export function FigmaImagesDialog({
       active = false;
     };
   }, []);
+
+  const usesSaved = savedInKeyring && !unreadable;
 
   const names = Array.from(new Set(pending.items.map((item) => item.layerName.trim() || "Image")));
 
@@ -103,11 +115,19 @@ export function FigmaImagesDialog({
     setError(null);
 
     try {
-      const status = await removeDesktopFigmaToken();
+      const removed = await removeDesktopFigmaToken();
+
+      if (!removed.ok) {
+        setError(removed.reason);
+
+        return;
+      }
+
       clearSessionFigmaToken();
       setSavedInMemory(false);
-      setSavedInKeyring(status.saved);
-      setKeyringAvailable(status.available);
+      setSavedInKeyring(false);
+      setUnreadable(false);
+      setKeyringAvailable(removed.status.available);
       setRememberChecked(false);
       setTokenText("");
     } finally {
@@ -151,7 +171,7 @@ export function FigmaImagesDialog({
         setSavedInMemory(true);
         submission = { fileKey: trimmedKey, token: stored };
       }
-    } else if (savedInKeyring) {
+    } else if (usesSaved) {
       submission = { fileKey: trimmedKey, token: null, useSavedToken: true };
     } else {
       const memoryToken = getSessionFigmaToken();
@@ -171,20 +191,27 @@ export function FigmaImagesDialog({
     const result = await onFetch(submission);
     setSubmitting(false);
 
-    if (result.ok) {
-      if (shouldRemember) {
-        clearSessionFigmaToken();
-        setSavedInMemory(false);
-        setSavedInKeyring(true);
-      }
-
-      close();
-    } else {
-      setError(result.reason);
+    if (shouldRemember && result.tokenSaved === true) {
+      clearSessionFigmaToken();
+      setSavedInMemory(false);
+      setSavedInKeyring(true);
+      setUnreadable(false);
+    } else if (shouldRemember && result.tokenSaved === false) {
+      setSessionFigmaToken(entered);
+      setSavedInMemory(true);
+      setRememberChecked(false);
     }
+
+    if (result.ok) close();
+    else
+      setError(
+        shouldRemember && result.tokenSaved === false
+          ? result.reason + " " + tokenNotSavedNotice
+          : result.reason,
+      );
   }
 
-  const tokenPlaceholder = savedInKeyring
+  const tokenPlaceholder = usesSaved
     ? "Using saved token from system keyring (enter new to replace)"
     : savedInMemory
       ? "Using token held in memory (enter new to replace)"
@@ -299,6 +326,11 @@ export function FigmaImagesDialog({
               setError(null);
             }}
           />
+          {unreadable ? (
+            <p className="figma-images-error">
+              The saved token cannot be read. Remove it or enter a new one.
+            </p>
+          ) : null}
           {keyringAvailable ? (
             <label className="figma-images-remember" htmlFor={rememberId}>
               <input

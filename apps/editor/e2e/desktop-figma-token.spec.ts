@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { Predicate } from "effect";
 import { readText } from "../../desktop/src/disk.ts";
-import { makeDir } from "../../desktop/src/host-fixture.ts";
+import { makeDir, removeTree, writeFixture } from "../../desktop/src/host-fixture.ts";
 import { buildFigmaClipboardHtml } from "../src/figma-kiwi-fixture.ts";
 import { launchDesktop } from "./electron-launch.ts";
 import { button } from "./mcp-client.ts";
@@ -257,6 +257,48 @@ test("desktop does not offer Remember token when the system has no protected sto
       page.getByRole("checkbox", { name: "Remember token in system keyring" }),
     ).toHaveCount(0);
     await expect(button(page, "Remove saved token")).toHaveCount(0);
+  } finally {
+    await app.evaluate(() => {
+      globalThis.draftroomTestHarness?.queueUnsavedClose("discard");
+    });
+    await app.close();
+  }
+});
+
+test("desktop keeps showing a saved token that cannot be removed, and tells about a damaged one", async () => {
+  const info = test.info();
+  const profile = info.outputPath("profile-damaged");
+  await makeDir(profile);
+  const file = resolve(profile, "figma-token.enc");
+  // A folder with something in it can be neither read nor removed like the token file.
+  await makeDir(resolve(file, "blocked"));
+
+  const app = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraEnv: { DRAFTROOM_TEST_KEYRING: "1" },
+  });
+
+  try {
+    const page = await firstEditorPage(app);
+    await expect(page.getByLabel("Document name")).toBeVisible({ timeout: 20_000 });
+    await pasteFigma(page);
+    await button(page, "Fetch Figma images").click();
+    const dialog = page.getByRole("dialog", { name: "Fetch Figma images" });
+    await expect(dialog).toContainText("The saved token cannot be read.");
+
+    await button(page, "Remove saved token").click();
+    await expect(dialog.getByRole("alert")).toContainText("Could not remove the saved token");
+    await expect(button(page, "Remove saved token")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("figma-token-not-removed.png") });
+
+    await removeTree(file);
+    await writeFixture(file, "damaged");
+    await button(page, "Remove saved token").click();
+    await expect(button(page, "Remove saved token")).toHaveCount(0);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await expect(dialog).not.toContainText("The saved token cannot be read.");
+    expect(await readText(file)).toBeNull();
   } finally {
     await app.evaluate(() => {
       globalThis.draftroomTestHarness?.queueUnsavedClose("discard");

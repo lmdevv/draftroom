@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import type { ArtworkEncryption } from "./artwork-key.ts";
 import { readText } from "./disk.ts";
 import { figmaTokenStore } from "./figma-token.ts";
-import { fixture } from "./host-fixture.ts";
+import { fixture, makeDir, writeFixture } from "./host-fixture.ts";
 
 it("encrypts, reads and removes a remembered Figma token and refuses when protected storage is unavailable", async () => {
   const temp = await fixture();
@@ -63,6 +63,39 @@ it("encrypts, reads and removes a remembered Figma token and refuses when protec
     }
 
     expect(await readText(join(temp.root, "figma-token.enc"))).toBeNull();
+  } finally {
+    await temp.remove();
+  }
+});
+
+it("still offers a damaged token for removal and tells when it cannot be removed", async () => {
+  const temp = await fixture();
+  const path = join(temp.root, "figma-token.enc");
+
+  const store = figmaTokenStore(temp.root, {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptStringAsync: () => Promise.reject(new Error("The keyring is locked")),
+    decryptStringAsync: () => Promise.reject(new Error("Not a token of this keyring")),
+  });
+
+  try {
+    expect(await store.saved()).toBe(false);
+    expect(await store.write(Redacted.make("figd_refused"))).toBe(false);
+    expect(await store.saved()).toBe(false);
+
+    await writeFixture(path, "damaged");
+    expect(await store.read()).toBeUndefined();
+    expect(await store.saved()).toBe(true);
+    await store.remove();
+    expect(await store.saved()).toBe(false);
+
+    // A folder in place of the file can neither be read nor removed like a file.
+    await makeDir(path);
+    expect(await store.read()).toBeUndefined();
+    expect(await store.saved()).toBe(true);
+    await expect(store.remove()).rejects.toThrow();
+    expect(await store.saved()).toBe(true);
   } finally {
     await temp.remove();
   }

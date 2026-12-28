@@ -5,6 +5,9 @@ import type { FigmaTokenStore } from "./figma-token.ts";
 /** Same-origin desktop endpoint that proxies Figma file image manifest requests without widening page CSP. */
 export const figmaImagesPath = "/api/figma-images";
 
+/** Tells whether the keyring took the token of a request that asked to remember it. */
+const tokenSavedHeader = "X-Figma-Token-Saved";
+
 /** Same-origin authenticated desktop endpoint for protected Figma token status and removal. */
 export const figmaTokenPath = "/api/figma-token";
 
@@ -108,10 +111,25 @@ function resolveApiOrigin(rawOrigin: string | undefined): string {
   }
 }
 
+async function tokenStatus(tokenStore: FigmaTokenStore | undefined) {
+  if (tokenStore === undefined) return { available: false, saved: false };
+  const available = await tokenStore.isAvailable();
+  const saved = await tokenStore.saved();
+  const unreadable = saved && (await tokenStore.read()) === undefined;
+
+  return { available, saved, ...(unreadable && { unreadable }) };
+}
+
+/** Answer a request whose handler failed, so that the page does not wait forever. */
+function answerFailure(res: ServerResponse) {
+  if (!res.headersSent)
+    res.writeHead(500, { "Content-Type": "application/json" }).end('{"code":"Failed"}');
+}
+
 /**
  * Create a same-origin authenticated desktop HTTP handler for `/api/figma-token`.
- * Reports whether OS protected storage is available and whether a token is saved, and deletes
- * the saved token on `DELETE`. Never discloses the token value.
+ * Reports whether OS protected storage is available and whether a token is saved or damaged, and
+ * deletes the saved token on `DELETE`. A failed delete is an error that says it is still saved. Never discloses the token value.
  */
 export function createFigmaTokenHandler(options: {
   readonly tokenStore?: FigmaTokenStore;
@@ -121,34 +139,22 @@ export function createFigmaTokenHandler(options: {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method === "GET") {
-      if (tokenStore === undefined) {
-        res
-          .writeHead(200, { "Content-Type": "application/json" })
-          .end('{"available":false,"saved":false}');
-
-        return;
-      }
-
-      const available = await tokenStore.isAvailable();
-      const saved = available && (await tokenStore.read()) !== undefined;
-
       res
         .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ available, saved }));
+        .end(JSON.stringify(await tokenStatus(tokenStore)));
 
       return;
     }
 
     if (req.method === "DELETE") {
-      if (tokenStore !== undefined) {
-        await tokenStore.remove().catch(() => undefined);
-      }
-
-      const available = tokenStore !== undefined && (await tokenStore.isAvailable());
+      const removed = await (tokenStore?.remove() ?? Promise.resolve()).then(
+        () => true,
+        () => false,
+      );
 
       res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ available, saved: false }));
+        .writeHead(removed ? 200 : 500, { "Content-Type": "application/json" })
+        .end(JSON.stringify(await tokenStatus(tokenStore)));
 
       return;
     }
@@ -171,7 +177,7 @@ export function createFigmaTokenHandler(options: {
       return;
     }
 
-    void handle(req, res);
+    handle(req, res).catch(() => answerFailure(res));
   };
 }
 
@@ -254,9 +260,11 @@ export function createFigmaImagesHandler(options?: FigmaProxyFetch | FigmaProxyO
         return;
       }
 
-      if (rememberToken && explicitToken !== undefined && upstream.ok && tokenStore !== undefined) {
-        await tokenStore.write(explicitToken).catch(() => false);
-      }
+      if (rememberToken && explicitToken !== undefined && upstream.ok)
+        res.setHeader(
+          tokenSavedHeader,
+          String((await tokenStore?.write(explicitToken).catch(() => false)) ?? false),
+        );
 
       if (!res.headersSent) {
         res
@@ -288,6 +296,6 @@ export function createFigmaImagesHandler(options?: FigmaProxyFetch | FigmaProxyO
       return;
     }
 
-    void handlePost(req, res);
+    handlePost(req, res).catch(() => answerFailure(res));
   };
 }

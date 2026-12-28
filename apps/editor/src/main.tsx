@@ -270,7 +270,12 @@ import {
   fetchFigmaImages,
   type PendingFigmaImages,
 } from "./figma-images.ts";
-import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
+import {
+  FigmaImagesDialog,
+  tokenNotSavedNotice,
+  type FigmaImagesOutcome,
+  type FigmaImagesSubmission,
+} from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
@@ -2053,9 +2058,11 @@ function Editor() {
     return items.length > 0 ? { fileKey: pendingFigmaImages.fileKey, items } : null;
   }, [pendingFigmaImages, sheet.layers]);
 
-  async function fetchMissingFigmaImages(submission: FigmaImagesSubmission) {
+  async function fetchMissingFigmaImages(
+    submission: FigmaImagesSubmission,
+  ): Promise<FigmaImagesOutcome> {
     if (activePendingImages === null) {
-      return { ok: false as const, reason: "No pending Figma images remain on this page." };
+      return { ok: false, reason: "No pending Figma images remain on this page." };
     }
 
     const result = await Effect.runPromise(
@@ -2071,15 +2078,18 @@ function Editor() {
     );
 
     if (Result.isFailure(result)) {
-      return { ok: false as const, reason: result.failure.reason };
+      return { ok: false, reason: result.failure.reason };
     }
 
+    const { tokenSaved } = result.success;
+    const saving = tokenSaved === undefined ? {} : { tokenSaved };
     const current = session.get();
     const applied = applyResolvedFigmaImages(current.design, result.success.resolved);
 
     if (applied.appliedCount === 0) {
       return {
-        ok: false as const,
+        ...saving,
+        ok: false,
         reason: "Figma returned no matching image URLs for these layers.",
       };
     }
@@ -2101,18 +2111,18 @@ function Editor() {
       current.file,
       current.design,
       applied.design,
-      summary,
+      tokenSaved === false ? summary + ". " + tokenNotSavedNotice : summary,
     );
 
     if (!committed) {
-      return { ok: false as const, reason: "Document changed while fetching images. Try again." };
+      return { ...saving, ok: false, reason: "Document changed while fetching images. Try again." };
     }
 
     setPendingFigmaImages(
       remaining.length > 0 ? { fileKey: submission.fileKey, items: remaining } : null,
     );
 
-    return { ok: true as const };
+    return { ...saving, ok: true };
   }
 
   async function openPickedFile(file: File) {

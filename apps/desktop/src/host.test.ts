@@ -1242,6 +1242,7 @@ it("remembers a desktop Figma token only on opt-in in protected storage and dele
       });
 
       expect(remembered.status).toBe(200);
+      expect(remembered.headers.get("X-Figma-Token-Saved")).toBe("true");
       expect(await remembered.text()).not.toContain(fakeToken);
 
       const diskEnc = await readText(join(temp.root, "figma-token.enc"));
@@ -1296,6 +1297,70 @@ it("remembers a desktop Figma token only on opt-in in protected storage and dele
     }
   } finally {
     await new Promise<void>((done) => fakeFigma.close(() => done()));
+    await temp.remove();
+  }
+});
+
+it("reports a Figma token that cannot be read, removed or saved, and answers every request", async () => {
+  const temp = await fixture();
+  const path = join(temp.root, "figma-token.enc");
+  await makeDir(path);
+
+  const app = await start(temp.root, temp.dist, {
+    preferredPort: 0,
+    figmaFetch: async () => new Response('{"meta":{"images":{}}}', { status: 200 }),
+    artworkEncryption: {
+      isAsyncEncryptionAvailable: async () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptStringAsync: () => Promise.reject(new Error("The keyring is locked")),
+      decryptStringAsync: () => Promise.reject(new Error("Damaged")),
+    },
+  });
+
+  const headers = {
+    "Content-Type": "application/json",
+    origin: app.url.origin,
+    authorization: "Bearer " + app.url.hash.slice(1),
+  };
+
+  const token = (method: string) =>
+    fetch(new URL("/api/figma-token", app.url), {
+      method,
+      headers,
+      signal: AbortSignal.timeout(5000),
+    });
+
+  const images = (
+    body: { readonly [key: string]: boolean },
+    extra: Readonly<Record<string, string>> = {},
+  ) =>
+    fetch(new URL("/api/figma-images", app.url), {
+      method: "POST",
+      headers: { ...headers, ...extra },
+      body: JSON.stringify({ fileKey: "Key", ...body }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+  try {
+    const status = await token("GET");
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ available: true, saved: true, unreadable: true });
+
+    const failed = await token("DELETE");
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ available: true, saved: true, unreadable: true });
+
+    const unreadable = await images({ useSavedToken: true });
+    expect(unreadable.status).toBe(401);
+    expect(await unreadable.json()).toEqual({ code: "MissingToken" });
+
+    const refused = await images({ rememberToken: true }, { "X-Figma-Token": "figd_fake" });
+    expect(refused.status).toBe(200);
+    expect(refused.headers.get("X-Figma-Token-Saved")).toBe("false");
+    const once = await images({}, { "X-Figma-Token": "figd_fake" });
+    expect(once.headers.has("X-Figma-Token-Saved")).toBe(false);
+  } finally {
+    await app.close();
     await temp.remove();
   }
 });

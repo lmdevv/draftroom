@@ -413,8 +413,8 @@ describe("figma missing-image fetcher", () => {
     expect(outcome.resolved.get(layerId)?.fill.src).toBe(samplePngDataUrl);
 
     expect(await removeDesktopFigmaToken({ fetchImpl: fakeFetch, authKey })).toEqual({
-      available: true,
-      saved: false,
+      ok: true,
+      status: { available: true, saved: false },
     });
 
     expect(calls[0]).toEqual({
@@ -437,6 +437,57 @@ describe("figma missing-image fetcher", () => {
       auth: "Bearer desktop-session-key-1",
       tokenHeader: null,
       body: null,
+    });
+  });
+
+  it("reports a saved token that could not be removed, whatever went wrong", async () => {
+    const authKey = Redacted.make("desktop-session-key-2");
+
+    const answers: readonly FigmaFetchLike[] = [
+      async () => new Response('{"available":true,"saved":true}', { status: 500 }),
+      async () => new Response('{"available":true,"saved":true}', { status: 200 }),
+      async () => new Response("not JSON", { status: 200 }),
+      () => Promise.reject(new Error("offline")),
+    ];
+
+    const outcomes = await Promise.all(
+      answers.map((fetchImpl) => removeDesktopFigmaToken({ fetchImpl, authKey })),
+    );
+
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([false, false, false, false]);
+  });
+
+  it("says whether the keyring took a token, and names a saved one that cannot be read", async () => {
+    const request = {
+      fileKey: "Key",
+      useHostProxy: true,
+      desktopAuthKey: Redacted.make("desktop-session-key-3"),
+      items: [],
+    };
+
+    const remember = (headers: Readonly<Record<string, string>>) =>
+      Effect.runPromise(
+        fetchFigmaImages({
+          ...request,
+          token: Redacted.make("figd_fake"),
+          rememberToken: true,
+          fetchImpl: () => Promise.resolve(new Response('{"meta":{"images":{}}}', { headers })),
+        }),
+      );
+
+    expect(await remember({ "X-Figma-Token-Saved": "true" })).toHaveProperty("tokenSaved", true);
+    expect(await remember({ "X-Figma-Token-Saved": "false" })).toHaveProperty("tokenSaved", false);
+    expect(await remember({})).toHaveProperty("tokenSaved", false);
+
+    const unreadable = fetchFigmaImages({
+      ...request,
+      token: null,
+      useSavedToken: true,
+      fetchImpl: () => Promise.resolve(new Response('{"code":"MissingToken"}', { status: 401 })),
+    });
+
+    expect(await Effect.runPromise(Effect.flip(unreadable))).toMatchObject({
+      code: "MissingToken",
     });
   });
 });

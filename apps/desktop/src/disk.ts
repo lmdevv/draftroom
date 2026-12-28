@@ -9,6 +9,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, basename } from "node:path";
@@ -62,6 +63,18 @@ export async function fontFiles(root: string): Promise<string[]> {
 /** Read an asset selected from the build or the in-memory font catalog. */
 export function bytes(path: string): Promise<Buffer> {
   return readFile(path);
+}
+
+/** Whether something is at a path. Fails when that cannot be found out. */
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** Delete a file if present without failing when it does not exist. */

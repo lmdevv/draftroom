@@ -1,13 +1,18 @@
 import { join } from "node:path";
 import { Redacted } from "effect";
 import type { ArtworkEncryption } from "./artwork-key.ts";
-import { atomicWrite, readText, removeFile } from "./disk.ts";
+import { atomicWrite, pathExists, readText, removeFile } from "./disk.ts";
 
 /** Protected OS keyring store for an optional desktop Figma personal access token. */
 export interface FigmaTokenStore {
   readonly isAvailable: () => Promise<boolean>;
+  /** Whether there is something to remove, even when it cannot be read any more. */
+  readonly saved: () => Promise<boolean>;
+  /** Give the token, or nothing when there is none that can be read. */
   readonly read: () => Promise<Redacted.Redacted | undefined>;
+  /** Tell whether the token is saved now. */
   readonly write: (token: Redacted.Redacted) => Promise<boolean>;
+  /** Fails when the token is still there afterwards. */
   readonly remove: () => Promise<void>;
 }
 
@@ -30,8 +35,10 @@ export function figmaTokenStore(directory: string, storage: ArtworkEncryption): 
 
   return {
     isAvailable,
+    // When the folder itself cannot be read, the file may well be there.
+    saved: () => pathExists(path).catch(() => true),
     async read() {
-      const raw = await readText(path);
+      const raw = await readText(path).catch(() => null);
 
       if (raw === null) return undefined;
 
@@ -56,9 +63,11 @@ export function figmaTokenStore(directory: string, storage: ArtworkEncryption): 
       const encrypted = await storage.encryptStringAsync(secret).catch(() => undefined);
 
       if (!encrypted) return false;
-      await atomicWrite(path, encrypted.toString("base64"));
 
-      return true;
+      return await atomicWrite(path, encrypted.toString("base64")).then(
+        () => true,
+        () => false,
+      );
     },
     remove: () => removeFile(path),
   };
