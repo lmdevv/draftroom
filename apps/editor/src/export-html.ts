@@ -45,6 +45,12 @@ import {
   type GoogleExportFace,
 } from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
+import {
+  embedLocalFaces,
+  trackLocalFace,
+  type LocalFaceUse,
+  type LocalFontUse,
+} from "./local-faces.ts";
 import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
 
@@ -561,6 +567,7 @@ function render(
   doc.body.style.margin = "0";
   const styles = new Set<FaceLoader>();
   const googleFaces = new Map<string, GoogleExportFace & { text: string }>();
+  const localFaces = new Map<string, LocalFaceUse>();
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
@@ -847,6 +854,13 @@ function render(
           ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
           text: node.text,
         });
+      } else if (!isBundled && type.family.startsWith("local:")) {
+        trackLocalFace(localFaces, {
+          family: type.family,
+          italic: type.italic === true,
+          weight: type.weight,
+          text: node.text,
+        });
       }
 
       const textStyles: CSSProperties = {
@@ -892,6 +906,13 @@ function render(
                 text: run.text,
               });
             }
+          } else if (!isBundled && type.family.startsWith("local:")) {
+            trackLocalFace(localFaces, {
+              family: type.family,
+              italic: run.italic ?? type.italic === true,
+              weight: run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400),
+              text: run.text,
+            });
           }
 
           if (target === "html") {
@@ -1020,6 +1041,7 @@ function render(
     doc,
     styles,
     googleFaces,
+    localFaces,
     selected,
     props,
     bindings,
@@ -1037,6 +1059,8 @@ type RenderOptions = {
   readonly liveShaders?: boolean;
   readonly time?: number;
   readonly skipAssetPrepare?: boolean;
+  /** Where installed fonts go. Code names them only, and never holds font files. */
+  readonly localFonts?: LocalFontUse;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -1086,6 +1110,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
     doc,
     styles,
     googleFaces,
+    localFaces,
     selected,
     props,
     bindings,
@@ -1107,8 +1132,19 @@ export const standalone = Effect.fn("html.standalone")(function* (
     { concurrency: 2 },
   );
 
-  const { fonts: googleEmbedded, missing: missingFonts } = yield* embedGoogleFaces(googleFaces);
-  const allFonts = [...fonts, ...googleEmbedded];
+  const google = yield* embedGoogleFaces(googleFaces);
+
+  const local =
+    target === "tsx"
+      ? undefined
+      : yield* embedLocalFaces(
+          localFaces,
+          options.localFonts ?? (target === "html" ? "file" : "picture"),
+        );
+
+  const allFonts = [...fonts, ...google.fonts, ...(local?.fonts ?? [])];
+  const missingFonts = [...google.missing, ...(local?.missing ?? [])];
+  const embeddedFonts = local?.embedded ?? [];
 
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
@@ -1118,11 +1154,26 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, slotBindings, linked, liveShaders, missingFonts };
+  return {
+    doc,
+    selected,
+    css,
+    props,
+    bindings,
+    slotBindings,
+    linked,
+    liveShaders,
+    missingFonts,
+    embeddedFonts,
+  };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
-  const { doc, missingFonts } = yield* standalone(scene, root, "html");
+  const { doc, missingFonts, embeddedFonts } = yield* standalone(scene, root, "html");
 
-  return { html: "<!doctype html>\n" + doc.documentElement.outerHTML, missingFonts };
+  return {
+    html: "<!doctype html>\n" + doc.documentElement.outerHTML,
+    missingFonts,
+    embeddedFonts,
+  };
 });

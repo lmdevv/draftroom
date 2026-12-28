@@ -51,6 +51,9 @@ describe("export-video", () => {
     expect(tall[0]?.codecString).toBe("avc1.640033");
     expect(tall.some((entry) => entry.codec === "vp9")).toBe(true);
     expect(tall.some((entry) => entry.codec === "av1")).toBe(true);
+
+    const webm = videoCodecCandidates(320, 240, 30, "webm");
+    expect(webm.map((entry) => entry.codec)).toEqual(["vp9", "vp8", "av1"]);
   });
 
   it("computes deterministic frame counts and exact timestamps", () => {
@@ -101,6 +104,18 @@ describe("export-video", () => {
 
     if (Result.isFailure(outcome)) {
       expect(outcome.failure.reason).toBe("UnsupportedBrowser");
+    }
+
+    const webmOutcome = await Effect.runPromise(
+      Effect.result(
+        exportVideo(scene, layer, { container: "webm", scale: 1, duration: 1, fps: 24 }),
+      ),
+    );
+
+    expect(Result.isFailure(webmOutcome)).toBe(true);
+
+    if (Result.isFailure(webmOutcome)) {
+      expect(webmOutcome.failure.reason).toBe("UnsupportedBrowser");
     }
   });
 });

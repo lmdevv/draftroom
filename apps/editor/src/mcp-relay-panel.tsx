@@ -1,7 +1,16 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { Match } from "effect";
-import { CheckCircle2, Copy, ShieldAlert, Terminal, Trash2, TriangleAlert } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  ShieldAlert,
+  Terminal,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
 import { desktopPreload } from "./desktop-access.ts";
+import { formatStdioInstallLink } from "./mcp-clients.ts";
 import {
   IpcMcpSetupRequest,
   IpcMcpSetupResponse,
@@ -520,6 +529,22 @@ export function McpRelayPanel({
               Copy stdio config
             </button>
           </div>
+          {effectiveCliPath.length > 0 ? (
+            <a
+              className="mcp-install-link"
+              href={formatStdioInstallLink("vscode", effectiveCliPath).href}
+              onClick={(event) => {
+                if (desktopPreload === undefined) return;
+                event.preventDefault();
+                void desktopPreload.openExternal(
+                  formatStdioInstallLink("vscode", effectiveCliPath).href,
+                );
+              }}
+            >
+              <ExternalLink aria-hidden="true" />
+              Install in VS Code (stdio)
+            </a>
+          ) : null}
         </div>
 
         {feedback !== null ? (

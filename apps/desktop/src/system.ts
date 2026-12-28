@@ -3,11 +3,15 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-/** Fontconfig supplies family and face metadata even for fonts outside standard directories. */
+/** Fontconfig supplies family, style, path and collection face index even outside standard directories. */
 export async function fontconfig(): Promise<string> {
-  const result = await run("fc-list", ["-f", "%{family[0]}\\t%{style[0]}\\t%{file}\\n"], {
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const result = await run(
+    "fc-list",
+    ["-f", "%{family[0]}\\t%{style[0]}\\t%{file}\\t%{index}\\n"],
+    {
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
 
   return result.stdout;
 }

@@ -106,7 +106,8 @@ export function trackGoogleExportFace(
   target.set(key, { ...face });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+/** Encode binary data for a `data:` URL. */
+export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   const parts: string[] = [];
 
@@ -124,7 +125,8 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(parts.join(""));
 }
 
-function detectFontFormat(bytes: Uint8Array) {
+/** Read the type of a font file from its first bytes. */
+export function detectFontFormat(bytes: Uint8Array) {
   if (bytes.byteLength >= 4) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const sig = view.getUint32(0, false);

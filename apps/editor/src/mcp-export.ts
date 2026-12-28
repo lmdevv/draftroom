@@ -19,9 +19,6 @@ import type { ReadCall } from "./mcp-protocol.ts";
 /** Total raw byte budget across all exported assets in one MCP `export` call (24 MiB). */
 const maxMcpExportBytes = 24 * 1024 * 1024;
 
-/** Formats currently produced by Draftroom's inspector export pipeline. */
-const supportedExportFormats = ["png", "jpg", "jpeg", "webp", "avif", "svg", "pdf", "mp4"] as const;
-
 /** Typed error for unsupported formats, missing saved rows, size limits, or encoding failures. */
 class McpExportError extends Schema.TaggedError<
   McpExportError,
@@ -205,24 +202,18 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
   args: ExportArgs,
   maxBytes: number = maxMcpExportBytes,
 ) {
-  if (args.format === "webm") {
-    return yield* new McpExportError({
-      code: "UnsupportedFormat",
-      format: "webm",
-      message:
-        "Draftroom does not support WebM video export yet. Supported formats: " +
-        supportedExportFormats.join(", ") +
-        ".",
-    });
-  }
-
   const exports: Schema.JsonObject[] = [];
   const attachments: ReplyAttachment[] = [];
   let totalBytes = 0;
 
   const attach = Effect.fn("mcp.export.attach")(function* (
     { node, pageId }: ExportTarget,
-    file: { readonly name: string; readonly blob: Blob; readonly missingFonts: readonly string[] },
+    file: {
+      readonly name: string;
+      readonly blob: Blob;
+      readonly missingFonts: readonly string[];
+      readonly embeddedFonts?: readonly string[];
+    },
     format: LayerExportFormat | ExportFormat,
     mimeType: ExportMimeType,
     details: Readonly<Record<string, Schema.Json>>,
@@ -240,20 +231,25 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
       byteLength: file.blob.size,
       ...details,
       ...(file.missingFonts.length > 0 && { missingFonts: [...file.missingFonts] }),
+      ...(file.embeddedFonts !== undefined &&
+        file.embeddedFonts.length > 0 && { embeddedFonts: [...file.embeddedFonts] }),
     });
   });
 
   const { format } = args;
 
-  if (format === "mp4") {
+  if (format === "mp4" || format === "webm") {
+    const mimeType: ExportMimeType = format === "webm" ? "video/webm" : "video/mp4";
+
     for (const target of targets) {
       const video = yield* exportVideo(target.scene, target.node, {
+        container: format,
         scale: args.scale ?? 1,
         duration: args.durationSeconds ?? 3,
         fps: args.fps ?? 30,
       });
 
-      yield* attach(target, video, format, "video/mp4", {
+      yield* attach(target, video, format, mimeType, {
         width: video.width,
         height: video.height,
         durationSeconds: video.duration,

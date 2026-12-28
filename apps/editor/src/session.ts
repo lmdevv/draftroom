@@ -6,6 +6,7 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
+import { measureImageFile } from "./image-placeholders.ts";
 import {
   Duration,
   Effect,
@@ -151,6 +152,7 @@ import {
   changeFile,
   firstFile,
   inArchive,
+  withCover,
   type Directory,
   type FileEntry,
 } from "./file-directory.ts";
@@ -305,15 +307,21 @@ const download = Effect.fn("document.download")(function* (blob: Blob, name: str
   });
 });
 
+/** Say which installed fonts went into a file, and which fonts are not there. */
+function formatFonts(missing: readonly string[], embedded: readonly string[] = []): string {
+  return (
+    (embedded.length > 0 ? " (fonts included: " + embedded.join(", ") + ")" : "") +
+    (missing.length > 0 ? " (missing fonts: " + missing.join(", ") + ")" : "")
+  );
+}
+
 function formatDownloadSummary(
   name: string,
   missingFonts: readonly string[],
   warnings?: readonly string[],
+  embeddedFonts?: readonly string[],
 ): string {
-  const base =
-    missingFonts.length > 0
-      ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
-      : "Downloaded " + name;
+  const base = "Downloaded " + name + formatFonts(missingFonts, embeddedFonts);
 
   return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 }
@@ -363,8 +371,9 @@ const sendLayer = Effect.fn("layer.send")(function* (
   const exported = yield* exportLayer(scene, layer, request, fileName, context);
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
+  const embedded = "embeddedFonts" in exported ? exported.embeddedFonts : undefined;
 
-  return formatDownloadSummary(exported.name, exported.missingFonts, warnings);
+  return formatDownloadSummary(exported.name, exported.missingFonts, warnings, embedded);
 });
 
 const initial = desktopKey
@@ -1098,7 +1107,16 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
+  | {
+      kind: "add";
+      at: Point;
+      density: number;
+      fresh: () => LayerId;
+      onMeasure?: (
+        index: number,
+        size: { readonly width: number; readonly height: number },
+      ) => void;
+    }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -1108,13 +1126,45 @@ const placeImages = Effect.fn("document.images")(function* (
 ) {
   const before = yield* SubscriptionRef.get(state);
 
-  const images = yield* Effect.forEach(files, (file) =>
+  if (target.kind === "add" && target.onMeasure !== undefined) {
+    const density = Math.max(1, target.density);
+    const reportMeasure = target.onMeasure;
+
+    yield* Effect.forEach(
+      files,
+      (file, index) => {
+        if (file.type === "image/svg+xml" || /\.svg$/i.test(file.name) || file.size < 16)
+          return Effect.void;
+
+        return Effect.tryPromise({
+          try: () => measureImageFile(file),
+          catch: () => undefined,
+        }).pipe(
+          Effect.tap((measured) =>
+            Effect.sync(() => {
+              if (measured !== undefined) {
+                reportMeasure(index, {
+                  width: measured.width / density,
+                  height: measured.height / density,
+                });
+              }
+            }),
+          ),
+          Effect.ignore,
+        );
+      },
+      { concurrency: "unbounded" },
+    );
+  }
+
+  const images = yield* Effect.forEach(files, (file, index) =>
     Effect.gen(function* () {
       const name = file.name.replace(/\.[^.]+$/, "") || "Image";
 
       if (target.kind === "add" && (file.type === "image/svg+xml" || /\.svg$/i.test(file.name))) {
         const { layers } = yield* importSvg(yield* readFile(file), target.at, target.fresh, name);
         const [root, ...children] = layers;
+        target.onMeasure?.(index, { width: root.width, height: root.height });
 
         return { kind: "vector", width: root.width, height: root.height, root, children } as const;
       }
@@ -1123,11 +1173,15 @@ const placeImages = Effect.fn("document.images")(function* (
 
       // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
       const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+      const width = fill.width / density;
+      const height = fill.height / density;
+
+      if (target.kind === "add") target.onMeasure?.(index, { width, height });
 
       return {
         kind: "raster",
-        width: fill.width / density,
-        height: fill.height / density,
+        width,
+        height,
         fill,
         name,
       } as const;
@@ -2158,6 +2212,14 @@ export const session = {
   /** Bring back the dashboard of a desktop tab. The open document is loaded on its own. */
   restoreDirectory: (directory: Directory) =>
     Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
+  /** Show the thumbnail choice that the desktop app keeps for these files. */
+  showCover: (files: ReadonlySet<FileId>, cover: LayerId | undefined) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        directory: withCover(current.directory, files, cover),
+      })),
+    ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) => {
     saveOpenEdit();
@@ -3066,6 +3128,7 @@ export const session = {
         const succeeded: {
           readonly name: string;
           readonly missingFonts: readonly string[];
+          readonly embeddedFonts: readonly string[];
           readonly warnings: readonly string[];
         }[] = [];
 
@@ -3087,6 +3150,7 @@ export const session = {
                   ok: true as const,
                   name: exported.name,
                   missingFonts: exported.missingFonts,
+                  embeddedFonts: "embeddedFonts" in exported ? exported.embeddedFonts : [],
                   warnings: "warnings" in exported ? exported.warnings : [],
                 }),
               ),
@@ -3123,6 +3187,7 @@ export const session = {
             succeeded.push({
               name: outcome.name,
               missingFonts: outcome.missingFonts,
+              embeddedFonts: outcome.embeddedFonts,
               warnings: outcome.warnings,
             });
           } else {
@@ -3136,8 +3201,8 @@ export const session = {
         const warnings = Array.from(new Set(succeeded.flatMap((item) => item.warnings)));
         const failedText = failed.map((item) => item.name + " (" + item.reason + ")").join(", ");
 
-        const fonts =
-          missingFonts.length > 0 ? " (missing fonts: " + missingFonts.join(", ") + ")" : "";
+        const embedded = Array.from(new Set(succeeded.flatMap((item) => item.embeddedFonts)));
+        const fonts = formatFonts(missingFonts, embedded);
 
         const notes = [...warnings];
 
@@ -3188,15 +3253,7 @@ export const session = {
           exportVideo(scene, scene.byId.get(layer.id) ?? layer, options).pipe(
             Effect.flatMap((result) =>
               download(result.blob, result.name).pipe(
-                Effect.as(
-                  result.missingFonts.length > 0
-                    ? "Downloaded " +
-                        result.name +
-                        " (missing fonts: " +
-                        result.missingFonts.join(", ") +
-                        ")"
-                    : "Downloaded " + result.name,
-                ),
+                Effect.as(formatDownloadSummary(result.name, result.missingFonts)),
               ),
             ),
             Effect.flatMap(report),

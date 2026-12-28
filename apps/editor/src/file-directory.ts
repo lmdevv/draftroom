@@ -28,6 +28,26 @@ export const fileEntry = Schema.Struct({ ...storedLocation.fields, design: desig
 /** A stored design and its dashboard metadata. */
 export type FileEntry = typeof fileEntry.Type;
 
+/** The directory with this thumbnail choice, or without one, for some of its files. */
+export function withCover(
+  directory: Directory,
+  ids: ReadonlySet<FileId>,
+  cover: LayerId | undefined,
+): Directory {
+  const chosen = cover === undefined ? {} : { cover };
+  const { current, files } = directory;
+
+  return {
+    ...directory,
+    current: ids.has(current.id) ? { ...Struct.omit(current, ["cover"]), ...chosen } : current,
+    files: files.some((file) => ids.has(file.id))
+      ? files.map((file) =>
+          ids.has(file.id) ? { ...Struct.omit(file, ["cover"]), ...chosen } : file,
+        )
+      : files,
+  };
+}
+
 type Placed = Pick<typeof fileLocation.Type, "id" | "folder">;
 
 /** A file must have one reachable location. The open file cannot be inside an archive. */

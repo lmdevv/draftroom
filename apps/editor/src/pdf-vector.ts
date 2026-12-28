@@ -15,8 +15,8 @@ import {
   type LayerId,
 } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
-import { currentDesktopFonts, desktopPreload } from "./desktop-access.ts";
-import type { DesktopFont, IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
+import { desktopPreload } from "./desktop-access.ts";
+import type { IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
 import { standalone } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { omitMix } from "./gradients.ts";
@@ -96,35 +96,14 @@ export function hasTransparentPixel(rgba: Uint8ClampedArray): boolean {
   return false;
 }
 
-function escapeCssString(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-}
-
 function formatCssPx(value: number): string {
   return String(Number(Math.max(1, value).toFixed(3))) + "px";
 }
 
-/** Build exact CSS `@page` sizing, print color fidelity and local `@font-face` rules. */
-export function printPageStyles(
-  width: number,
-  height: number,
-  localFonts: readonly (typeof DesktopFont.Type)[] = [],
-): string {
+/** Build exact CSS `@page` sizing and print color fidelity. */
+export function printPageStyles(width: number, height: number): string {
   const w = formatCssPx(width);
   const h = formatCssPx(height);
-
-  const fontRules = localFonts.map(
-    (font) =>
-      '@font-face { font-family: "' +
-      escapeCssString(font.family) +
-      '"; font-style: ' +
-      (font.italic ? "italic" : "normal") +
-      "; font-weight: " +
-      String(font.weight) +
-      '; src: url("/fonts/' +
-      font.id +
-      '"); }',
-  );
 
   return [
     "@page { size: " + w + " " + h + "; margin: 0; }",
@@ -134,7 +113,6 @@ export function printPageStyles(
       h +
       "; overflow: hidden; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
     "* { -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
-    ...fontRules,
   ].join("\n");
 }
 
@@ -852,10 +830,11 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const { doc, missingFonts } = yield* standalone(printed.scene, printed.root, "html", {
     pixelRatio: shaderMinLivePixelRatio,
+    localFonts: "picture",
   });
 
   const printStyle = doc.createElement("style");
-  printStyle.textContent = printPageStyles(width, height, currentDesktopFonts());
+  printStyle.textContent = printPageStyles(width, height);
   doc.head.append(printStyle);
 
   const page = {

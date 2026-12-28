@@ -833,7 +833,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not."
+      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not. The desktop app keeps the choice by path through a restart, Save As and moves (desktop-thumbnail.spec.ts). Shared rooms have no thumbnail choice."
     },
     {
       "id": "text.inline-editing",
@@ -918,7 +918,7 @@
         "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": "Bundled variable faces cover Inter (100-900), Source Serif 4 (200-900) and JetBrains Mono (100-800) in normal and italic styles. Orchard browser tests delay the italic woff2 load, verify auto-sized text and hug frame reflow, variable weight edits, axis clamping on family switch and keyboard steps, offline HTML with embedded @font-face and OFL metadata, Layer CSS font stacks and HTML round-trip. Unit tests in apps/editor/src/web-fonts.test.ts and apps/editor/src/mcp-fonts.test.ts cover Tailwind 4 scanning and MCP lookup. Arbitrary remote web font catalogs and direct Paper comparison remain open. Paper Mono (OFL-1.1, weights 100 to 800, no italic) comes with the app, loads only when a document uses it, and exports embed only the weights in use. apps/editor/e2e/paper-details.spec.ts covers it."
+      "notes": "Bundled variable faces cover Inter (100-900), Source Serif 4 (200-900) and JetBrains Mono (100-800) in normal and italic styles. Orchard browser tests delay the italic woff2 load, verify auto-sized text and hug frame reflow, variable weight edits, axis clamping on family switch and keyboard steps, offline HTML with embedded @font-face and OFL metadata, Layer CSS font stacks and HTML round-trip. Unit tests in apps/editor/src/web-fonts.test.ts and apps/editor/src/mcp-fonts.test.ts cover Tailwind 4 scanning and MCP lookup. Arbitrary remote web font catalogs and direct Paper comparison remain open. Paper Mono (OFL-1.1, weights 100 to 800, no italic) comes with the app, loads only when a document uses it, and exports embed only the weights in use. apps/editor/e2e/paper-details.spec.ts covers it. The font menu explains how new installed fonts appear and can reload them (font-menu-reload.spec.ts, browser-local-fonts.spec.ts)."
     },
     {
       "id": "text.stroke",
@@ -1726,7 +1726,7 @@
         "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper. Several requests can run at once and each can be canceled. Layers are named after the prompt."
+      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper. Several requests can run at once and each can be canceled. Layers are named after the prompt. Requests that run at the same time keep separate places."
     },
     {
       "id": "import.generate-svg",
@@ -1777,7 +1777,7 @@
         "productTest": "apps/editor/e2e/images.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not."
+      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not. A placeholder in the final size shows while a picture loads. It never enters the file, undo or exports (image-placeholders.spec.ts)."
     },
     {
       "id": "import.html-css-paste",
@@ -1827,7 +1827,7 @@
         "productTest": "apps/editor/e2e/figma-import.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-26-figma-paste.md"
       },
-      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Binary clipboard payloads import as detached layers and support paste on top and paste to replace. Missing images can be fetched with a Figma token that is not saved. A copy from Figma's web editor was pasted into Paper and Draftroom on 2026-12-26. Real copies with images, masks and variables are not checked. Live component links remain unsupported, as in Paper."
+      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Binary clipboard payloads import as detached layers and support paste on top and paste to replace. Missing images can be fetched with a Figma token that is not saved. A copy from Figma's web editor was pasted into Paper and Draftroom on 2026-12-26. Real copies with images, masks and variables are not checked. Live component links remain unsupported, as in Paper. The desktop app can keep the Figma token in the system keyring (desktop-figma-token.spec.ts)."
     },
     {
       "id": "import.web-snapshot",
@@ -1992,7 +1992,7 @@
         "productTest": "apps/editor/e2e/mcp-setup.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets, three example prompts to copy, with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. The agent list, setup steps and example prompts were compared with Paper on 2026-12-27. No agent was connected."
+      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets, three example prompts to copy, with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. The agent list, setup steps and example prompts were compared with Paper on 2026-12-27. No agent was connected. VS Code and Cursor have install links with a placeholder instead of the token (mcp-setup.spec.ts)."
     },
     {
       "id": "mcp.find-nodes",
@@ -2136,7 +2136,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "A local SDK client creates two pages, batches names and icons, inserts and removes a divider, undoes and redoes changes and reopens the saved file. Repeated, missing and stale IDs reject the whole order. View and selection stay unchanged. Direct comparison pending."
+      "notes": "A local SDK client creates two pages, batches names and icons, inserts and removes a divider, undoes and redoes changes and reopens the saved file. Repeated, missing and stale IDs reject the whole order. View and selection stay unchanged. Direct comparison pending. switch_page shows another page in an open tab without an undo step (mcp-switch-page.spec.ts)."
     },
     {
       "id": "mcp.inactive-page-operations",
@@ -2236,7 +2236,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending."
+      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending. Font collections are read, and damaged faces in them are skipped. Exports embed a subset of each used face and name the fonts left out. See desktop-ttc.spec.ts and desktop-local-fonts.spec.ts."
     },
     {
       "id": "desktop.offline-and-mcp-bridge",
@@ -2412,7 +2412,7 @@
         "productTest": "apps/editor/e2e/google-fonts.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Partly compared with Paper on 2026-12-27."
+      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Partly compared with Paper on 2026-12-27. Every axis shows its lowest and highest look, only when the loaded font has the axis (font-axis-previews.spec.ts)."
     },
     {
       "id": "text.font-favorites",
@@ -2459,7 +2459,7 @@
         "productTest": "apps/editor/e2e/video-export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Exports MP4 from 0.25 to 60 seconds at 24, 30 or 60 fps, up to 4096 x 2160. Odd sizes gain one pixel of padding. There is no audio, and the browser must support WebCodecs. Not compared with Paper, which limits it to paid plans."
+      "notes": "Exports MP4 from 0.25 to 60 seconds at 24, 30 or 60 fps, up to 4096 x 2160. Odd sizes gain one pixel of padding. There is no audio, and the browser must support WebCodecs. Not compared with Paper, which limits it to paid plans. Agents can also export WebM (mcp-export.spec.ts)."
     },
     {
       "id": "import.heic-images",

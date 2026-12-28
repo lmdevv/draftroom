@@ -55,6 +55,8 @@ const categories = new Map<string, GoogleFontCategory>();
 
 const registeredUrls = new Set<string>();
 
+const drawnFaces = new Map<string, Uint8Array>();
+
 const inFlight = new Map<string, Promise<void>>();
 
 let version = 0;
@@ -138,6 +140,14 @@ function copyToBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
+/** The file behind the newest face the page draws a Google family with, once it really loaded. */
+export function drawnGoogleFace(
+  family: string,
+  style: "normal" | "italic",
+): Uint8Array | undefined {
+  return drawnFaces.get(style + ":" + family.toLowerCase());
+}
+
 const registerFace = Effect.fn("googleFonts.registerFace")(function* (
   family: string,
   style: "normal" | "italic",
@@ -163,6 +173,8 @@ const registerFace = Effect.fn("googleFonts.registerFace")(function* (
       await face.load();
       document.fonts.add(face);
       registeredUrls.add(url);
+      drawnFaces.set(style + ":" + family.toLowerCase(), bytes);
+      emit();
     },
     catch: () =>
       new GoogleFontLoadError({
