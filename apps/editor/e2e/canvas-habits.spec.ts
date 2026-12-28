@@ -1006,3 +1006,97 @@ test.describe("path editing with P, M, half-pixel snapping, and SVG wrapper", ()
     await expect(page.locator('[data-name="SVG"]')).toHaveCount(0);
   });
 });
+
+test.describe("wrapping a picture layer in a frame keeps the picture layer", () => {
+  test("Shift+F and Wrap in frame keep primary and stacked image layers intact inside a new Frame", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await page.goto("/");
+
+    const src = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 160;
+      canvas.height = 120;
+      const ctx = canvas.getContext("2d");
+
+      if (!ctx) throw new Error("Missing canvas context");
+      ctx.fillStyle = "#1d4ed8";
+      ctx.fillRect(0, 0, 160, 120);
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.arc(80, 60, 36, 0, Math.PI * 2);
+      ctx.fill();
+
+      return canvas.toDataURL("image/png");
+    });
+
+    const sheet: Sheet = {
+      version: 1,
+      name: "PictureWrap",
+      layers: [
+        {
+          ...newLayer(LayerId.make("photo"), "Rectangle", {
+            x: 120,
+            y: 120,
+            width: 160,
+            height: 120,
+          }),
+          name: "Photo",
+          fill: { kind: "image", src, width: 160, height: 120, fit: "cover" },
+        },
+        {
+          ...newLayer(LayerId.make("layered"), "Rectangle", {
+            x: 340,
+            y: 120,
+            width: 160,
+            height: 120,
+          }),
+          name: "LayeredPhoto",
+          fill: "#111827",
+          fillStack: {
+            above: [
+              {
+                fill: { kind: "image", src, width: 160, height: 120, fit: "cover" },
+                fillOpacity: 1,
+                fillEnabled: true,
+              },
+            ],
+            below: [],
+          },
+        },
+      ],
+    };
+
+    await openSheet(page, sheet, "picture-wrap.json");
+    await expect(page.locator('[data-id="photo"]')).toBeVisible();
+
+    // Shift+F wraps the primary-image picture layer in a new Frame rather than converting it.
+    await button(page, "Photo").click();
+    await page.keyboard.press("Shift+f");
+    const wrappedPhoto = page.locator('[data-kind="Frame"] > .contents > [data-id="photo"]');
+    await expect(wrappedPhoto).toHaveCount(1);
+    await expect(wrappedPhoto).toHaveAttribute("data-kind", "Rectangle");
+    await expect(wrappedPhoto).toHaveCSS("background-image", /data:image\/png/);
+
+    // Shift+F also wraps a rectangle whose image fill is in a stacked paint layer.
+    await button(page, "LayeredPhoto").click();
+    await page.keyboard.press("Shift+f");
+    const wrappedLayered = page.locator('[data-kind="Frame"] > .contents > [data-id="layered"]');
+    await expect(wrappedLayered).toHaveCount(1);
+    await expect(wrappedLayered).toHaveAttribute("data-kind", "Rectangle");
+    await page.screenshot({ path: info.outputPath("picture-wrapped-in-frame.png") });
+
+    // Undo restores the unwrapped picture layer, and Wrap in frame wraps it again.
+    await page.keyboard.press("Control+z");
+    await expect(wrappedLayered).toHaveCount(0);
+    await expect(page.locator('.camera > [data-id="layered"]')).toHaveCount(1);
+    await button(page, "Wrap in frame").click();
+    await expect(wrappedLayered).toHaveCount(1);
+
+    // Reload preserves both wrapped picture layers.
+    await page.reload();
+    await expect(wrappedPhoto).toHaveCount(1);
+    await expect(wrappedLayered).toHaveCount(1);
+  });
+});
