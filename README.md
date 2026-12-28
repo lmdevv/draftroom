@@ -131,7 +131,7 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 To copy part of a web page, build the browser extension with `pnpm --filter @draftroom/extension build`, open `chrome://extensions`, turn on developer mode and load `apps/extension/dist/unpacked`. Press Alt+Shift+D or the toolbar button, click an element and paste it in Draftroom. The arrow keys change the element, and Escape cancels. You can also copy the visible area or the full page.
 
-Draftroom does not copy what is inside fields and editors, but the copy can show how long it is. If the page shows your text anywhere else, such as in a preview, a greeting, a chat or a list, it may be copied. Check a copy of a private page before you share it.
+Draftroom does not copy what is inside fields and editors, but the copy can show how long it is. If the page shows your text anywhere else, such as in a preview, a greeting, a chat or a list, it may be copied. The extension looks for whole values of three or more letters, or two in Chinese, Japanese and Korean, and for words and numbers of four or more signs, and hides those it finds. Check a copy of a private page before you share it.
 
 A copy holds up to 5,000 elements and texts, and a message says what is missing. One import adds up to 10,000 layers, if the browser has room to save them. The extension can read a page only after you start it there, and it sends nothing to a server.
 
