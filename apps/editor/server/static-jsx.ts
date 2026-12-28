@@ -9,7 +9,7 @@ import {
 } from "oxc-parser";
 import { SafeUrl } from "@draftroom/core";
 import { readTailwindClasses } from "../src/code-tailwind.ts";
-import { codeMarker, ignoredAttribute, isImportTag } from "../src/html-tags.ts";
+import { codeMarker, ignoredAttribute, isImportTag, markReset } from "../src/html-tags.ts";
 import { decodeJsxEntities, jsxText } from "../src/jsx-text.ts";
 import { jsxNestingProblem } from "./jsx-nesting.ts";
 import { inlineStyle, propertyName, staticValue } from "./jsx-style.ts";
@@ -861,5 +861,7 @@ export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
   if (html.trim() === "") return yield* invalid("Expected non-empty JSX");
 
   // Only copied code wraps its markup in a component.
-  return !extracted.isComponentModule ? html : codeMarker + html;
+  const marked = extracted.isComponentModule ? codeMarker + html : html;
+
+  return /\bclassName\s*=/.test(source) ? markReset(marked) : marked;
 });

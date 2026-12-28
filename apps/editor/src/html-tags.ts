@@ -117,6 +117,16 @@ export function isImportTag(tag: string) {
  */
 export const codeMarker = "<!--copied-code-->";
 
+/** Says that the markup had Tailwind classes, which take away the styles of the browser. */
+export const resetMarker = "<!--tailwind-reset-->";
+
+/** Add the marker to markup with elements that look different without the styles of the browser. */
+export function markReset(html: string): string {
+  return /<(?:a|button|h[1-6]|img|input|ol|select|svg|table|textarea|ul)\b/.test(html)
+    ? html + resetMarker
+    : html;
+}
+
 /** Declarations that name variables, saved while the style of the element holds plain values. */
 export const variablesAttribute = "data-draftroom-variables";
 

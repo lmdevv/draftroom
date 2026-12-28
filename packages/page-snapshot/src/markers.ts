@@ -51,7 +51,8 @@ const latin = "abcdefghijklmnopqrstuvwxyz";
 
 const greek = "αβγδεζηθικλμνξοπρστυφχψω";
 
-function counterText(style: string, value: number): string {
+/** Write the number of a list item in the style of its list. */
+export function counterText(style: string, value: number): string {
   const count = String(value);
 
   if (value <= 0 || value > 3_999) return count;

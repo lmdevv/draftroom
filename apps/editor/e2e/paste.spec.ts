@@ -251,14 +251,16 @@ test("styled labels and input values become editable children and omitted resour
   await button(page, "New document").click();
   await paste(
     page,
-    '<div layer-name="Panel" style="display:flex;gap:8px"><button layer-name="Action" style="padding:8px;background:#7777cc;color:white">Register</button><input layer-name="Email" value="sample@example.test" style="width:200px;height:40px"><input type="password" value="omitted"></div>',
+    '<div layer-name="Panel" style="display:flex;gap:8px"><button layer-name="Action" style="padding:8px;background:#7777cc;color:white">Register</button><input layer-name="Email" value="sample@example.test" style="width:200px;height:40px"><input layer-name="Secret" type="password" value="omitted"><canvas>left out</canvas></div>',
   );
   await expect(object(page, "Action")).toHaveAttribute("data-kind", "Frame");
   await expect(object(page, "Action").locator('[data-kind="Text"]')).toHaveText("Register");
   await expect(object(page, "Email").locator('[data-kind="Text"]')).toHaveText(
     "sample@example.test",
   );
+  await expect(object(page, "Secret")).toHaveText("••••••••");
   await expect(page.locator(".camera")).not.toContainText("omitted");
+  await expect(page.locator(".camera")).not.toContainText("left out");
   await expect(page.locator("output.status")).toContainText("Some HTML omitted");
 });
 

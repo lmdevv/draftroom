@@ -620,6 +620,9 @@ const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["gap", ["gap"]],
   ["gap-x", ["column-gap"]],
   ["gap-y", ["row-gap"]],
+  // Margins between children. A gap draws the same, and it stays with the parent.
+  ["space-x", ["column-gap"]],
+  ["space-y", ["row-gap"]],
 ]);
 
 /** Utilities that take a part of the parent, such as `w-1/2` and `-left-1/4`. */

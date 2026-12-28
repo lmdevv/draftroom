@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 import { cssDeclaration } from "@draftroom/core";
 import { readTailwindClasses } from "./code-tailwind.ts";
-import { codeMarker, ignoredAttribute, omittedTag } from "./html-tags.ts";
+import { codeMarker, ignoredAttribute, markReset, omittedTag } from "./html-tags.ts";
 import { decodeJsxEntities, jsxText } from "./jsx-text.ts";
 
 const voidHtmlTags = new Set(["br", "col", "hr", "img", "input"]);
@@ -120,6 +120,9 @@ type Name = { readonly tag: string; readonly depth: number };
 
 /** Reads static JSX without running it. Every method returns undefined where the syntax ends. */
 class JsxReader {
+  /** The source used Tailwind classes, so its page has the styles that Tailwind resets. */
+  classes = false;
+
   /** The source used `className` or a style object, so it cannot be plain HTML. */
   jsxOnly = false;
   /** Some expression needs a running program, so the markup is incomplete. */
@@ -566,6 +569,7 @@ class JsxReader {
       if (name === "className") {
         this.jsxOnly = true;
         const classes = readTailwindClasses(String(read.value));
+        this.classes = true;
 
         for (const [property, value] of classes.css) styles.set(property, value);
         ignored.push(...classes.ignored);
@@ -780,7 +784,9 @@ export function jsxToHtml(source: string): string | undefined {
     if (!ownHeader.test(source) && (reader.dynamic || reader.named)) return undefined;
   }
 
-  return html === undefined || html.trim() === "" ? undefined : codeMarker + html;
+  if (html === undefined || html.trim() === "") return undefined;
+
+  return codeMarker + (reader.classes ? markReset(html) : html);
 }
 
 /** True when clipboard text is JSX that {@link jsxToHtml} can turn into layers. */

@@ -16,6 +16,7 @@ import {
   measurePage,
 } from "@draftroom/page-snapshot";
 import { Effect, Schema } from "effect";
+import { maskPasswords } from "./html-clean.ts";
 import { SnapshotImportError } from "./snapshot-convert.ts";
 
 /** Document without scripts and outside addresses, ready for the offline iframe. */
@@ -97,6 +98,7 @@ export function prepareSnapshotDocument(source: string): PreparedSnapshotDocumen
   const parsed = new DOMParser().parseFromString(source, "text/html");
   const title = parsed.title.trim();
   const styles: string[] = [];
+  maskPasswords(parsed);
 
   for (const node of Array.from(parsed.querySelectorAll("script"))) {
     omissions.add("scripts");

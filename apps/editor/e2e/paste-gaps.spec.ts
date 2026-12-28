@@ -286,8 +286,8 @@ test("lists, tables, headings, and hr import as structured editable layers match
   await expect(object(page, "Rule")).toHaveAttribute("data-kind", "Rectangle");
   await expect(object(page, "Rule")).toHaveCSS("height", "1px");
 
-  // Lists include editable markers.
-  await expect(object(page, "Bullets")).toContainText("•");
+  // Bullets are shapes, as on a saved page, and numbers are text.
+  await expect(object(page, "Bullets").locator('[data-name="Bullet"]')).toHaveCount(2);
   await expect(object(page, "Bullets")).toContainText("First item");
   await expect(object(page, "Numbers")).toContainText("3.");
   await expect(object(page, "Numbers")).toContainText("4.");

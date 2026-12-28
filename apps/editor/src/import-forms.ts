@@ -144,7 +144,7 @@ export function describeFormControl(element: HTMLElement): FormControlDescriptor
   if (tag === "INPUT") {
     const inputType = (element.getAttribute("type") ?? "text").trim().toLowerCase();
 
-    if (inputType === "hidden" || inputType === "password") return undefined;
+    if (inputType === "hidden") return undefined;
 
     if (inputType === "checkbox") {
       return {
@@ -286,75 +286,8 @@ export function describeFormControl(element: HTMLElement): FormControlDescriptor
   return undefined;
 }
 
-/** Default box dimensions for a form control when CSS width/height are unauthored. */
-export type DefaultControlSize = {
-  readonly width: number;
-  readonly height: number;
-  readonly hugWidth?: boolean;
-  readonly hugHeight?: boolean;
-};
-
-/** Compute Chromium-matched default box dimensions for a form control. */
-export function defaultControlDimensions(
-  element: HTMLElement,
-  descriptor: FormControlDescriptor,
-  fontSize: number,
-): DefaultControlSize {
-  const line = Math.ceil(fontSize * 1.2);
-
-  switch (descriptor.kind) {
-    case "checkbox":
-    case "radio":
-      return { width: 13, height: 13 };
-    case "range":
-      return { width: 129, height: 16 };
-    case "color":
-      return { width: 44, height: 23 };
-    case "file":
-      return { width: 220, height: Math.max(22, line + 6), hugWidth: true, hugHeight: true };
-    case "progress":
-      return { width: 160, height: 10 };
-    case "meter":
-      return { width: 80, height: 12 };
-    case "select":
-      if (descriptor.listbox) {
-        return {
-          width: 140,
-          height: Math.max(48, descriptor.size * (line + 4) + 6),
-        };
-      }
-
-      return {
-        width: 120,
-        height: Math.max(21, line + 4),
-        hugWidth: true,
-        hugHeight: true,
-      };
-    case "text-input":
-      if (descriptor.multiline) {
-        const colsAttr = parseFiniteAttr(element, "cols");
-        const rowsAttr = parseFiniteAttr(element, "rows");
-        const cols = colsAttr !== undefined && colsAttr > 0 ? colsAttr : 20;
-        const rows = rowsAttr !== undefined && rowsAttr > 0 ? rowsAttr : 2;
-
-        return {
-          width: Math.round(cols * 8 + 18),
-          height: Math.round(rows * line + 8),
-        };
-      }
-
-      if (descriptor.buttonLike) {
-        return { width: 80, height: Math.max(22, line + 6), hugWidth: true, hugHeight: true };
-      }
-
-      return { width: 177, height: Math.max(21, line + 4) };
-  }
-
-  return descriptor satisfies never;
-}
-
 /** Default native look of a form control frame before user inline styles override it. */
-export type DefaultControlAppearance = {
+type ControlAppearance = {
   readonly fill?: string;
   readonly border?: Border;
   readonly radius?: number;
@@ -362,12 +295,12 @@ export type DefaultControlAppearance = {
   readonly overflow: "hidden" | "visible" | "scroll";
 };
 
-/** Resolve Chromium-matched default paint, border, radius, and layout for a form control frame. */
-export function defaultControlAppearance(
+/** Arrange the parts of a control. Only what the browser draws itself gets its paint from here. */
+export function controlAppearance(
   descriptor: FormControlDescriptor,
   width: number,
   height: number,
-): DefaultControlAppearance {
+): ControlAppearance {
   switch (descriptor.kind) {
     case "checkbox":
       return {
@@ -422,70 +355,32 @@ export function defaultControlAppearance(
         overflow: "hidden",
       };
     case "select":
-      if (descriptor.listbox) {
-        return {
-          fill: "#ffffff",
-          border: controlBorder,
-          radius: 2,
-          layout: { direction: "column", align: "start", justify: "start", gap: 0, padding: 2 },
-          overflow: "hidden",
-        };
-      }
-
-      return {
-        fill: "#efefef",
-        border: controlBorder,
-        radius: 2,
-        layout: {
-          direction: "row",
-          align: "center",
-          justify: "space-between",
-          gap: 8,
-          padding: 2,
-          paddingSides: { right: 6, bottom: 2, left: 6 },
-        },
-        overflow: "hidden",
-      };
+      return descriptor.listbox
+        ? {
+            layout: { direction: "column", align: "start", justify: "start", gap: 0, padding: 0 },
+            overflow: "hidden",
+          }
+        : {
+            layout: {
+              direction: "row",
+              align: "center",
+              justify: "space-between",
+              gap: 8,
+              padding: 0,
+            },
+            overflow: "hidden",
+          };
     case "text-input":
-      if (descriptor.multiline) {
-        return {
-          fill: "#ffffff",
-          border: controlBorder,
-          radius: 2,
-          layout: { direction: "column", align: "start", justify: "start", gap: 0, padding: 2 },
-          overflow: "hidden",
-        };
-      }
-
-      if (descriptor.buttonLike) {
-        return {
-          fill: "#efefef",
-          border: controlBorder,
-          radius: 2,
-          layout: {
-            direction: "row",
-            align: "center",
-            justify: "center",
-            gap: 0,
-            padding: 2,
-            paddingSides: { right: 6, bottom: 2, left: 6 },
-          },
-          overflow: "hidden",
-        };
-      }
-
       return {
-        fill: "#ffffff",
-        border: controlBorder,
-        radius: 2,
-        layout: {
-          direction: "row",
-          align: "center",
-          justify: "start",
-          gap: 0,
-          padding: 1,
-          paddingSides: { right: 4, bottom: 1, left: 4 },
-        },
+        layout: descriptor.multiline
+          ? { direction: "column", align: "start", justify: "start", gap: 0, padding: 0 }
+          : {
+              direction: "row",
+              align: "center",
+              justify: descriptor.buttonLike ? "center" : "start",
+              gap: 0,
+              padding: 0,
+            },
         overflow: "hidden",
       };
   }
@@ -548,6 +443,7 @@ export function buildFormControlChildren(
   descriptor: FormControlDescriptor,
   textType: ImportedType,
   fresh: () => LayerId,
+  look: { readonly hint: string | undefined; readonly arrow: boolean },
 ): readonly Layer[] {
   const insets = borderInsets(parent.border);
   const innerW = Math.max(1, parent.width - insets.left - insets.right);
@@ -836,12 +732,16 @@ export function buildFormControlChildren(
         { stroke: { width: 1.5, color: textType.fill, style: "solid" } },
       );
 
-      return [label, chevron];
+      return look.arrow ? [label, chevron] : [label];
     }
 
     case "text-input": {
       const showingPlaceholder = descriptor.value === "" && descriptor.placeholder !== "";
       const content = descriptor.value !== "" ? descriptor.value : descriptor.placeholder;
+      const hint = importColor(look.hint ?? "");
+
+      // An empty field keeps a text to type into. A button without a label has nothing to say.
+      if (content === "" && descriptor.buttonLike) return [];
 
       const label: Layer = {
         ...newLayer(
@@ -851,8 +751,12 @@ export function buildFormControlChildren(
           parent.id,
         ),
         ...textProps,
-        ...(showingPlaceholder && { fill: placeholderGray, fillEnabled: true, fillOpacity: 1 }),
-        name: content ? content.slice(0, 32) : "Text",
+        ...(showingPlaceholder && {
+          fill: hint?.color ?? placeholderGray,
+          fillEnabled: true,
+          fillOpacity: hint?.opacity ?? 1,
+        }),
+        name: content.slice(0, 32),
         text: content,
         widthSizing: {
           mode: descriptor.multiline ? "fill" : "hug",
