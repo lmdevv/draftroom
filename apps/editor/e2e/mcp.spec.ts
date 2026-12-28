@@ -1184,7 +1184,7 @@ test("MCP manages page icons and dividers atomically without changing the active
 
   await page.reload();
   await page.getByLabel("Open file").setInputFiles(downloadPath);
-  await expect(page.getByRole("region", { name: "Pages" }).getByRole("separator")).toHaveCount(1);
+  await expect(page.getByRole("separator", { name: "Page divider" })).toHaveCount(1);
   const reader = await enable(page);
 
   try {

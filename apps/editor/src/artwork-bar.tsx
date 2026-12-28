@@ -416,6 +416,19 @@ export function ArtworkBar({
                   <X />
                 </button>
               </div>
+              {/* Above the form, so that Cancel never appears under a second click on Create. */}
+              {jobs.length > 0 ? (
+                <ul className="art-jobs" aria-label="Active artwork generations">
+                  {jobs.map((job) => (
+                    <li key={job.id} className="art-job">
+                      <output className="art-job-label">Working… {job.label}</output>
+                      <button type="button" onClick={() => cancelJob(job.id)}>
+                        Cancel
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {active === "menu" && target ? (
                 <div className="art-row">
                   <button
@@ -564,18 +577,6 @@ export function ArtworkBar({
                   ) : null}
                 </form>
               )}
-              {jobs.length > 0 ? (
-                <ul className="art-jobs" aria-label="Active artwork generations">
-                  {jobs.map((job) => (
-                    <li key={job.id} className="art-job">
-                      <output className="art-job-label">Working… {job.label}</output>
-                      <button type="button" onClick={() => cancelJob(job.id)}>
-                        Cancel
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
               {error !== "" ? <p role="alert">{error}</p> : null}
               {settings ? (
                 <ArtworkSettings
