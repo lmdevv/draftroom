@@ -37,9 +37,20 @@ export function layerEdits(
 }
 
 /** Commit collected patches as one undo step. Nothing to change adds no step. */
-export function dispatchEdits(edits: ReadonlyMap<LayerId, Patch>, merge?: string): void {
-  if (edits.size > 0)
-    session.dispatch({ kind: "change", edits }, merge === undefined ? {} : { merge });
+export function dispatchEdits(
+  edits: ReadonlyMap<LayerId, Patch>,
+  merge?: string,
+  detachFillTokens?: ReadonlySet<LayerId>,
+): void {
+  if (edits.size > 0 || (detachFillTokens !== undefined && detachFillTokens.size > 0))
+    session.dispatch(
+      {
+        kind: "change",
+        edits,
+        ...(detachFillTokens !== undefined && detachFillTokens.size > 0 && { detachFillTokens }),
+      },
+      merge === undefined ? {} : { merge },
+    );
 }
 
 /** Derive each patch from its own layer and commit the changed fields together. */

@@ -54,10 +54,11 @@ export function strokePatch(
 }
 
 /** The fields that borders and outlines share. */
-function linePaint({ width, color, opacity, enabled }: Border): Border {
+function linePaint({ width, color, colorToken, opacity, enabled }: Border): Border {
   return {
     width,
     color,
+    ...(colorToken !== undefined && { colorToken }),
     ...(opacity !== undefined && { opacity }),
     ...(enabled !== undefined && { enabled }),
   };
@@ -87,7 +88,10 @@ function swapTarget(layer: Layer) {
   return {
     stroke: linePaint(layer.outline ?? defaultStroke),
     patch: (stroke: Border): Patch => ({
-      outline: { ...Struct.omit(outlineOf(layer.outline), ["opacity"]), ...linePaint(stroke) },
+      outline: {
+        ...Struct.omit(outlineOf(layer.outline), ["opacity", "colorToken"]),
+        ...linePaint(stroke),
+      },
     }),
   };
 }
@@ -114,6 +118,7 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
       fillVisible &&
       strokeVisible &&
       layer.fill.toLowerCase() === stroke.color.toLowerCase() &&
+      layer.fillToken === stroke.colorToken &&
       (layer.fillOpacity ?? 1) === (stroke.opacity ?? 1)
     ) {
       continue;
@@ -122,8 +127,9 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
     const width = fillVisible && stroke.width === 0 && !stroke.sides ? 1 : stroke.width;
 
     const base = {
-      ...Struct.omit(stroke, ["opacity"]),
+      ...Struct.omit(stroke, ["opacity", "colorToken"]),
       color: layer.fill,
+      ...(layer.fillToken !== undefined && { colorToken: layer.fillToken }),
       width,
       enabled: fillVisible,
     };
@@ -131,8 +137,9 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
     const nextStroke =
       layer.fillOpacity === undefined ? base : { ...base, opacity: layer.fillOpacity };
 
-    const patch = {
+    const patch: Patch = {
       fill: stroke.color,
+      ...(stroke.colorToken !== undefined && { fillToken: stroke.colorToken }),
       fillEnabled: strokeVisible,
       ...writeStroke(nextStroke),
     };
@@ -172,10 +179,16 @@ export function paintEdits(
 
       if (
         visibleOutline(outline)?.color.toLowerCase() !== color.toLowerCase() ||
-        outline.width === 0
+        outline.width === 0 ||
+        outline.colorToken !== undefined
       ) {
         edits.set(layer.id, {
-          outline: { ...outline, width: outline.width || 1, color, enabled: true },
+          outline: {
+            ...Struct.omit(outline, ["colorToken"]),
+            width: outline.width || 1,
+            color,
+            enabled: true,
+          },
         });
       }
     } else if (channel !== "stroke") {
@@ -188,7 +201,8 @@ export function paintEdits(
         side.color.toLowerCase() !== color.toLowerCase() ||
         side.width === 0 ||
         side.visible === false ||
-        border.enabled === false
+        border.enabled === false ||
+        side.colorToken !== undefined
       )
         edits.set(layer.id, {
           border: {
@@ -196,7 +210,11 @@ export function paintEdits(
             enabled: true,
             sides: {
               ...border.sides,
-              [channel]: { ...Struct.omit(side, ["visible"]), color, width: side.width || 1 },
+              [channel]: {
+                ...Struct.omit(side, ["visible", "colorToken"]),
+                color,
+                width: side.width || 1,
+              },
             },
           },
         });
@@ -206,11 +224,16 @@ export function paintEdits(
       if (
         visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase() ||
         stroke.width === 0 ||
-        stroke.visible === false
+        stroke.visible === false ||
+        stroke.colorToken !== undefined
       ) {
         const width = stroke.width || 1;
 
-        const nextStroke = { ...Struct.omit(stroke, ["enabled", "visible"]), width, color };
+        const nextStroke = {
+          ...Struct.omit(stroke, ["enabled", "visible", "colorToken"]),
+          width,
+          color,
+        };
 
         edits.set(layer.id, strokePatch(layer, nextStroke));
       }

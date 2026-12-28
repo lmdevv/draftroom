@@ -1,4 +1,11 @@
-import { CommentAction, ROOM_VERSION, type PatchOp, type RoomVersion } from "@draftroom/core";
+import {
+  CommentAction,
+  namesNewColorLinks,
+  ROOM_VERSION,
+  type PatchOp,
+  type Replica,
+  type RoomVersion,
+} from "@draftroom/core";
 
 /** Name what a comment action changes, for a message about changes that cannot be shared. */
 export function commentActionKind(action: CommentAction): string {
@@ -36,9 +43,22 @@ function designChangeKind(op: PatchOp): string {
   return "theme and variable changes";
 }
 
-/** Name what a design edit changes, for a message about changes that cannot be shared. */
-export function designChangeKinds(ops: readonly PatchOp[]): string {
-  return [...new Set(ops.map(designChangeKind))].join(" and ");
+/**
+ * Name what a design edit changes, for a message about changes that cannot be shared.
+ *
+ * @param roomWithEdit - The room once it has the edit.
+ */
+export function designChangeKinds(
+  ops: readonly PatchOp[],
+  roomWithEdit: () => Replica | null,
+): string {
+  const kinds = new Set(ops.map(designChangeKind));
+
+  if (namesNewColorLinks({ ops }, roomWithEdit)) {
+    return "color token links";
+  }
+
+  return [...kinds].join(" and ");
 }
 
 /** Say that the room's server cannot store this kind of change. */

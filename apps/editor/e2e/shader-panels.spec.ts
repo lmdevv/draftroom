@@ -54,7 +54,7 @@ const rectangle = (id: LayerId, name: string, x: number, fill: Fill): Layer => (
 
 const recolor = async (page: Page, value: string) => {
   await button(page, "Swatch").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await field(page, "Token hex").fill(value);
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();

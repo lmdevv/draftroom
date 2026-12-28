@@ -15,6 +15,7 @@ import {
   TypographyTokenId,
   type Layer,
 } from "@draftroom/core";
+import { applyLinkedRunCss } from "./color-token-css.ts";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 import { tailwindClass } from "./tailwind.ts";
@@ -580,4 +581,92 @@ it("emits masks, clip-path, text stroke order, underline opacity, and omits disa
   expect(tailwindClass("clip-path", 'path("M 0 0 L 10 10 Z")')).toBe(
     "[clip-path:path('M_0_0_L_10_10_Z')]",
   );
+});
+
+it("emits color token CSS variables in copied CSS and standalone HTML for every color link", async () => {
+  const ink = ColorTokenId.make("ink");
+  const accent = ColorTokenId.make("accent");
+
+  const card: Layer = {
+    ...frame,
+    fill: "#112233",
+    fillToken: ink,
+    fillStack: {
+      above: [
+        { fill: "#cc4422", fillToken: accent, fillEnabled: true, fillOpacity: 0.5 },
+        {
+          fill: {
+            kind: "linear",
+            angle: 90,
+            stops: [
+              { color: "#112233", colorToken: ink, opacity: 1, position: 0 },
+              { color: "#cc4422", colorToken: accent, opacity: 1, position: 100 },
+            ],
+          },
+          fillEnabled: true,
+          fillOpacity: 1,
+        },
+      ],
+      below: [],
+    },
+    border: { width: 2, color: "#cc4422", colorToken: accent, placement: "outside" },
+    outline: { width: 2, color: "#112233", colorToken: ink, offset: 3 },
+    shadows: [
+      {
+        x: 0,
+        y: 4,
+        blur: 6,
+        spread: 0,
+        inset: false,
+        visible: true,
+        color: "#112233",
+        colorToken: ink,
+        opacity: 0.5,
+      },
+    ],
+  };
+
+  const title: Layer = {
+    ...label,
+    parent: card.id,
+    text: "Hello world",
+    fill: "#112233",
+    fillToken: ink,
+    textStroke: { width: 1, color: "#cc4422", colorToken: accent, enabled: true },
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#cc4422", colorToken: accent, opacity: 0.5 },
+    },
+    runs: [{ start: 0, end: 5, color: "#cc4422", colorToken: accent }],
+  };
+
+  const cardRule = css(card);
+  expect(cardRule).toContain("var(--color-ink, #112233)");
+  expect(cardRule).toContain("color-mix(in srgb, var(--color-accent, #cc4422) 50%, transparent)");
+  expect(cardRule).toContain("outline: 2px solid var(--color-ink, #112233);");
+  expect(cardRule).toContain(
+    "box-shadow: 0px 4px 6px 0px color-mix(in srgb, var(--color-ink, #112233) 50%, transparent);",
+  );
+  expect(cardRule).toContain("border: 2px solid var(--color-accent, #cc4422);");
+
+  const titleRule = css(title);
+  expect(titleRule).toContain("-webkit-text-stroke-color: var(--color-accent, #cc4422);");
+  expect(titleRule).toContain(
+    "text-decoration-color: color-mix(in srgb, var(--color-accent, #cc4422) 50%, transparent);",
+  );
+
+  const firstRun = title.runs?.[0];
+
+  if (firstRun !== undefined) {
+    const linkedRun = applyLinkedRunCss(firstRun, typographyOf(title), {
+      color: "#cc4422",
+      textDecorationColor: "rgba(204, 68, 34, 0.5)",
+    });
+
+    expect(linkedRun.color).toBe("var(--color-accent, #cc4422)");
+    expect(linkedRun.textDecorationColor).toBe(
+      "color-mix(in srgb, var(--color-accent, #cc4422) 50%, transparent)",
+    );
+  }
 });

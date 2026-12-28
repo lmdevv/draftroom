@@ -1,17 +1,15 @@
 import { orderedFills } from "./fill-stack.ts";
 import { shaderCssComment, shaderSurface } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
+import { applyLinkedBorderOverlayCss, applyLinkedColorCss } from "./color-token-css.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
-  colorSpaceOf,
   freePlacement,
-  hasStack,
   isBreakpointArtboard,
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
-  stackStyle,
   typographyOf,
   textWrapCss,
   typeStyleOf,
@@ -146,40 +144,6 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
     ...layerStyle(layer, parent, { hollow }),
   };
 
-  if (
-    layer.fillEnabled !== false &&
-    Predicate.isString(layer.fill) &&
-    (layer.fillToken !== undefined || layer.tokenBindings?.fillOpacity !== undefined)
-  ) {
-    const colorExpr =
-      layer.fillToken !== undefined
-        ? "var(--color-" + layer.fillToken + ", " + layer.fill + ")"
-        : layer.fill;
-
-    const alpha = layer.fillOpacity ?? 1;
-    const alphaPct = String(Number((alpha * 100).toFixed(4))) + "%";
-
-    const fillOpacityExpr =
-      layer.tokenBindings?.fillOpacity !== undefined
-        ? "var(--opacity-" + layer.tokenBindings.fillOpacity + ", " + alphaPct + ")"
-        : alphaPct;
-
-    const paint =
-      alpha === 1 && layer.tokenBindings?.fillOpacity === undefined
-        ? colorExpr
-        : "color-mix(in " +
-          colorSpaceOf(layer.fill) +
-          ", " +
-          colorExpr +
-          " " +
-          fillOpacityExpr +
-          ", transparent)";
-
-    if (hasStack(layer)) Object.assign(base, stackStyle(layer, shaderSurface(), paint));
-    else if (layer.kind === "Text") base.color = paint;
-    else base.backgroundColor = paint;
-  }
-
   if (layer.tokenBindings?.opacity !== undefined && base.opacity === undefined) {
     base.opacity = layer.opacity;
   }
@@ -190,9 +154,12 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
     base.top = undefined;
   }
 
+  let resolved: CSSProperties;
+
   switch (layer.kind) {
     case "Frame":
-      return { ...base, ...frameStyle(layer) };
+      resolved = { ...base, ...frameStyle(layer) };
+      break;
 
     case "Text": {
       const type = typographyOf(layer);
@@ -207,22 +174,27 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
             }
           : tokenTypeStyle(typeStyleOf(layer));
 
-      return {
+      resolved = {
         margin: 0,
         ...base,
         overflowWrap: "break-word",
         ...properties,
         ...textWrapCss(layer, type),
       };
+      break;
     }
 
     case "Rectangle":
     case "Path":
     case "Ellipse":
-      return base;
+      resolved = base;
+      break;
+
+    default:
+      return layer.kind satisfies never;
   }
 
-  return layer.kind satisfies never;
+  return applyLinkedColorCss(layer, resolved, shaderSurface());
 }
 
 function cssVar(prefix: string, id: string | undefined, fallback: string) {
@@ -349,7 +321,7 @@ const tokenProperties = new Set([
 export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
-  const edge = borderOverlay(layer);
+  const edge = applyLinkedBorderOverlayCss(layer, borderOverlay(layer));
   const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
 
   const hasBreakpoints =

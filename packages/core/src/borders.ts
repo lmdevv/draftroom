@@ -91,7 +91,15 @@ const gainOrder = ["top", "bottom", "left", "right"] as const;
  * on top. A border with four sides switches between one shared edge and four separate ones.
  */
 export function addBorderSide(border: Border) {
-  const top: BorderEdge = Struct.pick(border, ["width", "color", "style", "opacity", "visible"]);
+  const top: BorderEdge = Struct.pick(border, [
+    "width",
+    "color",
+    "colorToken",
+    "style",
+    "opacity",
+    "visible",
+  ]);
+
   const uniform = Struct.omit(top, ["visible"]);
 
   const { right, bottom, left } = border.sides ?? {

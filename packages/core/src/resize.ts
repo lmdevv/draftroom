@@ -1,5 +1,5 @@
 import { borderInsets } from "./borders.ts";
-import type { DimensionPatch } from "./index.ts";
+import type { DimensionPatch, Patch } from "./index.ts";
 import type { Layer, LayerId, LayerSizing } from "./model.ts";
 import {
   axisFields,
@@ -304,7 +304,7 @@ function resizesItself(layer: Layer, next: Layer) {
 
 export type WrittenLayers = {
   /** What a command wrote, for the layers it wrote to. */
-  readonly written: ReadonlyMap<LayerId, Partial<Layer>>;
+  readonly written: ReadonlyMap<LayerId, Patch | Partial<Layer>>;
   readonly shown: Shown;
 };
 
@@ -379,7 +379,7 @@ export function updateLayers(
 
 type Placed = {
   /** What the command wrote to a layer that was there before, or to a copy. */
-  readonly written: (layer: Layer) => Partial<Layer> | undefined;
+  readonly written: (layer: Layer) => Patch | Partial<Layer> | undefined;
   /** The original of a copy. */
   readonly source: (layer: Layer) => LayerId;
   readonly shown: Shown;

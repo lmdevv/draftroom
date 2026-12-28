@@ -172,8 +172,12 @@
 .underline-fields .field span {
   white-space: nowrap;
 }
-.underline-color-field {
+.underline-color-row {
   grid-column: 1 / -1;
+}
+.underline-color-field {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .underline-color-field input[type="text"] {
   text-transform: uppercase;

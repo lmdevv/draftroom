@@ -5,12 +5,16 @@
 
 .selection-color-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: var(--soft);
   border-radius: 7px;
-  padding: 4px 7px;
+  padding: 4px 6px;
+}
+
+.selection-color-row > .ct-control:has(.ct-linked) {
+  grid-column: 1 / -1;
 }
 
 .selection-color-row .color-swatch-btn {

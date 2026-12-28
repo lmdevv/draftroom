@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import {
   applyTextEdit,
+  ColorTokenId,
   commit,
   decodeLayers,
   encodeLayers,
@@ -234,6 +235,7 @@ it("changes range opacity while preserving mixed colors and detects mixed opacit
   assert.deepEqual(readRangePaint(all, "#22222a"), {
     color: "#ff0000",
     colorMixed: true,
+    colorTokenMixed: false,
     opacity: 1,
     opacityMixed: true,
   });
@@ -250,6 +252,7 @@ it("changes range opacity while preserving mixed colors and detects mixed opacit
   assert.deepEqual(readRangePaint(segmentText(phrase, faded), "#22222a"), {
     color: "#ff0000",
     colorMixed: true,
+    colorTokenMixed: false,
     opacity: 0.4,
     opacityMixed: false,
   });
@@ -288,6 +291,7 @@ it("omits range opacity for non-solid text until every selected character has it
   assert.deepEqual(readRangePaint(segmentText(phrase, []), undefined), {
     color: "#000000",
     colorMixed: false,
+    colorTokenMixed: false,
     opacityMixed: false,
   });
   assert.deepEqual(styleRangePaint(phrase, [], 0, 4, { opacity: 0.5 }, undefined), []);
@@ -297,6 +301,7 @@ it("omits range opacity for non-solid text until every selected character has it
   assert.deepEqual(readRangePaint(segmentText(phrase, partial), undefined), {
     color: "#ff0000",
     colorMixed: true,
+    colorTokenMixed: false,
     opacityMixed: false,
   });
 
@@ -316,10 +321,50 @@ it("omits range opacity for non-solid text until every selected character has it
   assert.deepEqual(readRangePaint(selectedColored, undefined), {
     color: "#00aa88",
     colorMixed: false,
+    colorTokenMixed: false,
     opacity: 1,
     opacityMixed: false,
   });
 
   const fadedColored = styleRangePaint(phrase, colored, 0, 4, { opacity: 0.6 }, undefined);
   assert.deepEqual(fadedColored, [{ start: 0, end: 4, color: "#00aa88", colorOpacity: 0.6 }]);
+});
+
+it("links, inherits, and detaches color tokens on selected text ranges", () => {
+  const brand = ColorTokenId.make("brand");
+  const accent = ColorTokenId.make("accent");
+  const phrase = "Hello world";
+
+  // Linking a range stores both resolved color and colorToken.
+  const linked = styleRangePaint(
+    phrase,
+    [],
+    0,
+    5,
+    { color: "#e11d48", colorToken: accent },
+    "#2563eb",
+    1,
+    brand,
+  );
+
+  assert.deepEqual(linked, [{ start: 0, end: 5, color: "#e11d48", colorToken: accent }]);
+  assert.deepEqual(readRangePaint(segmentText(phrase, linked).slice(0, 1), "#2563eb", 1, brand), {
+    color: "#e11d48",
+    colorMixed: false,
+    colorToken: accent,
+    colorTokenMixed: false,
+    opacity: 1,
+    opacityMixed: false,
+  });
+
+  // Spanning linked and inherited-token ranges reports colorTokenMixed.
+  assert.isTrue(readRangePaint(segmentText(phrase, linked), "#2563eb", 1, brand).colorTokenMixed);
+
+  // Detaching the linked word drops colorToken while keeping its resolved color.
+  const detached = styleRangePaint(phrase, linked, 0, 5, { colorToken: null }, "#2563eb", 1, brand);
+  assert.deepEqual(detached, [{ start: 0, end: 5, color: "#e11d48" }]);
+
+  // Detaching an uncolored word that inherited layer.fillToken bakes the resolved ink color.
+  const baked = styleRangePaint(phrase, [], 6, 11, { colorToken: null }, "#2563eb", 1, brand);
+  assert.deepEqual(baked, [{ start: 6, end: 11, color: "#2563eb" }]);
 });

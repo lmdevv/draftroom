@@ -191,7 +191,7 @@ describe("installed fonts in pictures and files", () => {
 });
 
 describe("neededCharacters", () => {
-  // Without these, a subset drew 41 of the 47 fonts on the test machine differently than the whole font.
+  // Without these, a subset drew 43 of the 47 fonts on the test machine differently than the whole font.
   it.each([
     ["other letter cases", "ß", ["SS"]],
     ["a letter without one of its two accents", "\u1ebf \u1ed9", ["\u00ea", "\u1ecd", "\u0301"]],

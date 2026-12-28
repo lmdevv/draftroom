@@ -1,12 +1,30 @@
 import { Effect, Schema, SchemaTransformation, Struct } from "effect";
+import {
+  followColorTokens,
+  hasColorLinks,
+  keepColorLinks,
+  sameTokenColor,
+  withoutColorLinks,
+} from "./color-links.ts";
 import { migrateLegacyBlur } from "./filters.ts";
-import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
+import {
+  documentSchema,
+  editableRoots,
+  Layer,
+  layerModes,
+  tokenValue,
+  type LayerId,
+  type Sheet,
+} from "./model.ts";
+import type { DesignFile } from "./pages.ts";
 import { itemStyleProperties } from "./other-styles.ts";
 import { updateLayers } from "./resize.ts";
+import { showsTokenColor } from "./shader-links.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
 const paintFields = [
   "fill",
+  "fillToken",
   "fillEnabled",
   "fillStack",
   "fillOpacity",
@@ -34,6 +52,8 @@ const textFields = [
 const paint = {
   ...Struct.pick(Layer.fields, lookFields),
   stroke: Layer.fields.border,
+  /** The document that the color tokens in here belong to. */
+  documentId: Schema.optionalKey(Schema.String),
 };
 
 const styleSchema = Schema.Union([
@@ -134,8 +154,15 @@ function mergeExtraStyles(place: ExtraStyles, look: ExtraStyles): ExtraStyles {
   };
 }
 
-function styleFromLayer(layer: Layer): LayerStyle {
-  const base = { ...Struct.pick(layer, paintFields), ...mergeExtraStyles({}, layer) };
+function styleFromLayer(source: Layer, documentId: string | undefined): LayerStyle {
+  const layer = documentId === undefined ? withoutColorLinks(source) : source;
+
+  const base = {
+    ...Struct.pick(layer, paintFields),
+    ...mergeExtraStyles({}, layer),
+    ...(documentId !== undefined && hasColorLinks(layer) && { documentId }),
+  };
+
   const stroke = layer.kind === "Text" ? layer.textStroke : layer.border;
   const common = stroke === undefined ? base : { ...base, stroke };
 
@@ -169,7 +196,7 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
         : {
             ...glyphs,
             textStroke: {
-              ...Struct.pick(style.stroke, ["width", "color", "opacity", "enabled"]),
+              ...Struct.pick(style.stroke, ["width", "color", "colorToken", "opacity", "enabled"]),
               ...("order" in style.stroke && { order: style.stroke.order }),
             },
           };
@@ -194,29 +221,68 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
     : next;
 }
 
-export function encodeStyles(layer: Layer) {
-  return encode(styleFromLayer(layer));
+/** The document that styles go into. */
+export type StyleTarget = {
+  readonly documentId: string;
+  readonly design: Pick<DesignFile, "colorTokens" | "themeMode">;
+};
+
+/**
+ * Write the styles of a layer for the clipboard.
+ *
+ * @param documentId - The document of the layer. Without it, the colors go without their tokens.
+ */
+export function encodeStyles(layer: Layer, documentId?: string) {
+  return encode(styleFromLayer(layer, documentId));
 }
 
+/**
+ * Give the selected layers the copied styles.
+ *
+ * In the document they came from, colors keep their tokens and take the value of the layer's theme
+ * mode. In another document, a color keeps its token only when a token there has the same ID and
+ * shows the same color.
+ */
 export const pasteStyles = Effect.fn("style.paste")(function* (
   sheet: Sheet,
   selection: ReadonlySet<LayerId>,
   text: string,
+  target?: StyleTarget,
 ) {
   const style = yield* decode(text);
+  const tokens = new Map((target?.design.colorTokens ?? []).map((token) => [token.id, token]));
+  const modes = layerModes(sheet.layers, target?.design.themeMode);
+  const sameDocument = style.documentId !== undefined && style.documentId === target?.documentId;
+
+  const restyle = (layer: Layer): Layer => {
+    const mode = modes.get(layer.id) ?? null;
+    const next = applyStyle(layer, style);
+
+    if (sameDocument) return followColorTokens(next, tokens, mode);
+
+    return keepColorLinks(next, (color, id, isShader) => {
+      const token = tokens.get(id);
+
+      if (token === undefined) return false;
+      const value = tokenValue(token, mode);
+
+      return isShader ? showsTokenColor(color, value) : sameTokenColor(color, value);
+    });
+  };
+
   const styled = new Set<LayerId>();
 
   for (const layer of editableRoots(sheet.layers, selection)) {
     if (layer.group === true) continue;
 
-    if (!sameLayer(layer, applyStyle(layer, style))) styled.add(layer.id);
+    if (!sameLayer(layer, restyle(layer))) styled.add(layer.id);
   }
 
   if (styled.size === 0) return sheet;
 
   // A new border leaves Relative and Stretch layers another inner size to be a part of.
   const layers = updateLayers(sheet.layers, (layer) =>
-    styled.has(layer.id) ? applyStyle(layer, style) : layer,
+    styled.has(layer.id) ? restyle(layer) : layer,
   );
 
   return yield* decodeSheet({ ...sheet, layers });

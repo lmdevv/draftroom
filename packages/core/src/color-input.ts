@@ -7,9 +7,66 @@ import {
   type ColorNotation,
 } from "./color.ts";
 import { namedCssColors } from "./named-colors.ts";
+import type { ColorTokenId } from "./token-ids.ts";
 
-/** Parsed CSS color with its opaque document paint and separate [0, 1] alpha channel. */
-export type ParsedCssColor = { readonly color: Color; readonly opacity: number };
+/** Parsed CSS color with its opaque document paint, separate [0, 1] alpha channel, and optional color token ID. */
+export type ParsedCssColor = {
+  readonly color: Color;
+  readonly opacity: number;
+  readonly colorToken?: ColorTokenId;
+};
+
+/** Lookup returning a color token's branded ID and mode-resolved color, or undefined if absent. */
+export type ColorTokenLookup = (
+  id: string,
+) => { readonly id: ColorTokenId; readonly color: Color } | undefined;
+
+// The fallback can be a function such as `color(display-p3 1 0 0)`, so one pair of parentheses may
+// sit inside. No part can match the same text in two ways, which keeps long input fast.
+const tokenVarPattern = /^var\(\s*--color-([a-z0-9-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)?))?\)$/i;
+
+const tokenMixPattern =
+  /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-([a-z0-9-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)?))?\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i;
+
+/** A color that a CSS variable gives, as Draftroom writes it. */
+export type TokenColorReference = {
+  readonly id: string;
+  readonly fallback: string | undefined;
+  readonly opacity: number;
+};
+
+/** Read `var(--color-<id>[, fallback])` or `color-mix(..., var(--color-<id>[, fallback]) <pct>%, transparent)`. */
+export function readTokenColorReference(value: string): TokenColorReference | undefined {
+  const trimmed = value.trim();
+  const mix = tokenMixPattern.exec(trimmed);
+
+  if (mix?.[1] !== undefined && mix[3] !== undefined) {
+    const pct = Number.parseFloat(mix[3]);
+
+    return Number.isFinite(pct) && pct >= 0 && pct <= 100
+      ? { id: mix[1], fallback: mix[2]?.trim(), opacity: pct / 100 }
+      : undefined;
+  }
+
+  const direct = tokenVarPattern.exec(trimmed);
+
+  return direct?.[1] === undefined
+    ? undefined
+    : { id: direct[1], fallback: direct[2]?.trim(), opacity: 1 };
+}
+
+/** Parse a color that names a color token of the document. The token decides the color, not the fallback. */
+export function parseTokenColor(
+  value: string,
+  lookup: ColorTokenLookup,
+): ParsedCssColor | undefined {
+  const reference = readTokenColorReference(value);
+  const found = reference === undefined ? undefined : lookup(reference.id);
+
+  return reference === undefined || found === undefined
+    ? undefined
+    : { color: found.color, opacity: reference.opacity, colorToken: found.id };
+}
 
 const numberToken = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 

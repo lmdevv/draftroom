@@ -124,6 +124,7 @@ type TypeValue = TypographyToken["value"];
 
 function TypeFields({
   layers,
+  design,
   value,
   change,
   size,
@@ -136,6 +137,7 @@ function TypeFields({
   vertical,
 }: {
   layers?: readonly Layer[];
+  design?: DesignFile;
   value: TypeValue;
   change: (edit: TypeEdit, mergeKey?: string) => void;
   size: React.ReactNode;
@@ -301,6 +303,7 @@ function TypeFields({
         read={read}
         typography={typography}
         fallbackColor={fallbackColor}
+        {...(design !== undefined && { design })}
         {...(layers !== undefined && {
           layers,
           preview: (edit) =>
@@ -352,6 +355,7 @@ export function TypographyControls({
   const fields = (
     <TypeFields
       layers={layers}
+      design={design}
       value={typeStyleOf(layer)}
       change={(edit, mergeKey) =>
         editTypography(layers, (type, item) => edit(type, inkOf(item)), mergeKey)

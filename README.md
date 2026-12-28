@@ -151,9 +151,11 @@ Use **Add fill** beside Fill or Color to place a translucent black paint above t
 
 **Fill %** changes the fill without fading children or borders. For gradients it scales each stop’s opacity. Set the border or text stroke opacity separately. Swapping solid paints exchanges their opacity values too.
 
-To reuse a solid fill or text color, select the layer and click **Create color token**. Name the color and choose **Save token**. Select another layer with a solid fill and choose that name under **Fill token**. The pencil edits the shared color across all pages in one undo step. Fill opacity stays local to each layer.
+Every color has a button with four circles: fills, borders and single sides, outlines, shadows, text strokes, underlines, gradient stops, shader colors, parts of a text, the page, Selection colors and the color picker. Click it to search the color tokens and link one. **Create color token** saves the current color as a token and links it in one undo step.
 
-Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
+A linked color shows the name of its token. The pencil edits the token on all pages. **Detach**, Backspace or picking another color removes the link and keeps the color. Opacity stays separate. Deleting a token keeps every color as it is, also in other modes. The control works with the keyboard alone.
+
+**Copy styles** keeps the links inside a document. In another document a link stays only if the same token shows the same color there. Copied code and HTML use `var(--color-<id>, <color>)`, so they work before you define the variable. MCP tools read and set the same links.
 
 The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. In small windows, open the tabs from **Left panel** in the zoom menu.
 

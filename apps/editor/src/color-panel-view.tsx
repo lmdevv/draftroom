@@ -62,6 +62,7 @@ import {
   type ColorPanelTarget,
   type SavedPaints,
 } from "./color-panel-target.ts";
+import { ColorTokenMenu } from "./color-token-menu.tsx";
 import { writeClipboardText } from "./copy-layer.ts";
 import { historyStep } from "./history-keys.ts";
 import { session as editorSession } from "./session.ts";
@@ -358,12 +359,14 @@ function sidePanel(anchor: HTMLElement | null) {
  */
 function usesEscape(target: EventTarget | null): boolean {
   return (
-    document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
-      null ||
+    document.querySelector(
+      "dialog[open]:not(.color-popover, .theme-popover, .ct-edit), :popover-open",
+    ) !== null ||
     (target instanceof Element &&
       target.closest(".theme-popover") === null &&
-      target.closest("input, textarea, select, [contenteditable=true], [role=menu], dialog") !==
-        null)
+      target.closest(
+        "input, textarea, select, [contenteditable=true], [role=menu], .ct-popover, dialog",
+      ) !== null)
   );
 }
 
@@ -1332,6 +1335,11 @@ export function FloatingColorPanel({
               )}
             </div>
           </div>
+          {target.token !== undefined ? (
+            <div className="cp-token-row">
+              <ColorTokenMenu {...target.token} value={paint} compact />
+            </div>
+          ) : null}
         </div>
       </div>
     </dialog>

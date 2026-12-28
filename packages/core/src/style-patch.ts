@@ -19,6 +19,7 @@ import {
   type BlendMode,
   type Border,
   type BorderEdge,
+  type ColorTokenId,
   type FillPaint,
   type GridDefinition,
   type Layer,
@@ -769,7 +770,15 @@ function parseTextStrokeShorthand(
   raw: StyleValue,
   fallbackColor: string,
   parseColor: (value: string) => ParsedCssColor | undefined,
-): { readonly width: number; readonly color: string; readonly opacity: number } | null | undefined {
+):
+  | {
+      readonly width: number;
+      readonly color: string;
+      readonly colorToken?: ColorTokenId;
+      readonly opacity: number;
+    }
+  | null
+  | undefined {
   if (Predicate.isNumber(raw)) {
     if (!Number.isFinite(raw) || raw < 0) return undefined;
 
@@ -808,6 +817,7 @@ function parseTextStrokeShorthand(
   return {
     width,
     color: color?.color ?? fallbackColor,
+    ...(color?.colorToken !== undefined && { colorToken: color.colorToken }),
     opacity: color?.opacity ?? 1,
   };
 }
@@ -822,9 +832,20 @@ function propertyPatch(
     if ((key === "color") !== (layer.kind === "Text") || layer.group === true) return undefined;
     const fill = parsePaint(value);
 
-    if (fill === undefined) return undefined;
+    if (fill !== undefined)
+      return layer.fillEnabled === false ? { fill, fillEnabled: true } : { fill };
 
-    return layer.fillEnabled === false ? { fill, fillEnabled: true } : { fill };
+    if (!Predicate.isString(value)) return undefined;
+    const tokenColor = parseColor(value);
+
+    if (tokenColor?.colorToken === undefined) return undefined;
+
+    return {
+      fill: tokenColor.color,
+      fillToken: tokenColor.colorToken,
+      ...(tokenColor.opacity < 1 && { fillOpacity: tokenColor.opacity }),
+      ...(layer.fillEnabled === false && { fillEnabled: true }),
+    };
   }
 
   if (key === "opacity") {
@@ -939,7 +960,7 @@ function propertyPatch(
 
     if (trimmed === "auto" || trimmed === "currentcolor") {
       return updateUnderline(typographyOf(layer), (u) =>
-        Struct.omit(u, ["color", "opacity", "colorEnabled"]),
+        Struct.omit(u, ["color", "colorToken", "opacity", "colorEnabled"]),
       );
     }
 
@@ -948,11 +969,14 @@ function propertyPatch(
     if (parsed === undefined) return undefined;
 
     return updateUnderline(typographyOf(layer), (u) => {
-      const base = Struct.omit(u, ["opacity", "colorEnabled"]);
+      const base = Struct.omit(u, ["colorToken", "opacity", "colorEnabled"]);
 
-      return parsed.opacity < 1
-        ? { ...base, color: parsed.color, opacity: parsed.opacity }
-        : { ...base, color: parsed.color };
+      return {
+        ...base,
+        color: parsed.color,
+        ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
+        ...(parsed.opacity < 1 && { opacity: parsed.opacity }),
+      };
     });
   }
 
@@ -1019,19 +1043,17 @@ function propertyPatch(
       return { textStroke: { ...current, width: 0, enabled: false } };
     }
 
-    const base = Struct.omit(current, ["opacity", "enabled"]);
+    const base = Struct.omit(current, ["colorToken", "opacity", "enabled"]);
 
     return {
-      textStroke:
-        parsed.opacity < 1
-          ? {
-              ...base,
-              width: parsed.width,
-              color: parsed.color,
-              opacity: parsed.opacity,
-              enabled: true,
-            }
-          : { ...base, width: parsed.width, color: parsed.color, enabled: true },
+      textStroke: {
+        ...base,
+        width: parsed.width,
+        color: parsed.color,
+        ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
+        ...(parsed.opacity < 1 && { opacity: parsed.opacity }),
+        enabled: true,
+      },
     };
   }
 
@@ -1051,13 +1073,15 @@ function propertyPatch(
 
     if (parsed === undefined) return undefined;
     const current = currentTextStroke(layer);
-    const base = Struct.omit(current, ["opacity"]);
+    const base = Struct.omit(current, ["colorToken", "opacity"]);
 
     return {
-      textStroke:
-        parsed.opacity < 1
-          ? { ...base, color: parsed.color, opacity: parsed.opacity }
-          : { ...base, color: parsed.color },
+      textStroke: {
+        ...base,
+        color: parsed.color,
+        ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
+        ...(parsed.opacity < 1 && { opacity: parsed.opacity }),
+      },
     };
   }
 
@@ -1209,6 +1233,7 @@ function parseBorderEdgeShorthand(
   return {
     width: parsed.width,
     color: parsed.color,
+    ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
     ...(parsed.opacity !== undefined && { opacity: parsed.opacity }),
     ...(parsed.style !== undefined && { style: parsed.style }),
   };
@@ -1239,7 +1264,15 @@ function hiddenSide(edge: BorderEdge): BorderEdge {
 
 /** All four sides. With `asShown`, the sides of a border that is off are hidden one by one. */
 function expandBorderSides(current: Border, asShown: boolean): ExpandedBorderSides {
-  const top: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style", "visible"]);
+  const top: BorderEdge = Struct.pick(current, [
+    "width",
+    "color",
+    "colorToken",
+    "opacity",
+    "style",
+    "visible",
+  ]);
+
   const uniform = Struct.omit(top, ["visible"]);
   const hide = asShown && current.enabled === false;
   const side = (edge: BorderEdge) => (hide ? hiddenSide(edge) : edge);
@@ -1315,8 +1348,9 @@ function applyBorderProperty(
     if (parsed === undefined) return undefined;
 
     return {
-      ...Struct.omit(current, ["opacity"]),
+      ...Struct.omit(current, ["colorToken", "opacity"]),
       color: parsed.color,
+      ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
       ...(parsed.opacity < 1 && { opacity: parsed.opacity }),
     };
   }
@@ -1931,7 +1965,12 @@ export function stylePatch(
 
         if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
         Object.assign(patch, {
-          outline: { ...current, color: parsed.color, opacity: parsed.opacity },
+          outline: {
+            ...Struct.omit(current, ["colorToken"]),
+            color: parsed.color,
+            ...(parsed.colorToken !== undefined && { colorToken: parsed.colorToken }),
+            opacity: parsed.opacity,
+          },
         });
       } else {
         const px = parsePixel(raw);
@@ -2280,7 +2319,12 @@ export function stylePatch(
         const basePaint: FillPaint =
           solid === undefined
             ? { fill: parsed, fillEnabled: true, fillOpacity: 1 }
-            : { fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity };
+            : {
+                fill: solid.color,
+                ...(solid.colorToken !== undefined && { fillToken: solid.colorToken }),
+                fillEnabled: true,
+                fillOpacity: solid.opacity,
+              };
 
         const mode = parsedBlendModes?.[index % parsedBlendModes.length] ?? "normal";
         paints.push(withBlendMode(basePaint, mode));
@@ -2293,6 +2337,7 @@ export function stylePatch(
 
       Object.assign(patch, {
         fill: first.fill,
+        ...(first.fillToken !== undefined && { fillToken: first.fillToken }),
         fillEnabled: first.fillEnabled,
         fillOpacity: first.fillOpacity,
         fillBlendMode: first.fillBlendMode ?? "normal",

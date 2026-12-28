@@ -31,6 +31,7 @@ import {
   invertOrthogonal,
   isGoogleFamily,
   isShaderFill,
+  layerColorBindings,
   LayerId,
   layerMatrix,
   layerModes,
@@ -47,6 +48,8 @@ import {
   PageId,
   pageList,
   parseCssColor,
+  parseTokenColor,
+  patchLayer,
   patchShaderFill,
   readBreakText,
   savedStyles,
@@ -200,6 +203,8 @@ function replaceLayers(file: DesignFile, id: PageId, layers: readonly Layer[]): 
 
 function describePages(file: DesignFile) {
   const ids = new Set(file.pages.flatMap((page) => page.layers.map((layer) => layer.id)));
+  const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const docMode = file.themeMode ?? null;
 
   return pageList(file).map((entry) => {
     if (entry.type === "divider") return entry;
@@ -207,6 +212,20 @@ function describePages(file: DesignFile) {
     let rootNodeId = LayerId.make("page:" + id);
 
     while (ids.has(rootNodeId)) rootNodeId = LayerId.make(":" + rootNodeId);
+    const fillToken = fill?.colorToken === undefined ? undefined : colors.get(fill.colorToken);
+
+    if (fillToken === undefined) {
+      return {
+        id,
+        name,
+        type: entry.type,
+        icon: icon ?? null,
+        fill: fill ?? null,
+        isActive: id === file.activePageId,
+        layerCount: layers.length,
+        rootNodeId,
+      };
+    }
 
     return {
       id,
@@ -214,6 +233,13 @@ function describePages(file: DesignFile) {
       type: entry.type,
       icon: icon ?? null,
       fill: fill ?? null,
+      fillBinding: {
+        kind: "color" as const,
+        id: fillToken.id,
+        name: fillToken.name,
+        alias: fillToken.alias ?? null,
+        value: tokenValue(fillToken, docMode),
+      },
       isActive: id === file.activePageId,
       layerCount: layers.length,
       rootNodeId,
@@ -479,12 +505,16 @@ function bindingReader(file: DesignFile) {
     };
 
     const bindings: Record<string, BindingEntry> = {};
-    const fill = layer.fillToken === undefined ? undefined : colors.get(layer.fillToken);
+
+    for (const [property, tokenId] of layerColorBindings(layer)) {
+      const token = colors.get(tokenId);
+
+      if (token !== undefined)
+        bindings[property] = describeTokenBinding("color", token, effectiveModeId);
+    }
 
     const type =
       layer.typographyToken === undefined ? undefined : typography.get(layer.typographyToken);
-
-    if (fill !== undefined) bindings.fill = describeTokenBinding("color", fill, effectiveModeId);
 
     if (type !== undefined)
       bindings.typography = describeTokenBinding("typography", type, effectiveModeId);
@@ -1345,14 +1375,38 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 
 /* ---------- Style and text planning ---------- */
 
-/** Apply the shared style rules, reporting colors that only a browser can evaluate. */
+const serverColorVarRef = /--color-[a-z0-9-]+/i;
+
+/** Apply the shared style rules, resolving color tokens and reporting browser-only CSS colors. */
 function serverStylePatch(
   tool: string,
   layer: Layer,
   styles: Parameters<typeof stylePatch>[1],
   parent?: Layer,
+  file?: DesignFile,
+  mode: ThemeModeId | null = file?.themeMode ?? null,
 ) {
-  return stylePatch(layer, styles, parseCssColor, parent).pipe(
+  const byId = new Map<string, ColorToken>(
+    (file?.colorTokens ?? []).map((token) => [token.id, token]),
+  );
+
+  const parseColor = (value: string) => {
+    if (file !== undefined) {
+      const tokenColor = parseTokenColor(value, (id) => {
+        const token = byId.get(id);
+
+        return token === undefined ? undefined : { id: token.id, color: tokenValue(token, mode) };
+      });
+
+      if (tokenColor !== undefined) return tokenColor;
+
+      if (serverColorVarRef.test(value)) return undefined;
+    }
+
+    return parseCssColor(value);
+  };
+
+  return stylePatch(layer, styles, parseColor, parent).pipe(
     Effect.mapError(({ property }) => {
       const value = styles[property];
 
@@ -2750,7 +2804,15 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       }
 
       const frame = newLayer(freshLayerId(), "Frame", { x: 0, y: 0, width: 1, height: 1 });
-      const style = yield* serverStylePatch(call.name, frame, styles);
+
+      const style = yield* serverStylePatch(
+        call.name,
+        frame,
+        styles,
+        undefined,
+        file,
+        file.themeMode ?? null,
+      );
 
       const hasResponsiveRoot = sheet.layers.some(
         (root) =>
@@ -2768,7 +2830,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       }
 
       const x = style.x ?? nextArtboardX(sheet.layers);
-      const layer = { ...frame, ...style, x, name };
+      const layer = patchLayer(frame, { ...style, x, name });
       commands = [{ kind: "add", layers: [layer] }];
       changed = [layer.id];
       removed = [];
@@ -2809,20 +2871,28 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       const edits = new Map<LayerId, Patch>();
       const { updates } = call.arguments;
       const byId = new Map(sheet.layers.map((item) => [item.id, item]));
+      const modes = layerModes(sheet.layers, file.themeMode);
 
       for (const { id, styles } of parentsFirst(sheet.layers, updates)) {
         const layer = yield* lookup(id);
         const parent = layer.parent === null ? undefined : byId.get(layer.parent);
-        const outer = parent && { ...parent, ...edits.get(parent.id) };
+        const parentEdit = parent === undefined ? undefined : edits.get(parent.id);
+
+        const outer =
+          parent && (parentEdit === undefined ? parent : patchLayer(parent, parentEdit));
+
+        const currentEdit = edits.get(id);
 
         const patch = yield* serverStylePatch(
           call.name,
-          { ...layer, ...edits.get(id) },
+          currentEdit === undefined ? layer : patchLayer(layer, currentEdit),
           styles,
           outer,
+          file,
+          modes.get(id) ?? file.themeMode ?? null,
         );
 
-        edits.set(id, { ...edits.get(id), ...patch });
+        edits.set(id, { ...currentEdit, ...patch });
       }
 
       commands = [{ kind: "change", edits }];

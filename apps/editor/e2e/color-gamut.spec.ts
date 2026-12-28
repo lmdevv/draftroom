@@ -168,10 +168,11 @@ test("edits P3 gradient stops, shadows, text strokes and bound tokens", async ({
     "-webkit-text-stroke-color",
     "color(display-p3 0 1 0.25)",
   );
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Signal");
   await button(page, "Save token").click();
-  await button(page, "Edit color token").click();
+  await button(page, "Edit fill token").click();
   await expect(tab(page, "Token", "Display P3")).toHaveAttribute("aria-selected", "true");
   await page.setViewportSize({ width: 900, height: 780 });
   await field(page, "Token B").fill("0.251234");
