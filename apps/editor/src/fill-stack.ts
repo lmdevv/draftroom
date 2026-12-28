@@ -1,4 +1,12 @@
-import { isShaderFill, orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
+import {
+  canStyleLayer,
+  isShaderFill,
+  orderedFills,
+  primaryIndex,
+  type Layer,
+  type LayerId,
+  type Patch,
+} from "@draftroom/core";
 import { Equal, Predicate, Struct } from "effect";
 import { changeFill } from "./gradients.ts";
 
@@ -133,8 +141,12 @@ export function commonFills(layers: readonly Layer[]) {
 }
 
 /** For mixed stacks, eyedropper and swap still address each layer's own primary paint. */
-export function paintRow(layers: readonly Layer[], index: number) {
-  return commonFills(layers.filter((layer) => layer.group !== true)) ? index : undefined;
+export function paintRow(
+  layers: readonly Layer[],
+  index: number,
+  svgGroups?: ReadonlySet<LayerId>,
+) {
+  return commonFills(layers.filter((layer) => canStyleLayer(layer, svgGroups))) ? index : undefined;
 }
 
 export function paintEditsAt(

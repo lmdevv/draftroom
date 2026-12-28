@@ -1,6 +1,7 @@
 import {
   applyMatrix,
   layerMatrix,
+  orderedFills,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -170,16 +171,22 @@ function takesPaths(scene: Scene, layer: Layer) {
   return (
     isDrawing(layer) ||
     layer.name === "SVG" ||
+    scene.svgGroups.has(layer.id) ||
     (children.length > 0 && children.every((child) => child.path !== undefined))
   );
 }
 
-function paints(layer: Layer) {
+function paints(layer: Layer, svgGroups: ReadonlySet<LayerId>) {
   if (layer.opacity === 0) return false;
 
   if (layer.kind === "Text") return true;
 
-  if (layer.group === true) return false;
+  if (layer.group === true) {
+    return (
+      svgGroups.has(layer.id) &&
+      orderedFills(layer).some((row) => row.fillEnabled && row.fillOpacity !== 0)
+    );
+  }
 
   return hasStack(layer) || (layer.fillEnabled !== false && layer.fillOpacity !== 0);
 }
@@ -217,7 +224,10 @@ export function visibleContainerAt(
 
       if (!closed && takesPaths(scene, layer)) return layer.id;
 
-      if (paints(layer) && (layer.path === undefined || closed || layer.id === hit))
+      if (
+        paints(layer, scene.svgGroups) &&
+        (layer.path === undefined || closed || layer.id === hit)
+      )
         return "covered";
     }
 

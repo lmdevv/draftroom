@@ -47,6 +47,7 @@ import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens, settleDeletedTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 import { followColorTokens, followPageColorToken } from "./color-links.ts";
+import { canStyleLayer, svgGroupIds } from "./svg-group.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
   InvalidNumberVariable,
@@ -157,7 +158,7 @@ export function removeOverride<Value, Item extends ModeValue<Value>>(
 }
 
 type TokenTarget<Id extends string, Value> = {
-  readonly accepts: (layer: Layer) => boolean;
+  readonly accepts: (layer: Layer, svgGroups: ReadonlySet<LayerId>) => boolean;
   readonly read: (layer: Layer) => Value | undefined;
   readonly bound: (layer: Layer) => Id | undefined;
   readonly apply: (layer: Layer, token: Token<Id, Value>) => Layer;
@@ -302,12 +303,15 @@ function updateToken<Id extends string, Value>(
     }
 
     if ("layerId" in command) {
-      const [layer] = editableRoots(activePage(file).layers, new Set([command.layerId]));
+      const pageLayers = activePage(file).layers;
+      const svgGroups = svgGroupIds(pageLayers);
+      const [layer] = editableRoots(pageLayers, new Set([command.layerId]));
 
       if (!layer) return yield* Effect.fail("Select a visible, unlocked layer on the active page.");
       const [target] = family.targets;
 
-      if (!target || !target.accepts(layer)) return yield* Effect.fail(family.targetError);
+      if (!target || !target.accepts(layer, svgGroups))
+        return yield* Effect.fail(family.targetError);
       const current = target.bound(layer);
 
       let result = file;
@@ -422,7 +426,7 @@ function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
     items: file.colorTokens ?? [],
     targets: [
       {
-        accepts: (layer) => layer.group !== true,
+        accepts: canStyleLayer,
         read: (layer) => (Predicate.isString(layer.fill) ? layer.fill.toLowerCase() : undefined),
         bound: (layer) => layer.fillToken,
         apply: (layer, token) => ({ ...layer, fill: token.value, fillToken: token.id }),
@@ -488,7 +492,8 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
 
 function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, number> {
   return {
-    accepts: (layer) => numberValue(layer, property) !== undefined,
+    accepts: (layer, svgGroups) =>
+      canStyleLayer(layer, svgGroups) && numberValue(layer, property) !== undefined,
     read: (layer) => numberValue(layer, property),
     bound: (layer) => layer.numberBindings?.[property],
     apply: (layer, variable) => {
@@ -755,7 +760,9 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
   }
 
   if ("layerId" in command) {
-    const [layer] = editableRoots(activePage(file).layers, new Set([command.layerId]));
+    const pageLayers = activePage(file).layers;
+    const svgGroups = svgGroupIds(pageLayers);
+    const [layer] = editableRoots(pageLayers, new Set([command.layerId]));
 
     if (!layer) return yield* fail("Select a visible, unlocked layer on the active page.");
     const { property } = command;
@@ -763,7 +770,10 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
     const target =
       command.kind === "bind" && property === "width" ? endRelativeWidth(layer) : layer;
 
-    if (!canBindTokenProperty(target, property))
+    if (
+      !canBindTokenProperty(target, property) ||
+      (property !== "opacity" && !canStyleLayer(target, svgGroups))
+    )
       return yield* fail("This layer does not support that token binding.");
 
     const current = layer.tokenBindings?.[property];

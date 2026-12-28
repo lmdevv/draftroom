@@ -82,6 +82,7 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
               byId: new Map([...origin.scene.byId, ...destination.scene.byId]),
               scroll: new Map([...origin.scene.scroll, ...destination.scene.scroll]),
               children: new Map([...origin.scene.children, ...destination.scene.children]),
+              svgGroups: new Set([...origin.scene.svgGroups, ...destination.scene.svgGroups]),
             };
 
       const command = relocate(

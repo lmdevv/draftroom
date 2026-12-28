@@ -52,28 +52,34 @@ it.effect("round-trips independent corners alongside legacy scalar layers", () =
   }),
 );
 
-it.effect("rejects independent corners on invalid kinds, groups and negative values", () =>
-  Effect.gen(function* () {
-    const empty = sheetOf([]);
+it.effect(
+  "rejects independent corners on invalid kinds and negative values, and keeps those of a group",
+  () =>
+    Effect.gen(function* () {
+      const empty = sheetOf([]);
 
-    for (const layer of [
-      make("text", "Text"),
-      make("ellipse", "Ellipse"),
-      make("group", "Frame", { group: true }),
-    ]) {
-      const invalid = { ...layer, radius: corners };
-      yield* fails(commit(empty, { kind: "add", layers: [invalid] }));
-      yield* fails(setRadius(sheetOf([layer]), layer.id, corners));
-      yield* fails(readDesign(JSON.stringify(sheetOf([invalid]))));
-    }
+      const group = make("group", "Frame", { group: true });
+      const rounded = yield* setRadius(sheetOf([group]), group.id, corners);
+      assert.deepEqual(
+        (yield* readDesign(JSON.stringify(rounded))).pages[0].layers,
+        rounded.layers,
+      );
+      assert.deepEqual(rounded.layers[0]?.radius, corners);
 
-    const rect = make("rect", "Rectangle");
-    const doc = sheetOf([rect]);
+      for (const layer of [make("text", "Text"), make("ellipse", "Ellipse")]) {
+        const invalid = { ...layer, radius: corners };
+        yield* fails(commit(empty, { kind: "add", layers: [invalid] }));
+        yield* fails(setRadius(sheetOf([layer]), layer.id, corners));
+        yield* fails(readDesign(JSON.stringify(sheetOf([invalid]))));
+      }
 
-    for (const bad of [-1, { ...corners, topLeft: -1 }, { ...corners, bottomRight: Infinity }]) {
-      yield* fails(setRadius(doc, rect.id, bad));
-    }
-  }),
+      const rect = make("rect", "Rectangle");
+      const doc = sheetOf([rect]);
+
+      for (const bad of [-1, { ...corners, topLeft: -1 }, { ...corners, bottomRight: Infinity }]) {
+        yield* fails(setRadius(doc, rect.id, bad));
+      }
+    }),
 );
 
 it.effect("transfers uniform and independent radii both ways while ellipse ignores radii", () =>

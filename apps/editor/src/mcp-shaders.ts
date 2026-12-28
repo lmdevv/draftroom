@@ -11,6 +11,7 @@ import {
   shaderImageSrc,
   shaderPrimaryColors,
   shaderRegistry,
+  svgGroupIds,
   type Command,
   type Layer,
   type LayerId,
@@ -226,8 +227,9 @@ export const planShaderFill = Effect.fn("mcp.planShaderFill")(function* (
 
   if (args.nodeId !== undefined) {
     const layer = yield* lookup(args.nodeId);
+    const svgGroups = svgGroupIds(sheet.layers);
 
-    if (layer.kind === "Frame" && layer.group === true)
+    if (layer.kind === "Frame" && layer.group === true && !svgGroups.has(layer.id))
       return yield* reject("Groups cannot have shader fills");
 
     let base;

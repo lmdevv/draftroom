@@ -1,5 +1,5 @@
 import { paintLayer, paintPatch } from "./fill-stack.ts";
-import type { Layer, Point, Command } from "@draftroom/core";
+import { isFillEnabled, type Layer, type Point, type Command } from "@draftroom/core";
 import { paddingBox, insideParent, localPoint, type Scene } from "./geometry.ts";
 import { isGradient, isSizedRadial, type Gradient } from "./gradients.ts";
 import { dragGradient, gradientTrack, type GradientHandle } from "./gradient-motion.ts";
@@ -61,9 +61,10 @@ export function gradientDrag(
   index: number,
 ) {
   const handle = handleAt(target);
-  const { fill, fillEnabled } = paintLayer(layer, index);
+  const painted = paintLayer(layer, index);
+  const { fill } = painted;
 
-  if (!handle || !isGradient(fill) || fillEnabled === false) return undefined;
+  if (!handle || !isGradient(fill) || !isFillEnabled(painted)) return undefined;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
   const origin = trackOrigin(track, handle);
@@ -116,7 +117,7 @@ function separateStops(track: ReturnType<typeof gradientTrack>, zoom: number) {
 export function GradientHandles({ layer, zoom }: { layer: Layer; zoom: number }) {
   const { fill } = layer;
 
-  if (!isGradient(fill) || layer.fillEnabled === false) return null;
+  if (!isGradient(fill) || !isFillEnabled(layer)) return null;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
   const { start, end, center, angle, radiusX, radiusY } = track;

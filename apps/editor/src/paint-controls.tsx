@@ -29,6 +29,8 @@ import { Plus, ArrowLeftRight, Eye, EyeOff, Minus, Pipette, PanelsTopLeft } from
 import {
   addBorderSide,
   borderStyles,
+  canStyleLayer,
+  isFillEnabled,
   isShaderFill,
   shaderRegistry,
   type BorderEdge,
@@ -119,8 +121,13 @@ export type PaintMode = {
   readonly toggle: () => void;
 };
 
-function applyColor(targets: readonly Layer[], channel: PaintChannel, color: string) {
-  dispatchEdits(paintEdits(targets, channel, color));
+function applyColor(
+  targets: readonly Layer[],
+  channel: PaintChannel,
+  color: string,
+  svgGroups?: ReadonlySet<LayerId>,
+) {
+  dispatchEdits(paintEdits(targets, channel, color, svgGroups));
 }
 
 /** A new color also shows the fill. An opacity leaves a hidden fill hidden. */
@@ -143,6 +150,7 @@ export function PaintControls({
   sample,
   focusLayer,
   rendered,
+  svgGroups,
   hasChildren,
   inFlow,
 }: {
@@ -157,12 +165,13 @@ export function PaintControls({
   focusLayer: (id: LayerId) => void;
   /** Layers with the size they have on the canvas. */
   rendered: ReadonlyMap<LayerId, Layer>;
+  svgGroups?: ReadonlySet<LayerId>;
   hasChildren: boolean;
   inFlow: boolean;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [vectorizing, setVectorizing] = useState(false);
-  const surfaces = layers.filter((layer) => layer.group !== true);
+  const surfaces = layers.filter((layer) => canStyleLayer(layer, svgGroups));
   const layer = surfaces[0] ?? layers[0];
 
   if (!layer) return null;
@@ -172,7 +181,7 @@ export function PaintControls({
   const primary = paintMode.index === primaryIndex(layer);
   const first = paintLayer(layer, paintMode.index);
   const stacked = hasStack(layer);
-  const fill = first.fillEnabled !== false;
+  const fill = isFillEnabled(first);
   const text = surfaces.every((item) => item.kind === "Text");
 
   const common = commonFills(surfaces);
@@ -279,7 +288,7 @@ export function PaintControls({
     editLayers(surfaces, () => ({
       fill: layer.fill,
       fillOpacity: layer.fillOpacity ?? 1,
-      fillEnabled: layer.fillEnabled ?? true,
+      fillEnabled: isFillEnabled(layer),
       fillBlendMode: layer.fillBlendMode ?? "normal",
       fillStack: layer.fillStack ?? { above: [], below: [] },
     }));
@@ -333,7 +342,7 @@ export function PaintControls({
             stacked={stacked}
             common={common}
             text={text}
-            fillEnabled={shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false)}
+            fillEnabled={shared(surfaces, (item) => isFillEnabled(paintLayer(item, 0)))}
             fillOpacity={shared(surfaces, (item) => paintLayer(item, 0).fillOpacity ?? 1)}
             slot={slot}
             design={design}
@@ -352,7 +361,7 @@ export function PaintControls({
               }));
             }}
             onToggleFill={() => {
-              const enabled = shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false);
+              const enabled = shared(surfaces, (item) => isFillEnabled(paintLayer(item, 0)));
               edit({ fillEnabled: enabled !== true });
             }}
             onAddFill={add}
@@ -382,7 +391,9 @@ export function PaintControls({
               disabled={
                 common
                   ? !Predicate.isString(first.fill)
-                  : !layers.some((item) => item.group !== true && Predicate.isString(item.fill))
+                  : !layers.some(
+                      (item) => canStyleLayer(item, svgGroups) && Predicate.isString(item.fill),
+                    )
               }
               onClick={swap}
             >
@@ -644,7 +655,7 @@ export function PaintControls({
             first={target}
             layers={targets}
             sample={(channel) => sample(channel, targets)}
-            setColor={(channel, color) => applyColor(targets, channel, color)}
+            setColor={(channel, color) => applyColor(targets, channel, color, svgGroups)}
           />
         );
       })}
@@ -653,7 +664,7 @@ export function PaintControls({
           design={design}
           layers={surfaces}
           sample={sample}
-          setColor={(channel, color) => applyColor(surfaces, channel, color)}
+          setColor={(channel, color) => applyColor(surfaces, channel, color, svgGroups)}
         />
       ) : null}
       {topShader === undefined ? compositing : null}

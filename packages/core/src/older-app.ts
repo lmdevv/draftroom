@@ -6,6 +6,7 @@ import {
   namesInstanceSizeOverrides,
   namesNewColorLinks,
   normalizeReplica,
+  replicaSvgGroupIds,
   shownFills,
   type ShownFills,
 } from "./collab-replica.ts";
@@ -25,8 +26,13 @@ import {
   instanceSizeVersion,
   itemStylesVersion,
   shaderLinkVersion,
+  svgPanelsVersion,
   type RoomVersion,
 } from "./room-version.ts";
+import { hasColorLinks } from "./color-links.ts";
+import { visibleOutline } from "./outline.ts";
+import { visibleStroke } from "./paints.ts";
+import { svgGroupNumberProperties, svgGroupTokenProperties } from "./svg-group.ts";
 import { fillAt, hasShaderLinks, mapShaderFills, type FillPlace } from "./shader-links.ts";
 import {
   carryShaderLinks,
@@ -342,9 +348,172 @@ export function namesItemStyles(patch: SyncPatch): boolean {
   return patch.ops.some(setsItemStyles);
 }
 
+type LayerFields = LayerRecord["fields"];
+
+function bindsLive<Key extends string, Id extends string>(
+  bindings: Readonly<Partial<Record<Key, Id>>> | undefined,
+  owned: ReadonlySet<Key>,
+  alive: (id: Id) => boolean,
+): boolean {
+  if (bindings === undefined) return false;
+
+  return Struct.keys(bindings).some((property) => {
+    const id = bindings[property];
+
+    return id !== undefined && owned.has(property) && alive(id);
+  });
+}
+
+const newGroupTokenProperties = new Set(
+  [...svgGroupTokenProperties].filter((property) => property !== "opacity"),
+);
+
+function bindsNewGroupValues(
+  { numberBindings, tokenBindings }: Pick<Layer, "numberBindings" | "tokenBindings">,
+  room: Replica | null,
+): boolean {
+  return (
+    bindsLive(
+      numberBindings,
+      svgGroupNumberProperties,
+      (id) => room === null || room.numberVariables[id]?.alive === true,
+    ) ||
+    bindsLive(
+      tokenBindings,
+      newGroupTokenProperties,
+      (id) => room === null || room.themeTokens?.[id]?.alive === true,
+    )
+  );
+}
+
+/** Styles that an app before {@link svgPanelsVersion} takes off a group, whether they show or not. */
+function losesGroupStyles(
+  fields: LayerFields,
+  fills: LayerRecord["fills"],
+  room: Replica | null,
+): boolean {
+  return (
+    !Predicate.isString(fields.fill) ||
+    fields.fillBlendMode !== undefined ||
+    fields.fillStack !== undefined ||
+    (fields.shadows !== undefined && fields.shadows.length > 0) ||
+    fields.shadowType !== undefined ||
+    fields.drawing !== undefined ||
+    !Predicate.isNumber(fields.radius) ||
+    hasColorLinks(fields) ||
+    bindsNewGroupValues(fields, room) ||
+    (fills !== undefined && (fills.above.length > 0 || fills.below.length > 0))
+  );
+}
+
+function drawsGroupStyles(fields: LayerFields): boolean {
+  return (
+    fields.fillEnabled === true ||
+    visibleStroke(fields.border) !== undefined ||
+    visibleOutline(fields.outline) !== undefined
+  );
+}
+
+/** Whether an instance changes a group inside it in a way that older apps do not show. */
+function changesGroupStyles(override: SlotOverrides, room: Replica | null): boolean {
+  return (
+    override.fill !== undefined ||
+    override.border !== undefined ||
+    override.outline !== undefined ||
+    override.shadows !== undefined ||
+    override.filters !== undefined ||
+    override.otherStyles !== undefined ||
+    (override.radius !== undefined && !Predicate.isNumber(override.radius)) ||
+    bindsNewGroupValues(override, room)
+  );
+}
+
+/** Whether a layer has group styles that older apps would lose, or an SVG that they draw without. */
+function needsSvgPanels(
+  record: Pick<LayerRecord, "id" | "fields" | "fills">,
+  room: Replica | null,
+  svgGroups?: () => ReadonlySet<LayerId>,
+): boolean {
+  const { id, fields, fills } = record;
+
+  if (fields.group === true)
+    return (
+      losesGroupStyles(fields, fills, room) ||
+      (drawsGroupStyles(fields) && (svgGroups === undefined || svgGroups().has(id)))
+    );
+
+  if (room === null || fields.overrides === undefined) return false;
+
+  for (const slot of Struct.keys(fields.overrides)) {
+    const value = fields.overrides[slot];
+
+    if (
+      value !== undefined &&
+      changesGroupStyles(value, room) &&
+      slotRecord(room, id, slot)?.fields.group === true
+    )
+      return true;
+  }
+
+  return false;
+}
+
+/** Whether a live layer or instance in the room uses group styles that older apps do not know. */
+export function hasSvgGroupStylesInReplica(replica: Replica): boolean {
+  let known: ReadonlySet<LayerId> | undefined;
+  const svgGroups = () => (known ??= replicaSvgGroupIds(replica));
+
+  return Object.values(replica.layers).some(
+    (record) =>
+      record.alive &&
+      replica.pages[record.pageId]?.alive === true &&
+      needsSvgPanels(record, replica, svgGroups),
+  );
+}
+
+const svgGroupPatchFields = new Set<string>([
+  "fill",
+  "fillEnabled",
+  "fillToken",
+  "fillBlendMode",
+  "fillStack",
+  "border",
+  "outline",
+  "shadows",
+  "shadowType",
+  "radius",
+  "drawing",
+  "numberBindings",
+  "tokenBindings",
+  "overrides",
+]);
+
+/** Moves, sizes and texts neither write a group style nor turn a group into an SVG. */
+function leavesGroupStyles(op: PatchOp): boolean {
+  return op.op === "layer.set" && !svgGroupPatchFields.has(op.set.field);
+}
+
 /**
- * Whether a side with this version can read every shader, style, content slot and color token
- * link in the patch.
+ * Whether a patch brings SVG group styles that apps before {@link svgPanelsVersion} would drop. That
+ * includes deleting the last other layer of a group with hidden styles, which makes them show.
+ */
+export function namesSvgGroupStyles(
+  patch: Pick<SyncPatch, "ops">,
+  roomWithPatch: () => Replica | null,
+): boolean {
+  if (patch.ops.every(leavesGroupStyles)) return false;
+  const room = roomWithPatch();
+
+  if (room !== null) return hasSvgGroupStylesInReplica(room);
+
+  return patch.ops.some(
+    (op) => op.op === "layer.create" && needsSvgPanels({ id: op.id, fields: op.fields }, null),
+  );
+}
+
+/**
+ * Whether a side with this version can read every shader, style, content slot, color token
+ * link and SVG group style in the patch.
  *
  * @param roomWithPatch - The room once it has the patch.
  */
@@ -354,6 +523,7 @@ export function canReadPatch(
   roomWithPatch: () => Replica | null,
 ): boolean {
   return (
+    (version >= svgPanelsVersion || !namesSvgGroupStyles(patch, roomWithPatch)) &&
     (version >= instanceSizeVersion || !namesInstanceSizeOverrides(patch)) &&
     (version >= colorLinkVersion || !namesNewColorLinks(patch, roomWithPatch)) &&
     (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&

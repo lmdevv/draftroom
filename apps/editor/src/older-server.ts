@@ -2,6 +2,7 @@ import {
   CommentAction,
   namesInstanceSizeOverrides,
   namesNewColorLinks,
+  namesSvgGroupStyles,
   ROOM_VERSION,
   type PatchOp,
   type Replica,
@@ -61,6 +62,10 @@ export function designChangeKinds(
 
   if (namesNewColorLinks({ ops }, roomWithEdit)) {
     return "color token links";
+  }
+
+  if (namesSvgGroupStyles({ ops }, roomWithEdit)) {
+    return "SVG styles";
   }
 
   return [...kinds].join(" and ");

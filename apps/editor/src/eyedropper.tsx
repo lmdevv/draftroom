@@ -4,8 +4,10 @@ import { Effect, Fiber, Predicate } from "effect";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
+  canStyleLayer,
   isShaderFill,
   paintEdits,
+  svgGroupIds,
   withShaderColor,
   type Camera,
   type Color,
@@ -124,9 +126,10 @@ const prompts = {
 function sampledShaders(
   layers: readonly Layer[],
   index: number | undefined,
+  svgGroups: ReadonlySet<LayerId>,
 ): readonly SeenShader[] {
   return layers
-    .filter((layer) => layer.group !== true)
+    .filter((layer) => canStyleLayer(layer, svgGroups))
     .flatMap((layer) => seenShaders([layer], index ?? primaryIndex(layer)))
     .filter(({ fill }) => takesPalette(fill.kind));
 }
@@ -134,7 +137,7 @@ function sampledShaders(
 /** The picture of the topmost visible paint at this point, when it is a picture or a shader. */
 function paletteSource(stage: HTMLElement, scene: Scene, point: Point): string | undefined {
   for (const layer of layersAt(stage, scene, point).layers) {
-    if (layer.group === true) continue;
+    if (!canStyleLayer(layer, scene.svgGroups)) continue;
 
     const paint = orderedFills(layer).find(
       ({ fill, fillEnabled, fillOpacity }) =>
@@ -159,13 +162,16 @@ function colorEdits(
   layers: readonly Layer[],
   channel: PaintChannel,
   color: string,
+  svgGroups: ReadonlySet<LayerId>,
 ): ReadonlyMap<LayerId, Patch> {
-  const edits = new Map(paintEdits(layers, channel, color));
+  const edits = new Map(paintEdits(layers, channel, color, svgGroups));
 
   if (channel !== "fill") return edits;
 
-  for (const { id, fill, group } of layers) {
-    if (group === true || !isShaderFill(fill)) continue;
+  for (const layer of layers) {
+    const { id, fill } = layer;
+
+    if (!canStyleLayer(layer, svgGroups) || !isShaderFill(fill)) continue;
     const slot = frontColorSlot(fill);
 
     if (slot === undefined) edits.delete(id);
@@ -261,20 +267,26 @@ export function Eyedropper({
     [sheet.layers, targetIds],
   );
 
-  const index = target === "fill" ? paintRow(liveLayers, request.fillIndex) : undefined;
+  const liveSvgGroups = useMemo(() => svgGroupIds(sheet.layers), [sheet.layers]);
+
+  const index =
+    target === "fill" ? paintRow(liveLayers, request.fillIndex, liveSvgGroups) : undefined;
 
   // The color picker takes one color, for whatever paint it edits.
   const ownFill = target === "fill" && request.onPick === undefined;
-  const shaders = ownFill ? sampledShaders(liveLayers, index) : [];
+  const shaders = ownFill ? sampledShaders(liveLayers, index, liveSvgGroups) : [];
 
   const hasGradientTarget =
     ownFill &&
-    liveLayers.some((layer) => layer.group !== true && isGradient(paintLayer(layer, index).fill));
+    liveLayers.some(
+      (layer) => canStyleLayer(layer, liveSvgGroups) && isGradient(paintLayer(layer, index).fill),
+    );
 
   const hasSolidTarget =
     ownFill &&
     liveLayers.some(
-      (layer) => layer.group !== true && Predicate.isString(paintLayer(layer, index).fill),
+      (layer) =>
+        canStyleLayer(layer, liveSvgGroups) && Predicate.isString(paintLayer(layer, index).fill),
     );
 
   const canAdd = hasGradientTarget || hasSolidTarget;
@@ -314,16 +326,17 @@ export function Eyedropper({
       }
 
       const color = pixel.hex.toLowerCase();
-      const currentIndex = paintRow(check.layers, request.fillIndex);
+      const beforeSvgGroups = svgGroupIds(beforeSheet.layers);
+      const currentIndex = paintRow(check.layers, request.fillIndex, beforeSvgGroups);
 
       const changes = paintEditsAt(check.layers, currentIndex, (layers) => {
         const edits = new Map<LayerId, Patch>();
 
-        for (const { id, fill, group } of layers) {
-          if (group === true) continue;
-          const next = appendSampledStop(fill, color);
+        for (const layer of layers) {
+          if (!canStyleLayer(layer, beforeSvgGroups)) continue;
+          const next = appendSampledStop(layer.fill, color);
 
-          if (next !== undefined) edits.set(id, { fill: next, fillEnabled: true });
+          if (next !== undefined) edits.set(layer.id, { fill: next, fillEnabled: true });
         }
 
         return edits;
@@ -391,10 +404,13 @@ export function Eyedropper({
       return;
     }
 
-    const currentIndex = target === "fill" ? paintRow(check.layers, request.fillIndex) : undefined;
+    const currentSvgGroups = svgGroupIds(session.get().sheet.layers);
+
+    const currentIndex =
+      target === "fill" ? paintRow(check.layers, request.fillIndex, currentSvgGroups) : undefined;
 
     const changes = paintEditsAt(check.layers, currentIndex, (layers) =>
-      colorEdits(layers, target, color),
+      colorEdits(layers, target, color, currentSvgGroups),
     );
 
     if (changes.size > 0) session.dispatch({ kind: "change", edits: changes });

@@ -70,11 +70,10 @@ On 2026-12-27 every statement in Paper's build log and docs was checked against 
 
 Missing, in the order in which a person would notice:
 
-- fills, borders and shadows for a whole SVG
 - update checks and installers for Windows, macOS, Deb and RPM
 - negative gaps from Figma
 
-Closed since: panels that can be resized, Recents and folder menus in the dashboard, several frames in one PDF, color tokens for every color, picture placeholders, `.ttc` fonts, font hints, axis previews, text editing that survives a change of tab, outlines that hide while nudging, the modifier keys for resizing and dropping, pasted CSS colors, the pen that continues a path, an own size for instances and the layers inside them, and the browser extension that copies an element of a web page.
+Closed since: panels that can be resized, Recents and folder menus in the dashboard, several frames in one PDF, color tokens for every color, picture placeholders, `.ttc` fonts, font hints, axis previews, text editing that survives a change of tab, outlines that hide while nudging, the modifier keys for resizing and dropping, pasted CSS colors, the pen that continues a path, an own size for instances and the layers inside them, the browser extension that copies an element of a web page, and fills, borders, outlines and shadows for a whole SVG.
 
 Kept as they are: components are drawn on the canvas instead of written as JSX, Recraft stands in for a vector model that OpenRouter does not offer, Command+W closes a tab, and HEIC pictures need the system's decoder.
 

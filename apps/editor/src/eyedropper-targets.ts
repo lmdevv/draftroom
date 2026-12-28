@@ -1,8 +1,10 @@
 import { Equal } from "effect";
 import {
+  canStyleLayer,
   orderedFills,
   primaryIndex,
   samePaint,
+  svgGroupIds,
   type Layer,
   type PaintChannel,
   type Sheet,
@@ -83,11 +85,12 @@ export function resolveSampleTargets(
     }
   }
 
-  const expectedIndex = target === "fill" ? paintRow(expected, fillIndex) : undefined;
+  const svgGroups = svgGroupIds(sheet.layers);
+  const expectedIndex = target === "fill" ? paintRow(expected, fillIndex, svgGroups) : undefined;
   const live: Layer[] = [];
 
   for (const previous of expected) {
-    if (previous.group === true) continue;
+    if (!canStyleLayer(previous, svgGroups)) continue;
     const current = byId.get(previous.id);
 
     if (current === undefined) return { ok: false, reason: "deleted" };

@@ -2,6 +2,7 @@ import { Predicate, Struct } from "effect";
 import type { Patch } from "./index.ts";
 import type { Border, BorderEdge, Layer, LayerId, TextStroke, TextStrokeOrder } from "./model.ts";
 import { outlineOf, visibleOutline } from "./outline.ts";
+import { canStyleLayer, isFillEnabled } from "./svg-group.ts";
 
 const defaultStroke: Border = { color: "#000000", width: 0 };
 
@@ -101,15 +102,23 @@ function swapTarget(layer: Layer) {
  * and stroke colors, opacities and visibility while preserving positive stroke widths.
  * Layers with gradient fills are skipped without losing their gradient data.
  */
-export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch> {
+export function swapPaints(
+  layers: readonly Layer[],
+  svgGroups?: ReadonlySet<LayerId>,
+): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {
-    if (layer.group === true || layer.locked || layer.hidden || !Predicate.isString(layer.fill))
+    if (
+      !canStyleLayer(layer, svgGroups) ||
+      layer.locked ||
+      layer.hidden ||
+      !Predicate.isString(layer.fill)
+    )
       continue;
 
     const { stroke, patch: writeStroke } = swapTarget(layer);
-    const fillVisible = layer.fillEnabled !== false;
+    const fillVisible = isFillEnabled(layer);
     const strokeVisible = visibleStroke(stroke) !== undefined;
 
     if (!fillVisible && !strokeVisible) continue;
@@ -161,15 +170,16 @@ export function paintEdits(
   layers: readonly Layer[],
   channel: PaintChannel,
   color: string,
+  svgGroups?: ReadonlySet<LayerId>,
 ): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {
-    if (layer.group === true || layer.hidden || layer.locked) continue;
+    if (!canStyleLayer(layer, svgGroups) || layer.hidden || layer.locked) continue;
 
     if (channel === "fill") {
       if (
-        layer.fillEnabled === false ||
+        !isFillEnabled(layer) ||
         !Predicate.isString(layer.fill) ||
         layer.fill.toLowerCase() !== color.toLowerCase()
       )

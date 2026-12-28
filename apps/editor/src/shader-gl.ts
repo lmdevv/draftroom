@@ -39,6 +39,7 @@ import {
 } from "@paper-design/shaders";
 import {
   isClearedShaderImage,
+  isFillEnabled,
   isShaderFill,
   legacyShaderDefaultFit,
   shaderDefinition,
@@ -810,9 +811,9 @@ function collectLayerShaders(layers: readonly Layer[]): readonly ShaderFill[] {
   const result: ShaderFill[] = [];
 
   for (const layer of layers) {
-    if (layer.hidden || layer.group === true) continue;
+    if (layer.hidden) continue;
 
-    if (layer.fillEnabled !== false && isShaderFill(layer.fill)) result.push(layer.fill);
+    if (isFillEnabled(layer) && isShaderFill(layer.fill)) result.push(layer.fill);
 
     if (layer.fillStack !== undefined) {
       for (const row of [...layer.fillStack.above, ...layer.fillStack.below]) {

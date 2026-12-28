@@ -15,8 +15,9 @@ import {
   typeStyleOf,
   type Layer,
   isHollow,
+  drawnLayer,
 } from "@draftroom/core";
-import type { Scene } from "./geometry.ts";
+import { type Scene, drawnScene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { tokenTypeStyle } from "./theme-css.ts";
@@ -318,10 +319,13 @@ const tokenProperties = new Set([
 ]);
 
 /** Serialize one layer into a self-contained CSS rule preserving parent-relative layout and sizing. */
-export function layerCss(scene: Scene, layer: Layer): string {
+export function layerCss(source: Scene, selected: Layer): string {
+  const scene = drawnScene(source);
+  const layer = drawnLayer(selected, source.svgGroups);
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
   const edge = applyLinkedBorderOverlayCss(layer, borderOverlay(layer));
+
   const properties = layerProperties(layer, parent, isHollow(layer, scene.children.get(layer.id)));
 
   const hasBreakpoints =
@@ -349,14 +353,11 @@ export function layerCss(scene: Scene, layer: Layer): string {
     return "  " + property + ": " + css + ";";
   });
 
-  const shaderComments =
-    layer.group === true
-      ? []
-      : orderedFills(layer).flatMap((row) =>
-          row.fillEnabled && isShaderFill(row.fill)
-            ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
-            : [],
-        );
+  const shaderComments = orderedFills(layer).flatMap((row) =>
+    row.fillEnabled && isShaderFill(row.fill)
+      ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
+      : [],
+  );
 
   const selector = ".layer-" + selectorSlug(layer);
   const rules = [selector + " {", ...shaderComments, ...lines, "}"];

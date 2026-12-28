@@ -1,112 +1,38 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
   activeOtherStyles,
-  cropStops,
-  flattenGradientStops,
+  boxShadowCss,
+  drawnLayer,
+  hasStack,
   hasVisibleFilters,
-  isShaderFill,
-  isSizedRadial,
+  isFillEnabled,
   itemStyleProperties,
   layerSvgTransform,
   paintOrder,
   visibleOutline,
-  visibleStroke,
   type Layer,
 } from "@draftroom/core";
-import { borderInsets } from "./borders.ts";
 import { standalone } from "./export-html.ts";
-import { contentOffset, type Scene } from "./geometry.ts";
-import { gradientTrack } from "./gradient-motion.ts";
+import { contentOffset, drawnScene, type Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { pathElement } from "./path-art.tsx";
 import { surfaceSvg } from "./raster.ts";
-import { hasStack } from "./stack-style.ts";
+import {
+  boxAttribute,
+  boxMetadata,
+  contentsAttribute,
+  dropShadowFilter,
+  svgBox,
+  svgElement,
+  svgPaint,
+  type SvgObstacle,
+} from "./svg-box.ts";
 import { svgOutline } from "./svg-shape.ts";
 
 class VectorFailure extends Schema.TaggedError<VectorFailure, { readonly brand: unique symbol }>()(
   "VectorFailure",
   {},
 ) {}
-
-function element(tag: string, attributes: Record<string, string | number> = {}) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-
-  return node;
-}
-
-function reference(defs: Element, node: Element) {
-  const id = "paint-" + String(defs.childElementCount + 1);
-  node.setAttribute("id", id);
-  defs.append(node);
-
-  return "url(#" + id + ")";
-}
-
-function paint(defs: Element, layer: Layer) {
-  if (layer.fillEnabled === false || layer.group === true) return "none";
-  const fill = layer.fill;
-
-  if (Predicate.isString(fill)) return fill;
-
-  if (fill.kind === "image" || fill.kind === "conic" || isShaderFill(fill)) return undefined;
-  let gradient: Element;
-  let stops = flattenGradientStops(fill.stops, fill.mix);
-  // SVG has no stops past 100%, so a radial gradient that uses them gets a larger circle.
-  const reach = fill.kind === "radial" ? Math.max(1, (stops.at(-1)?.position ?? 100) / 100) : 1;
-
-  if (reach > 1) stops = stops.map((stop) => ({ ...stop, position: stop.position / reach }));
-
-  if (fill.kind === "linear") {
-    const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
-    gradient = element("linearGradient", { x1: start.x, y1: start.y, x2: end.x, y2: end.y });
-  } else if (isSizedRadial(fill)) {
-    const cx = (fill.x / 100) * layer.width;
-    const cy = (fill.y / 100) * layer.height;
-    const rx = (fill.radius.x / 100) * layer.width * reach;
-    const ry = (fill.radius.y / 100) * layer.height * reach;
-
-    gradient =
-      rx <= 0 || ry <= 0
-        ? element("radialGradient", { cx, cy, r: 0 })
-        : element("radialGradient", {
-            cx: 0,
-            cy: 0,
-            r: 1,
-            gradientTransform: "matrix(" + [rx, 0, 0, ry, cx, cy].join(" ") + ")",
-          });
-  } else {
-    const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
-
-    const dx = Math.abs(end.x - start.x),
-      dy = Math.abs(end.y - start.y);
-
-    const radius = Math.hypot(dx, dy);
-    const rx = (fill.contour === "ellipse" ? dx * Math.SQRT2 : radius) * reach;
-    const ry = (fill.contour === "ellipse" ? dy * Math.SQRT2 : radius) * reach;
-
-    gradient = element("radialGradient", {
-      cx: 0,
-      cy: 0,
-      r: 1,
-      gradientTransform: "matrix(" + [rx, 0, 0, ry, start.x, start.y].join(" ") + ")",
-    });
-  }
-
-  gradient.setAttribute("gradientUnits", "userSpaceOnUse");
-
-  for (const stop of cropStops(stops))
-    gradient.append(
-      element("stop", {
-        offset: String(stop.position) + "%",
-        "stop-color": stop.color,
-        "stop-opacity": stop.opacity,
-      }),
-    );
-
-  return reference(defs, gradient);
-}
 
 /** Whether an extra style does more than place the layer. The scene has the place and size already. */
 function changesLook(layer: Layer): boolean {
@@ -117,75 +43,62 @@ function changesLook(layer: Layer): boolean {
   );
 }
 
-function nativeSvg(scene: Scene, source: Layer) {
+function nativeSvg(scene: Scene, source: Layer): string | SvgObstacle {
   const bounds = exportBounds({ ...source, x: 0, y: 0 }, scene);
 
-  const svg = element("svg", {
+  const svg = svgElement("svg", {
     width: bounds.width,
     height: bounds.height,
     viewBox: [bounds.x, bounds.y, bounds.width, bounds.height].join(" "),
     "aria-label": source.name,
   });
 
-  const defs = element("defs");
+  const defs = svgElement("defs");
 
-  function branch(layer: Layer, x: number, y: number): Element | undefined {
-    if (
-      layer.kind === "Text" ||
-      hasStack(layer) ||
-      hasVisibleFilters(layer.filters) ||
-      changesLook(layer) ||
-      visibleOutline(layer.outline) !== undefined ||
-      layer.shadows?.some((shadow) => shadow.visible) === true ||
-      (layer.blendMode && layer.blendMode !== "normal")
-    )
-      return undefined;
-    const fill = paint(defs, layer);
+  function branch(layer: Layer, x: number, y: number): Element | SvgObstacle {
+    if (layer.kind === "Text") return { obstacle: "text" };
 
-    if (fill === undefined) return undefined;
+    if (hasVisibleFilters(layer.filters)) return { obstacle: "layer effects" };
 
-    const group = element("g", {
+    if (changesLook(layer)) return { obstacle: "extra styles" };
+
+    if (layer.blendMode && layer.blendMode !== "normal") return { obstacle: "blend mode" };
+
+    const group = svgElement("g", {
       "aria-label": layer.name,
       opacity: layer.opacity,
       transform: layerSvgTransform(layer, x, y),
+      ...((layer.group === true || layer.path !== undefined) && {
+        [boxAttribute]: boxMetadata(layer),
+      }),
     });
 
     if (layer.path) {
+      if (hasStack(layer)) return { obstacle: "stacked fills" };
+
+      if (visibleOutline(layer.outline) !== undefined) return { obstacle: "outline of a path" };
+
+      if (boxShadowCss(layer) !== undefined) return { obstacle: "box shadow of a path" };
+      const fill = isFillEnabled(layer) ? svgPaint(defs, layer, layer.fill) : "none";
+
+      if (!Predicate.isString(fill)) return fill;
       const path = pathElement(document, { ...layer, fill }, layer.path).querySelector("path");
 
-      if (!path) return undefined;
+      if (!path) return { obstacle: "path" };
+      const shadow = dropShadowFilter(defs, layer);
+
+      if (shadow !== undefined) group.setAttribute("filter", shadow);
       group.append(path);
 
       return group;
     }
 
-    const stroke = visibleStroke(layer.border);
+    const box = svgBox(defs, layer);
 
-    if (stroke?.sides || (stroke?.style && stroke.style !== "solid")) return undefined;
-    const d = svgOutline(layer, 0);
+    if ("obstacle" in box) return box;
 
-    if (d === undefined) return undefined;
-
-    if (fill !== "none")
-      group.append(element("path", { d, fill, "fill-opacity": layer.fillOpacity ?? 1 }));
-
-    if (stroke) {
-      const inset =
-        { inside: 0.5, center: 0, outside: -0.5 }[stroke.placement ?? "inside"] * stroke.width;
-
-      const outline = svgOutline(layer, inset);
-
-      if (outline === undefined) return undefined;
-      group.append(
-        element("path", {
-          d: outline,
-          fill: "none",
-          stroke: stroke.color,
-          "stroke-opacity": stroke.opacity ?? 1,
-          "stroke-width": stroke.width,
-        }),
-      );
-    }
+    if (box.filter !== undefined) group.setAttribute("filter", box.filter);
+    group.append(...box.below);
 
     const children = paintOrder(
       layer,
@@ -194,43 +107,35 @@ function nativeSvg(scene: Scene, source: Layer) {
 
     if (children.length > 0) {
       const offset = contentOffset(scene, layer);
-      const content = element("g");
+      const clip = box.clip();
 
-      if (layer.overflow !== "visible") {
-        if (!Predicate.isNumber(layer.radius)) return undefined;
-        const inset = borderInsets(layer.border);
-        const clip = element("clipPath");
-        clip.append(
-          element("rect", {
-            x: inset.left,
-            y: inset.top,
-            width: layer.width - inset.left - inset.right,
-            height: layer.height - inset.top - inset.bottom,
-            rx: Math.max(0, layer.radius - inset.left),
-          }),
-        );
-        content.setAttribute("clip-path", reference(defs, clip));
-      }
+      const content = svgElement("g", {
+        ...(layer.group === true && { [contentsAttribute]: "" }),
+        ...(clip !== undefined && { "clip-path": clip }),
+      });
 
       for (const entry of children) {
         const child = scene.byId.get(entry.id) ?? entry;
         const item = branch(child, child.x - offset.x, child.y - offset.y);
 
-        if (!item) return undefined;
+        if ("obstacle" in item) return item;
         content.append(item);
       }
 
       group.append(content);
     }
 
-    if (!group.childElementCount) group.append(element("path", { d, fill: "none" }));
+    group.append(...box.above);
+
+    if (!group.childElementCount)
+      group.append(svgElement("path", { d: svgOutline(layer, 0) ?? "", fill: "none" }));
 
     return group;
   }
 
   const root = branch(source, 0, 0);
 
-  if (!root) return undefined;
+  if ("obstacle" in root) return root;
 
   if (defs.childElementCount) svg.append(defs);
   svg.append(root);
@@ -238,17 +143,24 @@ function nativeSvg(scene: Scene, source: Layer) {
   return new XMLSerializer().serializeToString(svg);
 }
 
-/** Prefer native shapes. Keep an unsupported branch together so CSS compositing and layout survive. */
-export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer: Layer) {
+/**
+ * Prefer native shapes. Keep an unsupported branch together so CSS compositing and layout survive.
+ *
+ * @returns The file, and the style that native shapes cannot show, if there is one.
+ */
+export const exportSvg = Effect.fn("svg.export")(function* (source: Scene, target: Layer) {
+  const scene = drawnScene(source);
+  const layer = drawnLayer(target, source.svgGroups);
+
   const native = yield* Effect.try({
     try: () => nativeSvg(scene, layer),
     catch: () => new VectorFailure(),
   });
 
-  if (native !== undefined) {
+  if (Predicate.isString(native)) {
     const none: readonly string[] = [];
 
-    return { svg: native, missingFonts: none, embeddedFonts: none };
+    return { svg: native, missingFonts: none, embeddedFonts: none, obstacle: undefined };
   }
 
   const { css, selected, missingFonts, embeddedFonts } = yield* standalone(scene, layer, "image", {
@@ -270,5 +182,5 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
     catch: () => new VectorFailure(),
   });
 
-  return { svg, missingFonts, embeddedFonts };
+  return { svg, missingFonts, embeddedFonts, obstacle: native.obstacle };
 });

@@ -95,13 +95,15 @@ export function SelectionColorsControls({
   const scope = selectionColorScope(Array.from(scene.byId.values()), roots);
   const active = held !== null && held.id === openId ? held : null;
 
-  const rows = collectSelectionColors(scope, colorTokens, active?.uses).map((entry) => {
-    const id = "selection-color:" + entry.color.toLowerCase();
+  const rows = collectSelectionColors(scope, colorTokens, active?.uses, scene.svgGroups).map(
+    (entry) => {
+      const id = "selection-color:" + entry.color.toLowerCase();
 
-    if (active !== null && entry.held) return { entry, id: active.id };
+      if (active !== null && entry.held) return { entry, id: active.id };
 
-    return { entry, id: id === active?.id ? id + ":other" : id };
-  });
+      return { entry, id: id === active?.id ? id + ":other" : id };
+    },
+  );
 
   // An open picker keeps the uses it was opened for, also while they have another color.
   const opened = active === null ? rows.find((row) => row.id === openId) : undefined;
@@ -112,7 +114,7 @@ export function SelectionColorsControls({
   if (rows.length === 0) return null;
 
   const recolor = (entry: SelectionColorEntry, to: Color) =>
-    replaceSelectionColor(scope, entry.color, to, entry.uses);
+    replaceSelectionColor(scope, entry.color, to, entry.uses, scene.svgGroups);
 
   function tokenTargetFor(entry: SelectionColorEntry, display: string): ColorPanelTokenTarget {
     return {
@@ -122,13 +124,23 @@ export function SelectionColorsControls({
       tokens: colorTokens,
       onSelect: (tokenId, resolved) => {
         linkedColor.current = resolved.toLowerCase();
-        recolored(bindSelectionColorToken(scope, entry.color, tokenId, resolved, entry.uses));
+        recolored(
+          bindSelectionColorToken(
+            scope,
+            entry.color,
+            tokenId,
+            resolved,
+            entry.uses,
+            scene.svgGroups,
+          ),
+        );
       },
       onDetach: () => {
         const { edits, detachFillTokens } = detachSelectionColorToken(
           scope,
           entry.color,
           entry.uses,
+          scene.svgGroups,
         );
 
         dispatchEdits(edits, undefined, detachFillTokens);
@@ -139,7 +151,14 @@ export function SelectionColorsControls({
           name,
           value: entry.color,
           edits: (tokenId) =>
-            bindSelectionColorToken(scope, entry.color, tokenId, entry.color, entry.uses),
+            bindSelectionColorToken(
+              scope,
+              entry.color,
+              tokenId,
+              entry.color,
+              entry.uses,
+              scene.svgGroups,
+            ),
         }),
     };
   }
@@ -283,7 +302,13 @@ export function SelectionColorsControls({
 
                     if (parsed !== undefined && parsed !== opacityPercent) {
                       recolored(
-                        replaceSelectionColorOpacity(scope, entry.color, parsed / 100, entry.uses),
+                        replaceSelectionColorOpacity(
+                          scope,
+                          entry.color,
+                          parsed / 100,
+                          entry.uses,
+                          scene.svgGroups,
+                        ),
                       );
                     } else {
                       event.currentTarget.value = shownOpacity;

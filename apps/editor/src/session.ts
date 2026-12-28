@@ -43,6 +43,8 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  canStyleLayer,
+  svgGroupIds,
   type Box,
   applyPatch,
   buildUndoPatch,
@@ -108,6 +110,7 @@ import {
 } from "@draftroom/core";
 import { saveOpenEdit, saveOpenPageEdit } from "./open-edit.ts";
 import { tokenId } from "./token-id.ts";
+import { hiddenStyles } from "./hidden-styles.ts";
 import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
@@ -623,7 +626,20 @@ function openNewFile(current: State, design: DesignFile) {
   );
 }
 
-function record(
+/** Save an edit as one step of the history. */
+function record(...edit: Parameters<typeof store>) {
+  const [current] = edit;
+
+  return store(...edit).pipe(
+    Effect.map((next) => {
+      const notice = saveRefused(next) ? undefined : hiddenStyles(current.sheet, next.sheet);
+
+      return notice === undefined ? next : { ...next, message: notice };
+    }),
+  );
+}
+
+function store(
   current: State,
   design: DesignFile,
   fileChange = false,
@@ -1274,11 +1290,12 @@ const placeImages = Effect.fn("document.images")(function* (
 
       if (target.kind === "replace") {
         const layers = editableRoots(current.sheet.layers, new Set(target.ids));
+        const svgGroups = svgGroupIds(current.sheet.layers);
 
         if (
           first.kind !== "raster" ||
           layers.length !== target.ids.length ||
-          layers.some((layer) => layer.group === true) ||
+          layers.some((layer) => !canStyleLayer(layer, svgGroups)) ||
           images.length !== 1 ||
           !sameTargetFills(before.sheet.layers, layers, target.index)
         )
@@ -2532,13 +2549,19 @@ export const session = {
       ),
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
-  copyStyles: (layer: Layer) =>
-    copySnapshot(
+  copyStyles: (layer: Layer) => {
+    const source =
+      layer.group === true && layer.fillEnabled === undefined
+        ? { ...layer, fillEnabled: false }
+        : layer;
+
+    return copySnapshot(
       SubscriptionRef.get(state).pipe(
-        Effect.flatMap((current) => encodeStyles(layer, documentIdOf(current))),
+        Effect.flatMap((current) => encodeStyles(source, documentIdOf(current))),
       ),
       "styles",
-    ),
+    );
+  },
   copyTheme: () =>
     Effect.runPromise(
       SubscriptionRef.get(state).pipe(
