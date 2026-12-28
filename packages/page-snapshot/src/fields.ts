@@ -1,5 +1,6 @@
-import type { WebSnapshotElementNode } from "@draftroom/core";
+import type { WebSnapshotElementNode, WebSnapshotOmission } from "@draftroom/core";
 import { attribute, isInput, isSelect, isTextArea, localName } from "./dom.ts";
+import { sampleText } from "./typed-lines.ts";
 
 /** Where a page comes from. A live page can hold what its visitor typed. A saved file cannot. */
 export type PageSource = "live" | "file";
@@ -12,7 +13,7 @@ type FieldValues = Pick<
 export type Field = {
   readonly values: FieldValues;
   /** What was left out, for the message. */
-  readonly omission?: string;
+  readonly omission?: WebSnapshotOmission;
 };
 
 const usualLabels: ReadonlyMap<string, string> = new Map([
@@ -24,36 +25,31 @@ const buttonTypes = new Set(["submit", "button", "reset"]);
 
 const toggleTypes = new Set(["checkbox", "radio"]);
 
-/** Fields whose length alone tells something. */
-const shortSecrets =
-  /password|one-time-code|cc-|bday|tel|postal|email|username|name|address|country/i;
+/** What the message says about texts that stayed on the page. */
+export const typedText = "text in fields" satisfies WebSnapshotOmission;
 
-const typedText = "typed text";
+/** What the message says about boxes and lists that only a person set. */
+export const formChoices = "choices in forms" satisfies WebSnapshotOmission;
 
-const filler = "Sample text ";
+/** Shown in place of a secret. The number of dots never follows its length. */
+export const passwordDots = "••••••••";
+
+const secretName =
+  /passw|passcode|passphrase|\bpwd\b|secret|one-time-code|\botp\b|\bcvc\b|\bcvv\b|cc-csc/i;
+
+/** Whether a field holds a secret, also while a button of the page shows it as plain text. */
+export function isSecretField(field: HTMLInputElement): boolean {
+  const type = (attribute(field, "type") ?? "").toLowerCase();
+
+  if (type === "password") return true;
+
+  return (
+    ["", "number", "tel", "text"].includes(type) &&
+    ["autocomplete", "name", "id"].some((name) => secretName.test(attribute(field, name) ?? ""))
+  );
+}
 
 const longestValue = 4_096;
-
-/** Neutral words that take about the same room as the text they stand for. */
-function standIn(length: number): string {
-  return filler
-    .repeat(Math.ceil(length / filler.length))
-    .slice(0, length)
-    .trimEnd();
-}
-
-/** Replace the letters of a typed text and keep its spaces and lines. */
-export function standInFor(text: string): string {
-  let position = 0;
-
-  return text.replace(/\S/g, () => {
-    const letters = "sampletext";
-    const letter = letters[position % letters.length] ?? "x";
-    position += 1;
-
-    return letter;
-  });
-}
 
 const filled = (text: string | undefined) =>
   text === undefined || text.trim() === "" ? undefined : text.trim().slice(0, longestValue);
@@ -64,8 +60,17 @@ function placeholderColor(element: Element, win: Window): string | undefined {
   return color === "" ? undefined : color;
 }
 
+/** Number of an attribute. A browser ignores one that is not a number. */
+function numberOf(element: Element, name: string, usual: number): number {
+  const value = Number(attribute(element, name) ?? usual);
+
+  return Number.isFinite(value) ? value : usual;
+}
+
 function share(value: number, low: number, high: number): number {
-  return high > low ? Math.min(1, Math.max(0, (value - low) / (high - low))) : 0;
+  return Number.isFinite(value) && high > low
+    ? Math.min(1, Math.max(0, (value - low) / (high - low)))
+    : 0;
 }
 
 /**
@@ -81,7 +86,7 @@ function readTextField(
   const inputType = isTextArea(element) ? {} : { inputType: type };
   const placeholder = filled(element.placeholder);
   const { value } = element;
-  const secret = type === "password";
+  const secret = isInput(element) && isSecretField(element);
 
   const hint = () => {
     const inputColor = placeholderColor(element, win);
@@ -96,25 +101,16 @@ function readTextField(
   if (value === "") return { values: hint() };
 
   if (source === "file") {
-    const text = secret ? undefined : filled(value);
+    const text = secret ? (placeholder === undefined ? passwordDots : undefined) : filled(value);
 
     return { values: text === undefined ? hint() : { ...inputType, inputText: text } };
   }
 
   if (placeholder !== undefined) return { values: hint(), omission: typedText };
-  const hidden = shortSecrets.test(attribute(element, "autocomplete") ?? "");
 
+  // A field is as large with a short text as with a long one, so nothing has to tell its length.
   return {
-    values: {
-      ...inputType,
-      inputText: secret
-        ? "••••••••"
-        : hidden
-          ? "Sample text"
-          : isTextArea(element)
-            ? standInFor(value).slice(0, longestValue)
-            : standIn(Math.min(value.length, longestValue)),
-    },
+    values: { ...inputType, inputText: secret ? passwordDots : sampleText },
     omission: typedText,
   };
 }
@@ -130,7 +126,7 @@ export function readField(element: Element, source: PageSource, win: Window): Fi
 
     return {
       values: text === undefined ? {} : { inputText: text },
-      ...(source === "live" && selectedIndex > 0 && { omission: "choices in forms" }),
+      ...(source === "live" && options.length > 1 && { omission: formChoices }),
     };
   }
 
@@ -138,9 +134,9 @@ export function readField(element: Element, source: PageSource, win: Window): Fi
     const name = localName(element);
 
     if (name !== "progress" && name !== "meter") return undefined;
-    const value = Number(attribute(element, "value") ?? 0);
-    const low = Number(attribute(element, "min") ?? 0);
-    const high = Number(attribute(element, "max") ?? 1);
+    const value = numberOf(element, "value", 0);
+    const low = numberOf(element, "min", 0);
+    const high = numberOf(element, "max", 1);
 
     return { values: { inputType: name, level: share(value, low, high) } };
   }
@@ -157,27 +153,28 @@ export function readField(element: Element, source: PageSource, win: Window): Fi
   if (toggleTypes.has(inputType)) {
     if (source === "file") return { values: { inputType, checked: element.checked } };
 
-    return {
-      values: { inputType, checked: element.defaultChecked },
-      ...(element.checked !== element.defaultChecked && { omission: "choices in forms" }),
-    };
+    // React writes the choice into the default value too, so it says nothing about the page.
+    return { values: { inputType, checked: false }, omission: formChoices };
   }
 
   if (inputType === "range") {
-    if (source === "live")
-      return { values: { inputType, level: 0.5 }, omission: "choices in forms" };
-    const low = Number(attribute(element, "min") ?? 0);
-    const high = Number(attribute(element, "max") ?? 100);
+    if (source === "live") return { values: { inputType, level: 0.5 }, omission: formChoices };
+    const low = numberOf(element, "min", 0);
+    const high = numberOf(element, "max", 100);
 
     return { values: { inputType, level: share(element.valueAsNumber, low, high) } };
   }
 
   if (inputType === "color")
     return source === "live"
-      ? { values: { inputType }, omission: "choices in forms" }
+      ? { values: { inputType }, omission: formChoices }
       : { values: { inputType, inputColor: element.value.slice(0, 32) } };
 
-  if (inputType === "file") return { values: { inputType, inputText: "Choose file" } };
+  if (inputType === "file")
+    return {
+      values: { inputType, inputText: "Choose file" },
+      ...(source === "live" && element.value !== "" && { omission: typedText }),
+    };
 
   if (["date", "month", "week", "time", "datetime-local"].includes(inputType) && source === "live")
     return {
@@ -186,12 +183,4 @@ export function readField(element: Element, source: PageSource, win: Window): Fi
     };
 
   return readTextField(element, inputType, source, win);
-}
-
-const editable =
-  '[contenteditable]:not([contenteditable="false" i]), [role="textbox" i], [role="searchbox" i]';
-
-/** Whether a visitor can type into this element. */
-export function isEditable(element: Element): boolean {
-  return Element.prototype.matches.call(element, editable);
 }

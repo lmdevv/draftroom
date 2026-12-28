@@ -1,5 +1,5 @@
 import { encodeWebSnapshot, type WebSnapshotDocument, type WebSnapshotMode } from "@draftroom/core";
-import { elementLabel, measurePage } from "@draftroom/page-snapshot";
+import { elementLabel, measurePage, typedText } from "@draftroom/page-snapshot";
 import { Effect, Match } from "effect";
 import { pickerStyles } from "./picker-style.ts";
 import {
@@ -14,10 +14,27 @@ import {
 /** Active picker session controller returned by {@link startPicker}. */
 export type PickerSession = {
   readonly stop: () => void;
+  /** Whether a person can see the picker. A page can remove or hide it. */
+  readonly isShown: () => boolean;
 };
 
-/** Puts a snapshot on the clipboard outside the page. */
-export type WriteSnapshot = (text: string) => Promise<boolean>;
+/**
+ * Puts a snapshot on the clipboard outside the page. `isWaiting` turns false when the person
+ * cancels, and nothing may be written from then on.
+ */
+export type WriteSnapshot = (text: string, isWaiting: () => boolean) => Promise<boolean>;
+
+/**
+ * Longest time in milliseconds from the click to the clipboard. After that a person has gone on, and
+ * a copy would replace something else. A page can hold the picker up for as long as it likes.
+ */
+const longestCopy = 10_000;
+
+/** Time for reading the page, which leaves some for pictures and for writing. */
+const longestReading = 6_000;
+
+/** How long the message after a copy stays. It can have three sentences. */
+const messageTime = 12_000;
 
 const htmlNamespace = "http://www.w3.org/1999/xhtml";
 
@@ -79,11 +96,18 @@ function showToast(doc: Document, title: string, note: string, failed = false): 
   if (note !== "") box.append(create(doc, "p", "note", note));
   const host = mount(doc, box);
   toast = host;
-  setTimeout(() => host.remove(), 6000);
+  setTimeout(() => host.remove(), messageTime);
 }
+
+/** No tool can find every form in which a page shows a typed text, so the message does not say so. */
+const typingNote =
+  "Text in fields was not copied, but the copy can show how long it is. If the page shows your " +
+  "text anywhere else, it may be copied. Check a copy of a private page before you share it.";
 
 /** What the person should know about a snapshot before pasting it. */
 function noteFor({ copied, omissions }: WebSnapshotDocument): string {
+  const losses = omissions.filter((label) => label !== typedText);
+
   const parts = [
     ...(copied === undefined
       ? []
@@ -94,7 +118,8 @@ function noteFor({ copied, omissions }: WebSnapshotDocument): string {
             String(copied.total) +
             " elements. Pick a smaller part to get the rest.",
         ]),
-    ...(omissions.length === 0 ? [] : ["Not copied: " + omissions.join(", ") + "."]),
+    ...(losses.length === 0 ? [] : ["Not copied: " + losses.join(", ") + "."]),
+    ...(losses.length === omissions.length ? [] : [typingNote]),
   ];
 
   return parts.length === 0 ? "Paste it in Draftroom to get editable layers." : parts.join(" ");
@@ -141,10 +166,17 @@ export function startPicker(
   let walked = false;
   let trail: Element[] = [];
   let state: "picking" | "copying" | "ended" = "picking";
+  /** When the person asked for the copy, on the clock of the events. */
+  let asked = 0;
   const focused = doc.activeElement;
 
   // Keys go to the page inside a frame as long as the frame has the focus.
   if (focused !== null && focused.localName === "iframe") cover.focus({ preventScroll: true });
+
+  const isLate = () => performance.now() - asked > longestCopy;
+  const isCopying = () => state === "copying";
+  const isWaiting = () => isCopying() && !isLate();
+  const isShown = () => host.isConnected && host.checkVisibility();
 
   const draw = () => {
     const shown = target !== undefined;
@@ -175,9 +207,23 @@ export function startPicker(
     onFinished?.();
   };
 
-  const copy = async (mode: WebSnapshotMode, element?: Element) => {
+  /** Whether the page took the picker away. Its clicks and keys belong to the page again then. */
+  const isGone = () => {
+    if (isShown()) return false;
+    stop();
+
+    return true;
+  };
+
+  const fail = (title: string, note: string) => {
+    stop();
+    showToast(doc, title, note, true);
+  };
+
+  const copy = async ({ timeStamp }: Event, mode: WebSnapshotMode, element?: Element) => {
     if (state !== "picking") return;
     state = "copying";
+    asked = timeStamp;
     layer.classList.add("busy");
     hint.textContent = "Copying…";
 
@@ -189,19 +235,27 @@ export function startPicker(
         source: "live",
         mode,
         ignored: host,
+        longest: longestReading,
         ...(element !== undefined && { element }),
       });
 
       if (snapshot === undefined) throw new Error("Nothing to copy.");
       const text = await Effect.runPromise(encodeWebSnapshot(snapshot));
-      const copied = await write(text);
-      stop();
+
+      // The keys and clicks that came while the page was measured are only read now.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const copied = isWaiting() && (await write(text, isWaiting));
+
+      if (!isCopying()) return;
 
       if (!copied) {
-        showToast(doc, "Could not write to the clipboard", "Reload the page and try again.", true);
+        if (isLate()) fail("Nothing copied", "The page took too long to answer. Try again.");
+        else fail("Could not write to the clipboard", "Reload the page and try again.");
 
         return;
       }
+
+      stop();
 
       const name =
         mode === "page"
@@ -212,8 +266,7 @@ export function startPicker(
 
       showToast(doc, "Copied " + name + " for Draftroom", noteFor(snapshot));
     } catch {
-      stop();
-      showToast(doc, "Could not copy this part", "Pick a smaller part of the page.", true);
+      if (isCopying()) fail("Could not copy this part", "Pick a smaller part of the page.");
     }
   };
 
@@ -228,12 +281,11 @@ export function startPicker(
     draw();
   };
 
-  const pressKey = (key: string, command: boolean) =>
-    Match.value(key).pipe(
-      Match.when("Escape", () => stop()),
+  const pressKey = (event: KeyboardEvent) =>
+    Match.value(event.key).pipe(
       Match.when("Enter", () => {
-        if (command) void copy("page");
-        else if (target !== undefined) void copy("element", target);
+        if (event.metaKey || event.ctrlKey) void copy(event, "page");
+        else if (target !== undefined) void copy(event, "element", target);
       }),
       Match.when("ArrowUp", () => {
         const outer = target === undefined ? undefined : outerElement(target);
@@ -258,7 +310,14 @@ export function startPicker(
   const options = { capture: true, signal: controller.signal } as const;
 
   const onPage = (names: readonly string[], listener: (event: Event) => void) => {
-    for (const name of names) win.addEventListener(name, listener, options);
+    for (const name of names)
+      win.addEventListener(
+        name,
+        (event) => {
+          if (!isGone()) listener(event);
+        },
+        options,
+      );
   };
 
   // The page gets neither the click nor the parts that come before and after it.
@@ -284,7 +343,7 @@ export function startPicker(
   win.addEventListener(
     "mousemove",
     (event) => {
-      if (!event.isTrusted || state !== "picking") return;
+      if (!event.isTrusted || isGone() || state !== "picking") return;
       const hit = isOver(toolbar, event) ? undefined : aim(event);
 
       if (hit === undefined || hit === target) return;
@@ -299,20 +358,20 @@ export function startPicker(
   win.addEventListener(
     "click",
     (event) => {
-      if (!event.isTrusted) return;
+      if (!event.isTrusted || isGone()) return;
       const ours = isOurs(event);
       hold(event);
 
       // Something of the page may lie over the picker, and a click on it says nothing.
       if (!ours || state !== "picking") return;
 
-      if (isOver(visible, event)) void copy("viewport");
-      else if (isOver(page, event)) void copy("page");
+      if (isOver(visible, event)) void copy(event, "viewport");
+      else if (isOver(page, event)) void copy(event, "page");
       else if (isOver(cancel, event)) stop();
       else if (!isOver(toolbar, event)) {
         const picked = walked && target?.isConnected === true ? target : aim(event);
 
-        if (picked !== undefined && isPickable(picked)) void copy("element", picked);
+        if (picked !== undefined && isPickable(picked)) void copy(event, "element", picked);
       }
     },
     options,
@@ -321,10 +380,12 @@ export function startPicker(
   win.addEventListener(
     "keydown",
     (event) => {
-      if (!event.isTrusted || !keys.has(event.key)) return;
+      if (!event.isTrusted || !keys.has(event.key) || isGone()) return;
       hold(event);
 
-      if (state === "picking") pressKey(event.key, event.metaKey || event.ctrlKey);
+      if (event.key === "Escape") stop();
+
+      if (state === "picking") pressKey(event);
     },
     options,
   );
@@ -334,8 +395,17 @@ export function startPicker(
   });
 
   onPage(["scroll", "resize"], draw);
+  win.addEventListener("pagehide", stop, options);
+
+  // The page may take away the picker with everything around it.
+  const observer = new MutationObserver(() => {
+    if (!host.isConnected) stop();
+  });
+
+  observer.observe(doc, { childList: true, subtree: true });
+  controller.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   target = innerElement(doc.body) ?? doc.body;
   draw();
 
-  return { stop };
+  return { stop, isShown };
 }

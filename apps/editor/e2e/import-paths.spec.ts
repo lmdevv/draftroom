@@ -27,16 +27,16 @@ const snippets = [
   },
   {
     name: "text area",
-    html: `<textarea style="width:200px;height:60px;padding:8px;border:1px solid #cbd5e1;font:14px/20px Arial">Two
-lines</textarea>`,
+    html: `<textarea style="width:200px;height:60px;padding:8px;border:1px solid #cbd5e1;font:14px/20px Arial">Moss
+fern</textarea>`,
   },
   {
     name: "list box",
-    html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option>One</option><option>Two</option></select>`,
+    html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option>Oak</option><option>Fir</option></select>`,
   },
   {
     name: "second choice",
-    html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option value="a">One</option><option value="b" selected>Two</option></select>`,
+    html: `<select style="width:160px;padding:6px 10px;border:1px solid #cbd5e1;background:#ffffff"><option value="a">Oak</option><option value="b" selected>Fir</option></select>`,
   },
   {
     name: "form with a hidden field",

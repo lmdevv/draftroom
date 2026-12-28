@@ -4,7 +4,7 @@ import { readDesign, type NumberProperty } from "@draftroom/core";
 import { addPage, savedText } from "./menu.ts";
 
 const slip =
-  '<article layer-name="Slip" style="display:flex;width:420px;height:200px;gap:18px;padding:24px;background:#e2ebe4;border-radius:18px"><div layer-name="Stamp" style="width:100px;height:152px;background:#ee7347;border-radius:18px"></div><div layer-name="Pass" style="flex:1;height:152px;background:#273848;border-radius:18px"></div></article>';
+  '<article layer-name="Slip" style="box-sizing:border-box;display:flex;width:420px;height:200px;gap:18px;padding:24px;background:#e2ebe4;border-radius:18px"><div layer-name="Stamp" style="width:100px;height:152px;background:#ee7347;border-radius:18px"></div><div layer-name="Pass" style="flex:1;height:152px;background:#273848;border-radius:18px"></div></article>';
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 

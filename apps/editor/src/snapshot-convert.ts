@@ -33,6 +33,7 @@ import {
 } from "./import-forms.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows } from "./import-paint.ts";
+import { maxImportedLayers } from "./import-limits.ts";
 import { importSvg } from "./import-svg.ts";
 import {
   arrange,
@@ -111,6 +112,9 @@ type Parent = {
   /** Room for children in the layout. */
   readonly inner: { readonly width: number; readonly height: number };
 };
+
+/** Layers of one drawing on a page. A drawing with more arrives as a picture. */
+const mostVectorLayers = 2_000;
 
 const freeSlot: Slot = { flows: false, grows: false, cell: undefined };
 
@@ -384,7 +388,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
   const { catalog } = options;
   const omissions = new Set<string>(doc.omissions);
   const { body, notes } = structurePage(doc.body);
+  const full = { reached: false };
   const layers: Layer[] = [];
+
+  /**
+   * Add layers that belong together, or none of them. Parents come first, so once there is no more
+   * room, nothing can lose its parent.
+   */
+  const add = (...items: readonly Layer[]): void => {
+    if (full.reached || layers.length + items.length > maxImportedLayers) {
+      full.reached = true;
+      omissions.add("the part beyond the size limit");
+    } else layers.push(...items);
+  };
 
   const placeIn = (rect: WebSnapshotRect, parent: Parent | undefined): Point =>
     parent === undefined
@@ -633,12 +649,12 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     slot: Slot,
     fields: Partial<Layer> = {},
   ): void => {
-    if (piece.text === "") return;
+    if (piece.text === "" || full.reached) return;
     const at = placeIn(piece.rect, parent);
     const width = Math.max(1, Math.ceil(piece.rect.width));
     const height = Math.max(1, round(piece.rect.height));
 
-    layers.push({
+    add({
       ...newLayer(
         fresh(),
         "Text",
@@ -696,6 +712,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       { x: rect.width / 2, y: rect.height / 2 },
       fresh,
       node.name ?? "Vector",
+      Math.min(mostVectorLayers, maxImportedLayers - layers.length),
     ).pipe(Effect.option);
 
     if (Option.isSome(imported)) {
@@ -704,7 +721,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       // Shapes keep their own coordinates, so a drawing of another size stays a picture.
       if (Math.abs(root.width - rect.width) <= 1.5 && Math.abs(root.height - rect.height) <= 1.5) {
-        layers.push({ ...root, ...place, name: node.name ?? root.name }, ...rest);
+        add({ ...root, ...place, name: node.name ?? root.name }, ...rest);
 
         return;
       }
@@ -721,7 +738,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       return;
     }
 
-    layers.push({
+    add({
       ...newLayer(fresh(), "Rectangle", { x: 0, y: 0, width: rect.width, height: rect.height }),
       ...place,
       name: node.name ?? "Vector",
@@ -765,7 +782,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       layout: native ? layout : { ...layout, ...paddingFields(style) },
     };
 
-    layers.push(
+    add(
       frame,
       ...buildFormControlChildren(frame, descriptor, text, fresh, {
         hint: node.inputColor,
@@ -861,7 +878,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     parent: Parent | undefined,
     slot: Slot,
   ) => Effect.Effect<void> = Effect.fnUntraced(function* (measured, parent, slot) {
-    if (measured.kind === "break" || measured.style.display === "none") return;
+    if (full.reached || measured.kind === "break" || measured.style.display === "none") return;
 
     const node =
       measured.kind === "element" ? { ...measured, style: paintedStyle(measured) } : measured;
@@ -895,7 +912,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const padded = inner.width < rect.width - 0.5 && node.image !== undefined;
 
       if (!padded) {
-        layers.push({ ...frame, ...surface.fields });
+        add({ ...frame, ...surface.fields });
 
         return;
       }
@@ -917,10 +934,10 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
           ? undefined
           : decodeImageFill(image, imageFitFromObjectFit(style.objectFit));
 
-      layers.push(box);
+      add(box);
 
       if (fill !== undefined)
-        layers.push({
+        add({
           ...newLayer(
             fresh(),
             "Rectangle",
@@ -966,7 +983,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const surface = readSurface(node, kind);
 
       if (surface.decorated || slot.flows)
-        layers.push({ ...readFrame(node, parent, slot, kind, false), ...surface.fields });
+        add({ ...readFrame(node, parent, slot, kind, false), ...surface.fields });
 
       return;
     }
@@ -1001,7 +1018,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const shifted =
         !slot.flows && !vertical && (slack < -1 || (slack > 2.5 && place === undefined));
 
-      layers.push({
+      add({
         ...layer,
         ...(node.rotation === undefined && !vertical && { width: Math.ceil(layer.width) }),
         ...(shifted && {
@@ -1038,7 +1055,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
           overflow: overflowOf(style),
         };
 
-        layers.push(frame);
+        add(frame);
 
         addText(
           text,
@@ -1079,7 +1096,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       overflow: overflowOf(style),
     };
 
-    layers.push(withTracks(frame, notes.get(measured)));
+    add(withTracks(frame, notes.get(measured)));
     const context = contextOf(node, frame, surface.insets);
 
     if (arrangement !== undefined)
@@ -1190,7 +1207,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
     const painted: Layer =
       root.fillEnabled === true ? root : { ...root, fill: "#ffffff", fillEnabled: true };
 
-    layers.push(painted);
+    add(painted);
 
     const context: Parent = {
       layer: painted,

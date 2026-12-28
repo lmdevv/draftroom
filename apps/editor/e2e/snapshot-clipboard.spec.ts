@@ -245,7 +245,7 @@ test("refuses a snapshot that this browser cannot save", async ({ page }) => {
   );
 
   await paste(page, large);
-  await expect(page.locator("output.status")).toContainText("no room left to save the snapshot");
+  await expect(page.locator("output.status")).toContainText("no room left to save this");
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
   await paste(page, snapshot([text("Small one")]));
   await expect(page.getByText("Small one").last()).toBeVisible();
@@ -282,6 +282,35 @@ async function cleanInPage(page: Page, source: string) {
     await page.locator("output").textContent(),
   );
 }
+
+const Measured = Schema.fromJsonString(
+  Schema.Struct({
+    usual: Schema.Struct({ copied: Schema.optionalKey(Schema.Unknown) }),
+    late: Schema.Struct({ copied: Schema.Struct({ elements: Schema.Int }) }),
+  }),
+);
+
+for (const [name, body] of [
+  ["elements", "<p>Words</p>".repeat(1_000)],
+  ["hidden elements", "<p hidden>Words</p>".repeat(1_000)],
+] as const)
+  test(`a copy of a page with many ${name} stops when its time is over`, async ({ page }) => {
+    await page.route("**/measure-page", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html>${body}<output></output><script type="module" src="/e2e/fixtures/measure-page.ts"></script>`,
+      }),
+    );
+    await page.goto("/measure-page");
+    await expect(page.locator("output")).toContainText("late");
+
+    const { usual, late } = Schema.decodeUnknownSync(Measured)(
+      await page.locator("output").textContent(),
+    );
+
+    expect(usual.copied).toBeUndefined();
+    expect(late.copied.elements).toBeLessThan(100);
+  });
 
 test("a page is prepared without scripts, embeds and outside addresses", async ({ page }) => {
   const { prepared } = await cleanInPage(

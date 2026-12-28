@@ -1,5 +1,5 @@
 import { decodeWebSnapshot, type LayerId, type Point } from "@draftroom/core";
-import { drawSvg } from "@draftroom/page-snapshot";
+import { drawSvg, usualDrawingTime, type DrawingBudget } from "@draftroom/page-snapshot";
 import { Effect, Schema } from "effect";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import {
@@ -52,8 +52,12 @@ const knownFonts = loadGoogleFontCatalog.pipe(
   Effect.orElseSucceed((): Pick<SnapshotConversion, "catalog"> => ({})),
 );
 
-const drawVector: NonNullable<SnapshotConversion["drawSvg"]> = (markup, size) =>
-  Effect.promise(() => drawSvg(markup, size));
+/** Draw the vector drawings of one import, which share one budget of time. */
+function drawVectors(): NonNullable<SnapshotConversion["drawSvg"]> {
+  const budget: DrawingBudget = { milliseconds: usualDrawingTime };
+
+  return (markup, size) => Effect.promise(() => drawSvg(markup, size, budget));
+}
 
 /**
  * Render an untrusted HTML + CSS snapshot inside a script-blocked, CSP-hardened offscreen iframe
@@ -92,7 +96,7 @@ export const importWebSnapshot = Effect.fn("snapshot.import")(function* (
 
   return yield* convertSnapshotDocument(
     measured,
-    { ...options, ...(yield* knownFonts), drawSvg: drawVector },
+    { ...options, ...(yield* knownFonts), drawSvg: drawVectors() },
     fresh,
   );
 });
@@ -109,7 +113,7 @@ export const importClipboardSnapshot = Effect.fn("snapshot.importClipboard")(fun
 
   return yield* convertSnapshotDocument(
     cleanSnapshot(decoded),
-    { origin: { x: 0, y: 0 }, ...(yield* knownFonts), drawSvg: drawVector },
+    { origin: { x: 0, y: 0 }, ...(yield* knownFonts), drawSvg: drawVectors() },
     fresh,
   );
 });

@@ -6,7 +6,7 @@ import { drawnMasks, maskBoard, maskWords } from "./mask-board.ts";
 import { extractPdfText, renderPdfPagePng } from "./pdf-verify.ts";
 
 const snippet = `<article layer-name="Poster" style="display:flex;flex-direction:column;gap:12px;padding:24px;width:360px;height:200px;background:#1e293b;border-radius:16px;aspect-ratio:16 / 9;cursor:pointer;position:fixed;pointer-events:none;--accent:#ff0000">
-  <p layer-name="Title" style="color:#f8fafc;font-size:28px;text-shadow:0px 2px 6px rgba(0, 0, 0, 0.45);word-spacing:6px;text-wrap:balance;font-variant-numeric:tabular-nums">Extra Styles 123</p>
+  <p layer-name="Title" style="margin:0;color:#f8fafc;font-size:28px;text-shadow:0px 2px 6px rgba(0, 0, 0, 0.45);word-spacing:6px;text-wrap:balance;font-variant-numeric:tabular-nums">Extra Styles 123</p>
 </article>`;
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });

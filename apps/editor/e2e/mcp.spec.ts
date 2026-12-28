@@ -84,7 +84,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(missing.structuredContent).toMatchObject({ code: "NodeNotFound", nodeId: "poster" });
 
     const markup =
-      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344;filter:blur(1px);backdrop-filter:blur(3px);mix-blend-mode:screen;box-shadow:inset 1px 2px 3px rgba(10,20,30,.5)">New tools</p></article>';
+      '<article layer-name="Agenda" style="box-sizing:border-box;display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="margin:0;flex:1;font-size:20px;color:#223344;filter:blur(1px);backdrop-filter:blur(3px);mix-blend-mode:screen;box-shadow:inset 1px 2px 3px rgba(10,20,30,.5)">New tools</p></article>';
 
     await page
       .getByLabel("Open file")
@@ -274,7 +274,7 @@ test("MCP returns a rendered PNG and inline JSX for the same live branch", async
   await button(page, "New document").click();
 
   const artwork =
-    '<article layer-name="Day pass" style="display:flex;width:320px;height:96px;padding:16px;gap:12px;background:#103240"><div layer-name="Chip" style="width:64px;height:64px;background:#f5aa22"></div><p layer-name="Time" style="flex:1;font-size:24px;color:white">Gate 7</p></article>';
+    '<article layer-name="Day pass" style="box-sizing:border-box;display:flex;width:320px;height:96px;padding:16px;gap:12px;background:#103240"><div layer-name="Chip" style="width:64px;height:64px;background:#f5aa22"></div><p layer-name="Time" style="margin:0;flex:1;font-size:24px;color:white">Gate 7</p></article>';
 
   await page.getByLabel("Open file").setInputFiles({
     name: "day-pass.html",
@@ -2643,7 +2643,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
         arguments: { updates: [...updates, { kind: "color", id: "missing", delete: true }] },
       },
       { name: "set_tokens", arguments: { updates: [...updates, ...updates] } },
-      { name: "set_tokens", arguments: { updates: [{ kind: "number", id: gap, value: -1 }] } },
+      { name: "set_tokens", arguments: { updates: [{ kind: "number", id: gap, value: -10_001 }] } },
       {
         name: "set_tokens",
         arguments: { updates: [{ kind: "number", id: gap, value: 20, delete: true }] },

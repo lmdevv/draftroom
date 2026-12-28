@@ -1,5 +1,6 @@
-import { attribute, drawnChildren, isElement, isSvg, isText, localName } from "./dom.ts";
-import { cleanSvg, svgNamespace } from "./clean-svg.ts";
+import type { WebSnapshotOmission } from "@draftroom/core";
+import { cleanSvg, svgNamespace, type PageDrawing } from "./clean-svg.ts";
+import { attribute, boxOf, drawnChildren, isElement, isSvg, isText, localName } from "./dom.ts";
 
 /** Properties of a shape that style sheets can set, with the values that need no words. */
 const painted: readonly (readonly [string, string])[] = [
@@ -70,12 +71,20 @@ const definitions = new Set([
 
 const deepest = 32;
 
+/** A drawing with more parts than this would not fit on the clipboard. */
+const mostParts = 20_000;
+
 type Context = {
   readonly win: Window;
   readonly output: XMLDocument;
   readonly defs: Element;
-  readonly omissions: Set<string>;
+  readonly omissions: Set<WebSnapshotOmission>;
   readonly depth: number;
+  /** Box of the drawing on the screen. Nobody sees a text outside of it. */
+  readonly area: DOMRect;
+  readonly count: { parts: number };
+  /** Definitions with the ids that they have in the copy. */
+  readonly copied: Map<Element, string>;
   /** Colors where the drawing is used. A shape from elsewhere takes them on instead of its own. */
   readonly used?: ReadonlyMap<string, string>;
 };
@@ -120,16 +129,13 @@ function copyDefinition(from: Element, value: string, context: Context): string 
   const target = findTarget(from, reference);
 
   if (target === undefined || context.depth > deepest) return undefined;
-  const id = "part-" + String(Array.from(context.defs.children).length + 1);
+  const known = context.copied.get(target);
 
-  const known = Array.from(context.defs.children).find(
-    (child) => child.getAttribute("data-from") === reference,
-  );
-
-  if (known !== undefined) return "url(#" + (known.getAttribute("id") ?? "") + ")";
+  if (known !== undefined) return "url(#" + known + ")";
+  const id = "part-" + String(context.copied.size + 1);
+  context.copied.set(target, id);
   const copy = context.output.importNode(target, true);
   copy.setAttribute("id", id);
-  copy.setAttribute("data-from", reference);
   context.defs.append(copy);
 
   // Colors of a gradient usually come from the style sheet as well.
@@ -290,6 +296,9 @@ function drawUse(use: Element, to: Element, context: Context): void {
   to.append(group);
 }
 
+const meets = (box: DOMRect, area: DOMRect) =>
+  box.right > area.left && box.left < area.right && box.bottom > area.top && box.top < area.bottom;
+
 function drawChild(node: Node, to: Element, context: Context): void {
   if (isText(node)) {
     if (["text", "tspan"].includes(to.localName))
@@ -300,6 +309,9 @@ function drawChild(node: Node, to: Element, context: Context): void {
 
   if (!isElement(node) || !isSvg(node)) return;
   const name = localName(node);
+  context.count.parts += 1;
+
+  if (context.count.parts > mostParts) return;
 
   if (definitions.has(name) || name === "defs" || name === "symbol" || name === "style") return;
   const style = context.win.getComputedStyle(node);
@@ -317,6 +329,8 @@ function drawChild(node: Node, to: Element, context: Context): void {
   const draws = name !== "g" && name !== "a" && name !== "svg";
 
   if (draws && style.visibility !== "visible") return;
+
+  if (name === "text" && context.used === undefined && !meets(boxOf(node), context.area)) return;
 
   for (const attributeName of formAttributes) {
     const written = attribute(node, attributeName);
@@ -357,7 +371,8 @@ export function drawPageSvg(
   svg: Element,
   size: { readonly width: number; readonly height: number },
   win: Window,
-  omissions: Set<string>,
+  omissions: Set<WebSnapshotOmission>,
+  page: PageDrawing | undefined,
 ): string | undefined {
   const output = document.implementation.createDocument(svgNamespace, "svg", null);
   const root = output.documentElement;
@@ -371,15 +386,27 @@ export function drawPageSvg(
     if (value !== undefined) root.setAttribute(name, value);
   }
 
-  const context = { win, output, defs, omissions, depth: 0 };
+  const { overflow } = win.getComputedStyle(svg);
+
+  const area =
+    page === undefined || overflow === "visible" ? new DOMRect(-1e9, -1e9, 2e9, 2e9) : boxOf(svg);
+
+  const count = { parts: 0 };
+  const context = { win, output, defs, omissions, depth: 0, area, count, copied: new Map() };
   const group = output.createElementNS(svgNamespace, "g");
 
   for (const child of drawnChildren(svg)) drawChild(child, group, context);
 
   if (group.childNodes.length === 0) return undefined;
 
+  if (count.parts > mostParts) {
+    omissions.add("oversized SVG elements");
+
+    return undefined;
+  }
+
   if (defs.childNodes.length > 0) root.append(defs);
   root.append(...group.childNodes);
 
-  return cleanSvg(new XMLSerializer().serializeToString(output), omissions);
+  return cleanSvg(new XMLSerializer().serializeToString(output), omissions, page);
 }

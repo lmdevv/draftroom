@@ -51,7 +51,8 @@ export type Paragraph = {
   readonly whole: boolean;
 };
 
-const clear = /(?:^rgba\(.*,\s*0(?:\.0+)?|\/\s*0%?)\)$/;
+/** The fourth number of a color is zero. The third one is zero in black as well. */
+const clear = /^[^,]*(?:,[^,]*){2},\s*0(?:\.0+)?%?\s*\)$|\/\s*0(?:\.0+)?%?\s*\)$/;
 
 const hasColor = (color: string) => color !== "" && color !== "transparent" && !clear.test(color);
 
@@ -174,6 +175,15 @@ function runStyle(
   return href === undefined ? run : { ...run, href };
 }
 
+/** A regular expression would search the whole text again for every line. */
+function withoutLastSpaces(text: string): string {
+  let end = text.length;
+
+  while (text[end - 1] === " ") end -= 1;
+
+  return text.slice(0, end);
+}
+
 /** Join parts of a text. Spaces that meet become one, as they do on a page. */
 function joinText(parts: readonly Part[], base: WebSnapshotStyle) {
   const keep = preserves(base) && base.whiteSpace !== "pre-line";
@@ -183,9 +193,9 @@ function joinText(parts: readonly Part[], base: WebSnapshotStyle) {
   for (const part of parts) {
     let added = part.breaks === true ? part.text : collapse(part.text, part.style);
 
-    if (!keep && /[ \n]$/.test(text)) added = added.replace(/^ +/, "");
+    if (!keep && (text.endsWith(" ") || text.endsWith("\n"))) added = added.replace(/^ +/, "");
 
-    if (!keep && added.startsWith("\n")) text = text.replace(/ +$/, "");
+    if (!keep && added.startsWith("\n")) text = withoutLastSpaces(text);
     const start = text.length;
     text += added;
     const style = runStyle(part.style, base, part.href);
@@ -214,20 +224,25 @@ export function lineHeightOf(style: WebSnapshotStyle, letters: number): number {
   return pixels(style.lineHeight) ?? letters;
 }
 
-type Row = { middle: number; fragments: Fragment[] };
+type Row = { readonly fragments: Fragment[] };
 
 function rowsOf(fragments: readonly Fragment[]): readonly Row[] {
   const rows: Row[] = [];
+  /** Middles of the rows by themselves, as every line looks through them. */
+  const middles: number[] = [];
 
   for (const fragment of fragments) {
     const middle = fragment.rect.y + fragment.rect.height / 2;
+    const reach = Math.max(4, fragment.rect.height * 0.45);
+    let at = middles.length - 1;
 
-    const row = rows.findLast(
-      (other) => Math.abs(other.middle - middle) < Math.max(4, fragment.rect.height * 0.45),
-    );
+    while (at >= 0 && Math.abs((middles[at] ?? 0) - middle) >= reach) at -= 1;
+    const row = rows[at];
 
-    if (row === undefined) rows.push({ middle, fragments: [fragment] });
-    else row.fragments.push(fragment);
+    if (row === undefined) {
+      rows.push({ fragments: [fragment] });
+      middles.push(middle);
+    } else row.fragments.push(fragment);
   }
 
   return rows;
@@ -236,15 +251,19 @@ function rowsOf(fragments: readonly Fragment[]): readonly Row[] {
 const endOf = ({ x, width }: WebSnapshotRect) => x + width;
 
 function bounds(rects: readonly WebSnapshotRect[]): WebSnapshotRect {
-  const x = Math.min(...rects.map((rect) => rect.x));
-  const y = Math.min(...rects.map((rect) => rect.y));
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
 
-  return {
-    x,
-    y,
-    width: round(Math.max(...rects.map(endOf)) - x),
-    height: round(Math.max(...rects.map((rect) => rect.y + rect.height)) - y),
-  };
+  for (const { x, y, width, height } of rects) {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x + width);
+    bottom = Math.max(bottom, y + height);
+  }
+
+  return { x: left, y: top, width: round(right - left), height: round(bottom - top) };
 }
 
 /** Box of the lines, which reaches above and below the letters, or beside them in vertical text. */

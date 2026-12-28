@@ -71,8 +71,13 @@ export function trailingSpace(node: Text, from: number, to: number): number {
  * Find the lines of a text and the character each one starts with. The browser only tells the
  * boxes, so each start is found by asking for shorter and shorter parts of the text. A part never
  * reaches past the next line, which keeps a long text fast.
+ *
+ * @param most - Lines beyond this number are left out.
  */
-export function textLines(node: Text, length: number, turn: Linear): readonly TextLine[] {
+export function textLines(
+  node: Text,
+  { length, turn, most }: { readonly length: number; readonly turn: Linear; readonly most: number },
+): readonly TextLine[] {
   const range = textRange();
 
   const linesOf = (from: number, to: number) => {
@@ -87,7 +92,7 @@ export function textLines(node: Text, length: number, turn: Linear): readonly Te
   const usual = Math.max(1, Math.ceil(length / Math.max(1, boxes.length)));
   let start = 0;
 
-  for (const [index, box] of boxes.entries()) {
+  for (const [index, box] of boxes.slice(0, most).entries()) {
     if (index > 0) {
       let before = start;
       let step = usual;

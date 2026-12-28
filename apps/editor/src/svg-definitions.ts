@@ -58,8 +58,13 @@ export function clipBox(owner: Element, ref: string) {
   return { x, y, width, height, radius };
 }
 
+/** Every shape with a gradient gets a copy of its stops, so a long list is drawn as a picture. */
+const mostStops = 256;
+
 function stopsOf(gradient: Element) {
   const stops: ColorStop[] = [];
+
+  if (gradient.childElementCount > mostStops) return undefined;
 
   for (const stop of gradient.children) {
     if (stop.localName !== "stop" || stop.hasAttribute("style")) return undefined;

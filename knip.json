@@ -5,7 +5,13 @@
     ".": {},
     "apps/editor": {
       "project": ["src/**/*.{ts,tsx,css}", "server/**/*.ts", "e2e/**/*.ts"],
-      "entry": ["e2e/fixtures/react-form.ts", "e2e/fixtures/clean-page.ts"]
+      "entry": [
+        "e2e/fixtures/react-form.ts",
+        "e2e/fixtures/react-steps.ts",
+        "e2e/fixtures/clean-page.ts",
+        "e2e/fixtures/fuzz-page.ts",
+        "e2e/fixtures/measure-page.ts"
+      ]
     },
     "packages/core": {
       "project": ["src/**/*.ts"]

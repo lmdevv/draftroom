@@ -3,6 +3,7 @@ import { ImageFill } from "@draftroom/core";
 import { decodeHeicBytes, isHeicDataUrl, parseHeicDataUrl } from "./heic.ts";
 import { splitCssList } from "./import-code-fills.ts";
 import { isLeftOut } from "./html-clean.ts";
+import { readsSlowly } from "./import-limits.ts";
 import { readImage } from "./import-image.ts";
 
 const hostFetchPath = "/api/fetch-image";
@@ -301,6 +302,8 @@ export function imageUrlLabel(url: string): string {
 
 /** Collect all unique image URLs referenced by `<img>` or inline `background-image: url(...)`. */
 function extractHtmlImageUrls(source: string): readonly string[] {
+  // The import refuses such markup, so nothing is requested for it either.
+  if (readsSlowly(source)) return [];
   const template = document.createElement("template");
   template.innerHTML = source;
   const urls = new Set<string>();

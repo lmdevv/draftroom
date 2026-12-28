@@ -1,13 +1,15 @@
 /** Looks of the picker. They live in a closed shadow root, so no page style reaches them. */
 export const pickerStyles = `
-  .layer {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
+  .layer, .toast {
     font: 12px/16px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     color: #f8fafc;
     text-align: left;
     direction: ltr;
+  }
+  .layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
   }
   .cover {
     position: fixed;

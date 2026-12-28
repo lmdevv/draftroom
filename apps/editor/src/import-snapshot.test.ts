@@ -9,14 +9,17 @@ import {
   webSnapshotClipboardVersion,
   type Sheet,
   type WebSnapshotDocument,
+  type WebSnapshotElementNode,
   type WebSnapshotNode,
   type WebSnapshotStyle,
 } from "@draftroom/core";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { importClipboardSnapshot, importWebSnapshot } from "./import-snapshot.ts";
+import { maxImportedLayers } from "./import-limits.ts";
 import { convertSnapshotDocument } from "./snapshot-convert.ts";
 import { isWebSnapshotMarkup } from "./snapshot-sandbox.ts";
+import { drawsBox } from "./snapshot-text.ts";
 
 const fixturePng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOwqj7yHwAE5QJ5Vx2pCwAAAABJRU5ErkJggg==";
@@ -124,6 +127,8 @@ const convert = (child: WebSnapshotNode) => {
 };
 
 const flex = (direction: "row" | "column") => ({ display: "flex", flexDirection: direction });
+
+const line = (index: number) => ({ x: 0, y: index * 20, width: 90, height: 18 });
 
 describe("isWebSnapshotMarkup", () => {
   it("recognizes stylesheet-backed HTML snapshots while leaving Draftroom exports and inline HTML untouched", () => {
@@ -1215,36 +1220,54 @@ describe("convertSnapshotDocument", () => {
     expect(imported.omissions).toContain("pictures from other sites");
   });
 
-  it("converts thousands of texts in one line without a pause", async () => {
-    const encoded = Effect.runSync(
-      encodeWebSnapshot({
-        version: webSnapshotClipboardVersion,
-        mode: "element",
-        title: "One line",
-        viewportWidth: 1_440,
-        contentHeight: 40,
-        htmlBackgroundColor: "rgba(0, 0, 0, 0)",
-        htmlBackgroundImage: "none",
-        omissions: [],
-        body: {
-          kind: "element",
-          tagName: "P",
-          rect: { x: 0, y: 0, width: 1_440, height: 40 },
-          style: makeStyle(),
-          children: Array.from({ length: 4_000 }, (_, index) => ({
-            kind: "text" as const,
-            text: `Word ${String(index)} `,
-            rect: { x: 0, y: 0, width: 1_440, height: 24 },
+  it("looks at each of thousands of texts in one line only a few times", () => {
+    const count = 4_000;
+    let reads = 0;
+
+    // Counting stays the same on a busy computer, which a clock does not.
+    const rect = {
+      get x() {
+        reads += 1;
+
+        return 0;
+      },
+      y: 0,
+      width: 1_440,
+      height: 24,
+    };
+
+    const { layers } = Effect.runSync(
+      convertSnapshotDocument(
+        {
+          version: webSnapshotClipboardVersion,
+          mode: "element",
+          title: "One line",
+          viewportWidth: 1_440,
+          contentHeight: 40,
+          htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+          htmlBackgroundImage: "none",
+          omissions: [],
+          body: {
+            kind: "element",
+            tagName: "P",
+            rect: { x: 0, y: 0, width: 1_440, height: 40 },
             style: makeStyle(),
-          })),
+            children: Array.from({ length: count }, (_, index) => ({
+              kind: "text" as const,
+              text: `Word ${String(index)} `,
+              rect,
+              style: makeStyle(),
+            })),
+          },
         },
-      }),
+        { origin: { x: 0, y: 0 } },
+        freshIds(),
+      ),
     );
 
-    const from = performance.now();
-    const { layers } = await Effect.runPromise(importClipboardSnapshot(encoded, freshIds()));
-
-    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(reads).toBeGreaterThan(count);
+    // Sorting needs about twelve looks at each of them.
+    expect(reads).toBeLessThan(count * 60);
     expect(layers.some((layer) => layer.kind === "Text" && layer.text.includes("Word 3999"))).toBe(
       true,
     );
@@ -1283,5 +1306,73 @@ describe("convertSnapshotDocument", () => {
     );
 
     expect(Result.isFailure(invalid)).toBe(true);
+  });
+
+  it.each([
+    ["rgb(0, 0, 0)", true],
+    ["rgb(255, 0, 0)", true],
+    ["rgba(0, 0, 0, 0.5)", true],
+    ["rgba(0, 0, 0, 0)", false],
+    ["oklch(0.7 0.1 0)", true],
+    ["oklch(0.7 0.1 200 / 0)", false],
+  ])("draws a highlight of %s behind a word: %s", (backgroundColor, drawn) => {
+    const node: WebSnapshotElementNode = {
+      kind: "element",
+      tagName: "MARK",
+      rect: line(0),
+      style: makeStyle({ display: "inline", backgroundColor }),
+      children: [],
+    };
+
+    expect(drawsBox(node)).toBe(drawn);
+  });
+
+  it("cuts a page that would become too many layers, with a notice", () => {
+    const { layers, omissions } = Effect.runSync(
+      convertSnapshotDocument(
+        {
+          version: webSnapshotClipboardVersion,
+          mode: "element",
+          viewportWidth: 1_440,
+          contentHeight: 40,
+          htmlBackgroundColor: "",
+          htmlBackgroundImage: "none",
+          omissions: [],
+          body: {
+            kind: "element",
+            tagName: "P",
+            rect: { x: 0, y: 0, width: 1_440, height: 40 },
+            style: makeStyle(),
+            children: [
+              {
+                kind: "element",
+                tagName: "MARK",
+                rect: line(0),
+                lines: Array.from({ length: maxImportedLayers * 2 }, (_, index) => line(index)),
+                style: makeStyle({ display: "inline", backgroundColor: "rgb(255, 0, 0)" }),
+                children: [{ kind: "text", text: "Word", rect: line(0), style: makeStyle() }],
+              },
+              ...Array.from(
+                { length: maxImportedLayers * 2 },
+                (_, index): WebSnapshotElementNode => ({
+                  kind: "element",
+                  tagName: "DIV",
+                  rect: line(index + 1),
+                  style: makeStyle({ backgroundColor: "rgb(255, 0, 0)" }),
+                  children: [],
+                }),
+              ),
+            ],
+          },
+        },
+        { origin: { x: 0, y: 0 } },
+        freshIds(),
+      ),
+    );
+
+    expect(layers).toHaveLength(maxImportedLayers);
+    expect(omissions).toContain("the part beyond the size limit");
+    const ids = new Set(layers.map((layer) => layer.id));
+    expect(layers.every(({ parent }) => parent === null || ids.has(parent))).toBe(true);
   });
 });

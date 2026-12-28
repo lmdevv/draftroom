@@ -51,6 +51,7 @@ import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
 import { importMcpHtml } from "./mcp-html.ts";
+import { readsSlowly } from "./import-limits.ts";
 import { planShaderFill } from "./mcp-shaders.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
@@ -77,6 +78,7 @@ function changes(edits: ReadonlyMap<LayerId, Patch>): Batch {
 }
 
 function textContent(html: string) {
+  if (readsSlowly(html)) return Effect.fail(reject("Use escaped text and br elements"));
   const template = document.createElement("template");
   template.innerHTML = html;
   let value = "";

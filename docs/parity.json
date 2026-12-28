@@ -1840,10 +1840,10 @@
         "Edit the captured layers and compare against the original page."
       ],
       "evidence": {
-        "productTest": "apps/editor/e2e/web-snapshot.spec.ts",
+        "productTest": "apps/editor/e2e/snapshot-pages.spec.ts",
         "parityComparison": null
       },
-      "notes": "Sandboxed web snapshot import sanitizes HTML/CSS under a strict CSP inside a script-blocked offscreen iframe, measures computed styles and rects at selectable desktop/tablet/mobile or custom viewports, and converts stylesheet-backed markup into editable native Draftroom frames, flex/grid layouts, typography, paints, borders, shadows, images and SVGs in one undoable step. Unit tests live in apps/editor/src/import-snapshot.test.ts. Direct Paper comparison remains pending."
+      "notes": "A browser extension copies an element, the visible area or a full page, and Draftroom pastes it as editable layers in one undoable step. HTML files and saved pages use the same converter. Twelve test pages are copied through the real extension and compared as pictures. Form controls, skewed boxes, repeating gradients and missing fonts look different. What is inside fields and editors is not copied, but the copy can show how long it is. Text that the page shows anywhere else may be copied, although words and numbers of four or more signs and whole values of three or more letters, two in Chinese, Japanese and Korean, are hidden where they are found. Slow or hostile pastes are limited before the browser does the work, and one import adds at most 10,000 layers. Safety tests are in snapshot-privacy.spec.ts, snapshot-cancel.spec.ts, snapshot-limits.spec.ts, snapshot-fuzz.spec.ts, desktop-snapshot.spec.ts, snapshot-safety.spec.ts and snapshot-clipboard.spec.ts, sizes in snapshot-size.spec.ts, and saved pages in web-snapshot.spec.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.read-document-tree",

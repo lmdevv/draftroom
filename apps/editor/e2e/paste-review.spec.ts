@@ -444,7 +444,7 @@ test("a page that the browser cannot save changes nothing", async ({ page }) => 
     clipboardData.setData("text/html", html);
     window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   }, manyRows(900));
-  await expect(page.locator("output.status")).toContainText("no room left to save the content");
+  await expect(page.locator("output.status")).toContainText("no room left to save this");
   expect(await layerCount(page)).toBe(layers);
   expect(await savedFiles(page)).toEqual(before);
 

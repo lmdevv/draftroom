@@ -1,3 +1,4 @@
+import { isSecretField, passwordDots } from "@draftroom/page-snapshot";
 import { inline, isCloneTag, isImportTag, isInstanceTag, isSlotTag } from "./html-tags.ts";
 
 /** Elements that only describe the page. Nothing is lost without them. */
@@ -40,8 +41,6 @@ const blockTags = new Set(["CENTER", "DIALOG", "HGROUP", "SEARCH"]);
 
 const oldSizes = ["10px", "13px", "16px", "18px", "24px", "32px", "48px"] as const;
 
-const passwordDots = "••••••••";
-
 /** Whether an element takes part in the lines around it. */
 export function isInlineLevel(element: Element): boolean {
   if (element instanceof SVGSVGElement)
@@ -69,28 +68,13 @@ export const isUnseen = (element: Element): boolean =>
 export const flowsInLines = (node: Node): boolean =>
   node instanceof Text || (node instanceof Element && (isInlineLevel(node) || isUnseen(node)));
 
-const secretName =
-  /passw|passcode|passphrase|\bpwd\b|secret|one-time-code|\botp\b|\bcvc\b|\bcvv\b|cc-csc/i;
-
-/** Whether a field holds a secret, also while a button of the page shows it as plain text. */
-function isSecret(field: HTMLInputElement): boolean {
-  const type = (field.getAttribute("type") ?? "").toLowerCase();
-
-  if (type === "password") return true;
-
-  return (
-    ["", "number", "tel", "text"].includes(type) &&
-    ["autocomplete", "name", "id"].some((name) => secretName.test(field.getAttribute(name) ?? ""))
-  );
-}
-
 /**
  * Show a password field without its password. The number of dots never follows its length. A field
  * with a hint shows the hint, and an empty field stays empty.
  */
 export function maskPasswords(root: ParentNode): void {
   for (const field of root.querySelectorAll("input")) {
-    if (!isSecret(field)) continue;
+    if (!isSecretField(field)) continue;
     field.setAttribute("type", "text");
 
     const empty = (field.getAttribute("value") ?? "") === "";
@@ -157,14 +141,20 @@ const isReference = (tag: string) => isCloneTag(tag) || isInstanceTag(tag) || is
  * Leave only elements that can become layers. An unknown element is a box around its content, as in
  * a browser, so its words stay. An inline element around a block becomes a block itself.
  *
+ * @param code - The markup was made from copied code, which states every style.
+ * @param page - The markup is a part of a web page.
  * @returns Whether something visible was left out.
  */
-export function cleanMarkup(root: DocumentFragment, code: boolean): boolean {
+export function cleanMarkup(
+  root: DocumentFragment,
+  { code, page }: { readonly code: boolean; readonly page: boolean },
+): boolean {
   let skipped = false;
   maskPasswords(root);
   hideClosed(root);
 
-  if (code) applyValues(root);
+  // No browser reads these attributes, but copied code and agents write them.
+  if (!page) applyValues(root);
 
   for (const element of Array.from(root.querySelectorAll("*"))) {
     if (!root.contains(element) || element instanceof SVGElement) continue;

@@ -213,7 +213,7 @@ function readRows(nodes: readonly Node[], drawing: Drawing, mirrored: boolean) {
     const css = node.parentElement === null ? undefined : drawing.css(node.parentElement);
 
     if (copy === undefined || node.data === "") return;
-    const lines = textLines(copy, node.data.length, upright);
+    const lines = textLines(copy, { length: node.data.length, turn: upright, most: Infinity });
     let done = 0;
 
     const countBreaks = (from: number, to: number) => {
@@ -686,7 +686,11 @@ const wrapsWords = (box: HTMLElement, drawing: Drawing): boolean => {
     const { currentNode: node } = words;
     const copy = node instanceof Text ? drawing.text(node) : undefined;
 
-    if (copy !== undefined && textLines(copy, copy.data.length, upright).length > 1) return true;
+    if (
+      copy !== undefined &&
+      textLines(copy, { length: copy.data.length, turn: upright, most: 2 }).length > 1
+    )
+      return true;
   }
 
   return false;

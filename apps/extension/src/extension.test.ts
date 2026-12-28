@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { webSnapshotClipboardMarker } from "@draftroom/core";
 import {
   activateSnapshotOnTab,
@@ -6,7 +6,12 @@ import {
   isCopyRequest,
   isRestrictedTabUrl,
 } from "./background.ts";
-import type { ChromeExtensionApi, CopyAnswer, ExtensionMessage } from "./chrome-api.ts";
+import type {
+  ChromeExtensionApi,
+  CopyAnswer,
+  ExtensionMessage,
+  StillAnswer,
+} from "./chrome-api.ts";
 import { renderExtensionIconPng } from "./icons.ts";
 import { buildManifest } from "./manifest.ts";
 import { buildZipArchive } from "./zip.ts";
@@ -60,12 +65,17 @@ describe("extension icon and ZIP packaging", () => {
   });
 });
 
-function recordingChromeApi(failExecute = false, answer?: CopyAnswer) {
+function recordingChromeApi(
+  failExecute = false,
+  answer?: CopyAnswer,
+  still: () => Promise<StillAnswer | undefined> = async () => ({ wanted: true }),
+) {
   const injected: { readonly tabId: number; readonly files: readonly string[] }[] = [];
   const badges: { readonly tabId: number; readonly text: string }[] = [];
 
   const messages: ExtensionMessage[] = [];
   const pages: string[] = [];
+  const asked: unknown[] = [];
 
   const api: ChromeExtensionApi = {
     runtime: {
@@ -75,7 +85,14 @@ function recordingChromeApi(failExecute = false, answer?: CopyAnswer) {
 
         return answer;
       },
-      onMessage: { addListener: () => undefined },
+      onMessage: { addListener: () => undefined, removeListener: () => undefined },
+    },
+    tabs: {
+      sendMessage: (...question) => {
+        asked.push(question);
+
+        return still();
+      },
     },
     offscreen: {
       createDocument: async ({ url }) => {
@@ -102,7 +119,7 @@ function recordingChromeApi(failExecute = false, answer?: CopyAnswer) {
     },
   };
 
-  return { api, injected, badges, messages, pages };
+  return { api, injected, badges, messages, pages, asked };
 }
 
 describe("background service worker activation", () => {
@@ -144,24 +161,61 @@ describe("background service worker activation", () => {
 
 describe("copying outside the page", () => {
   const text = webSnapshotClipboardMarker + "1\n{}";
+  const request = { kind: "copy", text, copy: 5 } as const;
+  const sender = { id: "own", tab: { id: 3 }, documentId: "page" };
 
   it("only copies snapshots that the picker of this extension sends", () => {
     const tab = { id: 1 };
-    expect(isCopyRequest({ kind: "copy", text }, { id: "own", tab }, "own")).toBe(true);
-    expect(isCopyRequest({ kind: "copy", text }, { id: "other", tab }, "own")).toBe(false);
-    expect(isCopyRequest({ kind: "copy", text }, { id: "own" }, "own")).toBe(false);
-    expect(isCopyRequest({ kind: "copy", text: "rm -rf" }, { id: "own", tab }, "own")).toBe(false);
+    expect(isCopyRequest({ kind: "copy", text, copy: 1 }, { id: "own", tab }, "own")).toBe(true);
+    expect(isCopyRequest({ kind: "copy", text, copy: 1 }, { id: "other", tab }, "own")).toBe(false);
+    expect(isCopyRequest({ kind: "copy", text, copy: 1 }, { id: "own" }, "own")).toBe(false);
+    expect(
+      isCopyRequest({ kind: "copy", text: "rm -rf", copy: 1 }, { id: "own", tab }, "own"),
+    ).toBe(false);
     expect(isCopyRequest({ kind: "write", text }, { id: "own", tab }, "own")).toBe(false);
   });
 
-  it("writes in a page of its own and closes it again", async () => {
-    const works = recordingChromeApi(false, { copied: true });
-    expect(await copySnapshot(works.api, text)).toBe(true);
-    expect(works.messages).toEqual([{ kind: "write", text }]);
-    expect(works.pages).toEqual(["close", "open offscreen.html", "close"]);
+  it("writes in a page of its own and closes it when the browser has the text", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const works = recordingChromeApi(false, { copied: true });
+      const { copied, closed } = await copySnapshot(works.api, request, sender);
+      expect(copied).toBe(true);
+      expect(works.messages).toEqual([{ kind: "write", text }]);
+      // A page that closes at once can take the text with it.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(works.pages).toEqual(["close", "open offscreen.html"]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await closed;
+      expect(works.pages).toEqual(["close", "open offscreen.html", "close"]);
+    } finally {
+      vi.useRealTimers();
+    }
 
     const silent = recordingChromeApi();
-    expect(await copySnapshot(silent.api, text)).toBe(false);
+    expect((await copySnapshot(silent.api, request, sender)).copied).toBe(false);
     expect(silent.pages.at(-1)).toBe("close");
+  });
+
+  it("asks the page again and writes nothing when nobody waits", async () => {
+    const works = recordingChromeApi(false, { copied: true });
+    await copySnapshot(works.api, request, sender);
+    expect(works.asked).toEqual([[3, { kind: "still", copy: 5 }, { documentId: "page" }]]);
+
+    const answers: readonly (() => Promise<StillAnswer | undefined>)[] = [
+      async () => ({ wanted: false }),
+      async () => undefined,
+      () => Promise.reject(new Error("No tab with id: 3.")),
+    ];
+
+    await Promise.all(
+      answers.map(async (answer) => {
+        const left = recordingChromeApi(false, { copied: true }, answer);
+        expect((await copySnapshot(left.api, request, sender)).copied).toBe(false);
+        expect(left.messages).toEqual([]);
+        expect(left.pages.at(-1)).toBe("close");
+      }),
+    );
   });
 });
