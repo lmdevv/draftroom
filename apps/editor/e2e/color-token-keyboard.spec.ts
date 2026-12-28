@@ -414,3 +414,52 @@ test("holding Enter presses only one button", async ({ page }) => {
   await expect(trigger).toBeFocused();
   await expect(search).toHaveCount(0);
 });
+
+test("Space and drag moves the canvas right after a choice with the mouse", async ({ page }) => {
+  await open(page);
+  await button(page, "Card").click();
+  const trigger = button(page, "Fill token");
+  const search = field(page, "Search color tokens");
+  const dragged = page.locator('main [data-name="Card"]').first();
+  // A drag without the pan would move the card alone.
+  const other = page.locator('main [data-name="Spare"]').first();
+
+  async function spaceDragMovesTheCanvas() {
+    const from = await dragged.boundingBox();
+    const before = await other.boundingBox();
+
+    if (from === null || before === null) throw new Error("Expected both layers on the canvas");
+    const x = from.x + 60;
+    const y = from.y + 40;
+    await page.keyboard.down("Space");
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 50, y + 40, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Space");
+    const after = await other.boundingBox();
+    expect(after?.x).toBeCloseTo(before.x + 50, 0);
+    expect(after?.y).toBeCloseTo(before.y + 40, 0);
+    await expect(search).toHaveCount(0);
+  }
+
+  await trigger.click();
+  await page.getByRole("menuitem", { name: "Rose" }).click();
+  await isLinked(trigger, rose);
+  await spaceDragMovesTheCanvas();
+  await isLinked(trigger, rose);
+
+  await button(page, "Detach fill token").click();
+  await isUnlinked(trigger);
+  await spaceDragMovesTheCanvas();
+
+  // With the keyboard, Space still opens the menu.
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await isLinked(trigger, rose);
+  await page.keyboard.press("Space");
+  await expect(search).toBeFocused();
+});

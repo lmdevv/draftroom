@@ -1594,6 +1594,66 @@ it("undoes joined nudges in one step and leaves another person's edit alone", ()
   assert.isUndefined(mergeUndoEntries(first.entry, third.entry, third.next));
 });
 
+function layerIn(replica: Replica, id: LayerId) {
+  return normalizeReplica(replica).pages[0].layers.find((layer) => layer.id === id);
+}
+
+it("joins the steps of one long edit around a move by someone else", () => {
+  const base = designToReplica(starterDesign());
+  const id = LayerId.make("rect-1");
+  let seq = 1;
+
+  const run = (from: Replica, command: Parameters<typeof apply>[1]) => {
+    const design = replicaToDesign(from);
+
+    const sheet = apply({ version: 1, name: design.name, layers: design.pages[0].layers }, command);
+
+    const patch = diffReplica(from, withSheet(design, sheet), makeOpId("a", seq++));
+
+    return { next: applyPatch(from, patch), entry: captureUndoEntry(from, patch) };
+  };
+
+  const move = (from: Replica, x: number) =>
+    run(from, { kind: "change", edits: new Map([[id, { x }]]) });
+
+  const start = layerIn(base, id)?.x;
+  assert.isDefined(start);
+  const session = { session: true };
+
+  // Ann moves by 1, someone else by 40, and Ann by 1 again.
+  const first = move(base, start + 1);
+  const other = move(first.next, start + 41).next;
+  const second = move(other, start + 42);
+  const joined = mergeUndoEntries(first.entry, second.entry, second.next, session);
+  assert.isDefined(joined);
+  const undo = buildUndoPatch(second.next, joined, makeOpId("a", seq++));
+  assert.strictEqual(layerIn(applyPatch(second.next, undo.patch), id)?.x, start + 40);
+
+  // Back at the start there is nothing left to undo.
+  const back = move(first.next, start);
+  assert.deepEqual(mergeUndoEntries(first.entry, back.entry, back.next, session), []);
+
+  // A new layer takes its later changes with it, also when it goes away again.
+  const added = LayerId.make("added");
+
+  const add = run(base, {
+    kind: "add",
+    layers: [newLayer(added, "Rectangle", { x: 1, y: 2, width: 30, height: 40 })],
+  });
+
+  const wider = run(add.next, { kind: "change", edits: new Map([[added, { width: 90 }]]) });
+  const whole = mergeUndoEntries(add.entry, wider.entry, wider.next, session);
+  assert.isDefined(whole);
+  const gone = buildUndoPatch(wider.next, whole, makeOpId("a", seq++));
+  const without = applyPatch(wider.next, gone.patch);
+  assert.isUndefined(layerIn(without, added));
+  const again = buildUndoPatch(without, gone.inverse, makeOpId("a", seq++));
+  assert.strictEqual(layerIn(applyPatch(without, again.patch), added)?.width, 90);
+
+  const removed = run(wider.next, { kind: "remove", ids: new Set([added]) });
+  assert.deepEqual(mergeUndoEntries(whole, removed.entry, removed.next, session), []);
+});
+
 it("does not join undo entries that do more than set layer fields", () => {
   const base = starterDesign();
   const before = designToReplica(base);

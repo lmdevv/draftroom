@@ -503,7 +503,7 @@ function replaceLayerInScene(scene: Scene, root: Layer, nextLayer: Layer) {
 }
 
 function layerBoxInExportRoot(scene: Scene, root: Layer, layer: Layer) {
-  const rootBox = exportBounds(root);
+  const rootBox = exportBounds(root, scene);
   let x = 0;
   let y = 0;
   let current: Layer | undefined = layer;
@@ -815,7 +815,7 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
   quality: PdfQualityValue,
   resample: boolean = true,
 ) {
-  const bounds = exportBounds(layer);
+  const bounds = exportBounds(layer, scene);
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);
 
@@ -830,7 +830,7 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const { doc, missingFonts } = yield* standalone(printed.scene, printed.root, "html", {
     pixelRatio: shaderMinLivePixelRatio,
-    localFonts: "picture",
+    localFonts: "print",
   });
 
   const printStyle = doc.createElement("style");

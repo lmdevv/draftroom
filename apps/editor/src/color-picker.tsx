@@ -29,7 +29,7 @@ export type ColorPickerProps = {
 };
 
 function commitCssText(raw: string, value: Color, onCommit: (value: Color) => void): boolean {
-  const parsed = parseOpaqueCssColor(raw, { allowBareHex: true });
+  const parsed = parseOpaqueCssColor(raw, { allowBareHex: true, loose: true });
 
   if (parsed === undefined) return false;
 

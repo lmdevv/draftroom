@@ -118,7 +118,7 @@ function changesLook(layer: Layer): boolean {
 }
 
 function nativeSvg(scene: Scene, source: Layer) {
-  const bounds = exportBounds({ ...source, x: 0, y: 0 });
+  const bounds = exportBounds({ ...source, x: 0, y: 0 }, scene);
 
   const svg = element("svg", {
     width: bounds.width,
@@ -255,7 +255,7 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
     localFonts: "file",
   });
 
-  const bounds = exportBounds(layer);
+  const bounds = exportBounds(layer, scene);
 
   const svg = yield* Effect.try({
     try: () =>

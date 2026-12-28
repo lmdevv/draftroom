@@ -15,6 +15,7 @@ import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import {
   arrangeArtwork,
+  failPlaceholder,
   prunePlaceholderBatches,
   removePlaceholderBatch,
   resolvePlaceholders,
@@ -146,6 +147,7 @@ import {
 import { MIN_SIDEBAR_WIDTH, clampSidebarWidth, maxSidebarWidth } from "./panel-sizes.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import { selectionChrome } from "./selection-chrome.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
@@ -1133,6 +1135,7 @@ function Editor() {
     setSelection(kept);
 
     if (!same) restoredSelection.current = { restored: kept, departing };
+    selectionChrome.hideTemporarily();
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
@@ -1876,7 +1879,8 @@ function Editor() {
   );
 
   function selectPasted(roots: readonly LayerId[] | void) {
-    if (roots === undefined) return;
+    // Nothing was placed, so the selection stays as it was.
+    if (roots === undefined || roots.length === 0) return;
     setSelection(new Set(roots));
     choose("Select");
   }
@@ -2006,6 +2010,9 @@ function Editor() {
         fresh,
         onMeasure: (index, size) => {
           setUploadPlaceholders((current) => updatePlaceholderSize(current, batchId, index, size));
+        },
+        onFail: (index) => {
+          setUploadPlaceholders((current) => failPlaceholder(current, batchId, index));
         },
       });
 
@@ -3213,6 +3220,7 @@ function Editor() {
 
         if (direction !== undefined) {
           session.dispatch({ kind: "order", ids: selection, direction, flow: true });
+          selectionChrome.hideTemporarily();
           e.preventDefault();
 
           return;
@@ -3229,6 +3237,8 @@ function Editor() {
         if (edits.size > 0) {
           const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
           session.dispatch({ kind: "change", edits }, { merge: burst });
+
+          if (!command) selectionChrome.hideTemporarily();
         }
       }
 

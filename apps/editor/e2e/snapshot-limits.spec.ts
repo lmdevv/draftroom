@@ -248,3 +248,22 @@ test("columns and mixed colors of an ordinary page stay", async ({ page: tab }) 
   expect(three.x).toBeGreaterThan(one.x);
   expect(three.y).toBeCloseTo(one.y, 0);
 });
+
+test("several SVG files together stay within the limit", async ({ page: tab }) => {
+  await tab.goto("/");
+  await tab.getByRole("button", { name: "New document", exact: true }).click();
+
+  const files = ["First.svg", "Second.svg"].map((name) => ({
+    name,
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(svg('<path d="M0 0H9V9Z"/>'.repeat(3_500))),
+  }));
+
+  await tab.getByLabel("Image files", { exact: true }).setInputFiles(files);
+  await expect(tab.locator("output.status")).toContainText(
+    "Second.svg: These files have more than 6,000 layers together. Add this one on its own.",
+    { timeout: 15_000 },
+  );
+  await expect(tab.locator(".camera [data-id]").first()).toBeAttached();
+  expect(await tab.locator('.camera [data-kind="Path"]').count()).toBeLessThanOrEqual(3_500);
+});

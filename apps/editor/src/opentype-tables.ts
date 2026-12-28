@@ -280,7 +280,7 @@ function readUIntBase128(bytes: Uint8Array, start: number) {
     if (i === 0 && b === 0x80) return undefined;
 
     if ((accum & 0xfe000000) !== 0) return undefined;
-    accum = (accum << 7) | (b & 0x7f);
+    accum = ((accum << 7) | (b & 0x7f)) >>> 0;
 
     if ((b & 0x80) === 0) return { value: accum, next: start + i + 1 };
   }
@@ -288,19 +288,25 @@ function readUIntBase128(bytes: Uint8Array, start: number) {
   return undefined;
 }
 
-async function decompressNativeStream(
-  bytes: Uint8Array,
-  format: CompressionFormat,
-): Promise<Uint8Array | undefined> {
-  if (!("DecompressionStream" in globalThis)) return undefined;
+/** More than any real font unpacks to. A small file can claim to hold gigabytes. */
+const maxUnpackedBytes = 128 * 1024 * 1024;
+
+/** Unpack a table, unless it holds more than the file says. */
+async function inflate(bytes: Uint8Array, size: number): Promise<Uint8Array | undefined> {
+  if (!("DecompressionStream" in globalThis) || size > maxUnpackedBytes) return undefined;
 
   try {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream(format));
-    const buffer = await new Response(stream).arrayBuffer();
+    const packed = new Blob([new Uint8Array(bytes)]).stream();
+    const output = new Uint8Array(size);
+    let at = 0;
 
-    return new Uint8Array(buffer);
+    for await (const chunk of packed.pipeThrough(new DecompressionStream("deflate"))) {
+      if (at + chunk.byteLength > size) return undefined;
+      output.set(chunk, at);
+      at += chunk.byteLength;
+    }
+
+    return output.subarray(0, at);
   } catch {
     return undefined;
   }
@@ -367,59 +373,49 @@ function parseSfntTables(bytes: Uint8Array): ParsedFontTables | undefined {
   return combineTables(fvar, gsub, gpos);
 }
 
-async function parseWoff1Tables(bytes: Uint8Array): Promise<ParsedFontTables | undefined> {
+/** Tables by name. One that is in the file but cannot be unpacked is undefined. */
+type PackedTables = ReadonlyMap<string, Uint8Array | undefined>;
+
+async function readWoff1Tables(
+  bytes: Uint8Array,
+  wanted: ReadonlySet<string>,
+): Promise<PackedTables | undefined> {
   if (bytes.byteLength < 44) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const numTables = view.getUint16(12, false);
 
   if (44 + numTables * 20 > bytes.byteLength) return undefined;
-
-  let fvar: Uint8Array | undefined;
-  let gsub: Uint8Array | undefined;
-  let gpos: Uint8Array | undefined;
-
-  const jobs: {
-    readonly tag: "fvar" | "GSUB" | "GPOS";
-    readonly slice: Uint8Array;
-    readonly compressed: boolean;
-  }[] = [];
+  const tables = new Map<string, Uint8Array | undefined>();
+  const packed: { readonly tag: string; readonly slice: Uint8Array; readonly size: number }[] = [];
 
   for (let index = 0; index < numTables; index += 1) {
     const base = 44 + index * 20;
     const tag = readTag(bytes, base);
 
-    if (tag !== "fvar" && tag !== "GSUB" && tag !== "GPOS") continue;
+    if (!wanted.has(tag) || tables.has(tag)) continue;
     const offset = view.getUint32(base + 4, false);
-    const compLength = view.getUint32(base + 8, false);
-    const origLength = view.getUint32(base + 12, false);
+    const length = view.getUint32(base + 8, false);
+    const size = view.getUint32(base + 12, false);
+    const inside = offset + length <= bytes.byteLength;
+    const slice = bytes.subarray(offset, offset + length);
+    tables.set(tag, inside && length >= size ? slice : undefined);
 
-    if (offset + compLength > bytes.byteLength) continue;
-    jobs.push({
-      tag,
-      slice: bytes.subarray(offset, offset + compLength),
-      compressed: compLength < origLength,
-    });
+    if (inside && length < size) packed.push({ tag, slice, size });
   }
 
-  const decoded = await Promise.all(
-    jobs.map(async (job) => ({
-      tag: job.tag,
-      bytes: job.compressed ? await decompressNativeStream(job.slice, "deflate") : job.slice,
-    })),
+  const unpacked = await Promise.all(
+    packed.map(async ({ tag, slice, size }) => ({ tag, bytes: await inflate(slice, size) })),
   );
 
-  for (const item of decoded) {
-    if (item.bytes === undefined) continue;
+  for (const table of unpacked) tables.set(table.tag, table.bytes);
 
-    if (item.tag === "fvar") fvar = item.bytes;
-    else if (item.tag === "GSUB") gsub = item.bytes;
-    else gpos = item.bytes;
-  }
-
-  return combineTables(fvar, gsub, gpos);
+  return tables;
 }
 
-async function parseWoff2Tables(bytes: Uint8Array): Promise<ParsedFontTables | undefined> {
+async function readWoff2Tables(
+  bytes: Uint8Array,
+  wanted: ReadonlySet<string>,
+): Promise<PackedTables | undefined> {
   if (bytes.byteLength < 48) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const numTables = view.getUint16(12, false);
@@ -472,37 +468,60 @@ async function parseWoff2Tables(bytes: Uint8Array): Promise<ParsedFontTables | u
     totalStreamBytes += streamLength;
   }
 
-  if (offset + totalCompressedSize > bytes.byteLength) return undefined;
+  if (offset + totalCompressedSize > bytes.byteLength || totalStreamBytes > maxUnpackedBytes)
+    return undefined;
 
-  const hasTarget = entries.some(
-    (entry) => entry.tag === "fvar" || entry.tag === "GSUB" || entry.tag === "GPOS",
-  );
+  const tables = new Map<string, Uint8Array | undefined>();
 
-  if (!hasTarget) return { axes: [], features: [] };
-
+  if (!entries.some(({ tag }) => wanted.has(tag))) return tables;
   const compressed = bytes.subarray(offset, offset + totalCompressedSize);
   const decompressed = await decompressWoff2Stream(compressed, totalStreamBytes);
 
   if (decompressed === undefined) return undefined;
-
   let cursor = 0;
-  let fvar: Uint8Array | undefined;
-  let gsub: Uint8Array | undefined;
-  let gpos: Uint8Array | undefined;
 
-  for (const entry of entries) {
-    const next = cursor + entry.streamLength;
+  for (const { tag, streamLength } of entries) {
+    const next = cursor + streamLength;
 
-    if (next > decompressed.byteLength) break;
+    if (wanted.has(tag) && !tables.has(tag))
+      tables.set(
+        tag,
+        next <= decompressed.byteLength ? decompressed.subarray(cursor, next) : undefined,
+      );
 
-    if (entry.tag === "fvar") fvar = decompressed.subarray(cursor, next);
-    else if (entry.tag === "GSUB") gsub = decompressed.subarray(cursor, next);
-    else if (entry.tag === "GPOS") gpos = decompressed.subarray(cursor, next);
     cursor = next;
   }
 
-  return combineTables(fvar, gsub, gpos);
+  return tables;
 }
+
+const woff1Signature = 0x774f4646;
+
+const woff2Signature = 0x774f4632;
+
+/**
+ * Unpack some tables of a WOFF or WOFF2 file.
+ *
+ * @returns The wanted tables that the file has, with undefined for one that cannot be unpacked. No
+ * map at all means that the file itself cannot be read.
+ */
+export async function readPackedTables(
+  bytes: Uint8Array,
+  wanted: ReadonlySet<string>,
+): Promise<PackedTables | undefined> {
+  if (bytes.byteLength < 4) return undefined;
+  const signature = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false);
+
+  try {
+    if (signature === woff1Signature) return await readWoff1Tables(bytes, wanted);
+
+    return signature === woff2Signature ? await readWoff2Tables(bytes, wanted) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const capabilityTables = new Set(["fvar", "GSUB", "GPOS"]);
 
 /** Parse `fvar`, `GSUB` and `GPOS` tables from a raw SFNT (TTF/OTF), WOFF1 or WOFF2 font binary. */
 export const parseFontTables = Effect.fn("opentype.parseTables")(function* (bytes: Uint8Array) {
@@ -513,30 +532,18 @@ export const parseFontTables = Effect.fn("opentype.parseTables")(function* (byte
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const signature = view.getUint32(0, false);
 
-  if (signature === 0x774f4632) {
-    const result = yield* Effect.tryPromise({
-      try: () => parseWoff2Tables(bytes),
-      catch: () => new FontTableError({ reason: "Could not parse WOFF2 font tables" }),
-    });
+  if (signature === woff1Signature || signature === woff2Signature) {
+    const tables = yield* Effect.promise(() => readPackedTables(bytes, capabilityTables));
 
-    if (result === undefined) {
-      return yield* new FontTableError({ reason: "Invalid or unsupported WOFF2 font binary" });
-    }
+    if (tables === undefined)
+      return yield* new FontTableError({
+        reason:
+          signature === woff1Signature
+            ? "Invalid WOFF1 font binary"
+            : "Invalid or unsupported WOFF2 font binary",
+      });
 
-    return result;
-  }
-
-  if (signature === 0x774f4646) {
-    const result = yield* Effect.tryPromise({
-      try: () => parseWoff1Tables(bytes),
-      catch: () => new FontTableError({ reason: "Could not parse WOFF1 font tables" }),
-    });
-
-    if (result === undefined) {
-      return yield* new FontTableError({ reason: "Invalid WOFF1 font binary" });
-    }
-
-    return result;
+    return combineTables(tables.get("fvar"), tables.get("GSUB"), tables.get("GPOS"));
   }
 
   if (

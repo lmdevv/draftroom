@@ -32,6 +32,7 @@ import {
 } from "@draftroom/core";
 import { imageDimensions, sizeLabel, type ExportSize } from "./export-size.ts";
 import { useRenderedSize } from "./resize-controls.tsx";
+import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
@@ -183,6 +184,7 @@ type Selection = {
   readonly layers: readonly Layer[];
   readonly layer: Layer;
   readonly stage: RefObject<HTMLElement | null>;
+  readonly scene: Scene;
 };
 
 function ImageSize({
@@ -191,15 +193,16 @@ function ImageSize({
   stage,
   scale,
   setScale,
+  scene,
 }: Selection & { scale: ExportSize; setScale: (scale: ExportSize) => void }) {
   const { width, height } = useRenderedSize(layer, stage);
-  const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height });
+  const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height }, scene);
   const dimensions = imageDimensions(bounds, scale);
 
   const displayed = (axis: "width" | "height") =>
     layers.length === 1
       ? dimensions[axis]
-      : shared(layers, (item) => imageDimensions(exportBounds(item), scale)[axis]);
+      : shared(layers, (item) => imageDimensions(exportBounds(item, scene), scale)[axis]);
 
   const preset: Scale = Predicate.isNumber(scale) ? `${scale}` : "custom";
 
@@ -486,6 +489,7 @@ export function ExportControls({
   layer,
   layers,
   stage,
+  scene,
   settings,
   mixed,
   setSettings,
@@ -689,6 +693,7 @@ export function ExportControls({
           layers={layers}
           layer={layer}
           stage={stage}
+          scene={scene}
           scale={scale}
           setScale={(next) => setSettings({ scale: next })}
         />
@@ -696,6 +701,7 @@ export function ExportControls({
       {video ? (
         <VideoExportControls
           layer={layer}
+          scene={scene}
           stage={stage}
           scale={scale}
           onExportVideo={onExportVideo}

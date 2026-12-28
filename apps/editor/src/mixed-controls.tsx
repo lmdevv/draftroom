@@ -73,7 +73,10 @@ export function SharedColor({
           if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
         }}
         onBlur={(e) => {
-          const color = parseOpaqueCssColor(e.currentTarget.value, { allowBareHex: true });
+          const color = parseOpaqueCssColor(e.currentTarget.value, {
+            allowBareHex: true,
+            loose: true,
+          });
 
           if (color !== undefined) onCommit(color);
           e.currentTarget.value = "";

@@ -1850,6 +1850,7 @@ export function Inspector({
                   {...exportControls}
                   readOnly
                   stage={stage}
+                  scene={scene}
                   layer={head}
                   layers={visible}
                 />
@@ -1862,28 +1863,28 @@ export function Inspector({
   }
 
   if (first === undefined) {
+    // Someone else may have deleted what is still selected.
+    const chosen = [...selection].some((id) => scene.byId.has(id));
     const concealed = [...selection].some((id) => scene.byId.get(id)?.hidden === true);
 
     return (
       <aside className="right">
         <section>
           <div className="fill-head">
-            <h2>
-              {selection.size > 0 ? (concealed ? "Hidden layer" : "Protected layer") : "Canvas"}
-            </h2>
-            {selection.size === 0 ? (
+            <h2>{chosen ? (concealed ? "Hidden layer" : "Protected layer") : "Canvas"}</h2>
+            {!chosen ? (
               <SampleButton name="Sample and copy color" sample={() => sample("clipboard")} />
             ) : null}
           </div>
           <p>
-            {selection.size > 0
+            {chosen
               ? "Show or unlock this layer and its parents in Layers to edit it."
               : "Select a layer to edit its properties."}
           </p>
-          {selection.size > 0 ? <LayerVisibility scene={scene} selection={selection} /> : null}
+          {chosen ? <LayerVisibility scene={scene} selection={selection} /> : null}
         </section>
-        {css}
-        {selection.size === 0 ? (
+        {chosen ? css : null}
+        {!chosen ? (
           <>
             <PageFillControls design={design} />
             <section>
@@ -2305,7 +2306,13 @@ export function Inspector({
         ) : null}
         {layers.length === 1 ? <OtherStylesControls layer={first} /> : null}
       </ActiveMode>
-      <ExportControls {...exportControls} stage={stage} layer={first} layers={layers} />
+      <ExportControls
+        {...exportControls}
+        stage={stage}
+        scene={scene}
+        layer={first}
+        layers={layers}
+      />
     </aside>
   );
 }

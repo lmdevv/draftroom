@@ -13,6 +13,10 @@ const countText = maxImportedLayers.toLocaleString("en-US");
 export const tooManyLayers =
   "This has more than " + countText + " layers. Nothing pasted. Copy a smaller part.";
 
+/** Told about a file of several that no longer fits beside the ones before it. */
+export const tooManyTogether =
+  "These files have more than " + countText + " layers together. Add this one on its own.";
+
 /** Told when reading the styles of markup would keep the browser busy for minutes. */
 export const slowStyles = "These styles would take too long to read. Nothing pasted.";
 

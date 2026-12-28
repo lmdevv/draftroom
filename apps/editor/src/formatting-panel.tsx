@@ -29,6 +29,7 @@ import {
   type Layer,
 } from "@draftroom/core";
 import { openingKeys } from "./choice-menu.tsx";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 import { SelectField } from "./inspector-fields.tsx";
 import { editLayers, editTypography, shared } from "./inspector-selection.ts";
 import { Segments } from "./segments.tsx";
@@ -123,6 +124,8 @@ function Panel({
   readonly onClose: () => void;
 }): ReactElement {
   const panel = useRef<HTMLElement>(null);
+  const [basePos, setBasePos] = useState({ left: 8, top: 8 });
+  const floating = useFloatingWindow({ panelRef: panel });
   const types = layers.map(typographyOf);
   const preview = previewLayer(layer);
 
@@ -133,11 +136,16 @@ function Panel({
 
       if (element === null || button === null) return;
       const inspector = button.closest("aside") ?? button;
-      const left = inspector.getBoundingClientRect().left - element.offsetWidth - 8;
-      const top = button.getBoundingClientRect().top;
-      element.style.left = String(Math.max(8, left)) + "px";
-      element.style.top =
-        String(Math.max(8, Math.min(top, innerHeight - element.offsetHeight - 8))) + "px";
+      const left = Math.max(8, inspector.getBoundingClientRect().left - element.offsetWidth - 8);
+
+      const top = Math.max(
+        8,
+        Math.min(button.getBoundingClientRect().top, innerHeight - element.offsetHeight - 8),
+      );
+
+      setBasePos((current) =>
+        current.left === left && current.top === top ? current : { left, top },
+      );
     }
 
     place();
@@ -148,9 +156,17 @@ function Panel({
 
   // Lists and number fields need these keys themselves, so they move between buttons only.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
 
     if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+
+      return;
+    }
+
+    if (event.key === "Enter" && !event.repeat && !needsEnterKey(event.target)) {
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -171,12 +187,40 @@ function Panel({
     next.focus();
   });
 
+  const onWindowKey = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.key !== "Enter" ||
+      event.repeat ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.isComposing
+    )
+      return;
+
+    if (event.target instanceof Node && panel.current?.contains(event.target) === true) return;
+
+    if (
+      needsEnterKey(event.target) ||
+      document.querySelector("dialog[open], :popover-open") !== null
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+  });
+
   useEffect(() => {
     const element = panel.current;
     const listen = (event: KeyboardEvent) => onKey(event);
+    const listenWindow = (event: KeyboardEvent) => onWindowKey(event);
     element?.addEventListener("keydown", listen);
+    window.addEventListener("keydown", listenWindow, true);
 
-    return () => element?.removeEventListener("keydown", listen);
+    return () => {
+      element?.removeEventListener("keydown", listen);
+      window.removeEventListener("keydown", listenWindow, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -184,8 +228,19 @@ function Panel({
   }, [takeFocus]);
 
   return (
-    <section ref={panel} id={id} className="formatting-panel" aria-label="Formatting">
-      <div className="formatting-head">
+    <section
+      ref={panel}
+      id={id}
+      tabIndex={-1}
+      className="formatting-panel"
+      aria-label="Formatting"
+      style={{ left: basePos.left, top: basePos.top, ...floating.style }}
+    >
+      <div
+        className="formatting-head"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <h2>Formatting</h2>
         <button type="button" aria-label="Close formatting" title="Close" onClick={onClose}>
           <X aria-hidden="true" />

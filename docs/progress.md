@@ -886,21 +886,35 @@ Tests: [several tabs](../apps/editor/e2e/tab-files.spec.ts), [random orders](../
 
 Every color can follow a color token through one shared control with a searchable menu. Creating and linking a token is one undo step. Switching a mode or deleting a token never changes a color by itself. The control works with the keyboard alone and keeps the focus after detaching. Exports use CSS variables with the color as fallback, and linked gradients look the same as on the canvas.
 
+A room never reads the color stored beside a link. Whoever ends a link writes the color it showed, and deleting a token ends its links for everyone at once, also for older apps. 1,000 random rooms with two and three people matched the same edits in a local file.
+
 Rooms use version 7 for the new links ([decision](decisions/0002-collaboration.md)). An older app is asked to update while a room uses them, and can join again after the linked layers, fills or pages are deleted.
 
-Known gaps: an instance that someone offline moves into another mode while its token is deleted shows the main component's color. A link to a deleted token on a living layer keeps older apps out until that color changes. When two people edit the same border, outline, text stroke or shadows at once, the last edit wins. Styles with links cannot be pasted into earlier versions.
+Known gaps: apps before version 4 show a linked shader in an instance with another mode in the main component's color. When two people edit the same border, outline, text stroke or shadows at once, the last edit wins. Styles with links cannot be pasted into earlier versions.
 
-Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
+Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [links in rooms](../apps/editor/e2e/color-token-room-links.spec.ts), [ended links](../packages/core/src/lost-color-links.test.ts), [random rooms](../packages/core/src/color-rooms-random.test.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
 
 ## Local fonts, thumbnails and placeholders
 
-Pictures and exports embed only the characters they use from installed fonts. On 47 system fonts the reduced font drew exactly like the whole one, and a repeated screenshot with a 16 MB font takes about 15 ms. HTML and SVG leave out fonts whose license forbids embedding or that are over 4 MB, and the message names them. Fonts allowed in the browser return after a reload.
+Pictures and exports embed only the characters they use from installed fonts, including those a browser asks for by itself, such as mirrored signs, other letter cases and joined accents. A font that Draftroom does not fully understand is used whole. In 5,840 random texts over 73 fonts the reduced font drew exactly like the whole one. HTML and SVG leave out fonts that are damaged, whose license forbids embedding or cannot be read, or that are over 4 MB, and the message names them. PDFs use installed fonts of any size. Fonts allowed in the browser return after a reload.
 
-The desktop app reads font collections, starts before the fonts are listed and keeps thumbnail choices in `thumbnails.json` in its profile. It can keep the Figma token in the system keyring. Pictures show a placeholder while they load, and generated artwork lands where its placeholder was. Agents can switch the page in an open tab and export WebM.
+The desktop app reads font collections, starts before the fonts are listed and keeps thumbnail choices in `thumbnails.json` in its profile. It can keep the Figma token in the system keyring. Pictures show a placeholder while they load, and generated artwork lands where its placeholder was. Unreadable pictures in a batch are named and the others are placed, even when someone else edits meanwhile. Agents can switch the page in an open tab and export WebM.
 
-Known gaps: a Chinese, Japanese or Korean font still adds about 700 KB, and CFF2, color and AAT fonts are embedded whole. Rotation from EXIF is read in JPEG only for the placeholder. A file moved to another disk starts without its thumbnail choice. Real keyrings and font collections on macOS and Windows were not tried.
+Known gaps: a Chinese, Japanese or Korean font still adds about 740 KB, and CFF2, color, AAT, WOFF and WOFF2 fonts are embedded whole. The canvas does not mark a damaged font as missing. Rotation from EXIF is read in JPEG only for the placeholder. A file moved to another disk starts without its thumbnail choice. Real keyrings and font collections on macOS and Windows were not tried.
 
-Tests: [local fonts](../apps/editor/e2e/desktop-local-fonts.spec.ts), [browser fonts](../apps/editor/e2e/browser-local-fonts.spec.ts), [collections](../apps/editor/e2e/desktop-ttc.spec.ts), [thumbnails](../apps/editor/e2e/desktop-thumbnail.spec.ts), [placeholders](../apps/editor/e2e/image-placeholders.spec.ts), [Figma token](../apps/editor/e2e/desktop-figma-token.spec.ts) and [page switch](../apps/editor/e2e/mcp-switch-page.spec.ts).
+Tests: [local fonts](../apps/editor/e2e/desktop-local-fonts.spec.ts), [browser fonts](../apps/editor/e2e/browser-local-fonts.spec.ts), [collections](../apps/editor/e2e/desktop-ttc.spec.ts), [thumbnails](../apps/editor/e2e/desktop-thumbnail.spec.ts), [placeholders](../apps/editor/e2e/image-placeholders.spec.ts), [Figma token](../apps/editor/e2e/desktop-figma-token.spec.ts), [page switch](../apps/editor/e2e/mcp-switch-page.spec.ts), [font comparison](../apps/editor/e2e/font-subset-pixels.spec.ts) and [imports in a room](../apps/editor/e2e/image-import-room.spec.ts).
+
+## Canvas habits and path editing
+
+A path drawn with the pen gets an SVG container that acts as one drawing. A click selects the container and a drag moves it. It always fits its paths, and it goes away with its last path in the same undo step. Exports show the whole stroke. The pen starts a new drawing instead of adding to a covered one. Imported SVGs keep their own rules. While editing points, P continues the path and M moves points.
+
+Typing is saved after two seconds without a key, at least every ten seconds, and at once when the page is left. A crash can lose those few seconds. Moves, sizes and styles that other people change while someone types stay and show. An emptied text is removed, and typing that is taken back leaves undo and redo as they were. If the text or its frame is deleted meanwhile, a message shows the typed text.
+
+Outlines hide for a moment while nudging, undoing, redoing and changing Selection colors. Ctrl or Command keeps the children of a resized frame in place, and makes a dropped layer Absolute, also inside its own stack. A held second press drags the inner layer. Floating windows can be dragged by their title, and Enter never closes one that holds something typed.
+
+Known gaps: two people who type in the same text at the same time still overwrite each other. Two people who each delete one of the last two paths of a drawing at the same moment can leave an empty container. The inspector shows the fill and stroke of a drawing only after a path inside is selected. Sharp stroke corners can be cut in exports, as with a path alone. The pen cannot split a path.
+
+Tests: [drawings](../apps/editor/e2e/drawings.spec.ts), [saving text](../apps/editor/e2e/text-saving.spec.ts), [text in rooms](../apps/editor/e2e/text-room.spec.ts), [canvas habits](../apps/editor/e2e/canvas-habits.spec.ts) and [rooms](../apps/editor/e2e/canvas-habits-room.spec.ts).
 
 ## Next
 

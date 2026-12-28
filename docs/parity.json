@@ -277,7 +277,7 @@
         "productTest": "apps/editor/e2e/pen.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "https://paper.design/build-log describes the pen and direct path editing. Skiff tests open and closed drawing, cancel, node insertion and deletion, handles, bending, hit testing at three zooms, rotated frames, undo, reload, paints and SVG output. See apps/editor/src/path-geometry.test.ts and packages/core/src/path.test.ts for curve preservation and persistence. The style of a new path and Escape match Paper as measured on 2026-12-27. Node editing still needs comparison."
+      "notes": "https://paper.design/build-log describes the pen and direct path editing. Skiff tests open and closed drawing, cancel, node insertion and deletion, handles, bending, hit testing at three zooms, rotated frames, undo, reload, paints and SVG output. See apps/editor/src/path-geometry.test.ts and packages/core/src/path.test.ts for curve preservation and persistence. The style of a new path and Escape match Paper as measured on 2026-12-27. Node editing still needs comparison. New paths get an SVG container that acts as one drawing and always fits its paths. In point editing, P continues from an end and M moves points. Points snap to half pixels. See drawings.spec.ts and drawings.test.ts."
     },
     {
       "id": "canvas.layout-guides",
@@ -361,7 +361,7 @@
         "productTest": "apps/editor/e2e/handles.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Compared with Paper on 2026-12-27: the areas that resize and rotate, clicks and double-clicks on them, Shift, Option, crossing the opposite edge, 15° steps, a layer turned by 20° and a selection of two layers. Petal covers all eight handles, group scaling and rotation, minimum limits, projected handles, zoom and undo. Minimum and maximum sizes still need comparison."
+      "notes": "Compared with Paper on 2026-12-27: the areas that resize and rotate, clicks and double-clicks on them, Shift, Option, crossing the opposite edge, 15° steps, a layer turned by 20° and a selection of two layers. Petal covers all eight handles, group scaling and rotation, minimum limits, projected handles, zoom and undo. Minimum and maximum sizes still need comparison. Ctrl or Command keeps free and Absolute children in place while a frame is resized (canvas-habits.spec.ts, text-room.spec.ts)."
     },
     {
       "id": "canvas.snap-guides",
@@ -395,7 +395,7 @@
         "productTest": "apps/editor/e2e/canvas-parity.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Compared with Paper on 2026-12-27: partial and full cover, nested frames, reverse and additive drags, locked layers, Shift clicks and Command drags. A top-level frame with content is selected only when the drag covers it. Geometry tests cover rotated and scrolled clips."
+      "notes": "Compared with Paper on 2026-12-27: partial and full cover, nested frames, reverse and additive drags, locked layers, Shift clicks and Command drags. A top-level frame with content is selected only when the drag covers it. Geometry tests cover rotated and scrolled clips. A held second press selects and drags the inner layer. Three fast clicks go two levels deep (drawings.spec.ts)."
     },
     {
       "id": "input.deep-hover",
@@ -445,7 +445,7 @@
         "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "The guide at https://paper.design/docs/support covers the shortcuts. Pan distance matches Paper as measured on 2026-12-27. Multi-select behavior needs comparison. Additional tests in sizing.spec.ts cover Fill and minimum width."
+      "notes": "The guide at https://paper.design/docs/support covers the shortcuts. Pan distance matches Paper as measured on 2026-12-27. Multi-select behavior needs comparison. Additional tests in sizing.spec.ts cover Fill and minimum width. Outlines hide for a moment while nudging, undoing and redoing (canvas-habits.spec.ts)."
     },
     {
       "id": "input.trackpad-gestures",
@@ -596,7 +596,7 @@
         "productTest": "apps/editor/e2e/wrap.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis, gap, padding and order now follow measurements of Paper from 2026-12-26. Undo still needs comparison."
+      "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis, gap, padding and order now follow measurements of Paper from 2026-12-26. Undo still needs comparison. Wrapping one picture layer keeps the picture inside a new frame (canvas-habits.spec.ts)."
     },
     {
       "id": "layout.flex-wrap",
@@ -646,7 +646,7 @@
         "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Freeform and flex tests are joined by apps/editor/e2e/grid.spec.ts. Taking Jetty out of flow frees its cells, resizing keeps its right pin and returning to flow restores its two-column span. Leaving the flow raises the child, and it returns as the last one, as measured in Paper on 2026-12-27. Pins still need comparison. Dashed lines join a single absolute layer to the edges it is pinned to, also in scrolled and rotated parents. apps/editor/src/pin-lines.test.ts and apps/editor/e2e/paper-details.spec.ts cover them."
+      "notes": "Freeform and flex tests are joined by apps/editor/e2e/grid.spec.ts. Taking Jetty out of flow frees its cells, resizing keeps its right pin and returning to flow restores its two-column span. Leaving the flow raises the child, and it returns as the last one, as measured in Paper on 2026-12-27. Pins still need comparison. Dashed lines join a single absolute layer to the edges it is pinned to, also in scrolled and rotated parents. apps/editor/src/pin-lines.test.ts and apps/editor/e2e/paper-details.spec.ts cover them. Ctrl or Command makes a dropped layer Absolute, also inside its own stack or grid (drawings.spec.ts, canvas-habits.spec.ts)."
     },
     {
       "id": "layout.clip-and-overflow",
@@ -833,7 +833,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not. The desktop app keeps the choice by path through a restart, Save As and moves (desktop-thumbnail.spec.ts). Shared rooms have no thumbnail choice."
+      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not. The desktop app keeps the choice by path through a restart, Save As and moves (desktop-thumbnail.spec.ts). Shared rooms have no thumbnail choice. A thumbnail list from a newer version is left unchanged."
     },
     {
       "id": "text.inline-editing",
@@ -850,7 +850,7 @@
         "productTest": "apps/editor/e2e/editor.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "The open editor has its own undo steps, one per burst of typing or format. Pasting inside the text was not compared with Paper."
+      "notes": "The open editor has its own undo steps, one per burst of typing or format. Pasting inside the text was not compared with Paper. Editing stays open across windows. Typing is saved after a pause and when leaving the page. Moves, sizes and styles that others change meanwhile stay. Enter shows and edits a hidden text. See text-saving.spec.ts and text-room.spec.ts."
     },
     {
       "id": "text.typography-controls",
@@ -1470,7 +1470,7 @@
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only. The canvas keeps showing a color picked in the token window until it is saved or discarded (paint-order-and-dropper.spec.ts). Color tokens link to every color: main and extra fills, borders and single sides, outlines, shadows, text strokes, underlines, gradient stops, shader colors, text runs, the page, Selection colors and the color picker. color-token-keyboard.spec.ts covers keyboard use and focus, color-tokens-everywhere.spec.ts the controls, color-tokens-room.spec.ts shared rooms, and copied-code.spec.ts compares linked gradients in exports with the canvas. packages/core/src/color-link-modes.test.ts covers mode switches and token deletion in instances and rooms."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only. The canvas keeps showing a color picked in the token window until it is saved or discarded (paint-order-and-dropper.spec.ts). Color tokens link to every color: main and extra fills, borders and single sides, outlines, shadows, text strokes, underlines, gradient stops, shader colors, text runs, the page, Selection colors and the color picker. color-token-keyboard.spec.ts covers keyboard use and focus, color-tokens-everywhere.spec.ts the controls, color-tokens-room.spec.ts shared rooms, color-token-room-links.spec.ts recolor, deletion and detachment with two people and older apps, and copied-code.spec.ts compares linked gradients in exports with the canvas. packages/core/src/color-link-modes.test.ts covers mode switches and token deletion in instances and rooms."
     },
     {
       "id": "styles.spacing-and-radius-variables",
@@ -1777,7 +1777,7 @@
         "productTest": "apps/editor/e2e/images.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not. A placeholder in the final size shows while a picture loads. It never enters the file, undo or exports (image-placeholders.spec.ts)."
+      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not. A placeholder in the final size shows while a picture loads. It never enters the file, undo or exports (image-placeholders.spec.ts). Unreadable pictures in a batch are named and the others are placed. Another person's edit does not cancel an import (image-import-room.spec.ts)."
     },
     {
       "id": "import.html-css-paste",
@@ -2236,7 +2236,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending. Font collections are read, and damaged faces in them are skipped. Exports embed a subset of each used face and name the fonts left out. See desktop-ttc.spec.ts and desktop-local-fonts.spec.ts."
+      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending. Font collections are read, and damaged faces in them are skipped. Exports embed a subset of each used face and name the fonts left out. See desktop-ttc.spec.ts and desktop-local-fonts.spec.ts. Subsets also keep characters that browsers ask for by themselves, such as mirrored signs. font-subset-pixels.spec.ts compares subset and whole font. Damaged fonts are named as missing, and PDFs use installed fonts of any size."
     },
     {
       "id": "desktop.offline-and-mcp-bridge",
@@ -2319,7 +2319,7 @@
         "productTest": "apps/editor/e2e/selection-colors.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27. Opacity also applies to a color on part of a text."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27. Opacity also applies to a color on part of a text. Outlines hide with each color change and come back a moment later, also while the picker is open."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2335,7 +2335,7 @@
         "productTest": "apps/editor/e2e/oklch-colors.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Color fields accept pasted CSS declarations (packages/core/src/color.test.ts)."
     },
     {
       "id": "canvas.flip-and-rotate",
@@ -2634,7 +2634,7 @@
         "productTest": "apps/editor/e2e/shortcut-list.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27. The list can be dragged by its title. Enter closes it when the search is empty."
     },
     {
       "id": "canvas.context-menu",
@@ -2716,7 +2716,7 @@
         "productTest": "apps/editor/e2e/selection-size.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Exports and screenshots leave the label out. A full side-by-side comparison is pending. Partly compared with Paper on 2026-12-27."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Exports and screenshots leave the label out. A full side-by-side comparison is pending. Partly compared with Paper on 2026-12-27. The label hides together with the outlines."
     },
     {
       "id": "canvas.navigation-preferences",
