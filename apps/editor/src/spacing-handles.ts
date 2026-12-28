@@ -1,5 +1,6 @@
 import { Struct } from "effect";
 import type { Layer, Point } from "@draftroom/core";
+import { drawnFlow } from "./flow-insertion.ts";
 import { paddingBox, type Scene } from "./geometry.ts";
 
 /** Flex layout configuration supporting gap and padding canvas handles. */
@@ -196,10 +197,8 @@ export function spacingControls(
 
   const flowChildren: ChildRect[] = [];
 
-  for (const entry of scene.children.get(frame.id) ?? []) {
+  for (const entry of drawnFlow(scene.children.get(frame.id) ?? [])) {
     const child = scene.byId.get(entry.id) ?? entry;
-
-    if (child.hidden || child.pins != null) continue;
     flowChildren.push({
       x: child.x - scroll.x,
       y: child.y - scroll.y,

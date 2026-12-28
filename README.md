@@ -143,7 +143,7 @@ In **Underline**, set thickness, offset, color, opacity and line style. Hide or 
 
 Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
 
-**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Margins, flex sizing, `order`, `z-index` and size limits from pasted HTML or an agent are here too, and the canvas follows them. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 

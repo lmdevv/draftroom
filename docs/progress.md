@@ -862,6 +862,16 @@ Known gaps: Command+L was not tried on a Mac, and a comparison with Paper is pen
 
 Tests: [panel sizes](../apps/editor/e2e/panel-resize.spec.ts), [the dashboard](../apps/editor/e2e/dashboard-recents-folders.spec.ts), [themes](../apps/editor/e2e/theme-copy.spec.ts), [links](../apps/editor/e2e/desktop-copy-link.spec.ts), [combined PDF](../apps/editor/e2e/combined-pdf.spec.ts), [artwork](../apps/editor/e2e/live-artwork.spec.ts), [shaders](../apps/editor/e2e/shader-panels.spec.ts) and [sizes](../apps/editor/e2e/selection-size.spec.ts).
 
+## Placement styles
+
+Margins, flex sizing, order, z-index, size limits, aspect ratio and translations from HTML and agents are kept as extra CSS and listed under **Other styles**. The position of a free layer includes its margins and translation. These styles leave with a layer that is dragged out of a stack, and move to a frame that is wrapped around it. The sizing menu shows Fill or Flex when flex sizing decides the size. In a shared room they need room version 5.
+
+Older files with em or rem in `clip-path` or `mask-size` now look the same on the canvas as in their exports, and a layer with an aspect ratio and Fit follows its ratio. The saved data does not change.
+
+Known gaps: Fill can go below its content, and `align-items: stretch` is not passed on to imported children without a size. A shrinking stack with padding can be a few pixels off. A frame around a turned layer takes more room than the layer did.
+
+Tests: [layout](../apps/editor/e2e/item-styles-random.spec.ts), [commands](../apps/editor/e2e/item-styles-commands.spec.ts), [editing](../apps/editor/e2e/item-styles-editing.spec.ts) and [exports](../apps/editor/e2e/item-styles-export.spec.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

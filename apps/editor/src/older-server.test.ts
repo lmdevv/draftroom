@@ -402,6 +402,11 @@ describe("a room on an older server", () => {
       set: { field: "contentSlot", value: "children" },
       warning: /older version.*component slots/i,
     },
+    {
+      name: "a margin",
+      set: { field: "otherStyles", value: { "margin-left": "12px" } },
+      warning: /older version.*placement styles/i,
+    },
   ])("holds back $name without sending it, and says so", async ({ set, warning }) => {
     const { client, start, edit } = openSession();
     await start();

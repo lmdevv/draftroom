@@ -1,3 +1,4 @@
+import { itemOrder } from "./item-styles.ts";
 import { editableRoots, type Layer, type LayerId, type Sheet } from "./model.ts";
 
 /** Relative to the sibling paint order, from back (first) to front (last). */
@@ -47,15 +48,24 @@ function flows(layer: Layer) {
   return !layer.hidden && layer.pins == null;
 }
 
-/** Reorder the siblings that flow. Hidden and absolute ones keep their places. */
+/**
+ * Reorder the siblings that flow. Hidden and absolute ones keep their places. CSS `order` comes
+ * before the place in the list, so a layer moves only among the siblings with the same one.
+ */
 function reorderFlow(
   siblings: readonly Layer[],
   selected: ReadonlySet<LayerId>,
   direction: LayerOrder,
 ) {
-  const next = reorderSiblings(siblings.filter(flows), selected, direction).values();
+  const runs = Map.groupBy(siblings.filter(flows), itemOrder);
 
-  return siblings.map((layer) => (flows(layer) ? (next.next().value ?? layer) : layer));
+  const next = new Map(
+    Array.from(runs, ([order, run]) => [order, reorderSiblings(run, selected, direction).values()]),
+  );
+
+  return siblings.map((layer) =>
+    flows(layer) ? (next.get(itemOrder(layer))?.next().value ?? layer) : layer,
+  );
 }
 
 /** Reorder editable branches in each parent, keeping descendants together and every parent first. */

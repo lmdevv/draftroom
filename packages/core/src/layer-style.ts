@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import { borderInsets, borderStyle, paintedBorder } from "./borders.ts";
 import { radiusStyle } from "./corners.ts";
 import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
@@ -7,17 +7,48 @@ import { boxShadowCss, layerFilterCss } from "./shadows.ts";
 import { textWrapCss, verticalAlignCss } from "./text-layout.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
+import {
+  hasFlexItemSizing,
+  itemOrder,
+  layerItemStyles,
+  mergeLayerTransformCss,
+  parseAspectRatioValue,
+  parseItemPlacementStyles,
+  ratioSides,
+  type ItemPlacementStyles,
+} from "./item-styles.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
 import { activeOtherStyles } from "./other-styles.ts";
+import { freePlacement } from "./css-translate.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
 import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
 import type { ShaderFill } from "./shaders.ts";
-import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
+
+/** The `z-index` of a layer. An absolute layer in a flow lies above its siblings by default. */
+export function stackLevel(layer: Layer, parent: Layer | undefined): number | "auto" | undefined {
+  const { zIndex } = layerItemStyles(layer);
+
+  return zIndex ?? (layer.pins != null && axis(parent) !== undefined ? 1 : undefined);
+}
+
+/** Children from back to front, as the canvas paints them. Every layer there stacks by itself. */
+export function paintOrder(parent: Layer, children: readonly Layer[]): readonly Layer[] {
+  const level = (layer: Layer) => {
+    const value = stackLevel(layer, parent);
+
+    return value === undefined || value === "auto" ? 0 : value;
+  };
+
+  // CSS `order` counts only in the flow.
+  const order = (layer: Layer) => (flowAxis(parent, layer) === undefined ? 0 : itemOrder(layer));
+
+  return children.toSorted((a, b) => level(a) - level(b) || order(a) - order(b));
+}
 
 /** Returns the flow axis for direct children, or undefined for free positioning. */
 export function axis(frame: Layer | undefined): "row" | "column" | undefined {
@@ -55,12 +86,58 @@ function scalePinCss(percent: number, roundRelative: boolean): string {
   return roundRelative ? "round(" + formatted + ", 0.5px)" : formatted;
 }
 
+/** Border and padding of a stack. CSS never makes a box smaller than these. */
+function edgeSpace(layer: Layer): Pick<Layer, "width" | "height"> {
+  const { layout } = layer;
+
+  if (layout === undefined || axis(layer) === undefined) return { width: 0, height: 0 };
+  const border = borderInsets(layer.border);
+  const { right, bottom, left } = layout.paddingSides ?? {};
+  const top = layout.padding;
+
+  return {
+    width: border.left + border.right + (left ?? top) + (right ?? top),
+    height: border.top + border.bottom + top + (bottom ?? top),
+  };
+}
+
+const cssLength = /^(?:[-+.\d]|(?:calc|min|max|clamp)\()/i;
+
+const atLeast = (value: string | undefined, space: number) =>
+  value === undefined || space === 0 || !cssLength.test(value)
+    ? value
+    : `max(${value}, ${String(space)}px)`;
+
+/**
+ * Placement styles for the outer box of a stack whose padding is on a box of its own inside.
+ * There the padding no longer keeps limits and `flex-basis` from making the layer too small.
+ */
+export function paddedItemStyles(
+  layer: Layer,
+  parent: Layer | undefined,
+  item: ItemPlacementStyles,
+): ItemPlacementStyles {
+  const { width, height } = edgeSpace(layer);
+
+  if (width === 0 && height === 0) return item;
+
+  return {
+    ...item,
+    flexBasis: atLeast(item.flexBasis, flowAxis(parent, layer) === "column" ? height : width),
+    minWidth: atLeast(item.minWidth, width),
+    maxWidth: atLeast(item.maxWidth, width),
+    minHeight: atLeast(item.minHeight, height),
+    maxHeight: atLeast(item.maxHeight, height),
+  };
+}
+
 /** Flex growth is meaningful only along the parent's main axis. */
 function sizeStyle(
   layer: Layer,
   parent: Layer | undefined,
   hollow: boolean,
   roundRelative: boolean,
+  item: ItemPlacementStyles,
 ) {
   const flow = flowAxis(parent, layer);
   const intrinsic = layer.kind === "Text" || (axis(layer) !== undefined && !hollow);
@@ -74,31 +151,53 @@ function sizeStyle(
   const grow = flow === "row" ? fillX : flow === "column" && fillY;
   const stretch = flow === "row" ? fillY : flow === "column" && fillX;
   const fillSize = flow === undefined ? "100%" : "auto";
+  const flexManaged = !grid && hasFlexItemSizing(item);
+
+  const { width: autoWidth, height: autoHeight } = ratioSides(layer, item);
+  const open = layer.kind !== "Frame" || layer.overflow === "visible";
+
+  // Flex sizing stops at the content, as in CSS. Everything else may go down to one pixel.
+  const content =
+    flexManaged &&
+    open &&
+    (layer.kind === "Text" ||
+      axis(layer) !== undefined ||
+      parseAspectRatioValue(item.aspectRatio) !== undefined);
 
   return {
-    flex: grid ? undefined : grow ? "1 1 0px" : "none",
+    flex: grid
+      ? undefined
+      : flexManaged
+        ? `${String(item.flexGrow ?? (grow ? 1 : 0))} ${String(item.flexShrink ?? 1)} ${item.flexBasis ?? "auto"}`
+        : grow
+          ? "1 1 0px"
+          : "none",
     gridColumn: grid ? layer.gridCell?.column : undefined,
     gridRow: grid ? layer.gridCell?.row : undefined,
-    justifySelf: grid && fillX ? "stretch" : undefined,
-    alignSelf: (grid ? fillY : stretch) ? "stretch" : undefined,
+    justifySelf: grid && fillX ? "stretch" : item.justifySelf,
+    alignSelf: (grid ? fillY : stretch) ? "stretch" : item.alignSelf,
     width: fillX
       ? fillSize
       : relX !== undefined
         ? relativeDimensionCss(relX, roundRelative)
         : intrinsic && width?.mode === "hug"
           ? "max-content"
-          : layer.width,
+          : autoWidth
+            ? "auto"
+            : layer.width,
     height: fillY
       ? fillSize
       : relY !== undefined
         ? relativeDimensionCss(relY, roundRelative)
         : intrinsic && height?.mode === "hug"
           ? "max-content"
-          : layer.height,
-    minWidth: width?.min ?? 1,
-    minHeight: height?.min ?? 1,
-    maxWidth: width?.max ?? undefined,
-    maxHeight: height?.max ?? undefined,
+          : autoHeight
+            ? "auto"
+            : layer.height,
+    minWidth: width?.min ?? item.minWidth ?? (content && flow === "row" ? "auto" : 1),
+    minHeight: height?.min ?? item.minHeight ?? (content && flow === "column" ? "auto" : 1),
+    maxWidth: width?.max ?? item.maxWidth,
+    maxHeight: height?.max ?? item.maxHeight,
   };
 }
 
@@ -133,6 +232,8 @@ type LayerStyleOptions = {
   readonly roundRelative?: boolean;
 };
 
+const noShift = { x: 0, y: 0 };
+
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(
   node: Layer,
@@ -156,25 +257,48 @@ export function layerStyle(
       ? stretchShares(node, "vertical", inner.height)
       : undefined;
 
-  const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);
+  const { styles: active, shift } = free
+    ? freePlacement(node, parent, options.canvas === true ? "canvas" : "code")
+    : { styles: activeOtherStyles(node.otherStyles, node.otherStylesDisabled), shift: noShift };
+
+  const item = parseItemPlacementStyles(active);
+
+  const sized = sizeStyle(
+    node,
+    parent,
+    options.hollow === true,
+    roundRelative,
+    paddedItemStyles(node, parent, item),
+  );
+
+  const otherCss = Struct.omit(otherStyleCssProperties(active, options.canvas === true), [
+    "flexGrow",
+    "flexShrink",
+    "flexBasis",
+  ]);
 
   const placement = {
-    ...otherStyleCssProperties(
-      activeOtherStyles(node.otherStyles, node.otherStylesDisabled),
-      options.canvas === true,
-    ),
+    ...otherCss,
     position: free ? ("absolute" as const) : ("relative" as const),
     ...sized,
     width: scaleX !== undefined ? undefined : sized.width,
     height: scaleY !== undefined ? undefined : sized.height,
-    zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
+    zIndex: stackLevel(node, parent),
     left:
-      scaleX !== undefined ? scalePinCss(scaleX.start, roundRelative) : free ? node.x : undefined,
+      scaleX !== undefined
+        ? scalePinCss(scaleX.start, roundRelative)
+        : free
+          ? node.x - shift.x
+          : undefined,
     right: scaleX !== undefined ? scalePinCss(scaleX.end, roundRelative) : undefined,
     top:
-      scaleY !== undefined ? scalePinCss(scaleY.start, roundRelative) : free ? node.y : undefined,
+      scaleY !== undefined
+        ? scalePinCss(scaleY.start, roundRelative)
+        : free
+          ? node.y - shift.y
+          : undefined,
     bottom: scaleY !== undefined ? scalePinCss(scaleY.end, roundRelative) : undefined,
-    transform: layerTransformCss(node),
+    transform: mergeLayerTransformCss(node, item.transform),
     opacity: node.opacity,
     filter: layerFilterCss(node),
     backdropFilter: backdrop,
@@ -222,6 +346,21 @@ export function layerStyle(
     borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),
     backgroundColor: text ? undefined : solid,
   };
+}
+
+/**
+ * The `perspective` of a frame for the box around its children, where another box carries the
+ * border. CSS shows depth only to direct children, and the middle of both boxes can differ.
+ */
+export function contentPerspective(node: Layer) {
+  const { perspective } = layerItemStyles(node);
+
+  if (perspective === undefined || perspective.toLowerCase() === "none") return undefined;
+  const { top, right, bottom, left } = borderInsets(node.border);
+  const x = String((right - left) / 2) + "px";
+  const y = String((bottom - top) / 2) + "px";
+
+  return { perspective, perspectiveOrigin: `calc(50% + ${x}) calc(50% + ${y})` };
 }
 
 /** Inner layout shared by live frames and exported containers. */

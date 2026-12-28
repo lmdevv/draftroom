@@ -350,10 +350,76 @@ const reverseKeywords: ReadonlyMap<string, readonly (readonly [string, string])[
   ["flex-col", [["flex-direction", "column"]]],
   ["flex-wrap", [["flex-wrap", "wrap"]]],
   ["flex-1", [["flex", "1 1 0%"]]],
+  ["flex-auto", [["flex", "1 1 auto"]]],
+  ["flex-initial", [["flex", "0 1 auto"]]],
   ["flex-none", [["flex", "none"]]],
+  ["grow", [["flex-grow", "1"]]],
+  ["grow-0", [["flex-grow", "0"]]],
+  ["shrink", [["flex-shrink", "1"]]],
   ["shrink-0", [["flex-shrink", "0"]]],
+  ["basis-auto", [["flex-basis", "auto"]]],
+  ["basis-full", [["flex-basis", "100%"]]],
+  ["self-auto", [["align-self", "auto"]]],
+  ["self-start", [["align-self", "flex-start"]]],
+  ["self-end", [["align-self", "flex-end"]]],
+  ["self-center", [["align-self", "center"]]],
   ["self-stretch", [["align-self", "stretch"]]],
+  ["self-baseline", [["align-self", "baseline"]]],
+  ["self-baseline-last", [["align-self", "last baseline"]]],
+  ["justify-self-auto", [["justify-self", "auto"]]],
+  ["justify-self-start", [["justify-self", "start"]]],
+  ["justify-self-end", [["justify-self", "end"]]],
+  ["justify-self-center", [["justify-self", "center"]]],
   ["justify-self-stretch", [["justify-self", "stretch"]]],
+  ["order-first", [["order", "-9999"]]],
+  ["order-last", [["order", "9999"]]],
+  ["order-none", [["order", "0"]]],
+  ["z-auto", [["z-index", "auto"]]],
+  ["isolate", [["isolation", "isolate"]]],
+  ["isolation-auto", [["isolation", "auto"]]],
+  ["aspect-auto", [["aspect-ratio", "auto"]]],
+  ["aspect-square", [["aspect-ratio", "1 / 1"]]],
+  ["aspect-video", [["aspect-ratio", "16 / 9"]]],
+  ["translate-none", [["translate", "none"]]],
+  ["perspective-none", [["perspective", "none"]]],
+  ["min-w-full", [["min-width", "100%"]]],
+  ["min-w-min", [["min-width", "min-content"]]],
+  ["min-w-max", [["min-width", "max-content"]]],
+  ["min-w-fit", [["min-width", "fit-content"]]],
+  ["min-h-full", [["min-height", "100%"]]],
+  ["min-h-min", [["min-height", "min-content"]]],
+  ["min-h-max", [["min-height", "max-content"]]],
+  ["min-h-fit", [["min-height", "fit-content"]]],
+  ["max-w-none", [["max-width", "none"]]],
+  ["max-w-full", [["max-width", "100%"]]],
+  ["max-w-min", [["max-width", "min-content"]]],
+  ["max-w-max", [["max-width", "max-content"]]],
+  ["max-w-fit", [["max-width", "fit-content"]]],
+  ["max-h-none", [["max-height", "none"]]],
+  ["max-h-min", [["max-height", "min-content"]]],
+  ["max-h-max", [["max-height", "max-content"]]],
+  ["max-h-fit", [["max-height", "fit-content"]]],
+  ["m-auto", [["margin", "auto"]]],
+  [
+    "mx-auto",
+    [
+      ["margin-left", "auto"],
+      ["margin-right", "auto"],
+    ],
+  ],
+  [
+    "my-auto",
+    [
+      ["margin-top", "auto"],
+      ["margin-bottom", "auto"],
+    ],
+  ],
+  ["mt-auto", [["margin-top", "auto"]]],
+  ["mr-auto", [["margin-right", "auto"]]],
+  ["mb-auto", [["margin-bottom", "auto"]]],
+  ["ml-auto", [["margin-left", "auto"]]],
+  ["ms-auto", [["margin-inline-start", "auto"]]],
+  ["me-auto", [["margin-inline-end", "auto"]]],
   ["items-start", [["align-items", "start"]]],
   ["items-center", [["align-items", "center"]]],
   ["items-end", [["align-items", "end"]]],
@@ -530,10 +596,20 @@ const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["min-h", ["min-height"]],
   ["max-w", ["max-width"]],
   ["max-h", ["max-height"]],
+  ["basis", ["flex-basis"]],
   ["left", ["left"]],
   ["top", ["top"]],
   ["right", ["right"]],
   ["bottom", ["bottom"]],
+  ["m", ["margin-top", "margin-right", "margin-bottom", "margin-left"]],
+  ["mx", ["margin-left", "margin-right"]],
+  ["my", ["margin-top", "margin-bottom"]],
+  ["mt", ["margin-top"]],
+  ["mr", ["margin-right"]],
+  ["mb", ["margin-bottom"]],
+  ["ml", ["margin-left"]],
+  ["ms", ["margin-inline-start"]],
+  ["me", ["margin-inline-end"]],
   ["p", ["padding-top", "padding-right", "padding-bottom", "padding-left"]],
   ["px", ["padding-left", "padding-right"]],
   ["py", ["padding-top", "padding-bottom"]],
@@ -555,6 +631,7 @@ const fractionPrefixes: ReadonlySet<string> = new Set([
   "min-h",
   "max-w",
   "max-h",
+  "basis",
   "left",
   "top",
   "right",
@@ -731,6 +808,20 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
       ),
   ],
   ["z-", (value) => single("z-index", wholeNumber.test(value) ? value : arbitrary(value))],
+  ["-z-", (value) => single("z-index", wholeNumber.test(value) ? "-" + value : arbitrary(value))],
+  ["order-", (value) => single("order", wholeNumber.test(value) ? value : arbitrary(value))],
+  ["-order-", (value) => single("order", wholeNumber.test(value) ? "-" + value : arbitrary(value))],
+  [
+    "grow-",
+    (value) => single("flex-grow", /^\d+(?:\.\d+)?$/.test(value) ? value : arbitrary(value)),
+  ],
+  [
+    "shrink-",
+    (value) => single("flex-shrink", /^\d+(?:\.\d+)?$/.test(value) ? value : arbitrary(value)),
+  ],
+  ["flex-", (value) => single("flex", arbitrary(value))],
+  ["aspect-", (value) => single("aspect-ratio", arbitrary(value))],
+  ["perspective-", (value) => single("perspective", arbitrary(value))],
   [
     "line-clamp-",
     (value) => {
@@ -836,6 +927,21 @@ function applyClass(target: Map<string, string>, token: string): boolean {
   // A leading minus belongs to the length: `-left-4`.
   const negative = token.startsWith("-");
   const bare = negative ? token.slice(1) : token;
+
+  if (bare.startsWith("translate-x-") || bare.startsWith("translate-y-")) {
+    const isX = bare.startsWith("translate-x-");
+    const raw = bare.slice("translate-x-".length);
+    const length = parseSpacingToken(raw, negative) ?? parseFraction(raw, negative);
+
+    if (length !== undefined) {
+      const existing = target.get("translate")?.trim().split(/\s+/) ?? [];
+      const curX = existing[0] !== undefined && existing[0] !== "none" ? existing[0] : "0px";
+      const curY = existing[1] ?? "0px";
+      target.set("translate", isX ? length + " " + curY : curX + " " + length);
+
+      return true;
+    }
+  }
 
   for (const [prefix, properties] of spacingProps) {
     if (!bare.startsWith(prefix + "-")) continue;

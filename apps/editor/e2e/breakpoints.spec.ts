@@ -1,6 +1,13 @@
 import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { BreakpointId, LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
+import {
+  BreakpointId,
+  LayerId,
+  newLayer,
+  type Layer,
+  type OtherStyles,
+  type Sheet,
+} from "@draftroom/core";
 
 const landing: Layer = {
   ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 520 }),
@@ -413,6 +420,93 @@ test("exported CSS and standalone HTML emit responsive media rules and exclude c
     const mA = await box(exportedCardA);
     const mB = await box(exportedCardB);
     expect(mB.y).toBeGreaterThan(mA.y + mA.height - 2);
+  } finally {
+    await offline.close();
+  }
+});
+
+/** Extra placement styles on free layers with pins, on stack items and on grid items. */
+const placed = new Map<string, OtherStyles>([
+  [cardA.id, { "margin-left": "5%", "flex-grow": "1" }],
+  [cardB.id, { "margin-top": "12px", translate: "8px 4px", order: "-1" }],
+  [gridA.id, { "margin-left": "10px", "align-self": "end" }],
+  [cornerBadge.id, { "margin-left": "-10%", translate: "50% 6px" }],
+  [footerBar.id, { "margin-top": "14px", "margin-left": "9px" }],
+]);
+
+const placedSheet: Sheet = {
+  ...configuredSheet,
+  layers: configuredSheet.layers.map((item) => {
+    const otherStyles = placed.get(item.id);
+
+    return otherStyles === undefined ? item : Object.assign({}, item, { otherStyles });
+  }),
+};
+
+test("placement styles are drawn in the same place in the preview and the exported page", async ({
+  page,
+  browser,
+}, info) => {
+  await openSheet(page, placedSheet);
+  await page.getByRole("button", { name: "Landing", exact: true }).click();
+  await page.getByRole("button", { name: "Side-by-side preview" }).click();
+  await expect(page.locator("[data-breakpoint-preview]")).toHaveCount(3);
+
+  const names = placedSheet.layers.map(({ name }) => name);
+
+  /** Boxes from the corner of the artboard, without the zoom of the canvas. */
+  const boxes = (scope: Locator, attribute: string, width: number) =>
+    scope.evaluate(
+      (root, wanted) => {
+        const find = (name: string) => {
+          const element = root.querySelector(`[${wanted.attribute}="${name}"]`);
+
+          if (element === null) throw new Error("Missing layer " + name);
+
+          return element.getBoundingClientRect();
+        };
+
+        const from = find("Landing");
+        const zoom = from.width / wanted.width;
+
+        return wanted.names.map((name) => {
+          const { left, top, width: wide, height } = find(name);
+
+          return [left - from.left, top - from.top, wide, height].map((side) => side / zoom);
+        });
+      },
+      { attribute, width, names },
+    );
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const outputPath = info.outputPath("placed.html");
+  await (await download).saveAs(outputPath);
+  const offline = await browser.newPage({ offline: true, javaScriptEnabled: false });
+
+  const compare = async (id: string, width: number) => {
+    await offline.setViewportSize({ width, height: 900 });
+    const preview = page.locator(`[data-breakpoint-preview="${id}"]`);
+    const want = await boxes(preview, "data-preview-name", width);
+
+    await expect
+      .poll(async () => {
+        const got = await boxes(offline.locator("body"), "layer-name", width);
+
+        return names.filter(
+          (_, at) =>
+            want[at]?.every((side, index) => Math.abs(side - (got[at]?.[index] ?? NaN)) <= 0.5) !==
+            true,
+        );
+      })
+      .toEqual([]);
+  };
+
+  try {
+    await offline.goto(pathToFileURL(outputPath).href);
+    await compare("desktop", 1280);
+    await compare("tablet", 768);
+    await compare("mobile", 375);
   } finally {
     await offline.close();
   }

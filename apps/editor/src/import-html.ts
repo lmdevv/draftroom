@@ -9,7 +9,7 @@ import {
   referenceSelector,
   variablesAttribute,
 } from "./html-tags.ts";
-import { pixels } from "./css-pixels.ts";
+import { mergeBlockMargins, type BlockParent } from "./block-margins.ts";
 import { resolveVariables } from "./css-variables.ts";
 import { arrangeDrawings } from "./import-inline-drawings.ts";
 import { importWrappedImage } from "./import-code-fills.ts";
@@ -41,7 +41,9 @@ import {
   type TextRun,
   GridDefinition,
   GridPlacement,
+  automaticLineHeight,
   automaticLineHeightCss,
+  axis,
   blendModes,
   borderInsets,
   colorSpaceOf,
@@ -52,12 +54,25 @@ import {
   indexBranches,
   instanceContentSlots,
   newLayer,
+  OtherStyles,
   parentContentBox,
+  hasSizingOtherStyle,
+  marginProperties,
+  parseAspectRatioValue,
   parseFilterCss,
-  parseLayerTransformCss,
   relativeSizing,
   sharedPins,
   sizingWithMode,
+  addTranslateCss,
+  placeFree,
+  layerItemStyles,
+  omitOtherStyles,
+  placingProperties,
+  pixels,
+  resolveCssPixels,
+  settleCssLengths,
+  splitTransformCss,
+  type CssLengthContext,
   stretchSpan,
   transformOriginShift,
   variantValue,
@@ -65,7 +80,6 @@ import {
   type DesignFile,
   type Layer,
   type LayerId,
-  type OtherStyles,
   type Patch,
   type Point,
   type RowAlign,
@@ -86,6 +100,7 @@ import {
   type ResolvedRemoteImage,
 } from "./import-remote-images.ts";
 import { parseRadius } from "./corners.ts";
+import { measureSheet } from "./measure-sheet.tsx";
 import { importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
@@ -94,6 +109,31 @@ class HtmlImportError extends Schema.TaggedError<
 >()("HtmlImportError", { reason: Schema.String }) {}
 
 type Layout = NonNullable<Layer["layout"]>;
+
+/** These only do something on the children of a flex or grid container. */
+const flexItemStyles = [
+  "align-self",
+  "justify-self",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "order",
+];
+
+/** Whether the element starts on a line of its own, so that its margins can meet others. */
+function isBlockLevel(element: HTMLElement | SVGSVGElement): boolean {
+  const { display } = element.style;
+
+  if (display !== "") return !display.startsWith("inline") && display !== "contents";
+
+  return (
+    element instanceof HTMLElement &&
+    !inline.has(element.tagName) &&
+    !replacedTags.has(element.tagName)
+  );
+}
+
+const replacedTags = new Set(["BUTTON", "IMG", "INPUT", "SELECT", "TEXTAREA"]);
 
 type Sizing = NonNullable<Layer["widthSizing"]>;
 
@@ -217,43 +257,29 @@ function paddingOf(style: CSSStyleDeclaration) {
   };
 }
 
-function parsePaddingSides(style: CSSStyleDeclaration) {
+function parsePaddingSides(style: CSSStyleDeclaration, ctx: CssLengthContext) {
   const raw = paddingOf(style);
-  const top = pixels(raw.top) ?? 0;
-  const right = pixels(raw.right) ?? 0;
-  const bottom = pixels(raw.bottom) ?? 0;
-  const left = pixels(raw.left) ?? 0;
+  const top = Math.max(0, resolveCssPixels(raw.top, ctx) ?? 0);
+  const right = Math.max(0, resolveCssPixels(raw.right, ctx) ?? 0);
+  const bottom = Math.max(0, resolveCssPixels(raw.bottom, ctx) ?? 0);
+  const left = Math.max(0, resolveCssPixels(raw.left, ctx) ?? 0);
 
   if (top === right && right === bottom && bottom === left) return { padding: top };
 
   return { padding: top, paddingSides: { right, bottom, left } };
 }
 
-function hasInvalidPadding(style: CSSStyleDeclaration): boolean {
+function hasInvalidPadding(style: CSSStyleDeclaration, ctx: CssLengthContext): boolean {
   for (const side of Object.values(paddingOf(style))) {
-    if (side !== "" && side !== "0px" && side !== "0" && pixels(side) === undefined) return true;
+    if (side !== "" && side !== "0px" && side !== "0" && resolveCssPixels(side, ctx) === undefined)
+      return true;
   }
 
   return false;
 }
 
-function hasPadding(style: CSSStyleDeclaration): boolean {
-  return Object.values(paddingOf(style)).some((side) => (pixels(side) ?? 0) !== 0);
-}
-
-function parseTranslateCss(raw: string): { readonly x: number; readonly y: number } | undefined {
-  const trimmed = raw.trim();
-
-  if (trimmed === "" || trimmed.toLowerCase() === "none") return { x: 0, y: 0 };
-  const parts = trimmed.split(/\s+/);
-
-  if (parts.length === 0 || parts.length > 2) return undefined;
-  const x = parts[0] === "0" ? 0 : pixels(parts[0] ?? "");
-  const y = parts[1] === undefined ? 0 : parts[1] === "0" ? 0 : pixels(parts[1]);
-
-  if (x === undefined || y === undefined) return undefined;
-
-  return { x, y };
+function hasPadding(style: CSSStyleDeclaration, ctx: CssLengthContext): boolean {
+  return Object.values(paddingOf(style)).some((side) => (resolveCssPixels(side, ctx) ?? 0) !== 0);
 }
 
 function combinedTransformCss(element: HTMLElement): string {
@@ -295,6 +321,7 @@ function layoutOf(
   element: HTMLElement,
   children: readonly (HTMLElement | SVGSVGElement)[],
   code: boolean,
+  ctx: CssLengthContext,
 ): Layout {
   const { style } = element;
   const flex = style.display === "flex" || style.display === "inline-flex";
@@ -303,9 +330,9 @@ function layoutOf(
     (code || children.length > 0) && children.every((child) => child.style.position === "absolute");
 
   const column = flex ? style.flexDirection === "column" : !positioned;
-  const rowGap = pixels(style.rowGap) ?? 0;
-  const columnGap = pixels(style.columnGap) ?? 0;
-  const paddingProps = parsePaddingSides(style);
+  const rowGap = Math.max(0, resolveCssPixels(style.rowGap, ctx) ?? 0);
+  const columnGap = Math.max(0, resolveCssPixels(style.columnGap, ctx) ?? 0);
+  const paddingProps = parsePaddingSides(style, ctx);
   const alignItems = inlineStyleValue(element, "align-items");
 
   const justify =
@@ -373,52 +400,140 @@ type SizeContext = {
   readonly intrinsic: boolean;
   /** `align-items` of the grid in copied code, where an item says exactly how it sits. */
   readonly gridAlign: string | undefined;
+  /** Length resolution context for non-px authored sizes. */
+  readonly lengthCtx: CssLengthContext;
+  /** Whether the parent lays out CSS blocks, where the styles of flex items do nothing. */
+  readonly inBlock: boolean;
+  /** Whether the element keeps a ratio between its sides. */
+  readonly hasRatio: boolean;
 };
 
+/** Whether the element uses Draftroom's canonical `flex: 1` (`1 1 0%` / `1 1 0px`) shorthand. */
+function isStandardFlexFill(style: CSSStyleDeclaration): boolean {
+  const grow = style.flexGrow.trim();
+  const shrink = style.flexShrink.trim();
+  const basis = style.flexBasis.trim();
+
+  return (
+    grow === "1" &&
+    (shrink === "1" || shrink === "") &&
+    (basis === "0%" || basis === "0px" || basis === "0")
+  );
+}
+
 /** An item without its own size fills a grid cell only where CSS stretches it. */
-function fillsCell(style: CSSStyleDeclaration, horizontal: boolean, gridAlign: string | undefined) {
-  if (gridAlign === undefined) return true;
+function fillsCell(
+  style: CSSStyleDeclaration,
+  horizontal: boolean,
+  gridAlign: string | undefined = "",
+) {
   const own = horizontal ? style.justifySelf : style.alignSelf;
   const inherited = horizontal ? "" : gridAlign;
 
   return ["", "normal", "stretch"].includes(own === "" || own === "auto" ? inherited : own);
 }
 
+/**
+ * A grid cell stretches the width of a box with a ratio when neither side has a size. Otherwise only
+ * an explicit `stretch` does, and the ratio gives the other side.
+ */
+function ratioFillsCell(element: HTMLElement, horizontal: boolean): boolean {
+  const { style } = element;
+  const own = style.alignSelf === "" || style.alignSelf === "auto";
+  const inherited = own ? element.parentElement?.style.alignItems : style.alignSelf;
+  const stretchY = inherited === "stretch";
+
+  if (!horizontal) return stretchY;
+
+  return (
+    style.justifySelf === "stretch" ||
+    (!stretchY &&
+      ["", "auto", "normal"].includes(style.justifySelf) &&
+      (style.height === "" || style.height === "auto"))
+  );
+}
+
+interface SizingResult {
+  readonly sizing: Sizing;
+  readonly usedStandardFlexFill: boolean;
+  readonly usedAlignSelfStretch: boolean;
+  readonly usedJustifySelfStretch: boolean;
+}
+
 function sizing(
-  { style }: HTMLElement,
-  axis: "width" | "height",
-  { parent, percent, intrinsic, gridAlign }: SizeContext,
-): Sizing {
-  const horizontal = axis === "width";
+  element: HTMLElement,
+  side: "width" | "height",
+  { parent, percent, intrinsic, gridAlign, lengthCtx, inBlock, hasRatio }: SizeContext,
+): SizingResult {
+  const { style } = element;
+  const horizontal = side === "width";
   const along = parent?.direction === (horizontal ? "row" : "column");
+  const unauthoredAxis = style[side] === "" || style[side] === "auto";
+  const standardFlex = along && !inBlock && isStandardFlexFill(style);
+
+  const usedAlignSelfStretch =
+    parent !== undefined &&
+    !inBlock &&
+    style.position !== "absolute" &&
+    ((parent.direction === "grid" &&
+      !horizontal &&
+      unauthoredAxis &&
+      style.alignSelf === "stretch") ||
+      (parent.direction !== "grid" &&
+        parent.direction !== "free" &&
+        !along &&
+        unauthoredAxis &&
+        style.alignSelf === "stretch"));
+
+  const usedJustifySelfStretch =
+    parent !== undefined &&
+    style.position !== "absolute" &&
+    parent.direction === "grid" &&
+    horizontal &&
+    unauthoredAxis &&
+    style.justifySelf === "stretch";
 
   const flowFill =
     parent !== undefined &&
+    !inBlock &&
     style.position !== "absolute" &&
     (parent.direction === "grid"
-      ? (style[axis] === "" || style[axis] === "auto") && fillsCell(style, horizontal, gridAlign)
+      ? unauthoredAxis &&
+        (hasRatio ? ratioFillsCell(element, horizontal) : fillsCell(style, horizontal, gridAlign))
       : along
-        ? Number(style.flexGrow) > 0
-        : style.alignSelf === "stretch");
+        ? standardFlex || (Number(style.flexGrow) > 0 && unauthoredAxis)
+        : usedAlignSelfStretch);
 
-  const min = pixels(horizontal ? style.minWidth : style.minHeight);
-  const max = pixels(horizontal ? style.maxWidth : style.maxHeight);
+  const min = resolveCssPixels(horizontal ? style.minWidth : style.minHeight, lengthCtx);
+  const max = resolveCssPixels(horizontal ? style.maxWidth : style.maxHeight, lengthCtx);
   const minVal = min !== undefined && min > 0 ? min : null;
   const maxVal = max !== undefined && max > 0 ? max : null;
 
-  if (flowFill) return { mode: "fill", min: minVal, max: maxVal };
+  const meta = {
+    usedStandardFlexFill: flowFill && standardFlex,
+    usedAlignSelfStretch,
+    usedJustifySelfStretch,
+  };
+
+  if (flowFill) return { sizing: { mode: "fill", min: minVal, max: maxVal }, ...meta };
 
   if (percent !== undefined)
-    return relativeSizing(percent, { mode: "fixed", min: minVal, max: maxVal });
+    return {
+      sizing: relativeSizing(percent, { mode: "fixed", min: minVal, max: maxVal }),
+      ...meta,
+    };
 
   // CSS ignores a percentage of a parent that fits its content, and Fill draws the same there.
-  if (parent !== undefined && percentage(style[axis]) === 100)
-    return { mode: "fill", min: minVal, max: maxVal };
+  if (parent !== undefined && percentage(style[side]) === 100)
+    return { sizing: { mode: "fill", min: minVal, max: maxVal }, ...meta };
 
   return {
-    mode: intrinsic && pixels(style[axis]) === undefined ? "hug" : "fixed",
-    min: minVal,
-    max: maxVal,
+    sizing: {
+      mode: intrinsic && resolveCssPixels(style[side], lengthCtx) === undefined ? "hug" : "fixed",
+      min: minVal,
+      max: maxVal,
+    },
+    ...meta,
   };
 }
 
@@ -512,10 +627,16 @@ function origin(
   parent: Layer | undefined,
   width: number,
   height: number,
+  ctx: CssLengthContext = {},
 ) {
+  const inner = parent === undefined ? { width: 0, height: 0 } : parentContentBox(parent, false);
+
   return parent === undefined
     ? { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) }
-    : { x: pixels(style.left) ?? 0, y: pixels(style.top) ?? 0 };
+    : {
+        x: resolveCssPixels(style.left, { ...ctx, percentBasis: inner.width }) ?? 0,
+        y: resolveCssPixels(style.top, { ...ctx, percentBasis: inner.height }) ?? 0,
+      };
 }
 
 function htmlDimension(element: HTMLElement, attr: "width" | "height"): number | undefined {
@@ -750,10 +871,12 @@ function parse(
   const roots = childrenOf(template.content);
   const layers: Layer[] = [];
   const stacks = new Map<LayerId, ReadonlySet<LayerId>>();
+  const blockParents = new Map<LayerId, BlockParent>();
+  const unplaced = new Map<LayerId, UnplacedLayer>();
 
   const first = roots[0];
 
-  if (first === undefined) return { layers, skipped, failedImages, notes };
+  if (first === undefined) return { layers, skipped, failedImages, notes, unplaced };
   const root = roots.length === 1 ? first : template.content.ownerDocument.createElement("div");
 
   if (root !== first) root.append(...roots);
@@ -1192,8 +1315,61 @@ function parse(
       type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
     const shadows = importShadows(style, current);
-    const width = pixels(style.width) ?? givenSize(element, "width");
-    const height = pixels(style.height) ?? givenSize(element, "height");
+
+    const lineHeightPx =
+      type.typography.lineHeight === "auto"
+        ? automaticLineHeight(type.fontSize)
+        : type.typography.lineHeight.endsWith("px")
+          ? Number.parseFloat(type.typography.lineHeight)
+          : type.typography.lineHeight.endsWith("%")
+            ? (Number.parseFloat(type.typography.lineHeight) / 100) * type.fontSize
+            : Number.parseFloat(type.typography.lineHeight) * type.fontSize;
+
+    const lengthCtx: CssLengthContext = {
+      fontSize: type.fontSize,
+      rootFontSize: 16,
+      lineHeight: Number.isFinite(lineHeightPx) ? lineHeightPx : type.fontSize * 1.2,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    };
+
+    const inBlock = !code && (parent === undefined || blockParents.has(parent.id));
+
+    const parentBoxForCalc =
+      parent !== undefined
+        ? parentContentBox(
+            parent,
+            !positioned && parent.layout !== undefined && parent.layout.direction !== "free",
+          )
+        : undefined;
+
+    const rawWidthCss = inlineStyleValue(element, "width");
+    const rawHeightCss = inlineStyleValue(element, "height");
+
+    const widthVal =
+      percentage(rawWidthCss) !== undefined
+        ? undefined
+        : resolveCssPixels(rawWidthCss || style.width, {
+            ...lengthCtx,
+            ...(parentBoxForCalc !== undefined && { percentBasis: parentBoxForCalc.width }),
+          });
+
+    const heightVal =
+      percentage(rawHeightCss) !== undefined
+        ? undefined
+        : resolveCssPixels(rawHeightCss || style.height, {
+            ...lengthCtx,
+            ...(parentBoxForCalc !== undefined && { percentBasis: parentBoxForCalc.height }),
+          });
+
+    const width =
+      (widthVal !== undefined && widthVal > 0 ? widthVal : undefined) ??
+      givenSize(element, "width");
+
+    const height =
+      (heightVal !== undefined && heightVal > 0 ? heightVal : undefined) ??
+      givenSize(element, "height");
+
     const imported = importBorder(edge?.style ?? style, current);
 
     const borderForBox: Layer["border"] =
@@ -1249,7 +1425,7 @@ function parse(
             {
               overColor: colorBelow !== undefined,
               box: gradientBox,
-              padded: hasPadding(style),
+              padded: hasPadding(style, lengthCtx),
               loadImage: (url) => {
                 const resolved = images?.get(url);
 
@@ -1351,11 +1527,7 @@ function parse(
       : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
 
     const importedOutline = importOutline(style, current);
-    const importedOther = importOtherStyles(style, element.getAttribute("style"));
-
-    const otherStyles = code
-      ? withoutCanvasStyles(importedOther.otherStyles)
-      : importedOther.otherStyles;
+    const importedOther = importOtherStyles(style, element.getAttribute("style"), lengthCtx);
 
     const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
 
@@ -1380,7 +1552,10 @@ function parse(
     const labelled = (hint === "Text" && tagName === "P") || (code && style.fontFamily !== "");
 
     const plain =
-      flatten && paint === undefined && (outline === undefined || labelled) && !hasPadding(style);
+      flatten &&
+      paint === undefined &&
+      (outline === undefined || labelled) &&
+      !hasPadding(style, lengthCtx);
 
     const rawContentSlot =
       options?.allowContentSlots === true
@@ -1411,28 +1586,22 @@ function parse(
               : "Frame";
 
     const frame = kind === "Frame";
-    const layout = layoutOf(content, children, code);
+    const layout = layoutOf(content, children, code, lengthCtx);
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
 
     // CSS ignores a percentage of a parent that fits its content. A frame that was there before gets
     // a size of its own instead.
-    const percentOf = (axis: "width" | "height") => {
-      const outer = axis === "width" ? parent?.widthSizing : parent?.heightSizing;
+    const percentOf = (side: "width" | "height") => {
+      const outer = side === "width" ? parent?.widthSizing : parent?.heightSizing;
       const unsized = parent === undefined || (parent !== options?.parent && outer?.mode === "hug");
 
-      return unsized ? undefined : percentage(inlineStyleValue(element, axis));
+      return unsized ? undefined : percentage(inlineStyleValue(element, side));
     };
 
     const widthPct = percentOf("width");
     const heightPct = percentOf("height");
 
-    const parentBox =
-      parent !== undefined
-        ? parentContentBox(
-            parent,
-            !positioned && parent.layout !== undefined && parent.layout.direction !== "free",
-          )
-        : undefined;
+    const parentBox = parentBoxForCalc;
 
     const fallbackW =
       widthPct !== undefined && parentBox !== undefined
@@ -1484,18 +1653,59 @@ function parse(
     const horizontalShares = percentShares(leftPct, rightPct, parentInner?.width);
     const verticalShares = percentShares(topPct, bottomPct, parentInner?.height);
 
+    const aspectRatio = parseAspectRatioValue(importedOther.otherStyles?.["aspect-ratio"]);
+
     const sized = {
       parent: parent?.layout,
       intrinsic,
+      inBlock,
+      hasRatio: aspectRatio !== undefined,
       gridAlign: code ? (element.parentElement?.style.alignItems ?? "") : undefined,
+      lengthCtx,
     };
 
-    const authoredWidth = sizing(element, "width", { ...sized, percent: widthPct });
-    const authoredHeight = sizing(element, "height", { ...sized, percent: heightPct });
-    const widthSizing = horizontalShares === undefined ? authoredWidth : fixedSizing(authoredWidth);
+    const widthResult = sizing(element, "width", { ...sized, percent: widthPct });
+    const heightResult = sizing(element, "height", { ...sized, percent: heightPct });
 
-    const heightSizing =
-      verticalShares === undefined ? authoredHeight : fixedSizing(authoredHeight);
+    let widthSizing =
+      horizontalShares === undefined ? widthResult.sizing : fixedSizing(widthResult.sizing);
+
+    let heightSizing =
+      verticalShares === undefined ? heightResult.sizing : fixedSizing(heightResult.sizing);
+
+    if (aspectRatio !== undefined) {
+      // A side that only flex sizing gives still starts from the ratio when the other side is set.
+      const flexed = (main: "row" | "column", { mode }: Sizing, given: number | undefined) =>
+        given === undefined &&
+        parent?.layout?.direction === main &&
+        mode !== "relative" &&
+        importedOther.otherStyles?.["flex-basis"] !== undefined;
+
+      const flexW = !widthResult.usedStandardFlexFill && flexed("row", widthSizing, givenW);
+      const flexH = !heightResult.usedStandardFlexFill && flexed("column", heightSizing, givenH);
+
+      const hasOwnW =
+        !flexW &&
+        (givenW !== undefined ||
+          widthSizing.mode === "fill" ||
+          widthSizing.mode === "relative" ||
+          horizontalShares !== undefined);
+
+      const hasOwnH =
+        !flexH &&
+        (givenH !== undefined ||
+          heightSizing.mode === "fill" ||
+          heightSizing.mode === "relative" ||
+          verticalShares !== undefined);
+
+      if ((hasOwnW || flexW) && !hasOwnH && !(flexH && !hasOwnW)) {
+        heightSizing = { mode: "hug", min: heightSizing.min, max: heightSizing.max };
+        h = Math.max(1, Math.round((w / aspectRatio) * 100) / 100);
+      } else if ((hasOwnH || flexH) && !hasOwnW) {
+        widthSizing = { mode: "hug", min: widthSizing.min, max: widthSizing.max };
+        w = Math.max(1, Math.round(h * aspectRatio * 100) / 100);
+      }
+    }
 
     const scaleX =
       horizontalShares && parentInner
@@ -1511,12 +1721,18 @@ function parse(
 
     if (scaleY !== undefined) h = scaleY.length;
 
-    const { x: baseX, y: baseY } = origin(style, center, parent, w, h);
+    const { x: baseX, y: baseY } = origin(style, center, parent, w, h, lengthCtx);
     const x = scaleX?.origin ?? baseX;
     const y = scaleY?.origin ?? baseY;
-    const combinedTransform = combinedTransformCss(element);
-    const parsedTransform = parseLayerTransformCss(combinedTransform);
-    const parsedTranslate = parseTranslateCss(inlineStyleValue(element, "translate"));
+    const combinedTransform = settleCssLengths(combinedTransformCss(element), lengthCtx);
+    const splitTransform = splitTransformCss(combinedTransform);
+    const parsedTransform = splitTransform?.orthogonal;
+    const rawTranslate = inlineStyleValue(element, "translate");
+
+    const invalidTranslate =
+      rawTranslate !== "" &&
+      rawTranslate.toLowerCase() !== "none" &&
+      importedOther.otherStyles?.["translate"] === undefined;
 
     const shift =
       parsedTransform === undefined
@@ -1525,34 +1741,102 @@ function parse(
 
     if (
       shift === undefined ||
-      parsedTranslate === undefined ||
-      (!free &&
-        parent !== undefined &&
-        (shift.x !== 0 || shift.y !== 0 || parsedTranslate.x !== 0 || parsedTranslate.y !== 0))
+      invalidTranslate ||
+      (!free && parent !== undefined && (shift.x !== 0 || shift.y !== 0))
     )
       skipped = true;
+
+    let mergedOther: Record<string, string> | undefined =
+      importedOther.otherStyles === undefined ? undefined : { ...importedOther.otherStyles };
+
+    if (splitTransform?.translate !== undefined) {
+      mergedOther = { ...mergedOther, transform: splitTransform.translate };
+    }
+
+    if (splitTransform?.before !== undefined) {
+      const own = mergedOther?.["translate"] ?? "none";
+      const translate = addTranslateCss(own, splitTransform.before);
+
+      if (translate === undefined) skipped = true;
+      else mergedOther = { ...mergedOther, translate };
+    }
+
+    if (mergedOther !== undefined) {
+      if (
+        widthResult.usedStandardFlexFill ||
+        heightResult.usedStandardFlexFill ||
+        (mergedOther["flex-grow"] === "0" &&
+          mergedOther["flex-shrink"] === "0" &&
+          mergedOther["flex-basis"] === "auto")
+      ) {
+        delete mergedOther["flex-grow"];
+        delete mergedOther["flex-shrink"];
+        delete mergedOther["flex-basis"];
+      }
+
+      if (widthResult.usedAlignSelfStretch || heightResult.usedAlignSelfStretch) {
+        delete mergedOther["align-self"];
+      }
+
+      if (widthResult.usedJustifySelfStretch) {
+        delete mergedOther["justify-self"];
+      }
+
+      if (inBlock) {
+        const still = ["", "static", "initial"].includes(style.position);
+
+        for (const name of flexItemStyles) delete mergedOther[name];
+
+        if (still) delete mergedOther["z-index"];
+      }
+
+      // Copied code holds back the `z-index` of children, which every layer on the canvas does.
+      if (code && children.some((child) => child.style.zIndex !== ""))
+        delete mergedOther["isolation"];
+
+      if (Object.keys(mergedOther).length === 0) mergedOther = undefined;
+    }
+
+    const rawOtherStyles =
+      mergedOther !== undefined && Schema.is(OtherStyles)(mergedOther) ? mergedOther : undefined;
+
+    const otherStyles = code
+      ? withoutCanvasStyles(rawOtherStyles, {
+          pinnedInFlow: positioned && axis(parent) !== undefined,
+          fillX: widthSizing.mode === "fill",
+          fillY: heightSizing.mode === "fill",
+        })
+      : rawOtherStyles;
 
     const base = newLayer(
       fresh(),
       kind,
       {
-        x: x + (free ? (shift?.x ?? 0) + (parsedTranslate?.x ?? 0) : 0),
-        y: y + (free ? (shift?.y ?? 0) + (parsedTranslate?.y ?? 0) : 0),
+        x: x + (free ? (shift?.x ?? 0) : 0),
+        y: y + (free ? (shift?.y ?? 0) : 0),
         width: w,
         height: h,
       },
       parent?.id ?? null,
     );
 
+    const cornerStrings = [
+      style.borderTopLeftRadius || "0",
+      style.borderTopRightRadius || "0",
+      style.borderBottomRightRadius || "0",
+      style.borderBottomLeftRadius || "0",
+    ];
+
+    const resolvedCorners = cornerStrings.map((raw) => {
+      const px = resolveCssPixels(raw, lengthCtx);
+
+      return px === undefined ? raw : String(px) + "px";
+    });
+
     const radius =
       kind === "Ellipse" && style.borderRadius === "50%"
         ? 0
-        : parseRadius([
-            style.borderTopLeftRadius || "0",
-            style.borderTopRightRadius || "0",
-            style.borderBottomRightRadius || "0",
-            style.borderBottomLeftRadius || "0",
-          ]);
+        : (parseRadius(cornerStrings) ?? parseRadius(resolvedCorners));
 
     const supportedRadius =
       radius !== undefined &&
@@ -1617,6 +1901,22 @@ function parse(
     if (positioned || horizontalShares !== undefined || verticalShares !== undefined)
       common = { ...common, pins: sharedPins(horizontalShares, verticalShares) };
 
+    // The first layer goes to the middle of the view, so nothing is left to shift it from.
+    if (parent === undefined)
+      common = {
+        ...common,
+        ...omitOtherStyles(common, placingProperties),
+      };
+    else if (free) {
+      if (followsOwnSize(common) || (!hasStatedSize(parent) && followsParent(common, style)))
+        unplaced.set(common.id, {
+          layer: common,
+          parent,
+          corner: (box) => origin(style, center, box, w, h, lengthCtx),
+        });
+      common = placeFree(common, parent);
+    }
+
     if (
       layerFilters === undefined ||
       layerFilters.unsupported ||
@@ -1634,16 +1934,16 @@ function parse(
         ((solid !== undefined && (cssStack === undefined || colorBelow === undefined)) ||
           clippedPaint !== plain)) ||
       imported.skipped ||
-      hasInvalidPadding(style) ||
+      hasInvalidPadding(style, lengthCtx) ||
       (combinedTransform !== "" && parsedTransform === undefined) ||
       style.flexWrap === "wrap-reverse" ||
       (gridDisplay(layoutStyle) &&
         (layout.direction !== "grid" ||
           (layoutStyle.gridTemplateAreas !== "" && layoutStyle.gridTemplateAreas !== "none") ||
           (!["", "normal"].includes(layoutStyle.rowGap) &&
-            pixels(layoutStyle.rowGap) === undefined) ||
+            resolveCssPixels(layoutStyle.rowGap, lengthCtx) === undefined) ||
           (!["", "normal"].includes(layoutStyle.columnGap) &&
-            pixels(layoutStyle.columnGap) === undefined)))
+            resolveCssPixels(layoutStyle.columnGap, lengthCtx) === undefined)))
     )
       skipped = true;
 
@@ -1781,7 +2081,14 @@ function parse(
       };
 
       const shrinkable = new Set<LayerId>();
+      const blocks = new Set<LayerId>();
       stacks.set(node.id, shrinkable);
+
+      if (!automatic && !code)
+        blockParents.set(node.id, {
+          contained: !inBlock || positioned || !["", "visible"].includes(layoutStyle.overflow),
+          blocks,
+        });
 
       for (const child of children) {
         const at = layers.length;
@@ -1791,6 +2098,8 @@ function parse(
         const added = layers[at];
 
         if (added !== undefined && child.style.flexShrink !== "0") shrinkable.add(added.id);
+
+        if (added !== undefined && isBlockLevel(child)) blocks.add(added.id);
       }
     }
 
@@ -1801,7 +2110,9 @@ function parse(
 
   if (error !== undefined) return error;
 
-  return { layers: shrinkPercents(layers, stacks), skipped, failedImages, notes };
+  const merged = mergeBlockMargins(layers, blockParents);
+
+  return { layers: shrinkPercents(merged, stacks), skipped, failedImages, notes, unplaced };
 }
 
 const canvasStyles: ReadonlyMap<string, string> = new Map([
@@ -1812,12 +2123,45 @@ const canvasStyles: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Copied code repeats what the canvas does by itself, and line breaking has its own fields. */
-function withoutCanvasStyles(styles: OtherStyles | undefined): OtherStyles | undefined {
+function withoutCanvasStyles(
+  styles: OtherStyles | undefined,
+  context: {
+    readonly pinnedInFlow: boolean;
+    readonly fillX: boolean;
+    readonly fillY: boolean;
+  },
+): OtherStyles | undefined {
   if (styles === undefined) return undefined;
 
-  const kept = Object.entries(styles).filter(
-    ([property, value]) => canvasStyles.get(property) !== value && property !== "text-wrap",
-  );
+  const isDefaultFlexNone =
+    styles["flex-grow"] === "0" && styles["flex-shrink"] === "0" && styles["flex-basis"] === "auto";
+
+  const isDefaultFlexShrinkOnly =
+    styles["flex-shrink"] === "0" &&
+    styles["flex-grow"] === undefined &&
+    styles["flex-basis"] === undefined;
+
+  const kept = Object.entries(styles).filter(([property, value]) => {
+    if (canvasStyles.get(property) === value || property === "text-wrap") return false;
+
+    if (
+      isDefaultFlexNone &&
+      (property === "flex-grow" || property === "flex-shrink" || property === "flex-basis")
+    )
+      return false;
+
+    if (isDefaultFlexShrinkOnly && property === "flex-shrink") return false;
+
+    if (context.pinnedInFlow && property === "z-index" && value === "1") return false;
+
+    if (context.fillX && property === "min-width" && (value === "0" || value === "0px"))
+      return false;
+
+    if (context.fillY && property === "min-height" && (value === "0" || value === "0px"))
+      return false;
+
+    return true;
+  });
 
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
 }
@@ -2028,6 +2372,78 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   };
 }
 
+/** A free layer before its styles moved it, with the frame around it. */
+type UnplacedLayer = {
+  readonly layer: Layer;
+  readonly parent: Layer;
+  /** The `left` and `top` from CSS in a parent of this size. */
+  readonly corner: (parent: Layer) => Point;
+};
+
+/** Whether a frame is as large as its layer says, so that a percentage of it is known. */
+function hasStatedSize(layer: Layer): boolean {
+  return (
+    !hasSizingOtherStyle(layer) &&
+    [layer.widthSizing, layer.heightSizing].every(
+      (rule) =>
+        rule === undefined || (rule.mode === "fixed" && rule.min == null && rule.max == null),
+    )
+  );
+}
+
+/** Whether a free layer sits at a percentage of its parent. */
+function followsParent(layer: Layer, { left, top }: CSSStyleDeclaration): boolean {
+  return (
+    left.includes("%") ||
+    top.includes("%") ||
+    Object.entries(layer.otherStyles ?? {}).some(
+      ([property, value]) => marginProperties.has(property) && value.includes("%"),
+    )
+  );
+}
+
+/** Whether a layer moves by a part of its own size, such as a popup in the middle of a page. */
+function followsOwnSize(layer: Layer): boolean {
+  const { translate = "", transform = "" } = layerItemStyles(layer);
+
+  return translate.includes("%") || transform.includes("%");
+}
+
+/** Only a drawing knows the size of text or of a flexible frame, and so what a percentage of it is. */
+const placeMeasured = Effect.fn("html.placeMeasured")(function* (
+  layers: readonly Layer[],
+  unplaced: ReadonlyMap<LayerId, UnplacedLayer>,
+) {
+  const [root, ...rest] = layers;
+
+  if (root === undefined) return layers;
+
+  const { scene } = yield* Effect.scoped(
+    measureSheet({ version: 1, name: "", layers: [{ ...root, parent: null }, ...rest] }, undefined),
+  );
+
+  return layers.map((layer) => {
+    const before = unplaced.get(layer.id);
+    const shown = scene.byId.get(layer.id);
+
+    if (before === undefined || shown === undefined) return layer;
+    const { width, height } = scene.byId.get(before.parent.id) ?? before.parent;
+    const parent = { ...before.parent, width, height };
+
+    const placed = placeFree(
+      {
+        ...before.layer,
+        ...before.corner(parent),
+        width: shown.width,
+        height: shown.height,
+      },
+      parent,
+    );
+
+    return { ...layer, ...Struct.pick(placed, ["x", "y", "width", "height", "pins"]) };
+  });
+});
+
 export const importHtml = Effect.fn("html.import")(function* (
   source: string,
   center: Point,
@@ -2053,7 +2469,10 @@ export const importHtml = Effect.fn("html.import")(function* (
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const { layers, skipped, failedImages, notes } = parsed;
+  const { skipped, failedImages, notes, unplaced } = parsed;
+
+  const layers =
+    unplaced.size === 0 ? parsed.layers : yield* placeMeasured(parsed.layers, unplaced);
 
   if (!Arr.isReadonlyArrayNonEmpty(layers))
     return yield* new HtmlImportError({

@@ -1,6 +1,6 @@
 import { LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
 import { assert, it } from "vitest";
-import { typingShift } from "./sizing.ts";
+import { shownSizing, typingShift } from "./sizing.ts";
 
 const text = newLayer(LayerId.make("text"), "Text", { x: 0, y: 0, width: 40, height: 20 });
 
@@ -37,4 +37,40 @@ it("keeps the aligned corner in place on a rotated layer", () => {
 
   const shift = typingShift(aligned("left", { rotation: 90 }), before, after);
   assert.deepEqual(corner(shift, after), corner({ x: 0, y: 0 }, before));
+});
+
+const row: Layer = {
+  ...newLayer(LayerId.make("row"), "Frame", { x: 0, y: 0, width: 400, height: 100 }),
+  layout: { direction: "row", gap: 0, padding: 0, align: "start", justify: "start" },
+};
+
+const chip = newLayer(
+  LayerId.make("chip"),
+  "Rectangle",
+  { x: 0, y: 0, width: 80, height: 50 },
+  row.id,
+);
+
+it("says how a side gets its size when flex sizing overrules the saved mode", () => {
+  const mode = (otherStyles: Layer["otherStyles"], drawn = 80, patch: Partial<Layer> = {}) =>
+    shownSizing(
+      "fixed",
+      { ...chip, ...(otherStyles !== undefined && { otherStyles }), ...patch },
+      { parent: row, side: "width", drawn },
+    );
+
+  assert.equal(mode(undefined), "fixed");
+  assert.equal(mode({ "flex-grow": "2" }, 200), "fill");
+  assert.equal(mode({ "flex-grow": "2" }, 80, { otherStylesDisabled: ["flex-grow"] }), "fixed");
+  assert.equal(
+    mode({ "flex-grow": "2" }, 80, { pins: { horizontal: "start", vertical: "start" } }),
+    "fixed",
+  );
+  assert.equal(mode({ "flex-grow": "0", "flex-basis": "30%" }, 120), "flex");
+  assert.equal(mode({ "flex-shrink": "1" }), "fixed");
+  assert.equal(mode({ "flex-shrink": "1" }, 60), "flex");
+
+  const growing = { ...chip, otherStyles: { "flex-grow": "1" } };
+  const across = { parent: row, side: "height", drawn: 50 } as const;
+  assert.equal(shownSizing("fixed", growing, across), "fixed");
 });

@@ -653,6 +653,35 @@ it.effect("a layout override keeps the variable links of the values it does not 
   }),
 );
 
+it.effect(
+  "a free part of an instance moves with its own margins, and back when they are reset",
+  () =>
+    Effect.gen(function* () {
+      const pins = { horizontal: "start", vertical: "start" } as const;
+      const loose = patch(yield* start, dot, { pins, x: 40, y: 10 });
+
+      // The place of a layer includes its margins, in the main component and in its instances.
+      const main = patch(loose, dot, {
+        otherStyles: { "margin-left": "20px", translate: "0px 5px" },
+      });
+
+      const { id } = get(main, one, dot);
+      assert.deepEqual([get(main, one, dot).x, get(main, one, dot).y], [60, 15]);
+
+      const own = patch(main, id, { otherStylesDisabled: ["margin-left"] });
+      assert.deepEqual([get(own, one, dot).x, get(own, one, dot).y], [40, 15]);
+      assert.deepEqual([get(own, two, dot).x, get(own, two, dot).y], [60, 15]);
+      yield* assertShared(own);
+
+      const moved = patch(own, dot, { x: 100 });
+      assert.equal(get(moved, one, dot).x, 80);
+      assert.equal(get(moved, two, dot).x, 100);
+
+      const again = yield* changeComponent(own, { kind: "reset", id: one });
+      assert.deepEqual(get(again, one, dot), get(main, one, dot));
+    }),
+);
+
 const shade = (blur: number) => ({
   inset: false,
   visible: true,
