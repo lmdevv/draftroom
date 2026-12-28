@@ -5,6 +5,7 @@ import {
   applyPatch,
   canonicalDesignJson,
   ClientId,
+  ColorTokenId,
   designToReplica,
   diffReplica,
   fromSheet,
@@ -16,6 +17,7 @@ import {
   replicaToDesign,
   ROOM_VERSION,
   RoomId,
+  RoomVersion,
   ServerMessage,
   ServerSeq,
   withSheet,
@@ -969,6 +971,49 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: ROOM_VERSION });
       client.stop();
     });
+
+    for (const [name, roomVersion] of [
+      ["of version 6", 6],
+      ["that states no version", undefined],
+      ["of this version", ROOM_VERSION],
+    ] as const)
+      it(`tells a server ${name} what a deleted color token leaves`, async () => {
+        const roomId = "room_token_" + String(roomVersion);
+        const { client, socket } = await connectClient(roomId);
+        const ink = ColorTokenId.make("ink");
+        const frame = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 30, height: 30 });
+        const empty = fromSheet({ version: 1, name: "Links", layers: [] });
+
+        const design: DesignFile = {
+          ...empty,
+          pages: [{ ...empty.pages[0], layers: [{ ...frame, fill: "#112233", fillToken: ink }] }],
+          colorTokens: [{ id: ink, name: "Ink", value: "#ff0000" }],
+        };
+
+        socket.receive(
+          ServerMessage.cases.Welcome.make({
+            roomId: RoomId.make(roomId),
+            role: "editor",
+            seq: ServerSeq.make(0),
+            snapshot: designToReplica(design),
+            patches: [],
+            peers: [],
+            ...(roomVersion !== undefined && { roomVersion: RoomVersion.make(roomVersion) }),
+          }),
+        );
+        await client.flushStorage();
+
+        const opId = client.allocateOpId();
+        client.enqueueLocalPatch({
+          opId,
+          ops: [{ op: "colorToken.alive", id: ink, value: false }],
+        });
+        await client.flushStorage();
+        const pushed = socket.sent.findLast((text) => text.includes("PushPatch")) ?? "";
+        expect(pushed).toContain("colorToken.alive");
+        expect(pushed.includes('"#ff0000"')).toBe(roomVersion !== ROOM_VERSION);
+        client.stop();
+      });
 
     it("sends edits that were refused once a link with more rights arrives", async () => {
       const { client, socket } = await connectClient("room_offer");

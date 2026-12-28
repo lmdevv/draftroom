@@ -8,6 +8,7 @@ import {
   firstFill,
   firstFillFields,
   opacityState,
+  paintOf,
   ownFillUnset,
   ownFillWrite,
   primaryFill,
@@ -17,6 +18,15 @@ import {
   type FillDelta,
 } from "./collab-fills.ts";
 import { diffLinks, linkedValue, readLink, writeLink } from "./collab-links.ts";
+import {
+  hasEndedLink,
+  linkedValueFields,
+  noModes,
+  releasedFillOps,
+  releaseRecord,
+  releaseRecordOnce,
+  shownModes,
+} from "./collab-lost-links.ts";
 import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
 import {
   applyStyleOp,
@@ -72,6 +82,7 @@ import {
   type VariantId,
 } from "./model.ts";
 import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
+import { deleteTokens } from "./token-batch.ts";
 import {
   followColorLinkFields,
   followColorTokens,
@@ -85,11 +96,13 @@ import {
   hasNewOverrideColorLinks,
   hasOverrideColorLinks,
   hasPageColorLink,
+  releasePageColorLink,
   withoutNewColorLinks,
   withoutNewFillColorLinks,
   withoutNewOverrideColorLinks,
   withoutPageColorLink,
   type ColorLinkFields,
+  type LinkRelease,
 } from "./color-links.ts";
 import {
   compareByOrderThenId,
@@ -119,6 +132,7 @@ import {
   type LayerLink,
   type LayerOverrideFieldKey,
   type FillId,
+  type FillWrite,
   type LayerRecord,
   type OpId,
   type OptionalLayerField,
@@ -1517,14 +1531,8 @@ function overrideFromSet(set: LayerOverrideFieldSet): SlotOverrides | undefined 
 /**
  * Shader colors follow their tokens when documents merge. A token or theme change therefore must
  * not write the fills that use the token, because that would undo what others change in them.
- *
- * @param settled - The room with the token and theme changes of the same patch.
  */
-export function shownFills(
-  settled: () => Replica,
-  after: DesignFile,
-  layers: readonly Layer[],
-): ShownFills {
+export function shownFills(after: DesignFile, layers: readonly Layer[]): ShownFills {
   let context:
     | {
         readonly follow: (item: ColorLinkFields, mode: ThemeModeId | null) => ColorLinkFields;
@@ -1542,7 +1550,6 @@ export function shownFills(
     if (context !== undefined) return context;
     const validModeIds = new Set((after.themeModes ?? []).map((mode) => mode.id));
     const tokens = new Map((after.colorTokens ?? []).map((token) => [token.id, token]));
-    const lost = lostColorTokens(settled(), validModeIds);
     const modes = layerModes(layers, after.themeMode, validModeIds);
     const slots = new Map<string, ThemeModeId | null>();
     const instances = new Map<LayerId, LayerId>();
@@ -1559,8 +1566,8 @@ export function shownFills(
     }
 
     context = {
-      follow: (item, mode) => followColorLinkFields(item, tokens, mode, lost),
-      followOverride: (override, mode) => followOverrideColorTokens(override, tokens, mode, lost),
+      follow: (item, mode) => followColorLinkFields(item, tokens, mode),
+      followOverride: (override, mode) => followOverrideColorTokens(override, tokens, mode),
       modes,
       slots,
     };
@@ -1709,7 +1716,13 @@ function diffLayerContent(
       continue;
     }
 
-    if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
+    // The room may still store the color from before a token change. It counts once the link ends.
+    const detached =
+      field === "fill" &&
+      filled.fields.fillToken !== undefined &&
+      nextFields.fillToken === undefined;
+
+    if (detached || prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
       const write = ownFill === firstFill ? undefined : ownFillWrite(nextVal);
 
       ops.push(
@@ -1862,29 +1875,20 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
   diffTokenFamily(before.numberVariables, after.numberVariables, numberVariableOps, ops);
   diffThemeTokens(before.themeTokens, after.themeTokens, ops);
 
-  const settledOps = [...ops];
-  const settled = () => applyPatch(before, { opId, ops: settledOps });
+  // A deleted token leaves its colors behind in the room, so nobody has to send those.
+  const { layers: storedLayers, pages: storedPages } = ops.some(deletesColorToken)
+    ? applyPatch(before, { opId, ops: [...ops] })
+    : before;
 
   // Page fills may follow color tokens, so compare them after token and theme changes settle.
-  const validPageModeIds = new Set((after.themeModes ?? []).map((mode) => mode.id));
   const afterColorTokens = new Map((after.colorTokens ?? []).map((token) => [token.id, token]));
   const docMode = after.themeMode ?? null;
-  let lostForPages: ReadonlyMap<ColorTokenId, ColorToken> | undefined;
 
   for (const page of after.pages) {
-    const prev = before.pages[page.id];
+    const prev = before.pages[page.id] && storedPages[page.id];
 
     if (prev === undefined) continue;
-
-    const shownPrev =
-      prev.fill?.colorToken === undefined
-        ? prev
-        : followPageColorToken(
-            prev,
-            afterColorTokens,
-            docMode,
-            (lostForPages ??= lostColorTokens(settled(), validPageModeIds)),
-          );
+    const shownPrev = followPageColorToken(prev, afterColorTokens, docMode);
 
     if (!equalPageFill(shownPrev.fill, page.fill))
       ops.push({ op: "page.fill", id: page.id, value: page.fill ?? null });
@@ -1894,7 +1898,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
   const seenLayers = new Set<LayerId>();
 
   for (const page of after.pages) {
-    const shown = shownFills(settled, after, page.layers);
+    const shown = shownFills(after, page.layers);
     const byParent = new Map<LayerId | null, Layer[]>();
     const filledSlots = filledContentSlots(page.layers);
 
@@ -1925,8 +1929,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         const order = planned.get(layer.id);
 
         if (order === undefined) continue;
-        const stored = before.layers[layer.id];
-        const prev = stored === undefined ? undefined : shown.onLayer(stored);
+        const prev = storedLayers[layer.id];
 
         if (prev === undefined) {
           ops.push({
@@ -1948,16 +1951,16 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        // Only then do the fields of the two decide alone, without tokens or other layers.
+        // Only then do the two decide alone, without other layers. Linked colors of the same layer
+        // show the same tokens, whatever color the room stores beside them.
         const alone =
-          prev === stored &&
           prev.fields.overrides === undefined &&
           layer.overrides === undefined &&
           !filledSlots.has(layer.id);
 
         if (alone && settledLayers.get(prev) === layer) continue;
         const written = ops.length;
-        diffLayerContent(prev, layerToFields(layer, filledSlots), shown, opId, ops);
+        diffLayerContent(shown.onLayer(prev), layerToFields(layer, filledSlots), shown, opId, ops);
 
         if (alone && ops.length === written) settledLayers.set(prev, layer);
       }
@@ -1990,6 +1993,155 @@ function hasParentCycle(layers: Readonly<Record<LayerId, LayerRecord>>, start: L
   return false;
 }
 
+function deletesColorToken(op: PatchOp): boolean {
+  return op.op === "colorToken.alive" && !op.value;
+}
+
+/** The patch with its own writes to linked colors before the deletions that end all other links. */
+export function deletingColorsLast(patch: SyncPatch): SyncPatch {
+  const first = patch.ops.findIndex(deletesColorToken);
+
+  if (first === -1 || patch.ops.slice(first).every(deletesColorToken)) return patch;
+  const deletions = patch.ops.filter(deletesColorToken);
+
+  return { ...patch, ops: [...patch.ops.filter((op) => !deletesColorToken(op)), ...deletions] };
+}
+
+type LayerOp = Extract<PatchOp, { op: `layer.${string}` }>;
+
+function isLayerOp(op: PatchOp): op is LayerOp {
+  return op.op.startsWith("layer.");
+}
+
+/** The room as it looked before its deleted color tokens went. */
+function withLostTokens(replica: Replica): DesignFile {
+  const colorTokens: Record<ColorTokenId, ColorTokenRecord> = {};
+
+  for (const token of Object.values(replica.colorTokens))
+    colorTokens[token.id] = { ...token, alive: true };
+
+  return normalizeReplica({ ...replica, colorTokens });
+}
+
+/**
+ * End the links to deleted color tokens. Each one leaves the color that it showed.
+ *
+ * @param touched - The layers that can have such links. Without it, every layer counts.
+ */
+function endLostLinks(replica: Replica, touched?: ReadonlySet<LayerId>): Replica {
+  const ends = (id: ColorTokenId) => replica.colorTokens[id]?.alive !== true;
+
+  const candidates =
+    touched === undefined
+      ? Object.values(replica.layers)
+      : [...touched].flatMap((id) => replica.layers[id] ?? []);
+
+  const linked = candidates.filter((record) => hasEndedLink(record, ends));
+
+  const linkedPages = Object.values(replica.pages).filter(
+    ({ fill }) => fill?.colorToken !== undefined && ends(fill.colorToken),
+  );
+
+  if (linked.length === 0 && linkedPages.length === 0) return replica;
+
+  const modeIds = new Set(
+    Object.values(replica.themeModes).flatMap(({ id, alive }) => (alive ? [id] : [])),
+  );
+
+  const lost = lostColorTokens(replica, modeIds);
+  const byMode = new Map<ThemeModeId | null, LinkRelease & { readonly colors: string }>();
+
+  const releaseIn = (mode: ThemeModeId | null) => {
+    const known = byMode.get(mode);
+
+    if (known !== undefined) return known;
+    const last = new Map([...lost].map(([id, token]) => [id, tokenValue(token, mode)]));
+
+    const release = {
+      ends,
+      lastColor: (id: ColorTokenId) => last.get(id),
+      colors: JSON.stringify([...last]),
+    };
+
+    byMode.set(mode, release);
+
+    return release;
+  };
+
+  const design = modeIds.size === 0 || linked.length === 0 ? undefined : withLostTokens(replica);
+  const modes = design === undefined ? noModes : shownModes(replica, design);
+  const layers: Record<LayerId, LayerRecord> = { ...replica.layers };
+
+  for (const record of linked) layers[record.id] = releaseRecordOnce(record, modes, releaseIn);
+
+  if (design !== undefined) {
+    for (const [id, overrides] of keptColors(design, lost)) {
+      const record = layers[id];
+
+      if (record !== undefined) layers[id] = overrides.reduce(applyOverrideOp, record);
+    }
+  }
+
+  const pages: Record<PageId, PageRecord> = { ...replica.pages };
+  const docMode = replica.themeMode !== undefined && modeIds.has(replica.themeMode);
+  const release = releaseIn(docMode ? (replica.themeMode ?? null) : null);
+
+  for (const page of linkedPages) pages[page.id] = releasePageColorLink(page, release);
+
+  return { ...replica, pages, layers };
+}
+
+type OverrideOp = Extract<PatchOp, { op: "layer.override.set" | "layer.override.unset" }>;
+
+function applyOverrideOp(record: LayerRecord, op: OverrideOp): LayerRecord {
+  const fields =
+    op.op === "layer.override.set"
+      ? writeLayerOverrideField(record.fields, op.slot, op.set)
+      : unsetLayerOverrideField(record.fields, op.slot, op.field);
+
+  return { ...record, fields };
+}
+
+/**
+ * An instance in another theme mode than its main component keeps its own color as an override.
+ * Without a link it would take the color of the main component.
+ */
+function keptColors(
+  shown: DesignFile,
+  lost: ReadonlyMap<ColorTokenId, ColorToken>,
+): ReadonlyMap<LayerId, readonly OverrideOp[]> {
+  const kept = new Map<LayerId, readonly OverrideOp[]>();
+
+  const instances = shown.pages.flatMap(({ layers }) =>
+    layers.filter(({ instanceOf }) => instanceOf),
+  );
+
+  if (instances.length === 0) return kept;
+
+  const settled = deleteTokens(
+    shown,
+    [...lost.keys()].map((id) => ({ family: "color", id })),
+  );
+
+  const after = new Map(
+    settled.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer])),
+  );
+
+  for (const { id, overrides } of instances) {
+    const next = after.get(id)?.overrides;
+
+    if (next === overrides) continue;
+    const ops: OverrideOp[] = [];
+    diffLayerOverrides(id, overrides, next, asStored, ops);
+    kept.set(id, ops);
+  }
+
+  return kept;
+}
+
+/** Links that ended without an operation in the patch, right before the operation at `at`. */
+type EndedLinks = { readonly at: number; readonly before: Replica; readonly after: Replica };
+
 /**
  * Apply a `SyncPatch` to a `Replica` without mutating the input.
  *
@@ -1997,12 +2149,141 @@ function hasParentCycle(layers: Readonly<Record<LayerId, LayerRecord>>, start: L
  * - Delete beats concurrent edits: field writes never flip `alive` from `false` to `true`.
  * - Cycle prevention: any `layer.parent` write that introduces a cycle is ignored, preserving
  *   the prior parent so the later of two concurrent cycle-forming moves is discarded.
+ * - A link never outlives its color token. What followed a deleted token keeps the color it had,
+ *   and the changes to layers that come after the deletion in the same patch apply on top.
  */
 export function applyPatch(
   replica: Replica,
   patch: SyncPatch,
   serverSeq: ServerSeq = ServerSeq.make(0),
 ): Replica {
+  return applySteps(replica, patch, serverSeq, () => {});
+}
+
+function applySteps(
+  replica: Replica,
+  patch: SyncPatch,
+  serverSeq: ServerSeq,
+  onEnd: (ended: EndedLinks) => void,
+): Replica {
+  let room = replica;
+  let start = 0;
+
+  while (start < patch.ops.length) {
+    const deletion = patch.ops.findIndex((op, index) => index >= start && deletesColorToken(op));
+
+    const content =
+      deletion === -1
+        ? -1
+        : patch.ops.findIndex(
+            (op, index) => index > deletion && (isLayerOp(op) || op.op === "page.fill"),
+          );
+
+    const end = content === -1 ? patch.ops.length : content;
+    const ops = start === 0 && end === patch.ops.length ? patch.ops : patch.ops.slice(start, end);
+    const before = applyOps(room, { opId: patch.opId, ops }, serverSeq);
+
+    room =
+      deletion === -1
+        ? endLostLinks(before, new Set(ops.flatMap((op) => (isLayerOp(op) ? [op.id] : []))))
+        : endLostLinks(before);
+
+    if (room !== before) onEnd({ at: end, before, after: room });
+    start = end;
+  }
+
+  return room;
+}
+
+/** The operations that end the same links as {@link endLostLinks} did. */
+function endedLinkOps({ before, after }: EndedLinks): readonly PatchOp[] {
+  const ops: PatchOp[] = [];
+
+  for (const page of Object.values(after.pages)) {
+    if (page !== before.pages[page.id])
+      ops.push({ op: "page.fill", id: page.id, value: page.fill ?? null });
+  }
+
+  for (const record of Object.values(after.layers)) {
+    const prev = before.layers[record.id];
+
+    if (prev === undefined || prev === record) continue;
+    const { id } = record;
+    ops.push(...releasedFillOps(prev, record));
+
+    for (const field of linkedValueFields) {
+      if (record.fields[field] === prev.fields[field]) continue;
+      const set = readLayerField(record.fields, field);
+
+      if (set !== undefined) ops.push({ op: "layer.set", id, set });
+    }
+
+    if (record.fields.overrides !== prev.fields.overrides)
+      diffLayerOverrides(id, prev.fields.overrides, record.fields.overrides, asStored, ops);
+  }
+
+  return ops;
+}
+
+/**
+ * The patch with every change that a room makes on its own when a color token goes. Apps and
+ * servers that do not know the rule need it, and so does an undo.
+ *
+ * @returns The same patch when the room adds nothing.
+ */
+export function explicitPatch(before: Replica, patch: SyncPatch): SyncPatch {
+  const ops: PatchOp[] = [];
+  let start = 0;
+
+  applySteps(before, patch, ServerSeq.make(0), (ended) => {
+    ops.push(...patch.ops.slice(start, ended.at), ...endedLinkOps(ended));
+    start = ended.at;
+  });
+
+  return ops.length === 0 ? patch : { ...patch, ops: [...ops, ...patch.ops.slice(start)] };
+}
+
+/**
+ * End the links to deleted tokens in a saved room from before rooms did that themselves. Such a
+ * room wrote every color, so the stored color is the one that it showed.
+ */
+export function settleSavedLinks(replica: Replica): Replica {
+  const ends = (id: ColorTokenId) => replica.colorTokens[id]?.alive !== true;
+  const linked = Object.values(replica.layers).filter((record) => hasEndedLink(record, ends));
+
+  const linkedPages = Object.values(replica.pages).filter(
+    ({ fill }) => fill?.colorToken !== undefined && ends(fill.colorToken),
+  );
+
+  if (linked.length === 0 && linkedPages.length === 0) return replica;
+  const design = normalizeReplica(replica);
+  const modes = shownModes(replica, design);
+  const lost = lostColorTokens(replica, new Set((design.themeModes ?? []).map(({ id }) => id)));
+
+  const releaseIn = (mode: ThemeModeId | null): LinkRelease => ({
+    ends,
+    // Those rooms never wrote the colors of shaders when a token changed.
+    lastColor: (id, isShader) => {
+      const token = isShader ? lost.get(id) : undefined;
+
+      return token && tokenValue(token, mode);
+    },
+  });
+
+  const layers: Record<LayerId, LayerRecord> = { ...replica.layers };
+  const pages: Record<PageId, PageRecord> = { ...replica.pages };
+
+  for (const record of linked)
+    layers[record.id] = releaseRecord(record, releaseIn(modes.onLayer(record)), (slot) =>
+      releaseIn(modes.inSlot(record, slot)),
+    );
+
+  for (const page of linkedPages) pages[page.id] = releasePageColorLink(page, releaseIn(null));
+
+  return { ...replica, pages, layers };
+}
+
+function applyOps(replica: Replica, patch: SyncPatch, serverSeq: ServerSeq): Replica {
   if (patch.ops.length === 0) return replica;
 
   let name = replica.name;
@@ -3314,10 +3595,33 @@ function variantSignature(main: Layer, frame: Layer): string {
     .join("|");
 }
 
-function reconcileAllTokens(
-  file: DesignFile,
-  lostColors: () => ReadonlyMap<ColorTokenId, ColorToken>,
-): DesignFile {
+type Followed = { readonly colors: string; readonly layer: Layer };
+
+const followedLayers = new WeakMap<Layer, Followed>();
+
+/**
+ * Show the colors that a layer follows. A room can store other ones beside the links for a long
+ * time. The same layer with the same tokens gives the same object, so that it does not look changed.
+ *
+ * @param colors - What the tokens look like in this theme mode.
+ */
+function followOnce(
+  layer: Layer,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+  colors: string,
+): Layer {
+  const known = followedLayers.get(layer);
+
+  if (known?.colors === colors) return known.layer;
+  const next = followColorTokens(layer, tokens, mode);
+
+  if (next !== layer) followedLayers.set(layer, { colors, layer: next });
+
+  return next;
+}
+
+function reconcileAllTokens(file: DesignFile): DesignFile {
   const hasLinkedColor = file.pages.some(
     (page) => hasPageColorLink(page) || page.layers.some(hasColorLinks),
   );
@@ -3336,19 +3640,29 @@ function reconcileAllTokens(
   if (!hasAnyBinding) return file;
 
   const colors = new Map((file.colorTokens ?? []).map((t) => [t.id, t]));
-  const lost = hasLinkedColor ? lostColors() : undefined;
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
   const typed = new Map((file.themeTokens ?? []).map((t) => [t.id, t]));
   const validModes = new Set((file.themeModes ?? []).map((m) => m.id));
   const docMode = file.themeMode ?? null;
+  const colorsByMode = new Map<ThemeModeId | null, string>();
+
+  const colorsIn = (mode: ThemeModeId | null) => {
+    const known = colorsByMode.get(mode);
+
+    if (known !== undefined) return known;
+    const shown = JSON.stringify([...colors].map(([id, token]) => [id, tokenValue(token, mode)]));
+    colorsByMode.set(mode, shown);
+
+    return shown;
+  };
 
   const pages = Arr.map(file.pages, (page) => {
     const modes = layerModes(page.layers, file.themeMode, validModes);
 
     const layers = page.layers.map((layer) => {
       const mode = modes.get(layer.id) ?? null;
-      let next = followColorTokens(layer, colors, mode, lost);
+      let next = followOnce(layer, colors, mode, colorsIn(mode));
 
       if (next.typographyToken !== undefined) {
         const token = types.get(next.typographyToken);
@@ -3409,7 +3723,7 @@ function reconcileAllTokens(
       return next;
     });
 
-    const pageWithFill = followPageColorToken(page, colors, docMode, lost);
+    const pageWithFill = followPageColorToken(page, colors, docMode);
 
     return { ...pageWithFill, layers };
   });
@@ -3782,7 +4096,6 @@ export function normalizeReplica(
 
   const settled = reconcileAllTokens(
     sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }),
-    () => lostColorTokens(replica, validModeIds),
   );
 
   return dropLostOverrideShaderLinks(settled);
@@ -4061,6 +4374,15 @@ type MergeableDelta = Extract<
   { kind: "layer.field" | "layer.override" | "layer.link" | "layer.fill.write" }
 >;
 
+function isMergeable(delta: RegisterDelta): delta is MergeableDelta {
+  return (
+    delta.kind === "layer.field" ||
+    delta.kind === "layer.override" ||
+    delta.kind === "layer.link" ||
+    delta.kind === "layer.fill.write"
+  );
+}
+
 function mergeKey(delta: MergeableDelta): string {
   switch (delta.kind) {
     case "layer.field":
@@ -4106,13 +4428,7 @@ export function mergeUndoEntries(
   const merged = new Map<string, MergeableDelta>();
 
   for (const delta of [...first, ...second]) {
-    if (
-      delta.kind !== "layer.field" &&
-      delta.kind !== "layer.override" &&
-      delta.kind !== "layer.link" &&
-      delta.kind !== "layer.fill.write"
-    )
-      return undefined;
+    if (!isMergeable(delta)) return undefined;
 
     const key = mergeKey(delta);
     const earlier = merged.get(key);
@@ -4217,7 +4533,29 @@ function withShownLayers(
  * Capture the per-register undo deltas for a local `SyncPatch` applied to `before`.
  */
 export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
-  return withShownLayers(before, patch, captureDeltas(before, patch));
+  const explicit = explicitPatch(before, patch);
+  const deltas = captureDeltas(before, explicit);
+
+  return withShownLayers(before, patch, explicit === patch ? deltas : lastWrites(deltas));
+}
+
+/** Keep one delta for each value. A patch can write the same one twice when a color token goes. */
+function lastWrites(deltas: readonly RegisterDelta[]): readonly RegisterDelta[] {
+  const last = new Map<string, RegisterDelta>();
+
+  for (const [index, delta] of deltas.entries()) {
+    const key =
+      delta.kind === "page.fill"
+        ? "b:" + delta.id
+        : isMergeable(delta)
+          ? mergeKey(delta)
+          : "n:" + String(index);
+
+    last.delete(key);
+    last.set(key, delta);
+  }
+
+  return [...last.values()];
 }
 
 function captureDeltas(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
@@ -4861,6 +5199,73 @@ function changesContent(
   );
 }
 
+/** The fill that a delta writes back a color or a color link of, with the value it expects. */
+function fillWriteOf(
+  delta: RegisterDelta,
+): { readonly fill: FillId; readonly expected: FillWrite } | undefined {
+  if (delta.kind === "layer.fill.write") return { fill: delta.fill, expected: delta.expected };
+
+  if (delta.kind !== "layer.field") return undefined;
+
+  const expected =
+    delta.expected === null ? ownFillUnset(delta.field) : ownFillWrite(delta.expected);
+
+  return expected && { fill: firstFill, expected };
+}
+
+const fillKey = (id: LayerId, fill: FillId) => id + "\n" + fill;
+
+/**
+ * Decide for each fill whether an undo of its color link still applies. The color and the link are
+ * one value here: nothing reads the color beside a link, so it can be out of date, and it must not
+ * come back without its link.
+ */
+function planFillLinks(
+  current: Replica,
+  deltas: readonly RegisterDelta[],
+): (delta: RegisterDelta) => boolean | undefined {
+  const pairs = new Map<string, Map<FillWrite["field"], FillWrite>>();
+  const holds = new Map<string, boolean>();
+
+  for (const delta of deltas) {
+    const write = fillWriteOf(delta);
+
+    if (write === undefined || (delta.kind !== "layer.field" && delta.kind !== "layer.fill.write"))
+      continue;
+    const key = fillKey(delta.id, write.fill);
+    const pair = pairs.get(key) ?? new Map<FillWrite["field"], FillWrite>();
+    pair.set(write.expected.field, write.expected);
+    pairs.set(key, pair);
+    const token = pair.get("fillToken");
+
+    if (token === undefined) continue;
+    const record = current.layers[delta.id];
+    const paint = record && paintOf(record, write.fill);
+    const color = pair.get("fill");
+
+    holds.set(
+      key,
+      paint !== undefined &&
+        (paint.fillToken ?? null) === token.value &&
+        (token.value !== null ||
+          color === undefined ||
+          (color.field === "fill" && Equal.equals(paint.fill, color.value))),
+    );
+  }
+
+  return (delta) => {
+    const write = fillWriteOf(delta);
+
+    if (write === undefined || (delta.kind !== "layer.field" && delta.kind !== "layer.fill.write"))
+      return undefined;
+    const { field } = write.expected;
+
+    return field === "fill" || field === "fillToken"
+      ? holds.get(fillKey(delta.id, write.fill))
+      : undefined;
+  };
+}
+
 /**
  * Build an undo/redo `SyncPatch` that writes back ONLY registers whose current value in
  * `current` still equals the value the local edit wrote (`expected`). Never reverts another
@@ -4875,8 +5280,13 @@ export function buildUndoPatch(
   const ops: PatchOp[] = [];
   const inverse: RegisterDelta[] = [];
   const links = planInstanceLinks(current, deltas);
+  const fillLinkHolds = planFillLinks(current, deltas);
 
   for (const delta of deltas) {
+    const withLink = fillLinkHolds(delta);
+
+    if (withLink === false) continue;
+
     if (changesContent(delta)) {
       if (links.independent.has(delta.id)) continue;
 
@@ -5351,7 +5761,7 @@ export function buildUndoPatch(
         const currentField = readLayerField(firstFillFields(cur), delta.field) ?? null;
 
         const matches =
-          currentField === null && delta.expected === null
+          withLink === true || (currentField === null && delta.expected === null)
             ? true
             : currentField !== null &&
               delta.expected !== null &&
@@ -5442,7 +5852,7 @@ export function buildUndoPatch(
       case "layer.fill.write":
       case "layer.fill.list": {
         const cur = current.layers[delta.id];
-        const undone = cur === undefined ? undefined : undoFillDelta(cur, delta);
+        const undone = cur === undefined ? undefined : undoFillDelta(cur, delta, withLink === true);
 
         if (undone === undefined) break;
         ops.push(undone.op);
@@ -5470,7 +5880,17 @@ export function buildUndoPatch(
     inverse.push(...captureDeltas(current, { opId, ops: writes }));
   }
 
-  const patch: SyncPatch = { opId, ops };
+  // A deleted color token takes the links that are left. By then the undo has restored its own.
+  const patch = deletingColorsLast({ opId, ops });
+
+  const explicit = explicitPatch(current, patch);
+
+  if (explicit !== patch) {
+    const sent = new Set(patch.ops);
+    const implied = explicit.ops.filter((op) => !sent.has(op));
+    const written = lastWrites([...inverse, ...captureDeltas(current, { opId, ops: implied })]);
+    inverse.splice(0, inverse.length, ...written);
+  }
 
   const noted = noteDrivenValues(inverse, () => applyPatch(current, patch));
 
