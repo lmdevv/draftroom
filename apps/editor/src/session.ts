@@ -13,12 +13,15 @@ import {
   Fiber,
   Option,
   Predicate,
+  Result,
   Schema,
   Stream,
   SubscriptionRef,
 } from "effect";
+import { Base64 } from "effect/encoding";
 import {
   assignExportFileNames,
+  exportFileName,
   ClientId,
   OperationSeq,
   PageId,
@@ -67,6 +70,7 @@ import {
   settleEdit,
   changeTypographyToken,
   fromSheet,
+  randomFileName,
   readDesign,
   readDesignWithComments,
   withSheet,
@@ -112,6 +116,10 @@ import {
   type SnapshotCaptureOptions,
 } from "./import-snapshot.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
+import { combineArtboards } from "./mcp-pdf.ts";
+import { PdfFailure } from "./pdf.ts";
+import { pdfQualityPresets } from "./pdf-vector.ts";
+import { combinedPdfErrorMessage, planCombinedPdf } from "./combined-pdf.ts";
 import {
   readClipboardText,
   writeClipboardText,
@@ -2268,9 +2276,11 @@ export const session = {
       SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()
           ? Effect.succeed([null, { ...current, message: ROOM_FILE_SWITCH_NOTICE }] as const)
-          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true).pipe(
-              Effect.map((next) => [next.directory.current.id, next] as const),
-            ),
+          : record(
+              current,
+              fromSheet({ version: 1, name: randomFileName(), layers: [] }),
+              true,
+            ).pipe(Effect.map((next) => [next.directory.current.id, next] as const)),
       ),
     );
 
@@ -2290,6 +2300,86 @@ export const session = {
         ),
   /** Export every layer. The result tells whether all of them succeeded. */
   exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) => {
+    if (
+      request.destination === "download" &&
+      request.format === "pdf" &&
+      request.combine === true
+    ) {
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const plan = planCombinedPdf(scene, layers);
+
+          if (!plan.ok) {
+            yield* report(plan.reason);
+
+            return false;
+          }
+
+          const current = yield* SubscriptionRef.get(state);
+
+          const targets = plan.artboards.map((layer) => ({
+            node: scene.byId.get(layer.id) ?? layer,
+            scene,
+            pageId: current.design.activePageId,
+          }));
+
+          const result = yield* combineArtboards(
+            current.design,
+            targets,
+            "canvas",
+            pdfQualityPresets[request.quality].fallbackScale,
+            request.quality,
+          );
+
+          const decoded = Base64.decode(result.attachment.data);
+
+          if (Result.isFailure(decoded)) return yield* new PdfFailure();
+
+          const name = exportFileName(current.design.name || "Combined", undefined, "pdf");
+
+          yield* download(
+            new Blob([new Uint8Array(decoded.success)], { type: "application/pdf" }),
+            name,
+          );
+
+          const pageCount = result.data.pages.length;
+
+          const warnings = [...(result.data.warnings ?? []), ...plan.warnings];
+
+          yield* report(
+            formatDownloadSummary(
+              name + " (" + String(pageCount) + (pageCount === 1 ? " page" : " pages") + ")",
+              result.data.missingFonts ?? [],
+              warnings,
+            ),
+          );
+
+          return true;
+        }).pipe(
+          Effect.catchTags({
+            InvalidPdfExport: ({ reason }) =>
+              report(combinedPdfErrorMessage(reason)).pipe(Effect.as(false)),
+            PdfFailure: () => report("Could not export PDF.").pipe(Effect.as(false)),
+            ShaderAssetFailure: ({ reason }) =>
+              report(
+                reason === "AssetTimeout"
+                  ? "Timed out waiting for shader image to load."
+                  : "Could not export because a shader image failed to load.",
+              ).pipe(Effect.as(false)),
+            RasterFailure: ({ reason }) =>
+              report(
+                {
+                  InvalidRegion: "Image too small. Increase the scale.",
+                  ImageTooLarge: "Image too large. Reduce the scale or layer size.",
+                  RenderFailed: "Image export failed. Try another format.",
+                }[reason],
+              ).pipe(Effect.as(false)),
+            StorageFailure: (error) => report(error.reason).pipe(Effect.as(false)),
+          }),
+        ),
+      );
+    }
+
     const names =
       request.destination === "download"
         ? assignExportFileNames(
