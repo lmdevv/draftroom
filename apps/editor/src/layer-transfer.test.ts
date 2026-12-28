@@ -1,6 +1,6 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { assert, it } from "vitest";
-import { indexScene } from "./geometry.ts";
+import { indexScene, type Scene } from "./geometry.ts";
 import { detachBranches, placeBranches, targetedCopies } from "./layer-transfer.ts";
 
 const view = { x: 0, y: 0, width: 1000, height: 800 };
@@ -119,4 +119,33 @@ it("lines up targeted copies with the top left corner of each target", () => {
       { parent: null, x: 880, y: 560 },
     ],
   );
+});
+
+const copyId = () => LayerId.make("copy");
+
+it("starts from the saved size beside the original, where flex sizing works it out again", () => {
+  const row: Layer = {
+    ...board,
+    layout: { direction: "row", gap: 0, padding: 0, align: "start", justify: "start" },
+  };
+
+  const growing: Layer = { ...chip, otherStyles: { "flex-grow": "1", "max-height": "50%" } };
+  const sheet: Sheet = { version: 1, name: "Desk", layers: [row, growing, tray] };
+  const scene = indexScene(sheet);
+  const shown = { ...growing, width: 400, height: 38 };
+  const drawn: Scene = { ...scene, byId: new Map([...scene.byId, [growing.id, shown]]) };
+  const copied = detachBranches(sheet, drawn, [growing]);
+
+  const sizeBeside = (selected: Layer, now = drawn) => {
+    const [root] = placeBranches(copied, now, [selected], view, copyId).layers;
+
+    return [root?.width, root?.height, root?.otherStyles];
+  };
+
+  assert.deepEqual(sizeBeside(growing), [40, 40, growing.otherStyles]);
+  assert.deepEqual(sizeBeside(tray), [400, 38, undefined]);
+
+  // Somebody gave the original another size since then.
+  const resized = indexScene({ ...sheet, layers: [row, { ...chip, width: 90 }, tray] });
+  assert.deepEqual(sizeBeside(chip, resized), [400, 38, growing.otherStyles]);
 });

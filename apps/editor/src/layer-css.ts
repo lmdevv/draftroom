@@ -5,6 +5,7 @@ import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
   colorSpaceOf,
+  freePlacement,
   hasStack,
   isBreakpointArtboard,
   isShaderFill,
@@ -108,7 +109,11 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
       if (slugCounts.get(slug) !== 1) continue;
       const changes: string[] = [];
 
-      if (item.x !== base.x) changes.push("    left: " + formatPx(item.x) + ";");
+      if (item.x !== base.x) {
+        const parent = base.parent === null ? undefined : baseById.get(base.parent);
+        const { shift } = freePlacement(base, parent, "code");
+        changes.push("    left: " + formatPx(item.x - shift.x) + ";");
+      }
 
       // The percentage of a Relative side covers every width.
       if (item.width !== base.width && item.widthSizing?.mode !== "relative")
@@ -203,8 +208,8 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
           : tokenTypeStyle(typeStyleOf(layer));
 
       return {
-        ...base,
         margin: 0,
+        ...base,
         overflowWrap: "break-word",
         ...properties,
         ...textWrapCss(layer, type),

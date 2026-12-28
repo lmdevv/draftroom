@@ -30,6 +30,7 @@ import {
   ordinaryLayer,
   type SlotOverrides,
 } from "./model.ts";
+import { styleShift } from "./flow-styles.ts";
 import { visibleOutline } from "./outline.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import type { DesignFile } from "./pages.ts";
@@ -1655,6 +1656,7 @@ function otherLinks(layer: Layer) {
  * @param shown - The layer when it lost its link.
  * @param now - The same layer after the changes.
  * @param root - Whether this layer is the instance itself, which has a place of its own.
+ * @param container - The layer around it.
  * @returns The overrides, or undefined when an instance cannot hold every change.
  */
 export function overridesForEdits(
@@ -1662,9 +1664,15 @@ export function overridesForEdits(
   now: Layer,
   stored: SlotOverrides,
   root: boolean,
+  container?: Layer,
 ): SlotOverrides | undefined {
+  // An instance moves a layer along with its own margins and translations.
+  const shift = root
+    ? { x: 0, y: 0 }
+    : styleShift(shown, now, { before: container, after: container });
+
   // Whoever changed a token did not change the layers that follow it.
-  const current = alignTokens(now, shown);
+  const current = alignTokens({ ...now, x: now.x - shift.x, y: now.y - shift.y }, shown);
 
   const own = [
     ...(now.group === true ? heldGroupFields : heldFields),
@@ -2417,9 +2425,16 @@ function cloneInstance(
       ...(matchedSlot?.state === "cleared" && { contentSlotCleared: true as const }),
     };
 
-    result.push(
-      resolve(old?.slotId ? { ...baseChild, slotId: old.slotId } : baseChild, overrides[slot]),
-    );
+    const child = old?.slotId ? { ...baseChild, slotId: old.slotId } : baseChild;
+    const own = resolve(child, overrides[slot]);
+
+    if (overrides[slot]?.otherStyles === undefined) result.push(own);
+    else {
+      // Its place comes from the main component, where other margins count.
+      const container = result.find((item) => item.id === parent);
+      const shift = styleShift(child, own, { before: container, after: container });
+      result.push({ ...own, x: own.x + shift.x, y: own.y + shift.y });
+    }
 
     if (matchedSlot?.state === "filled") {
       kept.add(matchedSlot);

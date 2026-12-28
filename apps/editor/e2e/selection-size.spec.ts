@@ -1,4 +1,5 @@
-import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { Effect } from "effect";
+import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator } from "@playwright/test";
 import { button } from "./mcp-client.ts";
 import { zoomBy } from "./zoom.ts";
@@ -100,10 +101,69 @@ test("responsive sizes use measured Fit and Fill dimensions and hide during typi
   await button(page, "Caption").click();
   const label = page.getByTestId("selection-size");
   const text = await box(page.locator('[data-id="label"]'));
-  await expect(label).toHaveText("Fill 200 × Fit " + String(Number(text.height.toFixed(2))));
+  await expect(label).toHaveText("Fill 200 × Fit " + String(Math.round(text.height)));
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Edit on canvas")).toBeVisible();
   await expect(label).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(label).toBeVisible();
+});
+
+test("fit-content width and height display rounded whole pixels while stored dimensions stay exact", async ({
+  page,
+}, info) => {
+  const exactWidth = 143.37;
+  const exactHeight = 31.64;
+
+  const fitted: Sheet = {
+    version: 1,
+    name: "Fitted Copy",
+    layers: [
+      {
+        ...newLayer(LayerId.make("fitted"), "Text", {
+          x: 40,
+          y: 40,
+          width: exactWidth,
+          height: exactHeight,
+        }),
+        name: "Headline",
+        text: "Harbor wind",
+        fontSize: 23,
+        widthSizing: { mode: "hug", min: null, max: null },
+        heightSizing: { mode: "hug", min: null, max: null },
+      },
+    ],
+  };
+
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.getByLabel("Open file").setInputFiles({
+    name: "fitted.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(fitted)),
+  });
+  await button(page, "Headline").click();
+
+  const measured = await box(page.locator('[data-id="fitted"]'));
+  const roundedW = Math.round(measured.width);
+  const roundedH = Math.round(measured.height);
+
+  await expect(page.getByTestId("selection-size")).toHaveText(
+    "Fit " + String(roundedW) + " × Fit " + String(roundedH),
+  );
+  await expect(page.getByTitle("Rendered size in pixels")).toHaveText(
+    String(roundedW) + " × " + String(roundedH),
+  );
+  await page.screenshot({ path: info.outputPath("fit-content-rounded-1484x1066.png") });
+
+  // Stored document width and height remain exact fractions without being rounded on display.
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) throw new Error("Missing saved document");
+
+  const saved = activePage(await Effect.runPromise(readDesign(raw))).layers.find(
+    (item) => item.id === "fitted",
+  );
+
+  expect(saved?.width).toBe(exactWidth);
+  expect(saved?.height).toBe(exactHeight);
 });

@@ -20,6 +20,7 @@ export type ShellShortcutAction =
   | { readonly kind: "new-window" }
   | { readonly kind: "close-window" }
   | { readonly kind: "dashboard" }
+  | { readonly kind: "copy-link" }
   | { readonly kind: "reload-or-rename" }
   | { readonly kind: "force-reload-or-paste-replace" };
 
@@ -152,6 +153,8 @@ export function ipcShortcutToAction(shortcut: typeof IpcShellShortcut.Type): She
       return { kind: "close-window" };
     case "dashboard":
       return { kind: "dashboard" };
+    case "copy-link":
+      return { kind: "copy-link" };
     case "reload":
       return { kind: "reload-or-rename" };
     case "force-reload":
@@ -237,6 +240,8 @@ export function matchShellShortcut(
     if (key === "t" || input.code === "KeyT") return { kind: "new-tab" };
 
     if (key === "w" || input.code === "KeyW") return { kind: "close-tab" };
+
+    if (key === "l" || input.code === "KeyL") return { kind: "copy-link" };
 
     if (key === "r" || input.code === "KeyR") return { kind: "reload-or-rename" };
 

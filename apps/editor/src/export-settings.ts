@@ -9,10 +9,17 @@ type Settings = {
   readonly format: ExportOptions["format"] | "mp4";
   readonly scale: ExportSize;
   readonly pdfQuality: PdfQualityValue;
+  readonly pdfCombine: boolean;
   readonly liveShaders: boolean;
 };
 
-const defaults: Settings = { format: "png", scale: 2, pdfQuality: "high", liveShaders: false };
+const defaults: Settings = {
+  format: "png",
+  scale: 2,
+  pdfQuality: "high",
+  pdfCombine: true,
+  liveShaders: false,
+};
 
 type ExportPreferences = {
   readonly settings: Settings;

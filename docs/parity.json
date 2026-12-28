@@ -579,7 +579,7 @@
         "productTest": "apps/editor/e2e/resize-commands.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "https://paper.design/docs/support lists the shortcuts. https://paper.design/build-log describes the handle gestures. Draftroom fits freeform frames once, uses Hug for text and flex, and fills both axes inside a parent. Compare repeated commands, constraints, scrolling, rotation, rounded dimensions and individual edge handles in Paper. Partly compared with Paper on 2026-12-27."
+      "notes": "https://paper.design/docs/support lists the shortcuts. https://paper.design/build-log describes the handle gestures. Draftroom fits freeform frames once, uses Hug for text and flex, and fills both axes inside a parent. Compare repeated commands, constraints, scrolling, rotation, rounded dimensions and individual edge handles in Paper. Partly compared with Paper on 2026-12-27. Fit and Fill sizes are shown in whole pixels and stored exactly. See selection-size.spec.ts."
     },
     {
       "id": "layout.wrap-selection",
@@ -714,7 +714,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred. A Recents view lists files by last use. Folders have a menu and accept dropped files and folders. New files get a random two-word name. See dashboard-recents-folders.spec.ts."
     },
     {
       "id": "documents.safari-viewing",
@@ -1435,7 +1435,7 @@
         "productTest": "apps/editor/e2e/mcp-pdf.spec.ts",
         "parityComparison": null
       },
-      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. People export one file for each frame. Only agents can combine frames so far. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
+      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. The export panel puts several selected frames into one PDF in canvas order or writes one file for each. See combined-pdf.spec.ts. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
     },
     {
       "id": "styles.transfer",
@@ -1724,7 +1724,7 @@
         "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper."
+      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper. Several requests can run at once and each can be canceled. Layers are named after the prompt."
     },
     {
       "id": "import.generate-svg",
@@ -2200,7 +2200,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "apps/desktop is an Electron app started with pnpm desktop. It has native menus and file dialogs, keeps its window size and local address between launches, and focuses the running app on a second launch. Packaging is configured for a Linux AppImage and a macOS app and DMG. Only the AppImage has been built, and nothing has run on macOS. Direct Paper comparison remains pending."
+      "notes": "apps/desktop is an Electron app started with pnpm desktop. It has native menus and file dialogs, keeps its window size and local address between launches, and focuses the running app on a second launch. Packaging is configured for a Linux AppImage and a macOS app and DMG. Only the AppImage has been built, and nothing has run on macOS. Direct Paper comparison remains pending. Ctrl/Command+L and File > Copy Link copy a link to the open file or shared room without its credentials. See desktop-copy-link.spec.ts."
     },
     {
       "id": "desktop.local-files",
@@ -2268,7 +2268,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Press S to open the gallery, a window with search and 30 previews in the groups Image filters, Logo animations and Effects. The shaders and presets come from @paper-design/shaders-react 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Arrows move between previews, Enter places one as an 800 x 600 layer in the visible canvas, with a sample picture where it needs one, and Escape returns to the button. A browser test checks that every shader animates, reloads and matches its PNG export. The list and the gallery were compared with Paper on 2026-12-27."
+      "notes": "Press S to open the gallery, a window with search and 30 previews in the groups Image filters, Logo animations and Effects. The shaders and presets come from @paper-design/shaders-react 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Arrows move between previews, Enter places one as an 800 x 600 layer in the visible canvas, with a sample picture where it needs one, and Escape returns to the button. A browser test checks that every shader animates, reloads and matches its PNG export. The list and the gallery were compared with Paper on 2026-12-27. Removing the picture of a shader leaves it empty. Older files without a picture keep the sample picture."
     },
     {
       "id": "rendering.filters",
@@ -2519,7 +2519,7 @@
         "productTest": "apps/editor/e2e/theme-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Selected tokens also copy as CSS variables with a comment that keeps names, links, modes and type styles. packages/core/src/token-paste.test.ts covers this round trip, hostile input and paste over. CSS without the comment restores values only."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Selected tokens also copy as CSS variables with a comment that keeps names, links, modes and type styles. packages/core/src/token-paste.test.ts covers this round trip, hostile input and paste over. CSS without the comment restores values only. Copy theme and Paste theme are also in the canvas, page and main menus. Viewers only get Copy theme."
     },
     {
       "id": "documents.layer-links",
@@ -2549,9 +2549,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/other-styles.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
+      "notes": "Documented at https://paper.design/build-log. Partly compared with Paper on 2026-12-27. Margins, flex sizing, align-self, order, z-index, size limits, aspect ratio, translate and perspective are drawn where Chromium draws the same CSS, checked with random layouts in item-styles-random.spec.ts. Commands on random trees change only their own layers (item-styles-commands.spec.ts). Editing and exports are in item-styles-editing.spec.ts and item-styles-export.spec.ts. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
     },
     {
       "id": "mcp.stdio-relay",
@@ -2665,7 +2665,7 @@
         "productTest": "apps/editor/e2e/panel-tabs.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27. The left panel and the page list can be resized with the pointer or the keyboard. The sizes stay in the browser. See panel-resize.spec.ts."
     },
     {
       "id": "canvas.multi-inspector",

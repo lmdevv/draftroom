@@ -4,6 +4,7 @@ import { LayerOverrideFieldSet } from "./collab-schema.ts";
 import {
   applyShaderPreset,
   changeColorToken,
+  clearShaderImage,
   ColorTokenId,
   ComponentId,
   decodeLayers,
@@ -12,6 +13,7 @@ import {
   encodeStyles,
   Fill,
   fromSheet,
+  isClearedShaderImage,
   isShaderFill,
   isShaderKind,
   LayerFieldSet,
@@ -27,6 +29,7 @@ import {
   shaderDefinition,
   ShaderFill,
   shaderGroups,
+  shaderImageSrc,
   shaderKinds,
   shaderPrimaryColors,
   shaderRegistry,
@@ -203,7 +206,19 @@ it("patches shader fills safely and rejects invalid patches", () => {
 
   const cleared = patchShaderFill(withImage, { image: null });
   assert.isDefined(cleared);
-  assert.isUndefined(cleared.image);
+  assert.isTrue(isClearedShaderImage(cleared.image));
+  assert.isUndefined(shaderImageSrc(cleared.image));
+  assert.isUndefined(glass.image);
+  assert.isFalse(isClearedShaderImage(glass.image));
+
+  const clearedDirect = clearShaderImage(withImage);
+  assert.isTrue(isClearedShaderImage(clearedDirect.image));
+  assert.isTrue(isClearedShaderImage(applyShaderPreset(clearedDirect, "Waves").image));
+
+  const optionalWithImage = defaultShaderFill("paper-texture", { image: samplePng });
+  const clearedOptional = clearShaderImage(optionalWithImage);
+  assert.isUndefined(clearedOptional.image);
+  assert.isFalse(isClearedShaderImage(clearedOptional.image));
 
   assert.isTrue(shaderPrimaryColors(mesh).length >= 2);
   assert.isTrue(shaderPrimaryColors(defaultShaderFill("waves")).length >= 2);

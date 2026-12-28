@@ -27,6 +27,9 @@ describe("desktop IPC decoding", () => {
   it("accepts valid command payloads and rejects unknown commands or excess keys", async () => {
     const valid = await Effect.runPromise(decodeCommandPayload({ command: "Save" }));
     expect(valid).toEqual({ command: "Save" });
+    expect(await Effect.runPromise(decodeCommandPayload({ command: "Copy Link" }))).toEqual({
+      command: "Copy Link",
+    });
 
     const invalidInputs = [
       null,
@@ -340,6 +343,7 @@ describe("desktop IPC decoding", () => {
       onOpenRecent: noop,
       onSave: noop,
       onSaveAs: noop,
+      onCopyLink: noop,
       onCloseTab: noop,
       onReopenClosedTab: noop,
       onCloseWindow: noop,
@@ -358,6 +362,12 @@ describe("desktop IPC decoding", () => {
     });
 
     expect(appMenu.map((item) => item.label)).toEqual(["File", "Edit", "View", "Window", "Help"]);
+    const fileMenu = appMenu.find((item) => item.label === "File");
+    const fileItems = Array.isArray(fileMenu?.submenu) ? fileMenu.submenu : [];
+    expect(fileItems.find((item) => item.label === "Copy Link")).toMatchObject({
+      label: "Copy Link",
+      accelerator: "CmdOrCtrl+L",
+    });
     const helpMenu = appMenu.find((item) => item.label === "Help");
     const helpItems = Array.isArray(helpMenu?.submenu) ? helpMenu.submenu : [];
     expect(helpItems.map((item) => item.label)).toEqual(["Keyboard Shortcuts"]);

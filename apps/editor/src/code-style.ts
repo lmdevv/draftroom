@@ -3,23 +3,30 @@ import {
   activeOtherStyles,
   axis,
   borderInsets,
+  contentPerspective,
   edgeVisible,
   expandedCorners,
   fillBlendCss,
   flowAxis,
   formatFilterCss,
+  freePlacement,
   formatPercent,
   formatSignedPercent,
+  hasFlexItemSizing,
   hasStack,
   imageStyle,
   isGradient,
   isHollow,
   isShaderFill,
+  managedItemStyleProperties,
   orderedFills,
   otherStyleReactKey,
   parentContentBox,
+  paddedItemStyles,
+  parseItemPlacementStyles,
   primaryIndex,
   radiusStyle,
+  ratioSides,
   stretchShares,
   textWrapCss,
   typographyOf,
@@ -32,6 +39,7 @@ import {
   type BorderEdge,
   type FillPaint,
   type Layer,
+  type OtherStyles,
   type ShaderSurface,
   type TextRun,
   type Typography,
@@ -64,6 +72,7 @@ import {
   clipsBaseline,
   fillMinimum,
   needsFittedWidth,
+  needsIsolation,
   needsStacking,
   showsClampedLines,
 } from "./code-fit.ts";
@@ -350,7 +359,12 @@ function needsExplicitAlignStart(scene: Scene, node: Layer): boolean {
   return children.some((child) => {
     const mode = child[crossSizing]?.mode ?? "fixed";
 
-    return mode === "hug" && (child.kind === "Text" || axis(child) !== undefined);
+    return (
+      mode === "hug" &&
+      (child.kind === "Text" ||
+        axis(child) !== undefined ||
+        ratioSides(child)[direction === "row" ? "height" : "width"])
+    );
   });
 }
 
@@ -715,18 +729,21 @@ function addGap(
   }
 }
 
+const noShift = { x: 0, y: 0 };
+
 function addOtherStyles(
-  node: Layer,
+  styles: OtherStyles | undefined,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
   twStyle: Map<string, string | number>,
   classes: string[],
 ) {
-  const styles = activeOtherStyles(node.otherStyles, node.otherStylesDisabled) ?? {};
-
-  for (const [property, value] of Object.entries(styles)) {
+  for (const [property, value] of Object.entries(styles ?? {})) {
     // The canvas wraps text by its own field, which wins over this one.
     if (property === "text-wrap" && value === "nowrap") continue;
+
+    // Placement and sizing properties handled explicitly by `buildLayerPresentation`.
+    if (managedItemStyleProperties.has(property)) continue;
 
     if (styleMode === "tailwind" && property === "mask-image" && value.includes("url(")) {
       // A class cannot hold an embedded picture.
@@ -842,6 +859,18 @@ export function buildLayerPresentation(
 
   // Placement & sizing
   const flow = isRoot ? undefined : flowAxis(parent, node);
+
+  const { styles, shift } =
+    flow === undefined
+      ? freePlacement(node, isRoot ? undefined : parent, "code")
+      : { styles: activeOtherStyles(node.otherStyles, node.otherStylesDisabled), shift: noShift };
+
+  const listed = parseItemPlacementStyles(styles);
+
+  // A border on an overlay moves the padding to a box inside.
+  const item =
+    edge === undefined ? listed : paddedItemStyles(node, isRoot ? undefined : parent, listed);
+
   const isFreeChild = !isRoot && flow === undefined;
   const isGridChild = flow !== undefined && parent?.layout?.direction === "grid";
   const isStackChild = flow !== undefined && !isGridChild;
@@ -852,6 +881,7 @@ export function buildLayerPresentation(
     (hasPositionedChild ||
       edge !== undefined ||
       liveShader ||
+      (item.zIndex !== undefined && !isStackChild && !isGridChild) ||
       (placed !== undefined && needsStacking(placed)));
 
   const inner = isFreeChild && parent !== undefined ? parentContentBox(parent, false) : undefined;
@@ -866,16 +896,19 @@ export function buildLayerPresentation(
       ? stretchShares(node, "vertical", inner.height)
       : undefined;
 
+  const effectiveZ =
+    item.zIndex ?? (isFreeChild && node.pins != null && axis(parent) !== undefined ? 1 : undefined);
+
   if (isFreeChild) {
     const insets = [
       ...(sharesX === undefined
-        ? [["left", node.x] as const]
+        ? [["left", node.x - shift.x] as const]
         : [
             ["left", formatSignedPercent(sharesX.start)] as const,
             ["right", formatSignedPercent(sharesX.end)] as const,
           ]),
       ...(sharesY === undefined
-        ? [["top", node.y] as const]
+        ? [["top", node.y - shift.y] as const]
         : [
             ["top", formatSignedPercent(sharesY.start)] as const,
             ["bottom", formatSignedPercent(sharesY.end)] as const,
@@ -884,18 +917,28 @@ export function buildLayerPresentation(
 
     if (styleMode === "tailwind") {
       classes.push("absolute", ...insets.map(([side, inset]) => twLength(side, inset)));
-
-      if (node.pins != null && axis(parent) !== undefined) classes.push("z-1");
     } else {
       react.set("position", "absolute");
 
       for (const [side, inset] of insets) react.set(side, inset);
-
-      if (node.pins != null && axis(parent) !== undefined) react.set("zIndex", 1);
     }
   } else if (needsRelative) {
     if (styleMode === "tailwind") classes.push("relative");
     else react.set("position", "relative");
+  }
+
+  if (effectiveZ !== undefined) {
+    if (styleMode === "tailwind") {
+      classes.push(
+        effectiveZ === "auto"
+          ? "z-auto"
+          : effectiveZ < 0
+            ? "-z-" + String(-effectiveZ)
+            : "z-" + String(effectiveZ),
+      );
+    } else {
+      react.set("zIndex", effectiveZ);
+    }
   }
 
   const intrinsic = isText || (axis(node) !== undefined && !hollow);
@@ -910,12 +953,30 @@ export function buildLayerPresentation(
   const fillY = !isRoot && node.heightSizing?.mode === "fill";
   const grow = isStackChild && (flow === "row" ? fillX : fillY);
   const stretch = isStackChild && (flow === "row" ? fillY : fillX);
+  const flexManaged = isStackChild && hasFlexItemSizing(item);
+  const { width: autoWidth, height: autoHeight } = ratioSides(node, item);
 
   let widthVal: number | string | undefined;
   let heightVal: number | string | undefined;
 
   if (isStackChild) {
-    if (grow) {
+    if (flexManaged) {
+      const fg = item.flexGrow ?? (grow ? 1 : 0);
+      const fs = item.flexShrink ?? 1;
+      const fb = item.flexBasis ?? "auto";
+
+      if (styleMode === "tailwind") {
+        classes.push(
+          twArbitrary("flex-grow", String(fg)),
+          twArbitrary("flex-shrink", String(fs)),
+          twArbitrary("flex-basis", fb),
+        );
+      } else {
+        react.set("flexGrow", fg);
+        react.set("flexShrink", fs);
+        react.set("flexBasis", fb);
+      }
+    } else if (grow) {
       if (styleMode === "tailwind") classes.push("flex-1");
       else react.set("flex", 1);
     } else {
@@ -926,14 +987,22 @@ export function buildLayerPresentation(
     if (stretch) {
       if (styleMode === "tailwind") classes.push("self-stretch");
       else react.set("alignSelf", "stretch");
+    } else if (item.alignSelf !== undefined) {
+      if (styleMode === "tailwind") classes.push(twArbitrary("align-self", item.alignSelf));
+      else react.set("alignSelf", item.alignSelf);
+    }
+
+    if (item.justifySelf !== undefined) {
+      if (styleMode === "tailwind") classes.push(twArbitrary("justify-self", item.justifySelf));
+      else react.set("justifySelf", item.justifySelf);
     }
 
     if (!fillX) {
-      widthVal = fitted ? fittedWidth : node.width;
+      widthVal = autoWidth ? undefined : fitted ? fittedWidth : node.width;
     }
 
     if (!fillY) {
-      if (intrinsic && node.heightSizing?.mode === "hug") heightVal = undefined;
+      if (autoHeight || (intrinsic && node.heightSizing?.mode === "hug")) heightVal = undefined;
       else heightVal = node.height;
     }
   } else if (isGridChild) {
@@ -952,21 +1021,63 @@ export function buildLayerPresentation(
     if (fillX) {
       if (styleMode === "tailwind") classes.push("justify-self-stretch");
       else react.set("justifySelf", "stretch");
-    } else widthVal = fitted ? fittedWidth : node.width;
+    } else {
+      if (item.justifySelf !== undefined) {
+        if (styleMode === "tailwind") classes.push(twArbitrary("justify-self", item.justifySelf));
+        else react.set("justifySelf", item.justifySelf);
+      }
+
+      widthVal = autoWidth ? undefined : fitted ? fittedWidth : node.width;
+    }
 
     if (fillY) {
       if (styleMode === "tailwind") classes.push("self-stretch");
       else react.set("alignSelf", "stretch");
-    } else if (!(intrinsic && node.heightSizing?.mode === "hug")) {
-      heightVal = node.height;
+    } else {
+      if (item.alignSelf !== undefined) {
+        if (styleMode === "tailwind") classes.push(twArbitrary("align-self", item.alignSelf));
+        else react.set("alignSelf", item.alignSelf);
+      }
+
+      if (!(autoHeight || (intrinsic && node.heightSizing?.mode === "hug"))) {
+        heightVal = node.height;
+      }
     }
   } else {
     // Root or free child
+    if (hasFlexItemSizing(item)) {
+      if (item.flexGrow !== undefined) {
+        if (styleMode === "tailwind") classes.push(twArbitrary("flex-grow", String(item.flexGrow)));
+        else react.set("flexGrow", item.flexGrow);
+      }
+
+      if (item.flexShrink !== undefined) {
+        if (styleMode === "tailwind")
+          classes.push(twArbitrary("flex-shrink", String(item.flexShrink)));
+        else react.set("flexShrink", item.flexShrink);
+      }
+
+      if (item.flexBasis !== undefined) {
+        if (styleMode === "tailwind") classes.push(twArbitrary("flex-basis", item.flexBasis));
+        else react.set("flexBasis", item.flexBasis);
+      }
+    }
+
+    if (item.alignSelf !== undefined) {
+      if (styleMode === "tailwind") classes.push(twArbitrary("align-self", item.alignSelf));
+      else react.set("alignSelf", item.alignSelf);
+    }
+
+    if (item.justifySelf !== undefined) {
+      if (styleMode === "tailwind") classes.push(twArbitrary("justify-self", item.justifySelf));
+      else react.set("justifySelf", item.justifySelf);
+    }
+
     if (fillX) widthVal = "100%";
-    else widthVal = fitted ? fittedWidth : node.width;
+    else widthVal = autoWidth ? undefined : fitted ? fittedWidth : node.width;
 
     if (fillY) heightVal = "100%";
-    else if (intrinsic && node.heightSizing?.mode === "hug") heightVal = undefined;
+    else if (autoHeight || (intrinsic && node.heightSizing?.mode === "hug")) heightVal = undefined;
     else heightVal = node.height;
   }
 
@@ -999,6 +1110,7 @@ export function buildLayerPresentation(
 
   // A browser keeps flex and grid items at least as large as their content. The canvas does not.
   for (const side of ["width", "height"] as const) {
+    if ((side === "width" ? item.minWidth : item.minHeight) !== undefined) continue;
     const least = placed === undefined ? undefined : fillMinimum(placed, side);
 
     if (least === undefined) continue;
@@ -1014,6 +1126,9 @@ export function buildLayerPresentation(
 
     if (styleMode === "tailwind") classes.push(twLength("min-w", limit));
     else react.set("minWidth", Predicate.isNumber(limit) ? pxString(limit) : limit);
+  } else if (item.minWidth !== undefined) {
+    if (styleMode === "tailwind") classes.push(twArbitrary("min-width", item.minWidth));
+    else react.set("minWidth", item.minWidth);
   }
 
   if (node.widthSizing?.max != null) {
@@ -1021,16 +1136,25 @@ export function buildLayerPresentation(
 
     if (styleMode === "tailwind") classes.push(twLength("max-w", limit));
     else react.set("maxWidth", Predicate.isNumber(limit) ? pxString(limit) : limit);
+  } else if (item.maxWidth !== undefined) {
+    if (styleMode === "tailwind") classes.push(twArbitrary("max-width", item.maxWidth));
+    else react.set("maxWidth", item.maxWidth);
   }
 
   if (node.heightSizing?.min != null) {
     if (styleMode === "tailwind") classes.push(twLength("min-h", node.heightSizing.min));
     else react.set("minHeight", pxString(node.heightSizing.min));
+  } else if (item.minHeight !== undefined) {
+    if (styleMode === "tailwind") classes.push(twArbitrary("min-height", item.minHeight));
+    else react.set("minHeight", item.minHeight);
   }
 
   if (node.heightSizing?.max != null) {
     if (styleMode === "tailwind") classes.push(twLength("max-h", node.heightSizing.max));
     else react.set("maxHeight", pxString(node.heightSizing.max));
+  } else if (item.maxHeight !== undefined) {
+    if (styleMode === "tailwind") classes.push(twArbitrary("max-height", item.maxHeight));
+    else react.set("maxHeight", item.maxHeight);
   }
 
   // Frame layout (directly on outer unless centered/outside border overlay wraps contents)
@@ -1061,6 +1185,20 @@ export function buildLayerPresentation(
         if (node.heightSizing?.mode !== "hug") contentReact.set("height", "100%");
       }
 
+      const depth = contentPerspective(node);
+
+      if (depth !== undefined) {
+        if (styleMode === "tailwind")
+          contentClasses.push(
+            twArbitrary("perspective", depth.perspective),
+            twArbitrary("perspective-origin", depth.perspectiveOrigin),
+          );
+        else {
+          contentReact.set("perspective", depth.perspective);
+          contentReact.set("perspectiveOrigin", depth.perspectiveOrigin);
+        }
+      }
+
       const innerMin = innerMinHeight(node);
 
       if (innerMin !== undefined) {
@@ -1077,12 +1215,24 @@ export function buildLayerPresentation(
     }
   }
 
-  // Transform: omit rotate 0 & unflipped; rotation alone uses `rotate`, flips use `transform`.
+  // Transform: omit rotate 0 & unflipped; rotation alone uses `rotate`, flips/translate use `transform`.
   const flipX = node.flipX === true;
   const flipY = node.flipY === true;
   const rotated = Math.abs(node.rotation) >= EPSILON;
 
-  if (flipX || flipY) {
+  if (item.transform !== undefined) {
+    const parts: string[] = [];
+
+    if (rotated) parts.push("rotate(" + formatPxNumber(node.rotation) + "deg)");
+
+    if (flipX || flipY)
+      parts.push("scale(" + (flipX ? "-1" : "1") + ", " + (flipY ? "-1" : "1") + ")");
+    parts.push(item.transform);
+    const value = parts.join(" ");
+
+    if (styleMode === "tailwind") twStyle.set("transform", value);
+    else react.set("transform", value);
+  } else if (flipX || flipY) {
     const scale = "scale(" + (flipX ? "-1" : "1") + ", " + (flipY ? "-1" : "1") + ")";
     const value = rotated ? "rotate(" + formatPxNumber(node.rotation) + "deg) " + scale : scale;
 
@@ -1156,7 +1306,12 @@ export function buildLayerPresentation(
   }
 
   // Other styles (user-authored extra CSS properties)
-  addOtherStyles(node, styleMode, react, twStyle, classes);
+  addOtherStyles(styles, styleMode, react, twStyle, classes);
+
+  if (item.isolation !== "isolate" && needsIsolation(scene, node)) {
+    if (styleMode === "tailwind") classes.push("isolate");
+    else react.set("isolation", "isolate");
+  }
 
   // Path stops here (no box fills, borders, shadows, radius, or text styles)
   if (isPath) {

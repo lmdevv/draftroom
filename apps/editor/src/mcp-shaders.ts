@@ -8,6 +8,7 @@ import {
   shaderDefinition,
   shaderGroupLabels,
   shaderGroups,
+  shaderImageSrc,
   shaderPrimaryColors,
   shaderRegistry,
   type Command,
@@ -157,8 +158,9 @@ function seedFromLayer(layer: Layer) {
 
   if (isShaderFill(fill)) {
     const colors = shaderPrimaryColors(fill);
+    const image = shaderImageSrc(fill.image);
 
-    return fill.image !== undefined ? { colors, image: fill.image } : { colors };
+    return image !== undefined ? { colors, image } : { colors };
   }
 
   return undefined;

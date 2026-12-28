@@ -111,6 +111,8 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it 
 
 Switching pages restores the last pan, zoom and selection of that page while the file stays open.
 
+Drag the right edge of the left panel or the lower edge of **Pages** to resize them, or focus an edge and use the arrow keys. Double-click an edge to restore the default size. The sizes stay in this browser.
+
 Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. On the canvas, **Select layer** in this menu lists every layer under the pointer, and **Select parent** picks the layer around the selected one. An artboard also offers **Set as file thumbnail**. **Create component** works on any single layer. Draftroom puts a frame around a layer that isn't one. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
 Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
@@ -141,7 +143,7 @@ In **Underline**, set thickness, offset, color, opacity and line style. Hide or 
 
 Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
 
-**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Margins, flex sizing, `order`, `z-index` and size limits from pasted HTML or an agent are here too, and the canvas follows them. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 
@@ -171,13 +173,13 @@ With a mode active, the pencil beside a linked color, number or type style edits
 
 Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one in the **Theme** tab and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** to keep a copy of those values. Deleting the source also leaves a copy.
 
-With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import.
+With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import. **Copy theme** and **Paste theme** move a theme between files and are also in the canvas, page and main menus.
 
 Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.designtokens.org/TR/2025.10/format/). It reads opaque sRGB colors, nonnegative pixel dimensions, typography with supported font families and numeric weights, and whole-token aliases. It rounds imported color channels to eight bits. The `org.draftroom` extension stores names, IDs, order, mode overrides and exact type settings. Keep it for round trips. Descriptions and third-party extensions do not transfer.
 
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
 
-Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas.
+Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas. If you remove a shader's picture, it stays empty.
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 
@@ -197,7 +199,7 @@ Press **I** to sample a canvas color into the selected fills. With nothing selec
 
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
-Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
+Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand. With several frames selected, choose **PDF** and then **Combined PDF** for one file in canvas order, or **Separate PDFs**.
 
 Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, or to open **Export** when a layer has none yet. This browser remembers the settings, not the document. Ctrl/Command+Alt/Option+R starts a video of an animated layer. With text selected it aligns the text right.
 
@@ -244,7 +246,7 @@ Rooms keep working when the app and the server are different versions. If the se
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
 
-Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser.
+Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser. Folders have a menu too. Drag files or folders onto a folder or onto the path above the list to move them. **Recents** lists files by last use.
 
 In the desktop app, each file has its own place on disk. A new file or a copy asks where to save it. If other files in a tab are not saved yet, the tab stays open and tells you. Every file in a tab, with its place on disk, unsaved edits and comments, comes back after a reload, a crash or a restart, also while the tab is in a shared room.
 
@@ -441,7 +443,7 @@ Run the Electron desktop shell against a local build:
 pnpm desktop
 ```
 
-Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP.
+Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP. Press **Ctrl/Command + L** to copy a link to the open file or shared room. The link holds no credentials.
 
 ### Sharing and multiplayer in the desktop app
 

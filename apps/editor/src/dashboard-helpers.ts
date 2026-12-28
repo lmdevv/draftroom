@@ -1,6 +1,7 @@
 import { Match, Struct } from "effect";
 import { buildDeepLink, type BuiltDeepLink } from "./deep-link.ts";
 import type { FileEntry, FileId } from "./file-directory.ts";
+import { folderPath, type Folder, type FolderId } from "./file-folders.ts";
 import type { LibraryFailure } from "./mcp-files.ts";
 
 const minuteMs = 60_000;
@@ -107,6 +108,71 @@ export function buildDashboardFileLink(
   });
 }
 
+/** Active dashboard drag payload for files or a single folder. */
+export type DashboardDrag =
+  | { readonly kind: "file"; readonly ids: ReadonlySet<FileId> }
+  | { readonly kind: "folder"; readonly id: FolderId };
+
+/** Whether `candidateId` is `ancestorId` itself or nested anywhere beneath it. */
+export function folderContains(
+  folders: readonly Folder[],
+  ancestorId: FolderId,
+  candidateId: FolderId | null,
+): boolean {
+  if (candidateId === null) return false;
+
+  if (candidateId === ancestorId) return true;
+
+  return folderPath(folders, candidateId).some((item) => item.id === ancestorId);
+}
+
+/** Order non-archived files by most recent use (open, edit, or creation), breaking ties with the open file first. */
+export function recentFiles(
+  entries: readonly FileEntry[],
+  currentId: FileId,
+  lastUsed: Readonly<Record<string, number>> = {},
+): readonly FileEntry[] {
+  const rank = (file: FileEntry) => {
+    const opened = lastUsed[file.id];
+    const validOpened = opened !== undefined && Number.isFinite(opened) ? opened : -1;
+
+    return Math.max(file.updatedAt ?? -1, file.createdAt ?? -1, validOpened);
+  };
+
+  return entries
+    .map((file, index) => ({ file, index, score: rank(file) }))
+    .toSorted((left, right) => {
+      if (right.score !== left.score) return right.score - left.score;
+
+      if (left.file.id === currentId && right.file.id !== currentId) return -1;
+
+      if (right.file.id === currentId && left.file.id !== currentId) return 1;
+
+      return left.index - right.index;
+    })
+    .map(({ file }) => file);
+}
+
+/** Whether dropping `drag` onto `targetFolder` (or root when `null`) would be a valid, non-noop move. */
+export function canDropOnFolder(input: {
+  readonly drag: DashboardDrag;
+  readonly targetFolder: FolderId | null;
+  readonly folders: readonly Folder[];
+  readonly files: readonly FileEntry[];
+}): boolean {
+  const { drag, targetFolder, folders, files } = input;
+
+  if (drag.kind === "file") {
+    return files.some((file) => drag.ids.has(file.id) && file.folder !== targetFolder);
+  }
+
+  const dragged = folders.find((item) => item.id === drag.id);
+
+  if (dragged === undefined || dragged.parent === targetFolder) return false;
+
+  return !folderContains(folders, drag.id, targetFolder);
+}
+
 /** Translate a typed library failure into a user-facing dashboard error message. */
 export function libraryFailureMessage(
   failure: LibraryFailure,
@@ -117,6 +183,7 @@ export function libraryFailureMessage(
     Match.when("SaveFailed", () => "Save failed. Check available storage and reload."),
     Match.when("FilesChanged", () => "Files changed in another tab. Reload, then try again."),
     Match.when("CurrentFile", () => "Cannot archive the open file."),
+    Match.when("InvalidFolder", () => "Choose a unique folder name."),
     Match.when(
       "LibraryUnavailable",
       () => warning ?? "Could not save changes. Check available storage and reload.",

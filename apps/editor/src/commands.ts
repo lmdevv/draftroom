@@ -311,6 +311,8 @@ export const commands = [
     keys: ["Alt+Shift+KeyV", "Meta+Alt+KeyV"],
     mac: "Meta+Alt+KeyV",
   },
+  { id: "copy-theme", label: "Copy theme", group: "Edit", keys: [], view: true },
+  { id: "paste-theme", label: "Paste theme", group: "Edit", keys: [] },
   {
     id: "delete",
     label: "Delete",

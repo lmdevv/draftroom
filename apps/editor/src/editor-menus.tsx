@@ -55,6 +55,8 @@ const pasting = ["paste", "paste-over", "paste-replace", "duplicate"] as const;
 
 const styles = ["copy-styles", "paste-styles"] as const;
 
+const themeTransfer = ["copy-theme", "paste-theme"] as const;
+
 /** Commands that only an instance has. */
 const instances = ["detach-instance", "reset-instance", "reset-slots"] as const;
 
@@ -104,10 +106,16 @@ const severalLayers: Layout = [
 const viewSettings = ["pixel-grid", "snap-pixels", "layout-guides", "multiplayer-cursors"] as const;
 
 const layouts: Readonly<Record<Exclude<EditorMenu["kind"], "layers" | "tree">, Layout>> = {
-  canvas: [["paste"], ["next-artboard", "previous-artboard"], ["cursor-chat", "hide-interface"]],
+  canvas: [
+    ["paste"],
+    themeTransfer,
+    ["next-artboard", "previous-artboard"],
+    ["cursor-chat", "hide-interface"],
+  ],
   main: [
     ["dashboard"],
     ["open-in-desktop", "open-links-in-desktop"],
+    [{ id: "theme", label: "Theme", items: themeTransfer }],
     [...viewSettings, "reduce-agent-motion", "deep-selection", "right-click-pan"],
     ["nudge-settings", "shortcuts"],
     ["duplicate-file"],

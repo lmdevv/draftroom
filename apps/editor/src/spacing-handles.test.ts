@@ -118,3 +118,35 @@ it("projects world drag deltas accurately on rotated and flipped flex frames", (
   const updated = dragSpacingLayout(layout, "gap", delta);
   assert.equal(updated.layout.gap, 56);
 });
+
+it("puts gap handles between the children that CSS order draws next to each other", () => {
+  const doc = flexSheet();
+
+  // The list says A, B, C and the canvas draws B, C, A.
+  const at = new Map([
+    ["a", 192],
+    ["b", 20],
+    ["c", 106],
+  ]);
+
+  const scene = indexScene({
+    ...doc,
+    layers: doc.layers.map((layer) =>
+      Object.assign({}, layer, {
+        x: at.get(layer.id) ?? layer.x,
+        ...(layer.id === "a" && { otherStyles: { order: "1" } }),
+      }),
+    ),
+  });
+
+  const frame = scene.byId.get(LayerId.make("flex"));
+  assert.isDefined(frame);
+  const gaps = spacingControls(scene, frame, 1).filter((control) => control.kind === "gap");
+  assert.deepEqual(
+    gaps.map(({ band }) => [band.x, band.width]),
+    [
+      [90, 16],
+      [176, 16],
+    ],
+  );
+});

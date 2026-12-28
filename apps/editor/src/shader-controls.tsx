@@ -3,6 +3,8 @@ import { Effect, Predicate } from "effect";
 import { Eye, EyeOff, ImagePlus, Minus, Pause, Pipette, Play, Plus, Trash2 } from "lucide-react";
 import {
   applyShaderPreset,
+  clearShaderImage,
+  isClearedShaderImage,
   isShaderFill,
   legacyShaderDefaultFit,
   orderedFills,
@@ -10,6 +12,7 @@ import {
   shaderColorSlotValue,
   shaderDefinition,
   shaderFrameBounds,
+  shaderImageSrc,
   shaderRotationBounds,
   withShaderColor,
   withShaderColorToken,
@@ -382,8 +385,13 @@ function ShaderSections({
 
   useEffect(() => onShaderAssetReady(() => setAssetVersion((count) => count + 1)), []);
 
-  const sharedImage = shared(shaders, (item) => item.image);
-  const anyImage = shaders.find((item) => item.image !== undefined)?.image;
+  const sharedImage = shared(shaders, (item) => shaderImageSrc(item.image));
+
+  const anyImage = shaders
+    .map((item) => shaderImageSrc(item.image))
+    .find((src) => src !== undefined);
+
+  const anyCleared = shaders.some((item) => isClearedShaderImage(item.image));
   const imageDims = useImageDimensions(anyImage);
 
   const displayedImageError =
@@ -1049,11 +1057,7 @@ function ShaderSections({
                 title="Clear shader image"
                 onClick={() => {
                   setImageError(null);
-                  updateShaders((shader) => {
-                    const { image: _removed, ...rest } = shader;
-
-                    return rest;
-                  });
+                  updateShaders(clearShaderImage);
                 }}
               >
                 <Trash2 aria-hidden="true" />
@@ -1093,7 +1097,11 @@ function ShaderSections({
                   </>
                 ) : (
                   <span className="shader-image-note">
-                    {spec.media.kind === "image" ? "Sample image" : "Optional image mask"}
+                    {spec.media.kind === "image"
+                      ? anyCleared || def.image !== "required"
+                        ? "No image"
+                        : "Sample image"
+                      : "Optional image mask"}
                   </span>
                 )}
               </div>

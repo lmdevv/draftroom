@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { chooseLayer } from "./menu.ts";
+import { chooseLayer, expectItems, menuItem, pick } from "./menu.ts";
 
 const card =
   '<article layer-name="Card" style="display:flex;gap:16px;padding:24px;width:360px;height:140px;background:#163744;border-radius:16px"><p layer-name="Heading" style="font-size:28px;color:#e9f6e9">Bulletin</p></article>';
@@ -132,4 +132,81 @@ test("copies all token types, aliases, modes and overrides between files with co
   await button(page, "Paste theme").click();
   await expect(page.getByRole("status")).toContainText("valid Draftroom theme");
   expect(await saved(page)).toEqual(afterPaste);
+});
+
+test("canvas, page, and main menus copy and paste themes and respect viewer mode", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1484, height: 1066 });
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const canvasBox = await page.getByTestId("canvas").boundingBox();
+
+  if (canvasBox === null) throw new Error("Expected canvas bounds");
+
+  // With no theme yet, Copy theme is disabled in canvas, page, and main menus.
+  await page.mouse.click(canvasBox.x + 80, canvasBox.y + 180, { button: "right" });
+  await expect(menuItem(page, "Copy theme")).toHaveAttribute("aria-disabled", "true");
+  await expect(menuItem(page, "Paste theme")).not.toHaveAttribute("aria-disabled");
+  await page.keyboard.press("Escape");
+
+  await button(page, "Switch to Canvas").click({ button: "right" });
+  await expect(menuItem(page, "Copy theme")).toHaveAttribute("aria-disabled", "true");
+  await expect(menuItem(page, "Paste theme")).not.toHaveAttribute("aria-disabled");
+  await page.keyboard.press("Escape");
+
+  // Create a token and copy the theme from the canvas right-click menu.
+  await addCard(page);
+  await button(page, "Create color token").click();
+  await field(page, "Color token name").fill("Harbor");
+  await button(page, "Save token").click();
+
+  await page.mouse.click(canvasBox.x + 80, canvasBox.y + 420, { button: "right" });
+  await expect(menuItem(page, "Copy theme")).not.toHaveAttribute("aria-disabled");
+  await page.screenshot({ path: info.outputPath("theme-canvas-menu-1484x1066.png") });
+  await pick(page, "Copy theme");
+  await expect(page.getByRole("status")).toContainText("Copied theme");
+
+  // Paste the copied theme into a new document via the page right-click menu.
+  await button(page, "New document").click();
+  const emptyBefore = await saved(page);
+  await button(page, "Switch to Canvas").click({ button: "right" });
+  await page.screenshot({ path: info.outputPath("theme-page-menu-1484x1066.png") });
+  await pick(page, "Paste theme");
+  await expect(page.getByRole("status")).toContainText("Pasted theme");
+  expect((await saved(page)).colorTokens?.map((token) => token.name)).toEqual(["Harbor"]);
+
+  // Undo reverts the theme paste in one step.
+  await button(page, "Undo").click();
+  expect(await saved(page)).toEqual(emptyBefore);
+
+  // Paste again via Main menu > Theme > Paste theme, then copy via Page menu.
+  await button(page, "Main menu").click();
+  await menuItem(page, "Theme").click();
+  await expectItems(page, "Theme", ["Copy theme", "Paste theme"]);
+  await page.screenshot({ path: info.outputPath("theme-main-menu-1484x1066.png") });
+  await menuItem(page, "Paste theme").click();
+  await expect(page.getByRole("status")).toContainText("Pasted theme");
+  expect((await saved(page)).colorTokens?.map((token) => token.name)).toEqual(["Harbor"]);
+
+  await button(page, "Switch to Canvas").click({ button: "right" });
+  await expect(menuItem(page, "Copy theme")).not.toHaveAttribute("aria-disabled");
+  await pick(page, "Copy theme");
+  await expect(page.getByRole("status")).toContainText("Copied theme");
+
+  // Viewer mode exposes Copy theme (no Paste theme) in canvas, page, and main menus.
+  await page.goto("/?mode=view");
+  await expect(page.locator(".viewer-bar")).toBeVisible();
+  await button(page, "Switch to Canvas").click({ button: "right" });
+  await expectItems(page, "Page menu", ["Copy link", "Copy theme"]);
+  await page.keyboard.press("Escape");
+
+  await button(page, "Main menu").click();
+  await menuItem(page, "Theme").click();
+  await expectItems(page, "Theme", ["Copy theme"]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
 });

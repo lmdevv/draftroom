@@ -38,9 +38,11 @@ import {
   wavesFragmentShader,
 } from "@paper-design/shaders";
 import {
+  isClearedShaderImage,
   isShaderFill,
   legacyShaderDefaultFit,
   shaderDefinition,
+  shaderImageSrc,
   type Layer,
   type ShaderFill,
   type ShaderImageProcessor,
@@ -273,6 +275,8 @@ let noiseReadyPromise: Promise<void> | null = null;
 let fallbackFilterCanvas: HTMLCanvasElement | null = null;
 
 let fallbackHeatmapCanvas: HTMLCanvasElement | null = null;
+
+let emptyTransparentCanvas: HTMLCanvasElement | null = null;
 
 /** Subscribe to asynchronous shader asset completions (noise texture, images, context restore). */
 export function onShaderAssetReady(listener: () => void): () => void {
@@ -513,6 +517,16 @@ function defaultHeatmapMaskCanvas(): HTMLCanvasElement {
   }
 
   fallbackHeatmapCanvas = canvas;
+
+  return canvas;
+}
+
+function emptyImageCanvas(): HTMLCanvasElement {
+  if (emptyTransparentCanvas !== null) return emptyTransparentCanvas;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  emptyTransparentCanvas = canvas;
 
   return canvas;
 }
@@ -785,10 +799,11 @@ function requestImageAsset(src: string, processor: ShaderImageProcessor | undefi
 /** Return the cached decode error message for a shader fill's custom image, if loading failed. */
 export function shaderImageError(fill: ShaderFill): string | undefined {
   const def = shaderDefinition(fill.kind);
+  const src = shaderImageSrc(fill.image);
 
-  if (def.image === "none" || fill.image === undefined) return undefined;
+  if (def.image === "none" || src === undefined) return undefined;
 
-  return imageErrorCache.get(imageAssetKey(fill.image, def.imageProcessor));
+  return imageErrorCache.get(imageAssetKey(src, def.imageProcessor));
 }
 
 function collectLayerShaders(layers: readonly Layer[]): readonly ShaderFill[] {
@@ -832,8 +847,10 @@ export const prepareShaderAssets = Effect.fn("shader.prepareAssets")(function* (
 
     if (def.usesNoiseTexture === true) needsNoise = true;
 
-    if (def.image !== "none" && fill.image !== undefined) {
-      tasks.push(loadImageAsset(fill.image, def.imageProcessor));
+    const src = shaderImageSrc(fill.image);
+
+    if (def.image !== "none" && src !== undefined) {
+      tasks.push(loadImageAsset(src, def.imageProcessor));
     }
   }
 
@@ -878,7 +895,13 @@ function ensureImageTexture(
   let width: number;
   let height: number;
 
-  if (fill.image !== undefined) {
+  if (isClearedShaderImage(fill.image)) {
+    const empty = emptyImageCanvas();
+    key = "__empty_image";
+    source = empty;
+    width = empty.width;
+    height = empty.height;
+  } else if (fill.image !== undefined) {
     const cacheKey = (def.imageProcessor ?? "raw") + ":" + fill.image;
     const ready = imageSourceCache.get(cacheKey);
 
@@ -1085,10 +1108,16 @@ export function renderShaderGl(
   }
 
   if (def.image !== "none") {
-    const hasCustomImage = fill.image !== undefined;
+    const hasCustomImage = shaderImageSrc(fill.image) !== undefined;
+    const clearedImage = isClearedShaderImage(fill.image);
 
     if (def.hasIsImageUniform === true) {
-      setInt(gl, uniforms, "u_isImage", hasCustomImage || def.image === "required" ? 1 : 0);
+      setInt(
+        gl,
+        uniforms,
+        "u_isImage",
+        hasCustomImage || (!clearedImage && def.image === "required") ? 1 : 0,
+      );
     }
 
     if (uniforms.has("u_image")) {

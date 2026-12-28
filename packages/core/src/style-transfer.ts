@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaTransformation, Struct } from "effect";
 import { migrateLegacyBlur } from "./filters.ts";
 import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
+import { itemStyleProperties } from "./other-styles.ts";
 import { updateLayers } from "./resize.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
@@ -15,10 +16,10 @@ const paintFields = [
   "shadows",
   "shadowType",
   "filters",
-  "otherStyles",
-  "otherStylesDisabled",
   "blendMode",
 ] as const;
+
+const lookFields = [...paintFields, "otherStyles", "otherStylesDisabled"] as const;
 
 const textFields = [
   "fontSize",
@@ -31,7 +32,7 @@ const textFields = [
 ] as const;
 
 const paint = {
-  ...Struct.pick(Layer.fields, paintFields),
+  ...Struct.pick(Layer.fields, lookFields),
   stroke: Layer.fields.border,
 };
 
@@ -107,8 +108,34 @@ const decodeSheet = Schema.decodeEffect(documentSchema);
 
 const sameLayer = Schema.toEquivalence(Layer);
 
+type ExtraStyles = Pick<Layer, "otherStyles" | "otherStylesDisabled">;
+
+/** Where a layer stands and how much room it takes is not a part of its look. */
+const isPlacement = (property: string): boolean =>
+  itemStyleProperties.has(property) || property === "aspect-ratio";
+
+/** The placement of one layer with the look of another. */
+function mergeExtraStyles(place: ExtraStyles, look: ExtraStyles): ExtraStyles {
+  const styles = [
+    ...Object.entries(place.otherStyles ?? {}).filter(([name]) => isPlacement(name)),
+    ...Object.entries(look.otherStyles ?? {}).filter(([name]) => !isPlacement(name)),
+  ];
+
+  if (styles.length === 0) return {};
+
+  const disabled = [
+    ...(place.otherStylesDisabled ?? []).filter(isPlacement),
+    ...(look.otherStylesDisabled ?? []).filter((name) => !isPlacement(name)),
+  ].toSorted((left, right) => left.localeCompare(right));
+
+  return {
+    otherStyles: Object.fromEntries(styles),
+    ...(disabled.length > 0 && { otherStylesDisabled: disabled }),
+  };
+}
+
 function styleFromLayer(layer: Layer): LayerStyle {
-  const base = Struct.pick(layer, paintFields);
+  const base = { ...Struct.pick(layer, paintFields), ...mergeExtraStyles({}, layer) };
   const stroke = layer.kind === "Text" ? layer.textStroke : layer.border;
   const common = stroke === undefined ? base : { ...base, stroke };
 
@@ -127,7 +154,11 @@ function styleFromLayer(layer: Layer): LayerStyle {
 }
 
 function applyStyle(layer: Layer, style: LayerStyle): Layer {
-  const base = { ...Struct.omit(layer, paintFields), ...Struct.pick(style, paintFields) };
+  const base = {
+    ...Struct.omit(layer, lookFields),
+    ...Struct.pick(style, paintFields),
+    ...mergeExtraStyles(layer, style),
+  };
 
   if (layer.kind === "Text") {
     const glyphs = Struct.omit(base, ["textStroke"]);

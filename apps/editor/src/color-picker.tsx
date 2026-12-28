@@ -13,7 +13,7 @@ import {
   type Color,
   type ColorSpace,
 } from "@draftroom/core";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelTarget } from "./color-panel-target.ts";
 import "./color-picker.css";
 

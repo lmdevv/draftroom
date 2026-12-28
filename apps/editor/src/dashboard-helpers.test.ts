@@ -3,15 +3,18 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   buildDashboardFileLink,
+  canDropOnFolder,
   duplicateFileEntries,
   focusAfterRemoval,
+  folderContains,
   formatRelativeTime,
   libraryFailureMessage,
+  recentFiles,
   resolveMenuTargets,
   storedDate,
 } from "./dashboard-helpers.ts";
 import { changeFile, directory, FileId, type Directory, type FileEntry } from "./file-directory.ts";
-import { FolderId } from "./file-folders.ts";
+import { FolderId, type Folder } from "./file-folders.ts";
 import { LibraryFailure } from "./mcp-files.ts";
 
 describe("formatRelativeTime", () => {
@@ -202,5 +205,106 @@ describe("directory timestamps", () => {
         folders: [],
       }),
     ).toThrow();
+  });
+});
+
+describe("recentFiles, folderContains, and canDropOnFolder", () => {
+  const f1 = FileId.make("file-1");
+  const f2 = FileId.make("file-2");
+  const f3 = FileId.make("file-3");
+  const parent = FolderId.make("parent");
+  const child = FolderId.make("child");
+  const sibling = FolderId.make("sibling");
+
+  const folders: readonly Folder[] = [
+    { id: parent, name: "Parent", parent: null },
+    { id: child, name: "Child", parent },
+    { id: sibling, name: "Sibling", parent: null },
+  ];
+
+  const entries: readonly FileEntry[] = [
+    {
+      id: f1,
+      folder: null,
+      design: fromSheet({ version: 1, name: "Old", layers: [] }),
+      createdAt: 100,
+      updatedAt: 100,
+    },
+    {
+      id: f2,
+      folder: parent,
+      design: fromSheet({ version: 1, name: "Newer", layers: [] }),
+      createdAt: 200,
+      updatedAt: 500,
+    },
+    {
+      id: f3,
+      folder: child,
+      design: fromSheet({ version: 1, name: "Newest", layers: [] }),
+      createdAt: 300,
+      updatedAt: 900,
+    },
+  ];
+
+  it("orders files by last edit, creation, or recorded last-used timestamp", () => {
+    expect(recentFiles(entries, f1).map((item) => item.id)).toEqual([f3, f2, f1]);
+    expect(recentFiles(entries, f1, { [f1]: 1200 }).map((item) => item.id)).toEqual([f1, f3, f2]);
+  });
+
+  it("detects nested folder containment and blocks invalid folder drops", () => {
+    expect(folderContains(folders, parent, parent)).toBe(true);
+    expect(folderContains(folders, parent, child)).toBe(true);
+    expect(folderContains(folders, child, parent)).toBe(false);
+    expect(folderContains(folders, parent, sibling)).toBe(false);
+    expect(folderContains(folders, parent, null)).toBe(false);
+
+    expect(
+      canDropOnFolder({
+        drag: { kind: "file", ids: new Set([f1]) },
+        targetFolder: parent,
+        folders,
+        files: entries,
+      }),
+    ).toBe(true);
+    expect(
+      canDropOnFolder({
+        drag: { kind: "file", ids: new Set([f1]) },
+        targetFolder: null,
+        folders,
+        files: entries,
+      }),
+    ).toBe(false);
+    expect(
+      canDropOnFolder({
+        drag: { kind: "folder", id: parent },
+        targetFolder: child,
+        folders,
+        files: entries,
+      }),
+    ).toBe(false);
+    expect(
+      canDropOnFolder({
+        drag: { kind: "folder", id: parent },
+        targetFolder: sibling,
+        folders,
+        files: entries,
+      }),
+    ).toBe(true);
+    expect(
+      canDropOnFolder({
+        drag: { kind: "folder", id: child },
+        targetFolder: null,
+        folders,
+        files: entries,
+      }),
+    ).toBe(true);
+    expect(
+      canDropOnFolder({
+        drag: { kind: "folder", id: child },
+        targetFolder: parent,
+        folders,
+        files: entries,
+      }),
+    ).toBe(false);
   });
 });
