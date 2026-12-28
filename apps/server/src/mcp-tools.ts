@@ -1922,6 +1922,15 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
   ServerEditPlan,
   BrowserRequired | RemoteInvalidEdit | RemoteInvalidStyle | Schema.SchemaError
 > {
+  if (call.name === "switch_page") {
+    return yield* new BrowserRequired({
+      tool: call.name,
+      requires: "live editor tab",
+      message:
+        "switch_page requires an open editor tab; the hosted server has no shown page to switch. Pass pageId directly to get_basic_info, find_nodes, create_artboard, or set_shader_fill instead.",
+    });
+  }
+
   if (call.name === "write_html") {
     return yield* new BrowserRequired({
       tool: call.name,

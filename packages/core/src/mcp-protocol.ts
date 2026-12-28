@@ -108,7 +108,7 @@ export const mcpInstructions = [
   "Draftroom is a local HTML/CSS-aligned design editor with pages, artboards, nested layers, design tokens, theme modes, reusable components, and procedural shaders.",
   "Start by calling get_basic_info and get_selection to inspect the open document, pages, artboards, and current user selection, or call get_guide for topic-specific Draftroom workflows.",
   "Use get_tree_summary, get_node_info, get_computed_styles, get_tokens, get_jsx, get_jsx_component, export_jsx, export_jsx_component, get_fill_image, export, and get_screenshot to inspect structure, resolved styles, code output, and rendered assets.",
-  "When edit tools are enabled for the active file, make atomic edits with write_jsx, write_html, duplicate_nodes, update_styles, and component tools, inspect rendered output with get_screenshot to verify your work, and call finish_working_on_nodes when done.",
+  "When edit tools are enabled for the active file, make atomic edits with write_jsx, write_html, duplicate_nodes, update_styles, page tools (create_page, update_pages, arrange_pages, switch_page), and component tools, inspect rendered output with get_screenshot to verify your work, and call finish_working_on_nodes when done.",
   "If Draftroom Desktop is closed, ask the user to open Draftroom rather than retrying silently. First-time stdio connections default to read-only after user approval, and editing requires separate per-file approval in Draftroom's MCP panel.",
   "If a mutating call returns OutcomeUnknown after a disconnect, inspect the document before repeating the edit.",
 ].join(" ");
@@ -269,7 +269,7 @@ export const tools = [
   ),
   tool(
     "get_basic_info",
-    "List pages, root layers, artboards, fonts and document theme modes. Supply pageId to inspect a different page without switching. Inactive pages are measured offscreen.",
+    "List pages, root layers, artboards, fonts and document theme modes. Supply pageId to inspect a different page without switching, or call switch_page to change the shown page in an editor tab. Inactive pages are measured offscreen.",
     Schema.Struct({ pageId: Schema.optionalKey(PageId) }),
   ),
   tool(
@@ -698,8 +698,13 @@ export const editTools = [
   ),
   tool(
     "create_page",
-    "Insert a new page after the current page without switching. Returns pageId and the page list.",
+    "Insert a new page after the current page without switching (call switch_page to show it). Returns pageId and the page list.",
     Schema.Struct({ name: Schema.optionalKey(PageName), icon: Schema.optionalKey(PageIcon) }),
+  ),
+  tool(
+    "switch_page",
+    "Switch the active page shown in the open editor tab to pageId without entering undo history. Preserves each page's saved selection and viewport just like clicking the page tab. Requires a live editor tab.",
+    Schema.Struct({ pageId: PageId }),
   ),
   tool(
     "update_pages",

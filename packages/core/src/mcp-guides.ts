@@ -38,7 +38,7 @@ const generalInstructions: GuideEntry = {
     "",
     "## Make atomic edits",
     "- Each mutating call applies in a single undo step and rejects the whole batch on invalid input.",
-    "- Use `create_artboard`, `write_jsx` (or `write_html`), `duplicate_nodes`, `update_styles`, `set_text_content`, `rename_nodes`, `move_nodes`, and `delete_nodes` to build and refine layouts.",
+    "- Use `create_artboard`, `write_jsx` (or `write_html`), `duplicate_nodes`, `update_styles`, `set_text_content`, `rename_nodes`, `move_nodes`, `delete_nodes`, and page tools (`create_page`, `update_pages`, `arrange_pages`, `switch_page`) to build and refine layouts.",
     "- Verify visual changes with `get_screenshot` or `export`, then call `finish_working_on_nodes` to clear the active MCP badge on artboards.",
     "",
     "## Export clean code and assets",
