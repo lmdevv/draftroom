@@ -37,6 +37,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   await addCard(page);
 
   // Create color token, number variable, typography token, theme mode, per-mode override, and alias in File A.
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
@@ -61,6 +62,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
 
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Canvas Tint");
   await button(page, "Save token").click();
@@ -76,6 +78,7 @@ test("copies all token types, aliases, modes and overrides between files with co
   // Open File B with a pre-existing conflicting "Surface" token and "Night" mode.
   await button(page, "New document").click();
   await addCard(page);
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Surface");
   await button(page, "Save token").click();
@@ -108,7 +111,8 @@ test("copies all token types, aliases, modes and overrides between files with co
   expect(afterPaste.typographyTokens?.map((t) => t.name)).toEqual(["Title"]);
 
   // Bind the pasted alias token on Card to verify the per-mode Night override applies immediately.
-  await field(page, "Fill token").selectOption({ label: "Canvas Tint" });
+  await button(page, "Fill token").click();
+  await page.getByRole("menuitem", { name: "Canvas Tint" }).click();
   await expect(page.locator('[data-name="Card"]')).toHaveCSS("background-color", "rgb(15, 23, 42)");
   await button(page, "Copy theme").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("theme-copy-pasted.png") });

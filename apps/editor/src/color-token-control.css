@@ -111,9 +111,10 @@
 /* Color row wrapper that places a color control beside its four-circle token control */
 .color-token-row {
   grid-column: 1 / -1;
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: 6px;
   min-width: 0;
 }
@@ -126,6 +127,31 @@
 
 .color-token-row > .ct-control {
   grid-column: 2;
+  justify-self: end;
+}
+
+.color-token-row:has(> .color-picker) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.color-token-row:has(> .color-picker) > .ct-control {
+  grid-column: 1;
+  justify-self: stretch;
+}
+
+.color-token-row:has(> .color-picker):not(:has(.ct-linked)):not(:has(.ct-edit-form))
+  > .color-picker
+  > .hex-field,
+.color-token-row:has(> .color-picker):not(:has(.ct-linked)):not(:has(.ct-edit-form))
+  > .color-picker
+  > .wide-panel {
+  margin-right: 30px;
+}
+
+.color-token-row:has(> .color-picker):not(:has(.ct-linked)):not(:has(.ct-edit-form)) > .ct-control {
+  position: absolute;
+  right: 0;
+  top: 39px;
   justify-self: end;
 }
 

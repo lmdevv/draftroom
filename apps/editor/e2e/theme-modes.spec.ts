@@ -51,6 +51,7 @@ async function start(page: Page) {
     mimeType: "text/html",
     buffer: Buffer.from(beacon),
   });
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await field(page, "Color token name").fill("Water");
   await button(page, "Save token").click();
@@ -241,6 +242,7 @@ test("an unselected canvas can define the document default and create new tokens
     buffer: Buffer.from(beacon),
   });
   await expect(field(page, "Frame mode")).toHaveValue("inherit");
+  await button(page, "Fill token").click();
   await button(page, "Create color token").click();
   await change(page, "Color token name", "Ice");
   await button(page, "Edit color token").click();

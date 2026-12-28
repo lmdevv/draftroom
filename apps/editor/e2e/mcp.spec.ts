@@ -2295,18 +2295,19 @@ test("MCP paint overrides detach a color token and undo restores its reference",
   try {
     await page.keyboard.press("Escape");
     await button(page, "FORMA").click();
+    await button(page, "Fill token").click();
     await button(page, "Create color token").click();
     await page.getByLabel("Color token name").fill("Press ink");
     await button(page, "Save token").click();
-    const binding = page.getByLabel("Fill token", { exact: true });
-    const id = await binding.inputValue();
+    const binding = button(page, "Fill token");
+    const id = await binding.getAttribute("data-token-id");
     expect(id).toMatch(/^press-ink-/);
     await invoke(client, "update_styles", {
       updates: [{ nodeIds: ["FORMA"], styles: { color: "#b74928" } }],
     });
     const text = page.locator('[data-id="FORMA"]');
     await expect(text).toHaveCSS("color", "rgb(183, 73, 40)");
-    await expect(binding).toHaveValue("");
+    await expect(binding).not.toHaveAttribute("data-token-id");
     const read = () => invoke(client, "get_node_info", { nodeIds: ["FORMA"] });
 
     const detached = readBindingEntries(await read());
@@ -2320,7 +2321,7 @@ test("MCP paint overrides detach a color token and undo restores its reference",
     });
     await button(page, "FORMA").click();
     await expect(text).toHaveCSS("color", "rgb(32, 33, 30)");
-    await expect(binding).toHaveValue(id);
+    await expect(binding).toHaveAttribute("data-token-id", id ?? "");
   } finally {
     await client.close();
   }
