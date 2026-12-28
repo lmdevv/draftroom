@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { brotliDecompressSync } from "node:zlib";
+import { brotliDecompressSync, deflateSync } from "node:zlib";
 
 const woff2KnownTags = [
   "cmap",
@@ -786,8 +786,95 @@ const paperMono800Path = resolve(
   "apps/editor/node_modules/@fontsource/paper-mono/files/paper-mono-latin-800-normal.woff2",
 );
 
-/** A `.ttf` file with a family name of its own, and what its license allows (`fsType`). */
-export async function buildNamedTtf(family: string, rights = 0): Promise<Uint8Array> {
+const padded = (size: number) => (size + 3) & ~3;
+
+/** Pack a font as WOFF, with every table compressed. */
+export function packWoff(sfnt: Uint8Array): Uint8Array<ArrayBuffer> {
+  const { sfntVersion, tables } = unpackSfnt(sfnt);
+
+  const packed = Array.from(tables, ([tag, bytes]) => {
+    const data = deflateSync(bytes);
+
+    // A table that does not get smaller is stored as it is.
+    return { tag, size: bytes.byteLength, data: data.byteLength < bytes.byteLength ? data : bytes };
+  });
+
+  const start = 44 + packed.length * 20;
+  const total = packed.reduce((size, { data }) => size + padded(data.byteLength), start);
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x774f4646, false);
+  view.setUint32(4, sfntVersion, false);
+  view.setUint32(8, total, false);
+  view.setUint16(12, packed.length, false);
+  view.setUint32(16, sfnt.byteLength, false);
+  view.setUint16(20, 1, false);
+  let offset = start;
+
+  for (const [index, { tag, size, data }] of packed.entries()) {
+    const record = 44 + index * 20;
+    view.setUint32(record, tagToInt(tag), false);
+    view.setUint32(record + 4, offset, false);
+    view.setUint32(record + 8, data.byteLength, false);
+    view.setUint32(record + 12, size, false);
+    view.setUint32(record + 16, tableCheckSum(tables.get(tag) ?? data), false);
+    out.set(data, offset);
+    offset += padded(data.byteLength);
+  }
+
+  return out;
+}
+
+/**
+ * Give a font more characters, each drawn with a glyph that it already has. Rules of the font that
+ * replace or move glyphs are removed, so only the character table decides what is drawn.
+ */
+export function withCharacters(font: Uint8Array, characters: Iterable<string>): Uint8Array {
+  const { sfntVersion, tables } = unpackSfnt(font);
+  const maxp = tables.get("maxp");
+
+  if (maxp === undefined) throw new Error("No maxp table");
+  const count = new DataView(maxp.buffer, maxp.byteOffset, maxp.byteLength).getUint16(4, false);
+  const codes = Array.from(new Set(characters), (character) => character.codePointAt(0) ?? 0);
+  codes.sort((a, b) => a - b);
+  const cmap = new Uint8Array(28 + codes.length * 12);
+  const view = new DataView(cmap.buffer);
+
+  for (const [at, value] of [
+    [2, 1],
+    [4, 3],
+    [6, 10],
+    [12, 12],
+  ] as const)
+    view.setUint16(at, value, false);
+  view.setUint32(8, 12, false);
+  view.setUint32(16, 16 + codes.length * 12, false);
+  view.setUint32(24, codes.length, false);
+
+  for (const [index, code] of codes.entries()) {
+    view.setUint32(28 + index * 12, code, false);
+    view.setUint32(32 + index * 12, code, false);
+    // Neighbors get glyphs far apart, so that a wrong one looks different.
+    view.setUint32(36 + index * 12, 1 + ((code * 37) % (count - 1)), false);
+  }
+
+  tables.set("cmap", cmap);
+
+  for (const tag of ["GSUB", "GPOS", "GDEF", "kern"]) tables.delete(tag);
+
+  return buildSfnt(sfntVersion, tables);
+}
+
+/**
+ * A `.ttf` file with a family name of its own, and what its license allows (`fsType`).
+ *
+ * @param change - Changes other tables before the file is written.
+ */
+export async function buildNamedTtf(
+  family: string,
+  rights = 0,
+  change?: (tables: Map<string, Uint8Array>) => void,
+): Promise<Uint8Array> {
   const font = stampTtfMetadata(woff2ToTtf(new Uint8Array(await readFile(paperMono400Path))), {
     family,
     style: "Regular",
@@ -798,6 +885,7 @@ export async function buildNamedTtf(family: string, rights = 0): Promise<Uint8Ar
 
   const { sfntVersion, tables } = unpackSfnt(font);
   tables.get("OS/2")?.set([rights >> 8, rights & 255], 8);
+  change?.(tables);
 
   return buildSfnt(sfntVersion, tables);
 }

@@ -22,6 +22,9 @@
   fill: none;
   cursor: crosshair;
 }
+.pen-overlay[data-pen-tool="pen"] [data-pen="node"] {
+  cursor: pointer;
+}
 .pen-hint {
   position: absolute;
   bottom: 88px;

@@ -28,23 +28,39 @@ const decodeChoices = Schema.decodeUnknownOption(Schema.fromJsonString(Choices),
   onExcessProperty: "error",
 });
 
+/** Later versions can write a list of another shape. Only its number is read here. */
+const decodeVersion = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.Int })),
+);
+
 /** Enough for every file a person still opens. The files chosen longest ago go first. */
 const MAX_CHOICES = 1000;
 
 const notSaved =
   "Could not save the thumbnail choice. It is kept until Draftroom closes. Check free space and permissions.";
 
+const newerList =
+  "The thumbnail choices were saved by a newer version of Draftroom. They stay as they are, and choices made here are kept until Draftroom closes.";
+
 const identity = (file: Path) =>
   disk("Cannot read this document.", () => fileIdentity(file)).pipe(Effect.option);
 
-/** Read the choices. A file that does not make sense is put aside and never written over. */
+/**
+ * Read the choices. A file that does not make sense is put aside and never written over. One from
+ * a newer version stays where it is, for that version.
+ */
 const load = Effect.fn("thumbnails.load")(function* (path: string) {
   const source = yield* disk("Cannot read the thumbnail choices.", () => readText(path));
 
-  if (source === null) return { choices: [], problem: undefined };
+  if (source === null) return { choices: [], problem: undefined, refusal: undefined };
   const decoded = decodeChoices(source);
 
-  if (Option.isSome(decoded)) return { choices: decoded.value.files, problem: undefined };
+  if (Option.isSome(decoded))
+    return { choices: decoded.value.files, problem: undefined, refusal: undefined };
+  const stored = decodeVersion(source);
+
+  if (Option.isSome(stored) && stored.value.version > 1)
+    return { choices: [], problem: newerList, refusal: newerList };
   const aside = path.replace(/\.json$/, ".damaged-" + String(Date.now()) + ".json");
 
   yield* disk("Cannot put the damaged thumbnail choices aside.", async () => {
@@ -52,7 +68,11 @@ const load = Effect.fn("thumbnails.load")(function* (path: string) {
     await removeFile(path);
   });
 
-  return { choices: [], problem: "The thumbnail choices were damaged. They were kept in " + aside };
+  return {
+    choices: [],
+    problem: "The thumbnail choices were damaged. They were kept in " + aside,
+    refusal: undefined,
+  };
 });
 
 /** Which artboard stands for each file on disk, for every tab and window of the app. */
@@ -60,9 +80,8 @@ export const thumbnailStore = Effect.fn("thumbnails.open")(function* (directory:
   const path = join(directory, "thumbnails.json");
 
   const loaded = yield* load(path).pipe(
-    Effect.map((result) => ({ ...result, writable: true })),
     Effect.catchTag("DiskError", ({ message }) =>
-      Effect.succeed({ choices: [], problem: message, writable: false }),
+      Effect.succeed({ choices: [], problem: message, refusal: notSaved }),
     ),
   );
 
@@ -73,8 +92,8 @@ export const thumbnailStore = Effect.fn("thumbnails.open")(function* (directory:
     Effect.suspend(() => {
       choices = next;
 
-      return disk(notSaved, async () => {
-        if (!loaded.writable) throw new Error("The choices on disk could not be read");
+      return disk(loaded.refusal ?? notSaved, async () => {
+        if (loaded.refusal !== undefined) throw new Error("The choices on disk must stay");
         await atomicWrite(path, JSON.stringify({ version: 1, files: next }));
       });
     });

@@ -239,7 +239,7 @@ test("undo brings back the selection that drawing text or a path cleared", async
   await page.mouse.click(700, 300);
   await page.mouse.click(760, 360);
   await page.keyboard.press("Enter");
-  await expect(layers(page)).toHaveCount(2);
+  await expect(layers(page)).toHaveCount(3);
   await page.keyboard.press("Control+z");
   await expect(layers(page)).toHaveCount(1);
   await expect(field(page, "width")).toHaveValue("200");
@@ -252,7 +252,7 @@ test("a page key leaves an unfinished path in place", async ({ page }) => {
   await page.mouse.click(760, 360);
   await page.keyboard.press("PageUp");
   await page.keyboard.press("Enter");
-  await expect(layers(page)).toHaveCount(1);
+  await expect(layers(page)).toHaveCount(2);
   await page.keyboard.press("PageUp");
   await expect(layers(page)).toHaveCount(0);
 });

@@ -23,6 +23,8 @@ type ImagePlaceholderItem = {
   readonly id: string;
   readonly label: string;
   readonly size: PlaceholderSize | undefined;
+  /** The file cannot be read. The next one takes its place, as the pictures do when they land. */
+  readonly failed?: boolean;
 };
 
 export type ImagePlaceholderBatch = {
@@ -87,10 +89,11 @@ export function resolvePlaceholders(
     const fallback =
       batch.source === "artwork" ? defaultArtworkPlaceholderSize : defaultUploadPlaceholderSize;
 
-    const firstSize = batch.items[0]?.size ?? fallback;
+    const items = batch.items.filter((item) => item.failed !== true);
+    const firstSize = items[0]?.size ?? fallback;
     let left = batch.align === "center" ? batch.at.x - firstSize.width / 2 : batch.at.x;
 
-    for (const item of batch.items) {
+    for (const item of items) {
       const size = item.size ?? fallback;
       const y = batch.align === "center" ? batch.at.y - size.height / 2 : batch.at.y;
 
@@ -212,6 +215,22 @@ export function updatePlaceholderSize(
       : {
           ...batch,
           items: batch.items.map((item, i) => (i === index ? { ...item, size } : item)),
+        },
+  );
+}
+
+/** Take the place of a file that cannot be read out of its row. */
+export function failPlaceholder(
+  batches: readonly ImagePlaceholderBatch[],
+  batchId: string,
+  index: number,
+): readonly ImagePlaceholderBatch[] {
+  return batches.map((batch) =>
+    batch.id !== batchId
+      ? batch
+      : {
+          ...batch,
+          items: batch.items.map((item, i) => (i === index ? { ...item, failed: true } : item)),
         },
   );
 }

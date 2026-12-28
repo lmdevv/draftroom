@@ -4,6 +4,8 @@ import { zoomBy } from "./zoom.ts";
 const pennant =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 120 80" width="240" height="160"><title>Pennant</title><g transform="translate(14 24)" fill="#087970"><path id="Banner" d="M0 0H112L76 30L112 62H0Z"/><path id="Stitch" d="M10 11Q42 4 69 24" fill="none" stroke="#ffcd72" stroke-width="3" opacity=".7"/></g></svg>';
 
+const broken = '<svg><path d="M0 0L9 9"/><path d="M6 2Q"/></svg>';
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
@@ -283,18 +285,19 @@ test("a vector and a raster share one insertion, selection and undo", async ({ p
   await expect(paths(page)).toHaveCount(2);
 });
 
-test("rejected SVG and mixed batches preserve selection, history and the existing document", async ({
-  page,
-}) => {
+test("rejected SVGs preserve selection, history and the existing document", async ({ page }) => {
   await paste(page, pennant);
   await expect(paths(page)).toHaveCount(2);
   const original = await samples(root(page));
   const message = page.locator("output.status");
-  await field(page, "Image files").setInputFiles([
-    file(pennant),
-    file('<svg><path d="M0 0L9 9"/><path d="M6 2Q"/></svg>', "Bad.svg"),
-  ]);
+  await field(page, "Image files").setInputFiles([file(broken, "Bad.svg")]);
   await expect(message).toContainText("Invalid or unsupported SVG");
+  await expect(button(page, "Pennant")).toHaveAttribute("aria-pressed", "true");
+  await field(page, "Image files").setInputFiles([
+    file('<svg><path d="M0 0L9 9">', "Open.svg"),
+    file(broken, "Bad.svg"),
+  ]);
+  await expect(message).toContainText("Could not read Open.svg, Bad.svg");
   await expect(paths(page)).toHaveCount(2);
   await expect(button(page, "Pennant")).toHaveAttribute("aria-pressed", "true");
   expect(await samples(root(page))).toEqual(original);
@@ -302,6 +305,24 @@ test("rejected SVG and mixed batches preserve selection, history and the existin
   await expect(root(page)).toHaveCount(0);
   await page.keyboard.press("Control+Shift+z");
   await expect(paths(page)).toHaveCount(2);
+});
+
+test("a mixed batch places the readable SVG in one undo step and names the other", async ({
+  page,
+}) => {
+  await paste(page, pennant);
+  await expect(paths(page)).toHaveCount(2);
+  const original = await samples(root(page));
+  const message = page.locator("output.status");
+  await field(page, "Image files").setInputFiles([file(pennant), file(broken, "Bad.svg")]);
+  await expect(message).toContainText("Bad.svg: Invalid or unsupported SVG");
+  await expect(root(page)).toHaveCount(2);
+  await expect(paths(page)).toHaveCount(4);
+  await page.keyboard.press("Control+z");
+  await expect(root(page)).toHaveCount(1);
+  expect(await samples(root(page))).toEqual(original);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(paths(page)).toHaveCount(4);
 });
 
 for (const [label, markup] of [

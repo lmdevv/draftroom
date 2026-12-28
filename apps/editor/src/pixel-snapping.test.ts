@@ -18,6 +18,16 @@ describe("local pixel snapping", () => {
     assert.deepEqual(free.point(origin), origin);
   });
 
+  it("supports half-pixel snapping for path points while keeping free mode exact", () => {
+    const half = pixelSnapping(true, 0.5);
+    const halfFree = pixelSnapping(false, 0.5);
+
+    assert.deepEqual(half.point({ x: 10.2, y: 10.3 }), { x: 10, y: 10.5 });
+    assert.deepEqual(half.point({ x: 10.74, y: 10.76 }), { x: 10.5, y: 11 });
+    assert.deepEqual(half.point({ x: -0.26, y: -0.2 }), { x: -0.5, y: 0 });
+    assert.deepEqual(halfFree.point({ x: 10.3, y: -0.26 }), { x: 10.3, y: -0.26 });
+  });
+
   it("snaps the two ends of a drag independently", () => {
     const start = { x: 10.4, y: 20.6 };
     const end = { x: 50.6, y: 70.4 };

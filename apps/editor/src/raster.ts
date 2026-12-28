@@ -146,7 +146,7 @@ const raster = Effect.fn("raster.render")(function* (
   region?: Box,
   colorSpace?: ExportColorSpace,
 ) {
-  const bounds = exportBounds(node);
+  const bounds = exportBounds(node, scene);
   const area = region ?? { ...bounds, x: 0, y: 0 };
   const { width, height } = imageDimensions(area, scale);
 

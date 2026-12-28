@@ -64,6 +64,7 @@ import {
 } from "./color-panel-target.ts";
 import { ColorTokenMenu } from "./color-token-menu.tsx";
 import { writeClipboardText } from "./copy-layer.ts";
+import { needsEnterKey, useFloatingWindow } from "./floating-window.ts";
 import { historyStep } from "./history-keys.ts";
 import { session as editorSession } from "./session.ts";
 
@@ -510,6 +511,7 @@ export function FloatingColorPanel({
   const [position, setPosition] = useState({ left: 8, top: 64 });
   const { copied, copy } = useCopied();
   const panelRef = useRef<HTMLDialogElement>(null);
+  const floating = useFloatingWindow({ panelRef, resetKey: session });
   const [openMenu, setOpenMenu] = useMenu(panelRef);
   const areaRef = useRef<HTMLInputElement>(null);
   const hueMenuButtonRef = useRef<HTMLButtonElement>(null);
@@ -840,7 +842,7 @@ export function FloatingColorPanel({
     setValueDraft(null);
 
     if (valueDraft === null) return;
-    const edit = readColorEdit(valueDraft, shownValue, bottomNotation);
+    const edit = readColorEdit(valueDraft, shownValue, bottomNotation, { loose: true });
 
     if (edit === undefined) return;
     const next = edit.color === undefined ? undefined : exactly(edit.color);
@@ -898,30 +900,64 @@ export function FloatingColorPanel({
 
       if (openMenu === null) onClose(true);
       else closeMenu();
+    } else if (
+      event.key === "Enter" &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      openMenu === null &&
+      dragRef.current === null &&
+      !needsEnterKey(event.target)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(true);
     }
   }
 
-  const handleWindowEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.key !== "Escape" || event.isComposing || sampling) return;
+  const handleWindowKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.isComposing || sampling) return;
 
-    if (dragRef.current !== null) {
+    if (event.key === "Escape") {
+      if (dragRef.current !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelDrag();
+
+        return;
+      }
+
+      if (event.target instanceof Node && panelRef.current?.contains(event.target) === true) return;
+
+      if (usesEscape(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
-      cancelDrag();
+      onClose(true);
 
       return;
     }
 
-    if (event.target instanceof Node && panelRef.current?.contains(event.target) === true) return;
+    if (
+      event.key === "Enter" &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      openMenu === null &&
+      dragRef.current === null
+    ) {
+      if (event.target instanceof Node && panelRef.current?.contains(event.target) === true) return;
 
-    if (usesEscape(event.target)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onClose(true);
+      if (usesEscape(event.target) || needsEnterKey(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(true);
+    }
   });
 
   useEffect(() => {
-    const listener = (event: globalThis.KeyboardEvent) => handleWindowEscape(event);
+    const listener = (event: globalThis.KeyboardEvent) => handleWindowKey(event);
     window.addEventListener("keydown", listener, true);
 
     return () => window.removeEventListener("keydown", listener, true);
@@ -941,13 +977,18 @@ export function FloatingColorPanel({
     <dialog
       open
       ref={panelRef}
+      tabIndex={-1}
       aria-label={target.label + " color picker"}
       className={sampling ? "color-popover is-sampling" : "color-popover"}
       data-gamut={gamut}
-      style={{ left: position.left, top: position.top }}
+      style={{ left: position.left, top: position.top, ...floating.style }}
       onKeyDown={handleKeyDown}
     >
-      <div className="cp-header">
+      <div
+        className="cp-header"
+        data-dragging={floating.dragging || undefined}
+        {...floating.handleProps}
+      >
         <div role="tablist" aria-label="Color picker gamut" className="cp-tabs">
           {gamutTabs.map(({ id, label }) => (
             <button

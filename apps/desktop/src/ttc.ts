@@ -168,6 +168,8 @@ function parseNameStrings(table: Uint8Array): ReadonlyMap<number, string> {
   if (6 + count * 12 > table.byteLength || stringOffset > table.byteLength) return result;
 
   const priorities = new Map<number, number>();
+  // Many records can point at the same long text. Real ones hold the table once at most.
+  let left = table.byteLength;
 
   for (let index = 0; index < count; index += 1) {
     const base = 6 + index * 12;
@@ -186,6 +188,9 @@ function parseNameStrings(table: Uint8Array): ReadonlyMap<number, string> {
     const start = stringOffset + offset;
 
     if (start + length > table.byteLength) continue;
+    left -= length;
+
+    if (left < 0) return result;
     const slice = table.subarray(start, start + length);
 
     const decoded = platformId === 1 ? decodeMacRoman(slice).trim() : decodeUtf16Be(slice).trim();

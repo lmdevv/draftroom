@@ -228,6 +228,38 @@ describe("TrueType Collection (.ttc) support", () => {
     expect(file.bytesRead()).toBeLessThanOrEqual(8 * 1024 * 1024);
   });
 
+  it("stops at a name table whose records all point at the same long text", async () => {
+    const { ttc } = await buildRepoTtcFixture();
+    const names = 4000;
+    const textStart = 6 + names * 12;
+    // Every text is nothing but spaces, so none of them is ever good enough to stop looking.
+    const table = new Uint8Array(256 * 1024).map((_, index) => (index % 2 === 0 ? 0 : 0x20));
+    const view = new DataView(table.buffer);
+    view.setUint16(2, names, false);
+    view.setUint16(4, textStart, false);
+
+    for (let index = 0; index < names; index += 1) {
+      const record = 6 + index * 12;
+      view.setUint16(record, 3, false);
+      view.setUint16(record + 2, 1, false);
+      view.setUint16(record + 6, 1, false);
+      view.setUint16(record + 8, 65_534, false);
+      view.setUint16(record + 10, 0, false);
+    }
+
+    const hostile = new Uint8Array(ttc.byteLength + table.byteLength);
+    hostile.set(ttc);
+    hostile.set(table, ttc.byteLength);
+    const record = tableRecord(hostile, 0, "name");
+    const hostileView = new DataView(hostile.buffer);
+    hostileView.setUint32(record + 8, ttc.byteLength, false);
+    hostileView.setUint32(record + 12, table.byteLength, false);
+
+    const started = performance.now();
+    expect((await inspect(hostile)).map((face) => face.faceIndex)).toEqual([1, 2]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("keeps the IDs of unchanged fonts when the installed fonts are listed again", async () => {
     const dir = await tempDir("draftroom-ttc-ids-");
 

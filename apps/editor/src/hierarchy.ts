@@ -34,6 +34,7 @@ import {
   contentOffset,
   flowAxis,
   insideParent,
+  isDrawing,
   worldMatrix,
   type Scene,
 } from "./geometry.ts";
@@ -112,7 +113,10 @@ type Drop = {
   readonly moving?: Iterable<LayerId>;
   readonly snap?: (position: Point) => Point;
   readonly before?: LayerId | null;
+  readonly absolute?: boolean;
 };
+
+const defaultAbsolutePins = { horizontal: "start", vertical: "start" } as const;
 
 function editableTarget(
   layers: ReadonlyMap<LayerId, Layer>,
@@ -146,7 +150,13 @@ export function relocate(
   delta: Point,
   drop?: Drop,
 ): Extract<Command, { kind: "reparent" }> | null {
-  const grabbed = editableTarget(scene.byId, id, parent, drop?.before !== undefined);
+  const grabbed = editableTarget(
+    scene.byId,
+    id,
+    parent,
+    // An Absolute layer in its own stack has nothing to leave, so it only moves.
+    drop?.before !== undefined || (drop?.absolute === true && scene.byId.get(id)?.pins == null),
+  );
 
   if (grabbed === undefined) return null;
 
@@ -155,10 +165,21 @@ export function relocate(
   const dx = snapped.x - anchor.x;
   const dy = snapped.y - anchor.y;
   const placements = new Map<LayerId, ReparentPlacement>();
-  const placedAnchor = { ...anchor, x: snapped.x, y: snapped.y };
+  const anchorPins = drop?.absolute === true ? (grabbed.pins ?? defaultAbsolutePins) : undefined;
+
+  const placedAnchor: ReparentPlacement = {
+    ...anchor,
+    x: snapped.x,
+    y: snapped.y,
+    ...(anchorPins !== undefined && { pins: anchorPins }),
+  };
+
+  // Out of the flow, nothing gives a layer the size that it filled.
+  const keepsSizing = (item: Layer) => item.parent === parent && drop?.absolute !== true;
+
   placements.set(
     id,
-    grabbed.parent === parent ? placedAnchor : { ...freezeFill(grabbed), ...placedAnchor },
+    keepsSizing(grabbed) ? placedAnchor : { ...freezeFill(grabbed), ...placedAnchor },
   );
 
   const ancestors = new Set(ancestry(scene, parent).map((frame) => frame.id));
@@ -169,8 +190,16 @@ export function relocate(
 
     if (item === undefined || item.locked || item.hidden || ancestors.has(other)) return null;
     const pose = relativePose(scene, item, parent, delta);
-    const placed = { ...pose, x: pose.x + dx, y: pose.y + dy };
-    placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
+    const itemPins = drop?.absolute === true ? (item.pins ?? defaultAbsolutePins) : undefined;
+
+    const placed: ReparentPlacement = {
+      ...pose,
+      x: pose.x + dx,
+      y: pose.y + dy,
+      ...(itemPins !== undefined && { pins: itemPins }),
+    };
+
+    placements.set(other, keepsSizing(item) ? placed : { ...freezeFill(item), ...placed });
   }
 
   return drop?.before === undefined
@@ -202,8 +231,28 @@ export function moveRows(
   );
 }
 
-/** A raster includes the full outer stroke and outline, rotated about the original layer center. */
-export function exportBounds(node: Layer) {
+/** How far the strokes of a drawing's paths reach beyond the box around their points. */
+function drawingOutsets(node: Layer, scene: Scene | undefined) {
+  const paths = isDrawing(node)
+    ? (scene?.children.get(node.id) ?? []).filter((child) => !child.hidden)
+    : [];
+
+  const boxes = paths.map((child) => exportBounds(scene?.byId.get(child.id) ?? child));
+
+  return {
+    top: Math.max(0, ...boxes.map((box) => -box.y)),
+    right: Math.max(0, ...boxes.map((box) => box.x + box.width - node.width)),
+    bottom: Math.max(0, ...boxes.map((box) => box.y + box.height - node.height)),
+    left: Math.max(0, ...boxes.map((box) => -box.x)),
+  };
+}
+
+/**
+ * A raster includes the full outer stroke and outline, rotated about the original layer center.
+ *
+ * @param scene - Holds the paths of a drawing, whose strokes belong to the picture too.
+ */
+export function exportBounds(node: Layer, scene?: Scene): Box {
   const extra = outlineOutset(node.outline);
 
   if (node.path) {
@@ -219,10 +268,11 @@ export function exportBounds(node: Layer) {
   }
 
   const border = borderOutsets(node.border);
-  const top = Math.max(border.top, extra);
-  const right = Math.max(border.right, extra);
-  const bottom = Math.max(border.bottom, extra);
-  const left = Math.max(border.left, extra);
+  const strokes = drawingOutsets(node, scene);
+  const top = Math.max(border.top, strokes.top, extra);
+  const right = Math.max(border.right, strokes.right, extra);
+  const bottom = Math.max(border.bottom, strokes.bottom, extra);
+  const left = Math.max(border.left, strokes.left, extra);
 
   if (!(top || right || bottom || left)) return enclosingBox([node]);
 

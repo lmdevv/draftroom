@@ -1,7 +1,8 @@
+import { readPackedTables } from "./opentype-tables.ts";
 import { writeSfnt, type SfntTable } from "./sfnt.ts";
 
-/** More reads than any real font needs. A damaged table must not keep the editor busy. */
-const maxReads = 20_000_000;
+/** More steps than any real font needs. A damaged table must not keep the editor busy. */
+const maxSteps = 20_000_000;
 
 const collectionTag = 0x74746366;
 
@@ -10,7 +11,19 @@ const cffTag = 0x4f54544f;
 const sfntVersions = new Set([0x00010000, 0x74727565, cffTag]);
 
 /** Tables whose glyphs are drawn in ways this file does not follow. Such fonts stay whole. */
-const opaqueTables = ["COLR", "CBDT", "sbix", "SVG ", "CFF2", "morx", "mort"];
+const opaqueTables = [
+  "CBDT",
+  "CFF2",
+  "COLR",
+  "GLYF",
+  "LOCA",
+  "SVG ",
+  "VARC",
+  "kerx",
+  "mort",
+  "morx",
+  "sbix",
+];
 
 /** Tables that text needs. Signatures, bitmaps for small sizes and tool data stay out. */
 const keptTables = [
@@ -22,6 +35,7 @@ const keptTables = [
   "MVAR",
   "OS/2",
   "STAT",
+  "VDMX",
   "VORG",
   "VVAR",
   "avar",
@@ -48,32 +62,33 @@ class DamagedFont extends Error {
   readonly _tag = "DamagedFont" as const;
 }
 
-/** A read outside the table throws a RangeError, and too many reads throw as well. */
+/** A read outside the table throws a RangeError, and too many steps throw as well. */
 class Reader {
   readonly bytes: Uint8Array;
   private readonly view: DataView;
-  private readonly reads: { left: number };
+  private readonly steps: { left: number };
 
-  constructor(bytes: Uint8Array, reads: { left: number } = { left: maxReads }) {
+  constructor(bytes: Uint8Array, steps: { left: number } = { left: maxSteps }) {
     this.bytes = bytes;
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    this.reads = reads;
+    this.steps = steps;
   }
 
-  private count() {
-    this.reads.left -= 1;
+  /** Each read is a step. A loop that reads nothing but whose length the font decides counts here. */
+  count(steps = 1): void {
+    this.steps.left -= steps;
 
-    if (this.reads.left < 0) throw new DamagedFont("Font tables take too long to read");
+    if (this.steps.left < 0) throw new DamagedFont("Font tables take too long to read");
   }
 
-  /** The same data from `start`, with the same limit on reads. */
+  /** The same data from `start`, with the same limit on steps. */
   slice(start: number, length?: number): Reader {
     const end = length === undefined ? this.bytes.byteLength : start + length;
 
     if (start < 0 || start > end || end > this.bytes.byteLength)
       throw new DamagedFont("Font table outside the file");
 
-    return new Reader(this.bytes.subarray(start, end), this.reads);
+    return new Reader(this.bytes.subarray(start, end), this.steps);
   }
 
   /** Unsigned 8-bit number. */
@@ -112,6 +127,7 @@ function readTables(file: Reader, start: number): { version: number; tables: Tab
 
   if (!sfntVersions.has(version)) return undefined;
   const tables = new Map<string, Reader>();
+  let total = 0;
 
   for (let index = 0; index < file.u16(start + 4); index += 1) {
     const record = start + 12 + index * 16;
@@ -123,7 +139,12 @@ function readTables(file: Reader, start: number): { version: number; tables: Tab
       file.u8(record + 3),
     );
 
-    tables.set(tag, file.slice(file.u32(record + 8), file.u32(record + 12)));
+    const table = file.slice(file.u32(record + 8), file.u32(record + 12));
+    total += table.bytes.byteLength;
+
+    // Tables that lie on top of each other could make a small file into a huge one.
+    if (total > file.bytes.byteLength) throw new DamagedFont("Font tables overlap");
+    tables.set(tag, table);
   }
 
   return { version, tables };
@@ -224,27 +245,53 @@ function readFormat12(table: Reader): GlyphOf {
   };
 }
 
+/**
+ * Read which glyph stands for each character. Browsers choose among several tables in their own
+ * ways, so this gives no answer when the choice could matter.
+ */
 function readCharacterMap(cmap: Reader): { glyphOf: GlyphOf; variants: boolean } | undefined {
-  let basic: Reader | undefined;
-  let full: Reader | undefined;
+  const tables = new Map<number, { readonly glyphOf: GlyphOf; readonly basic: boolean }>();
   let variants = false;
 
   for (let index = 0; index < cmap.u16(2); index += 1) {
     const record = 4 + index * 8;
     const platform = cmap.u16(record);
     const encoding = cmap.u16(record + 2);
-    const table = cmap.slice(cmap.u32(record + 4));
+    const at = cmap.u32(record + 4);
+
+    // A symbol table goes before the others and has its own idea of the letters.
+    if (platform === 3 && encoding === 0) return undefined;
+
+    if (platform !== 0 && !(platform === 3 && (encoding === 1 || encoding === 10))) continue;
+
+    if (tables.has(at)) continue;
+    const table = cmap.slice(at);
     const format = table.u16(0);
-    const unicode = platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10));
 
     if (format === 14) variants = true;
-    else if (unicode && format === 12) full = table;
-    else if (unicode && format === 4) basic = table;
+    else if (format === 12) tables.set(at, { glyphOf: readFormat12(table), basic: false });
+    else if (format === 4) tables.set(at, { glyphOf: readFormat4(table), basic: true });
+    else return undefined;
   }
 
-  if (full !== undefined) return { glyphOf: readFormat12(full), variants };
+  if (tables.size === 0) return undefined;
 
-  return basic === undefined ? undefined : { glyphOf: readFormat4(basic), variants };
+  const glyphOf = (codePoint: number) => {
+    let found: number | undefined;
+
+    for (const table of tables.values()) {
+      if (table.basic && codePoint > 0xffff) continue;
+      const glyph = table.glyphOf(codePoint);
+
+      if (found !== undefined && found !== glyph)
+        throw new DamagedFont("Character tables contradict each other");
+      found = glyph;
+    }
+
+    return found ?? 0;
+  };
+
+  return { glyphOf, variants };
 }
 
 /** Call `visit` with each covered glyph that is in use, and its place in the coverage. */
@@ -255,6 +302,8 @@ function eachCovered(
 ) {
   const format = coverage.u16(0);
   const count = coverage.u16(2);
+
+  if (format !== 1 && format !== 2) throw new DamagedFont("Unknown coverage format");
 
   for (let index = 0; index < count; index += 1) {
     if (format === 1) {
@@ -268,6 +317,9 @@ function eachCovered(
     const first = coverage.u16(range);
     const last = coverage.u16(range + 2);
     const start = coverage.u16(range + 4);
+
+    if (last < first) continue;
+    coverage.count(Math.min(last - first + 1, used.size));
 
     // A range can span the whole font, so go through whichever side is smaller.
     if (last - first > used.size) {
@@ -285,14 +337,22 @@ function addList(table: Reader, at: number, used: Set<number>) {
 }
 
 function addSubstitutes(kind: number, table: Reader, used: Set<number>): void {
+  const format = table.u16(0);
+
   if (kind === 7) {
-    addSubstitutes(table.u16(2), table.slice(table.u32(4)), used);
+    const inner = table.u16(2);
+
+    if (format !== 1 || inner === 7) throw new DamagedFont("Unknown substitution");
+    addSubstitutes(inner, table.slice(table.u32(4)), used);
 
     return;
   }
 
   // Lookups that depend on neighbors only call the others, and those are all followed anyway.
-  if (kind !== 1 && kind !== 2 && kind !== 3 && kind !== 4 && kind !== 8) return;
+  if (kind === 5 || kind === 6) return;
+
+  if (kind < 1 || kind > 8 || format < 1 || format > (kind === 1 ? 2 : 1))
+    throw new DamagedFont("Unknown substitution");
   const coverage = table.slice(table.u16(2));
 
   if (kind === 8) {
@@ -306,7 +366,7 @@ function addSubstitutes(kind: number, table: Reader, used: Set<number>): void {
 
   if (kind === 1) {
     const delta = table.u16(4);
-    const listed = table.u16(0) === 2;
+    const listed = format === 2;
     eachCovered(coverage, used, (index, glyph) =>
       used.add(listed ? table.u16(6 + index * 2) : (glyph + delta) & 0xffff),
     );
@@ -339,6 +399,7 @@ function addSubstitutes(kind: number, table: Reader, used: Set<number>): void {
 
 /** Add every glyph that ligatures, alternates and other features can put in place of a used one. */
 function closeOverSubstitutions(gsub: Reader, used: Set<number>) {
+  if (gsub.u16(0) !== 1) throw new DamagedFont("Unknown substitution table");
   const lookups = gsub.slice(gsub.u16(8));
   let before: number;
 
@@ -362,19 +423,30 @@ function required(tables: Tables, tag: string): Reader {
   return table;
 }
 
-/** Copy the data of the used glyphs one after another, with the start of each in `offsets`. */
+/**
+ * Copy the data of the used glyphs one after another, with the start of each in `offsets`.
+ *
+ * @param limit - Size of the table they come from. More than that means that glyphs overlap.
+ */
 function packGlyphs(
   count: number,
   used: ReadonlySet<number>,
+  limit: number,
   dataOf: (glyph: number) => Uint8Array,
   empty: Uint8Array = new Uint8Array(0),
   align = 4,
 ) {
   const parts = new Map<number, Uint8Array>();
   let size = 0;
+  let copied = 0;
 
   for (let glyph = 0; glyph < count; glyph += 1) {
-    const part = used.has(glyph) ? dataOf(glyph) : empty;
+    const kept = used.has(glyph);
+    const part = kept ? dataOf(glyph) : empty;
+
+    if (kept) copied += part.byteLength;
+
+    if (copied > limit) throw new DamagedFont("Glyphs overlap");
 
     if (part.byteLength > 0) parts.set(glyph, part);
     size += Math.ceil(part.byteLength / align) * align;
@@ -453,7 +525,13 @@ function subsetTrueType(tables: Tables, count: number, used: Set<number>): reado
     else for (const part of componentsOf(outlineOf(glyph))) used.add(part);
   }
 
-  const outlines = packGlyphs(count, used, (glyph) => outlineOf(glyph).bytes);
+  const outlines = packGlyphs(
+    count,
+    used,
+    glyf.bytes.byteLength,
+    (glyph) => outlineOf(glyph).bytes,
+  );
+
   const nextHead = head.bytes.slice();
   new DataView(nextHead.buffer).setUint16(50, 1, false);
 
@@ -477,6 +555,7 @@ function subsetTrueType(tables: Tables, count: number, used: Set<number>): reado
   const varied = packGlyphs(
     Math.min(count, gvar.u16(12)),
     used,
+    variations.bytes.byteLength,
     (glyph) =>
       variations.slice(variationOffset(glyph), variationOffset(glyph + 1) - variationOffset(glyph))
         .bytes,
@@ -559,6 +638,8 @@ function readDictionary(cff: Reader, start: number, length: number) {
       while ((cff.u8(at) & 0x0f) !== 0x0f);
       at += 1;
       numbers.push({ at: begin, length: 0, value: Number.NaN });
+    } else if (first !== 28 && first !== 29 && (first < 32 || first > 254)) {
+      throw new DamagedFont("Unknown CFF number");
     } else {
       const [size, value] =
         first === 28
@@ -592,6 +673,42 @@ function patchNumber(target: Uint8Array, place: CffNumber, value: number) {
   } else throw new DamagedFont("CFF offset does not fit");
 }
 
+/** The last of the names that CFF gives to the standard letters and accents. They start at 1. */
+const lastStandardName = 149;
+
+/**
+ * Keep the standard letters and accents. Older fonts draw `Á` as `A` with an accent, and only the
+ * drawing instructions name the two parts, by their place in the standard encoding.
+ */
+function addStandardGlyphs(cff: Reader, charset: number, count: number, used: Set<number>) {
+  const add = (first: number, last: number, glyph: number) => {
+    for (let name = Math.max(1, first); name <= Math.min(last, lastStandardName); name += 1)
+      if (glyph + name - first < count) used.add(glyph + name - first);
+  };
+
+  // The first of the three built-in lists names glyphs in the standard order.
+  if (charset === 0) return add(1, lastStandardName, 1);
+
+  if (charset <= 2) throw new DamagedFont("Built-in list of expert glyphs");
+  const format = cff.u8(charset);
+
+  if (format > 2) throw new DamagedFont("Unknown CFF glyph list");
+  // Names are listed one by one, or as runs whose length takes one or two bytes.
+  const size = 2 + format;
+  let at = charset + 1;
+
+  for (let glyph = 1; glyph < count; at += size) {
+    const first = cff.u16(at);
+    let more = 0;
+
+    if (format === 1) more = cff.u8(at + 2);
+    else if (format === 2) more = cff.u16(at + 2);
+
+    add(first, first + more, glyph);
+    glyph += more + 1;
+  }
+}
+
 /** Replace every unused CFF glyph with an empty one and move what follows the outlines. */
 function subsetCff(tables: Tables, used: Set<number>): readonly SfntTable[] {
   const cff = required(tables, "CFF ");
@@ -604,11 +721,16 @@ function subsetCff(tables: Tables, used: Set<number>): readonly SfntTable[] {
   const place = dictionary.get(17)?.[0];
 
   if (place === undefined) throw new DamagedFont("CFF font without outlines");
+
+  if ((dictionary.get(1206)?.[0]?.value ?? 2) !== 2)
+    throw new DamagedFont("Unknown CFF drawing instructions");
   const outlines = readIndex(cff, place.value);
+  addStandardGlyphs(cff, dictionary.get(15)?.[0]?.value ?? 0, outlines.count, used);
 
   const packed = packGlyphs(
     outlines.count,
     used,
+    cff.bytes.byteLength,
     (glyph) => {
       const { start, length } = outlines.item(glyph);
 
@@ -687,6 +809,8 @@ function withoutGlyphNames(post: Reader): Uint8Array {
   return bytes;
 }
 
+const arabicLetter = /\p{Script=Arabic}/u;
+
 const variationSelector = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
 
 /**
@@ -715,6 +839,9 @@ export function subsetFont(
 
     if (map === undefined || (map.variants && variationSelector.test(characters))) return undefined;
     const gsub = tables.get("GSUB");
+
+    // Very old Arabic fonts are joined by glyph numbers that the shaper knows by heart.
+    if (gsub === undefined && arabicLetter.test(characters)) return undefined;
     const count = required(tables, "maxp").u16(4);
     const glyphs = new Map<number, number>();
 
@@ -753,8 +880,8 @@ export function subsetFont(
   }
 }
 
-/** What the maker of a font allows for files that are passed on. */
-export type FontEmbedding = "allowed" | "whole-only" | "forbidden";
+/** What the maker of a font allows for files that are passed on, or that it could not be read. */
+export type FontEmbedding = "allowed" | "whole-only" | "forbidden" | "unknown";
 
 const restrictedLicense = 0x0002;
 
@@ -764,12 +891,40 @@ const noSubsetting = 0x0100;
 
 const bitmapsOnly = 0x0200;
 
-/** Read the embedding permission (`fsType`) of a font. Web fonts and fonts without one allow it. */
-export function fontEmbedding(bytes: Uint8Array, postScriptName?: string): FontEmbedding {
+const woffSignatures = new Set([0x774f4646, 0x774f4632]);
+
+/** Find the OS/2 table, which a font may lack. A font that cannot be read throws. */
+async function readMetrics(bytes: Uint8Array, postScriptName?: string) {
+  const file = new Reader(bytes);
+
+  if (woffSignatures.has(file.u32(0))) {
+    const tables = await readPackedTables(bytes, new Set(["OS/2"]));
+
+    if (tables === undefined) throw new DamagedFont("Compressed font cannot be read");
+
+    if (!tables.has("OS/2")) return undefined;
+    const os2 = tables.get("OS/2");
+
+    if (os2 === undefined) throw new DamagedFont("Compressed table cannot be read");
+
+    return new Reader(os2);
+  }
+
+  const start = faceStart(file, postScriptName);
+  const face = start === undefined ? undefined : readTables(file, start);
+
+  if (face === undefined) throw new DamagedFont("Not a font, or not in this collection");
+
+  return face.tables.get("OS/2");
+}
+
+/** Read the embedding permission (`fsType`) of a font. A font without that field allows it. */
+export async function fontEmbedding(
+  bytes: Uint8Array,
+  postScriptName?: string,
+): Promise<FontEmbedding> {
   try {
-    const file = new Reader(bytes);
-    const start = faceStart(file, postScriptName);
-    const os2 = start === undefined ? undefined : readTables(file, start)?.tables.get("OS/2");
+    const os2 = await readMetrics(bytes, postScriptName);
 
     if (os2 === undefined) return "allowed";
     const rights = os2.u16(8);
@@ -782,7 +937,7 @@ export function fontEmbedding(bytes: Uint8Array, postScriptName?: string): FontE
 
     return (rights & noSubsetting) !== 0 ? "whole-only" : "allowed";
   } catch (error) {
-    if (error instanceof DamagedFont || error instanceof RangeError) return "allowed";
+    if (error instanceof DamagedFont || error instanceof RangeError) return "unknown";
     throw error;
   }
 }
