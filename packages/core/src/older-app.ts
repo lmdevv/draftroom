@@ -175,7 +175,7 @@ function shownReplica(replica: Replica): Replica {
   const design = normalizeReplica(replica);
 
   const pages = new Map<PageId, ShownFills>(
-    design.pages.map((page) => [page.id, shownFills(() => replica, design, page.layers)]),
+    design.pages.map((page) => [page.id, shownFills(design, page.layers)]),
   );
 
   const layers: Record<LayerId, LayerRecord> = { ...replica.layers };

@@ -1883,7 +1883,8 @@ function Editor() {
   );
 
   function selectPasted(roots: readonly LayerId[] | void) {
-    if (roots === undefined) return;
+    // Nothing was placed, so the selection stays as it was.
+    if (roots === undefined || roots.length === 0) return;
     setSelection(new Set(roots));
     choose("Select");
   }

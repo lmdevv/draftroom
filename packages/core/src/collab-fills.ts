@@ -343,7 +343,12 @@ export function applyFillOp(record: LayerRecord, op: FillOp): LayerRecord {
       const lead = state.rows.find((entry) => entry.id === state.primary);
 
       // Only the layer's own fill can follow an opacity token, so a paint that does keeps the place.
-      const leads = source.primary === true && lead?.paint.fillOpacityToken === undefined;
+      // One that follows a color token does too, because older apps cannot read such a link on
+      // another fill.
+      const leads =
+        source.primary === true &&
+        lead?.paint.fillToken === undefined &&
+        lead?.paint.fillOpacityToken === undefined;
 
       return writeRows(record, {
         ...state,
@@ -638,10 +643,13 @@ function planFillOps(
 
     if (entry.primary) continue;
 
+    // The room may still store the color from before a token change. It counts once the link ends.
+    const detached = row.paint.fillToken !== undefined && entry.paint.fillToken === undefined;
+
     for (const field of ownFillKeys) {
       const write = readPaint(entry.paint, field);
 
-      if (!sameFillWrite(readPaint(row.paint, field), write))
+      if ((detached && field === "fill") || !sameFillWrite(readPaint(row.paint, field), write))
         ops.push({ op: "layer.fill.set", id, fill, write });
     }
   }
@@ -761,6 +769,8 @@ export type FillDelta =
       /** The list this happened in. The paint does not come back into another one. */
       readonly list: FillListId | null;
       readonly copy: RemovedFill;
+      /** For the layer's own fill: the fill that took its place, when that one was linked already. */
+      readonly linkedHeir?: FillId;
     }
   | {
       readonly kind: "layer.fill.order";
@@ -824,7 +834,9 @@ export function captureFillDelta(before: LayerRecord, op: FillOp): FillDelta | u
 
   switch (op.op) {
     case "layer.fill.remove":
-    case "layer.fill.restore":
+    case "layer.fill.restore": {
+      const heir = op.fill === primary ? heirOf({ rows, primary }) : undefined;
+
       return {
         kind: "layer.fill.alive",
         ...target,
@@ -832,7 +844,10 @@ export function captureFillDelta(before: LayerRecord, op: FillOp): FillDelta | u
         restore: row !== undefined,
         list,
         copy: gone ?? copyRow(entry, op.fill === primary),
+        ...(heir?.paint.fillToken !== undefined && { linkedHeir: heir.id }),
       };
+    }
+
     case "layer.fill.order":
       return {
         kind: "layer.fill.order",
@@ -932,10 +947,15 @@ function undoReplacement(
   };
 }
 
-/** Undo one captured register, unless someone changed it since. */
+/**
+ * Undo one captured register, unless someone changed it since.
+ *
+ * @param unchanged - The caller compared the value already.
+ */
 export function undoFillDelta(
   current: LayerRecord,
   delta: FillDelta,
+  unchanged = false,
 ): { readonly op: FillOp; readonly inverse: FillDelta } | undefined {
   const state = readRows(current);
 
@@ -954,10 +974,21 @@ export function undoFillDelta(
       const copy =
         row === undefined ? (gone ?? delta.copy) : copyRow(row, row.id === state.primary);
 
+      // A restored fill does not take the place of a linked one, so say which fill is the main one.
+      const takesPlace = delta.restore && delta.linkedHeir === state.primary;
+
+      const restored: FillOp = takesPlace
+        ? {
+            op: "layer.fill.replace",
+            id: delta.id,
+            list: state.list,
+            primary: delta.fill,
+            rows: [...state.rows, { id: delta.fill, order: copy.order, paint: copy.paint }],
+          }
+        : { op: "layer.fill.restore", ...target, copy };
+
       return {
-        op: delta.restore
-          ? { op: "layer.fill.restore", ...target, copy }
-          : { op: "layer.fill.remove", ...target },
+        op: delta.restore ? restored : { op: "layer.fill.remove", ...target },
         inverse: {
           ...delta,
           expected: delta.restore,
@@ -981,7 +1012,7 @@ export function undoFillDelta(
     case "layer.fill.write":
       if (
         entry === undefined ||
-        !sameFillWrite(readPaint(entry.paint, delta.expected.field), delta.expected)
+        (!unchanged && !sameFillWrite(readPaint(entry.paint, delta.expected.field), delta.expected))
       )
         return undefined;
 

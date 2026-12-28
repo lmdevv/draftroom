@@ -247,6 +247,17 @@ const removeSlot = setLayers((layers) =>
   layers.filter(({ id }) => id !== slotCard.id && id !== body.id),
 );
 
+/** The changes in the last patch that an app received. */
+function sentOps(app: Awaited<ReturnType<typeof join>>): readonly string[] {
+  const message = app.received.findLast((item) =>
+    Predicate.isTagged(item.message, "PatchAccepted"),
+  )?.message;
+
+  return message !== undefined && Predicate.isTagged(message, "PatchAccepted")
+    ? message.confirmed.patch.ops.map(({ op }) => op)
+    : [];
+}
+
 describe("apps of different versions in one room", () => {
   let server: CollabServer;
   let room: RoomAccess;
@@ -589,6 +600,47 @@ describe("apps of different versions in one room", () => {
     await v6.until(() => v6.count("ServerError") === 1);
     expect(v6.received.at(-1)?.raw).toContain("color token links");
   });
+
+  for (const version of [6, 5, 3])
+    it(`tells a version ${String(version)} app which color a deleted token leaves`, async () => {
+      const query = `?roomVersion=${String(version)}`;
+      const current = await join(server, room, "current", currentVersion);
+      const older = await join(server, room, "older", query);
+      const edit = editor(current, "current");
+      const ink = ColorTokenId.make("ink");
+      const card: Layer = { ...note("card"), fill: "#112233", fillToken: ink };
+
+      await edit((doc) => ({
+        ...setLayers((layers) => [...layers, card])(doc),
+        colorTokens: [{ id: ink, name: "Ink", value: "#112233" }],
+      }));
+      await current.until(() => current.count("PatchAccepted") === 1);
+      current.edit({ op: "colorToken.value", id: ink, value: "#ff0000" });
+      await current.until(() => current.count("PatchAccepted") === 2);
+      current.edit({ op: "colorToken.alive", id: ink, value: false });
+      await older.until(() => older.count("PatchAccepted") === 3);
+
+      // The current app hears only of the deletion. The older one is told what else it does.
+      expect(sentOps(current)).toEqual(["colorToken.alive"]);
+      expect(sentOps(older)).toContain("colorToken.alive");
+      expect(older.received.at(-1)?.raw).toContain('"value":"#ff0000"');
+
+      // A nudge of the older app comes back without a color. Nobody sees the first one again.
+      older.edit({ op: "layer.set", id: card.id, set: { field: "x", value: 301 } });
+      await current.until(() => current.count("PatchAccepted") === 4);
+
+      const late = await join(server, room, "late", query);
+
+      for (const person of [current, older, late]) {
+        const stored = replicaToDesign(person.room()).pages[0].layers;
+        const shown = stored.find(({ id }) => id === card.id);
+        expect(shown?.fill).toBe("#ff0000");
+        expect(shown?.fillToken).toBeUndefined();
+      }
+
+      expect(late.received[0]?.raw).toContain('"#ff0000"');
+      expect(late.received[0]?.raw).not.toContain('"#112233"');
+    });
 
   it("opens for a version 6 app once everything with a version 7 link is deleted", async () => {
     const v7 = await join(server, room, "v7-client", currentVersion);

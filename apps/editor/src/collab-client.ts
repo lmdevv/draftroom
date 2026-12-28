@@ -7,6 +7,8 @@ import {
   canReadPatch,
   ClientId,
   ClientMessage,
+  colorLinkVersion,
+  explicitPatch,
   namesContentSlots,
   namesInstanceSizeOverrides,
   namesItemStyles,
@@ -18,6 +20,7 @@ import {
   renameFills,
   ServerMessage,
   ServerSeq,
+  settleSavedLinks,
   sharedRoomVersion,
   storesFillNames,
   UNSTATED_ROOM_VERSION,
@@ -568,8 +571,9 @@ export class CollabClient {
   }
 
   /** Check whether an encoded `PushPatch` fits within the server's post-Join payload limit. */
-  checkPatchSize(patch: SyncPatch): PatchSizeCheck {
+  checkPatchSize(edit: SyncPatch): PatchSizeCheck {
     const maxBytes = this.options.maxPatchBytes ?? MAX_SYNC_PATCH_BYTES;
+    const patch = this.forServer(edit);
     const encoded = encodeClientMessage(ClientMessage.cases.PushPatch.make({ patch }));
     const bytes = utf8Encoder.encode(encoded).byteLength;
 
@@ -703,7 +707,7 @@ export class CollabClient {
 
     if (unclaimed === null || base === null) return null;
 
-    return normalizeReplica(rebasePending(base, unclaimed.edits));
+    return normalizeReplica(rebasePending(settleSavedLinks(base), unclaimed.edits));
   }
 
   /** Rejoin the open room with the member session that was just saved for its server. */
@@ -774,7 +778,7 @@ export class CollabClient {
     if (earlyEdits.length > 0) void this.persistTabQueue();
 
     if (tabSession.confirmed !== null && this.confirmed === null) {
-      this.confirmed = tabSession.confirmed;
+      this.confirmed = settleSavedLinks(tabSession.confirmed);
       this.copyVersion = tabSession.copyVersion;
       this.lastSeq = tabSession.lastSeq;
       const effective = rebasePending(this.confirmed, this.pending);
@@ -793,8 +797,10 @@ export class CollabClient {
    * Enqueue a newly committed local patch for optimistic sync and IndexedDB durability.
    * Returns `false` (without enqueueing) if the patch exceeds the maximum payload size.
    */
-  enqueueLocalPatch(patch: SyncPatch): boolean {
-    if (this.config === null || patch.ops.length === 0) return true;
+  enqueueLocalPatch(edit: SyncPatch): boolean {
+    if (this.config === null || edit.ops.length === 0) return true;
+    // A patch that is sent again must be the same, so decide what it says only once.
+    const patch = this.forServer(edit);
 
     const sizeCheck = this.checkPatchSize(patch);
 
@@ -957,6 +963,14 @@ export class CollabClient {
   /** Edits after a held one wait with it, so that the server gets them in order. */
   private sendUnlessHeld(patch: SyncPatch): void {
     if (this.held === null && this.readable(patch)) this.sendPatch(patch);
+  }
+
+  /** Tell a server that does not know what else ends with a color token, or that is not known yet. */
+  private forServer(patch: SyncPatch): SyncPatch {
+    const version = this.serverVersion ?? this.copyVersion ?? UNSTATED_ROOM_VERSION;
+    const room = version >= colorLinkVersion ? null : this.roomWithEdits();
+
+    return room === null ? patch : explicitPatch(room, patch);
   }
 
   /** The room with every edit of this tab, or null while no copy of the room is here. */
@@ -1459,7 +1473,7 @@ export class CollabClient {
 
         if (snapshot !== null) {
           this.followFillNames(snapshot, patches);
-          this.confirmed = snapshot;
+          this.confirmed = settleSavedLinks(snapshot);
           this.copyVersion = version;
           this.lastSeq = ServerSeq.make(0);
           roomChanged = true;

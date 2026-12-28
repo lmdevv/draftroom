@@ -886,11 +886,13 @@ Tests: [several tabs](../apps/editor/e2e/tab-files.spec.ts), [random orders](../
 
 Every color can follow a color token through one shared control with a searchable menu. Creating and linking a token is one undo step. Switching a mode or deleting a token never changes a color by itself. The control works with the keyboard alone and keeps the focus after detaching. Exports use CSS variables with the color as fallback, and linked gradients look the same as on the canvas.
 
+A room never reads the color stored beside a link. Whoever ends a link writes the color it showed, and deleting a token ends its links for everyone at once, also for older apps. 1,000 random rooms with two and three people matched the same edits in a local file.
+
 Rooms use version 7 for the new links ([decision](decisions/0002-collaboration.md)). An older app is asked to update while a room uses them, and can join again after the linked layers, fills or pages are deleted.
 
-Known gaps: an instance that someone offline moves into another mode while its token is deleted shows the main component's color. A link to a deleted token on a living layer keeps older apps out until that color changes. When two people edit the same border, outline, text stroke or shadows at once, the last edit wins. Styles with links cannot be pasted into earlier versions.
+Known gaps: apps before version 4 show a linked shader in an instance with another mode in the main component's color. When two people edit the same border, outline, text stroke or shadows at once, the last edit wins. Styles with links cannot be pasted into earlier versions.
 
-Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
+Tests: [keyboard](../apps/editor/e2e/color-token-keyboard.spec.ts), [controls](../apps/editor/e2e/color-tokens-everywhere.spec.ts), [rooms](../apps/editor/e2e/color-tokens-room.spec.ts), [links in rooms](../apps/editor/e2e/color-token-room-links.spec.ts), [ended links](../packages/core/src/lost-color-links.test.ts), [random rooms](../packages/core/src/color-rooms-random.test.ts), [modes and deletion](../packages/core/src/color-link-modes.test.ts), [links](../packages/core/src/color-links.test.ts) and [exports](../apps/editor/e2e/copied-code.spec.ts).
 
 ## Local fonts, thumbnails and placeholders
 
