@@ -102,6 +102,20 @@ for (const part of ["#root", "Full page"])
       expect(note).toContain(loss);
   });
 
+test("a copy does not tell what a person chooses in a form", async () => {
+  await page.goto(site.baseUrl + "/pages/form");
+  const before = await copySnapshot(browser, page, "#root");
+  await page.locator("input[type=checkbox]").uncheck();
+  await page.locator("input[type=radio]").check();
+  await page.locator("select").selectOption("South bed");
+  await page.locator("input[type=range]").fill("12");
+  await page.locator("input[type=color]").fill("#123456");
+  await page.locator("input[type=color]").blur();
+  const after = await copySnapshot(browser, page, "#root");
+  expect(after.text).toBe(before.text);
+  expect(after.note).toContain("choices in forms");
+});
+
 test("a page cannot start a copy, change it or read it", async () => {
   await fillClipboard();
   await page.goto(site.baseUrl + "/pages/picking");
