@@ -1,7 +1,7 @@
 import { fromSheet, writeDesign, type FileId } from "@draftroom/core";
 import { artworkPath, createArtworkHandler } from "@draftroom/editor/server/openrouter";
 import { artworkKeyStore, type ArtworkEncryption } from "./artwork-key.ts";
-import { createServer, type ServerResponse, type Server } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
@@ -27,7 +27,14 @@ import {
   type CollabServerOriginResult,
   type PersistedRoomTab,
 } from "./collab-servers.ts";
-import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
+import {
+  createFigmaImagesHandler,
+  createFigmaTokenHandler,
+  figmaImagesPath,
+  figmaTokenPath,
+  type FigmaProxyFetch,
+} from "./figma-proxy.ts";
+import { figmaTokenStore } from "./figma-token.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts, type LocalFontAsset, type LocalFontScanOptions } from "./local-fonts.ts";
@@ -254,6 +261,7 @@ export type DesktopHostOptions = {
   readonly artworkEncryption?: ArtworkEncryption;
   readonly artworkBaseUrl?: string;
   readonly figmaFetch?: FigmaProxyFetch;
+  readonly figmaBaseUrl?: string;
   readonly localFonts?: LocalFontScanOptions;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
   readonly relayCliPath?: string | undefined;
@@ -287,7 +295,25 @@ function createHost(
     ...(options?.artworkBaseUrl !== undefined && { baseUrl: options.artworkBaseUrl }),
   });
 
-  const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
+  const figmaToken = options?.artworkEncryption
+    ? figmaTokenStore(directory, options.artworkEncryption)
+    : undefined;
+
+  const authorizeDesktop = (req: IncomingMessage) =>
+    verifyBearerToken(req.headers.authorization, key);
+
+  const figmaTokenHandler = createFigmaTokenHandler({
+    ...(figmaToken !== undefined && { tokenStore: figmaToken }),
+    authorize: authorizeDesktop,
+  });
+
+  const figmaImagesHandler = createFigmaImagesHandler({
+    ...(options?.figmaFetch !== undefined && { fetchImpl: options.figmaFetch }),
+    ...(options?.figmaBaseUrl !== undefined && { apiOrigin: options.figmaBaseUrl }),
+    ...(figmaToken !== undefined && { tokenStore: figmaToken }),
+    authorize: authorizeDesktop,
+  });
+
   let activeCatalog = catalog;
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
@@ -629,6 +655,8 @@ function createHost(
 
       return;
     }
+
+    if (req.url === figmaTokenPath) return figmaTokenHandler(req, res);
 
     if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
     res.setHeader("Cache-Control", "no-store");

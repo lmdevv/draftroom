@@ -1,5 +1,6 @@
 import { app } from "electron";
 import { Effect, Option, Predicate } from "effect";
+import type { ArtworkEncryption } from "./artwork-key.ts";
 import { startElectronApp } from "./electron-app.ts";
 import type { DialogProvider, SaveFileSelection, UnsavedCloseChoice } from "./dialogs.ts";
 import type { TabContextMenuItem } from "./menu-template.ts";
@@ -179,7 +180,44 @@ const dialogs: DialogProvider = {
     }),
 };
 
+function testKeyringOverride(): ArtworkEncryption | undefined {
+  const mode = process.env.DRAFTROOM_TEST_KEYRING;
+
+  if (mode === "1") {
+    return {
+      isAsyncEncryptionAvailable: async () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptStringAsync: async (value) => Buffer.from("test-sealed:" + value, "utf8"),
+      decryptStringAsync: async (bytes) => {
+        const text = bytes.toString("utf8");
+
+        if (!text.startsWith("test-sealed:")) throw new Error("Invalid test ciphertext");
+
+        return { result: text.slice("test-sealed:".length), shouldReEncrypt: false };
+      },
+    };
+  }
+
+  if (mode === "0") {
+    return {
+      isAsyncEncryptionAvailable: async () => false,
+      getSelectedStorageBackend: () => "basic_text",
+      encryptStringAsync: async () => {
+        throw new Error("Keyring unavailable");
+      },
+      decryptStringAsync: async () => {
+        throw new Error("Keyring unavailable");
+      },
+    };
+  }
+
+  return undefined;
+}
+
 async function boot() {
+  const artworkEncryption = testKeyringOverride();
+  const figmaBaseUrl = process.env.DRAFTROOM_TEST_FIGMA_URL;
+
   try {
     await startElectronApp({
       dialogs,
@@ -191,6 +229,8 @@ async function boot() {
       popupMenu: (_win, items) => {
         currentContextMenu = items;
       },
+      ...(artworkEncryption !== undefined && { artworkEncryption }),
+      ...(figmaBaseUrl !== undefined && figmaBaseUrl.length > 0 && { figmaBaseUrl }),
     });
   } catch (error) {
     process.stderr.write(

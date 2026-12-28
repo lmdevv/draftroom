@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest, type TabFiles } from "@draftroom/editor/desktop-protocol";
 import { FileId, RoomId } from "@draftroom/core";
+import type { ArtworkEncryption } from "./artwork-key.ts";
 import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
 import { buildRepoTtcFixture } from "./ttc-test-fixture.ts";
@@ -1123,6 +1124,178 @@ it("lists and serves individual faces from a .ttc font collection while skipping
     ws.close();
   } finally {
     await app.close();
+    await temp.remove();
+  }
+});
+
+it("remembers a desktop Figma token only on opt-in in protected storage and deletes it cleanly", async () => {
+  const temp = await fixture();
+  const seenTokens: (string | null)[] = [];
+  const fakeToken = "figd_fake_protected_token_54321";
+
+  const fakeFigma = createHttpServer((req, res) => {
+    seenTokens.push(
+      Predicate.isString(req.headers["x-figma-token"]) ? req.headers["x-figma-token"] : null,
+    );
+
+    if (req.url === "/v1/files/RememberKey/images" && req.headers["x-figma-token"] === fakeToken) {
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(
+          '{"error":false,"status":200,"meta":{"images":{"h1":"https://figma-cdn.example/h1.png"}}}',
+        );
+
+      return;
+    }
+
+    res.writeHead(403, { "Content-Type": "application/json" }).end('{"err":"Forbidden"}');
+  });
+
+  await new Promise<void>((done) => fakeFigma.listen(0, "127.0.0.1", () => done()));
+  const addr = fakeFigma.address();
+
+  if (addr === null || Predicate.isString(addr)) throw new Error("Missing fake Figma port");
+  const figmaBaseUrl = "http://127.0.0.1:" + String(addr.port);
+
+  const keyring: ArtworkEncryption = {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptStringAsync: async (value: string) => Buffer.from("sealed:" + value, "utf8"),
+    decryptStringAsync: async (bytes: Buffer) => ({
+      result: bytes.toString("utf8").replace("sealed:", ""),
+      shouldReEncrypt: false,
+    }),
+  };
+
+  try {
+    // 1) Without protected storage, availability is false and opt-in never writes figma-token.enc.
+    const noKeyring = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: {
+        ...keyring,
+        isAsyncEncryptionAvailable: async () => false,
+      },
+    });
+
+    try {
+      const auth = "Bearer " + noKeyring.url.hash.slice(1);
+      expect(
+        (
+          await fetch(new URL("/api/figma-token", noKeyring.url), {
+            headers: { origin: noKeyring.url.origin },
+          })
+        ).status,
+      ).toBe(401);
+
+      const statusRes = await fetch(new URL("/api/figma-token", noKeyring.url), {
+        headers: { origin: noKeyring.url.origin, authorization: auth },
+      });
+
+      expect(statusRes.status).toBe(200);
+      expect(await statusRes.text()).toBe('{"available":false,"saved":false}');
+      expect(await readText(join(temp.root, "figma-token.enc"))).toBeNull();
+    } finally {
+      await noKeyring.close();
+    }
+
+    // 2) With protected storage, opting in saves encrypted token and never echoes it.
+    const first = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: keyring,
+    });
+
+    try {
+      const auth = "Bearer " + first.url.hash.slice(1);
+
+      const initialStatus = await fetch(new URL("/api/figma-token", first.url), {
+        headers: { origin: first.url.origin, authorization: auth },
+      });
+
+      expect(await initialStatus.text()).toBe('{"available":true,"saved":false}');
+
+      // Unauthenticated rememberToken/useSavedToken requests are rejected.
+      expect(
+        (
+          await fetch(new URL("/api/figma-images", first.url), {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              origin: first.url.origin,
+              "X-Figma-Token": fakeToken,
+            },
+            body: JSON.stringify({ fileKey: "RememberKey", rememberToken: true }),
+          })
+        ).status,
+      ).toBe(401);
+
+      const remembered = await fetch(new URL("/api/figma-images", first.url), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: first.url.origin,
+          authorization: auth,
+          "X-Figma-Token": fakeToken,
+        },
+        body: JSON.stringify({ fileKey: "RememberKey", rememberToken: true }),
+      });
+
+      expect(remembered.status).toBe(200);
+      expect(await remembered.text()).not.toContain(fakeToken);
+
+      const diskEnc = await readText(join(temp.root, "figma-token.enc"));
+      expect(diskEnc).not.toBeNull();
+      expect(diskEnc ?? "").not.toContain(fakeToken);
+      expect((await readText(join(temp.root, "window.json"))) ?? "").not.toContain(fakeToken);
+    } finally {
+      await first.close();
+    }
+
+    // 3) Restart desktop host -> saved token works without X-Figma-Token and DELETE removes it.
+    const second = await start(temp.root, temp.dist, {
+      preferredPort: 0,
+      figmaBaseUrl,
+      artworkEncryption: keyring,
+    });
+
+    try {
+      const auth = "Bearer " + second.url.hash.slice(1);
+
+      const restoredStatus = await fetch(new URL("/api/figma-token", second.url), {
+        headers: { origin: second.url.origin, authorization: auth },
+      });
+
+      const statusBody = await restoredStatus.text();
+      expect(statusBody).toBe('{"available":true,"saved":true}');
+      expect(statusBody).not.toContain(fakeToken);
+
+      const usedSaved = await fetch(new URL("/api/figma-images", second.url), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: second.url.origin,
+          authorization: auth,
+        },
+        body: JSON.stringify({ fileKey: "RememberKey", useSavedToken: true }),
+      });
+
+      expect(usedSaved.status).toBe(200);
+      expect(seenTokens).toEqual([fakeToken, fakeToken]);
+
+      const removed = await fetch(new URL("/api/figma-token", second.url), {
+        method: "DELETE",
+        headers: { origin: second.url.origin, authorization: auth },
+      });
+
+      expect(removed.status).toBe(200);
+      expect(await removed.text()).toBe('{"available":true,"saved":false}');
+      expect(await readText(join(temp.root, "figma-token.enc"))).toBeNull();
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await new Promise<void>((done) => fakeFigma.close(() => done()));
     await temp.remove();
   }
 });

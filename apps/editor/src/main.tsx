@@ -2060,6 +2060,8 @@ function Editor() {
         fetchFigmaImages({
           fileKey: submission.fileKey,
           token: submission.token,
+          ...(submission.rememberToken === true && { rememberToken: true }),
+          ...(submission.useSavedToken === true && { useSavedToken: true }),
           items: activePendingImages.items,
         }),
       ),

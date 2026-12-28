@@ -107,6 +107,25 @@
   color: var(--muted);
 }
 
+.figma-images-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #242429;
+  cursor: pointer;
+  user-select: none;
+}
+
+.figma-images-remember input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .figma-images-link {
   padding: 0;
   border: 0;
