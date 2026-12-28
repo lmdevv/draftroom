@@ -69,6 +69,7 @@ import {
   parseFilterCss,
   relativeSizing,
   sharedPins,
+  sizingLimits,
   sizingWithMode,
   addTranslateCss,
   placeFree,
@@ -460,6 +461,21 @@ function ratioFillsCell(element: HTMLElement, horizontal: boolean): boolean {
   );
 }
 
+function instanceAxisSizing(
+  mode: "fill" | "hug",
+  limits: Layer["widthSizing"],
+): NonNullable<Layer["widthSizing"]> {
+  return {
+    mode,
+    min: limits?.min ?? null,
+    max: limits?.max ?? null,
+  };
+}
+
+function instanceAxisOverride(px: number | undefined, mode: Layer["widthSizing"]) {
+  return { px, sizing: mode };
+}
+
 interface SizingResult {
   readonly sizing: Sizing;
   readonly usedStandardFlexFill: boolean;
@@ -757,8 +773,23 @@ const InstancePropsSchema = Schema.fromJsonString(
 
 const decodeInstanceProps = Schema.decodeUnknownOption(InstancePropsSchema);
 
-/** Placement comes from the parent, so these say where an instance goes, not how it looks. */
-const instanceStyles = new Set(["position", "left", "top", "opacity", "display"]);
+/** Values of a size limit that limit nothing. */
+const idleLimits = { min: new Set(["0px", "auto"]), max: new Set(["none"]) } as const;
+
+/** Placement and size styles accepted inline on a component instance tag. */
+const instanceStyles = new Set([
+  "position",
+  "left",
+  "top",
+  "opacity",
+  "display",
+  "width",
+  "height",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+]);
 
 function normalizeComponentName(value: string): string {
   return value.replaceAll(/[^A-Za-z0-9]+/g, "").toLowerCase();
@@ -1169,15 +1200,6 @@ function parse(
 
       const unused = Array.from(style).filter((name) => !instanceStyles.has(name));
 
-      if (unused.length > 0)
-        notes.push(
-          "Not applied to the instance of " +
-            main.name +
-            ": " +
-            unused.join(", ") +
-            ". An instance takes its size and other styles from its main component.",
-        );
-
       const frames = [main, ...variants];
 
       const matchingFrames = frames.filter((frame) =>
@@ -1199,9 +1221,134 @@ function parse(
       if (sourceLayers === undefined)
         return new HtmlImportError({ reason: "Component source not found in this file" });
 
+      const instanceLengthCtx: CssLengthContext = {
+        fontSize: 16,
+        rootFontSize: 16,
+        lineHeight: 19.2,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      };
+
+      const writtenAxis = (side: "width" | "height", baseSizing: Layer["widthSizing"]) => {
+        const raw = inlineStyleValue(element, side);
+
+        const minRaw = resolveCssPixels(
+          side === "width" ? style.minWidth : style.minHeight,
+          instanceLengthCtx,
+        );
+
+        const maxRaw = resolveCssPixels(
+          side === "width" ? style.maxWidth : style.maxHeight,
+          instanceLengthCtx,
+        );
+
+        const min = minRaw !== undefined && minRaw > 0 ? minRaw : undefined;
+        const max = maxRaw !== undefined && maxRaw > 0 ? maxRaw : undefined;
+
+        for (const [bound, value] of [
+          ["min", min],
+          ["max", max],
+        ] as const) {
+          const written = style.getPropertyValue(bound + "-" + side);
+          // Without a limit in the main component these say what holds anyway.
+          const idle = baseSizing?.[bound] == null && idleLimits[bound].has(written);
+
+          if (written !== "" && value === undefined && !idle) unused.push(bound + "-" + side);
+        }
+
+        const nextMin = min ?? baseSizing?.min ?? null;
+        const nextMax = max ?? baseSizing?.max ?? null;
+        const validBounds = nextMin === null || nextMax === null || nextMin <= nextMax;
+
+        const hasLimits = (min !== undefined || max !== undefined) && validBounds;
+
+        if (!validBounds) {
+          if (min !== undefined) unused.push("min-" + side);
+
+          if (max !== undefined) unused.push("max-" + side);
+        }
+
+        const limits = hasLimits
+          ? sizingLimits(baseSizing, {
+              ...(min !== undefined && { min }),
+              ...(max !== undefined && { max }),
+            })
+          : baseSizing;
+
+        if (raw === "") {
+          return instanceAxisOverride(undefined, hasLimits ? limits : undefined);
+        }
+
+        if (raw === "auto" || raw === "fit-content") {
+          return instanceAxisOverride(undefined, instanceAxisSizing("hug", limits));
+        }
+
+        const pct = percentage(raw);
+
+        if (pct !== undefined && parent !== undefined) {
+          const outer = side === "width" ? parent.widthSizing : parent.heightSizing;
+
+          if (pct === 100 && outer?.mode === "hug")
+            return instanceAxisOverride(undefined, instanceAxisSizing("fill", limits));
+
+          if (outer?.mode !== "hug")
+            return instanceAxisOverride(undefined, relativeSizing(pct, limits));
+        }
+
+        const px = resolveCssPixels(raw, instanceLengthCtx);
+
+        if (px !== undefined && px > 0) {
+          const needsFixed = (limits?.mode ?? "fixed") !== "fixed" || hasLimits;
+
+          return instanceAxisOverride(px, needsFixed ? fixedSizing(limits) : undefined);
+        }
+
+        unused.push(side);
+
+        return instanceAxisOverride(undefined, hasLimits ? limits : undefined);
+      };
+
+      /** An own mode always comes with its length, as in {@link SlotOverrides}. */
+      const instanceAxis = (side: "width" | "height", baseSizing: Layer["widthSizing"]) => {
+        const written = writtenAxis(side, baseSizing);
+
+        return written.px === undefined &&
+          written.sizing !== undefined &&
+          written.sizing.mode !== "relative"
+          ? instanceAxisOverride(matchedFrame[side], written.sizing)
+          : written;
+      };
+
+      const ownWidth = instanceAxis("width", matchedFrame.widthSizing);
+      const ownHeight = instanceAxis("height", matchedFrame.heightSizing);
+
+      if (unused.length > 0)
+        notes.push(
+          "Not applied to the instance of " +
+            main.name +
+            ": " +
+            unused.join(", ") +
+            ". Use pixels, a percentage or fit-content for its size, with a minimum below the maximum. An instance takes other styles from its main component.",
+        );
+
+      if (
+        ownWidth.px !== undefined ||
+        ownWidth.sizing !== undefined ||
+        ownHeight.px !== undefined ||
+        ownHeight.sizing !== undefined
+      ) {
+        slotOverrides.set(main.id, {
+          ...slotOverrides.get(main.id),
+          ...(ownWidth.px !== undefined && { width: ownWidth.px }),
+          ...(ownWidth.sizing !== undefined && { widthSizing: ownWidth.sizing }),
+          ...(ownHeight.px !== undefined && { height: ownHeight.px }),
+          ...(ownHeight.sizing !== undefined && { heightSizing: ownHeight.sizing }),
+        });
+      }
+
       const copied = copyLayers(sourceLayers, fresh, (item) => ({
         parent: parent?.id ?? null,
-        ...origin(style, center, parent, item.width, item.height),
+        ...origin(style, center, parent, ownWidth.px ?? item.width, ownHeight.px ?? item.height),
         pins: positioned ? { horizontal: "start", vertical: "start" } : null,
       }));
 
@@ -1248,6 +1395,10 @@ function parse(
             name: labelName ?? main.name + " instance",
             hidden: hidden || rootOverride?.hidden === true || item.hidden,
             locked: locked || item.locked,
+            ...(ownWidth.px !== undefined && { width: ownWidth.px }),
+            ...(ownWidth.sizing !== undefined && { widthSizing: ownWidth.sizing }),
+            ...(ownHeight.px !== undefined && { height: ownHeight.px }),
+            ...(ownHeight.sizing !== undefined && { heightSizing: ownHeight.sizing }),
             ...(ownOpacity !== undefined && { opacity: ownOpacity }),
             ...(hasOverrides && { overrides: overridesRecord }),
           });

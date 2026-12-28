@@ -148,7 +148,7 @@ function pinnedAxis(
 }
 
 /** A frame at its size before and after a command. */
-type ParentResize = { readonly before: Layer; readonly after: Layer };
+export type ParentResize = { readonly before: Layer; readonly after: Layer };
 
 /** The parent's inner size along an axis, against which insets and pinned percentages resolve. */
 function innerSize(parent: Layer, axis: PinAxis) {
@@ -192,7 +192,8 @@ export function stretchPercent(layer: Layer, axis: PinAxis, parent: Layer): numb
   return shares && Math.max(0, Math.round((100 - shares.start - shares.end) * 100) / 100) + 0;
 }
 
-function atSize(layer: Layer, parent: Layer | undefined): Layer {
+/** Compute a layer's resolved width and height within `parent`, honoring Relative and Stretch rules. */
+export function atSize(layer: Layer, parent: Layer | undefined): Layer {
   return {
     ...layer,
     width: sideLength(layer, "horizontal", parent),
@@ -260,7 +261,7 @@ function scaleInGroup(layer: Layer, { before, after }: ParentResize): Layer {
 }
 
 /** Move and resize a child with its parent, as its pins say. */
-function followParent(layer: Layer, parent: ParentResize): Layer {
+export function followParent(layer: Layer, parent: ParentResize): Layer {
   const { pins } = layer;
 
   if (pins == null) return parent.after.group === true ? scaleInGroup(layer, parent) : layer;

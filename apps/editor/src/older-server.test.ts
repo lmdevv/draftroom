@@ -407,6 +407,11 @@ describe("a room on an older server", () => {
       set: { field: "otherStyles", value: { "margin-left": "12px" } },
       warning: /older version.*placement styles/i,
     },
+    {
+      name: "an instance size override",
+      set: { field: "overrides", value: { [LayerId.make("main")]: { width: 280 } } },
+      warning: /older version.*instance size overrides/i,
+    },
   ])("holds back $name without sending it, and says so", async ({ set, warning }) => {
     const { client, start, edit } = openSession();
     await start();
