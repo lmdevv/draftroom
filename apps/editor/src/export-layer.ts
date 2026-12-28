@@ -142,7 +142,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     }
 
     case "pdf": {
-      const bounds = exportBounds(layer);
+      const bounds = exportBounds(layer, scene);
 
       const printed = yield* buildPrintablePage(
         scene,

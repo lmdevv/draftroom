@@ -1850,6 +1850,7 @@ export function Inspector({
                   {...exportControls}
                   readOnly
                   stage={stage}
+                  scene={scene}
                   layer={head}
                   layers={visible}
                 />
@@ -2305,7 +2306,13 @@ export function Inspector({
         ) : null}
         {layers.length === 1 ? <OtherStylesControls layer={first} /> : null}
       </ActiveMode>
-      <ExportControls {...exportControls} stage={stage} layer={first} layers={layers} />
+      <ExportControls
+        {...exportControls}
+        stage={stage}
+        scene={scene}
+        layer={first}
+        layers={layers}
+      />
     </aside>
   );
 }

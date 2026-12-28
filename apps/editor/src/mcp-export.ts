@@ -110,8 +110,8 @@ function layerExportOptions(
 }
 
 /** The part of a file's description that depends on its format. */
-function describeOptions(node: Layer, options: ExportOptions) {
-  const bounds = exportBounds(node);
+function describeOptions(node: Layer, scene: Scene, options: ExportOptions) {
+  const bounds = exportBounds(node, scene);
   const size = { width: Math.max(1, bounds.width), height: Math.max(1, bounds.height) };
 
   switch (options.format) {
@@ -276,7 +276,7 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
       const warnings = "warnings" in exported ? exported.warnings : [];
 
       yield* attach(target, exported, format ?? options.format, mimeForFormat(options.format), {
-        ...describeOptions(target.node, options),
+        ...describeOptions(target.node, target.scene, options),
         ...(warnings.length > 0 && { warnings: [...warnings] }),
       });
     }

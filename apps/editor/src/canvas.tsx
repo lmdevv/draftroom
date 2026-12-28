@@ -1,6 +1,13 @@
 import { Predicate, Struct } from "effect";
 import { usePen } from "./pen.tsx";
-import { isSvgContainer, svgAt } from "./pen-motion.ts";
+import { isSvgContainer } from "./pen-motion.ts";
+import {
+  onlyPath,
+  outsideDrawing,
+  staysInDrawing,
+  tidyDrawings,
+  visibleContainerAt,
+} from "./drawings.ts";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
@@ -381,7 +388,9 @@ function destination(
     }
 
     if (frame?.dataset.id !== undefined) {
-      const id = LayerId.make(frame.dataset.id);
+      const id = outsideDrawing(scene, LayerId.make(frame.dataset.id));
+
+      if (id === null) return null;
       const layer = scene.byId.get(id);
 
       // If dropping over an inherited default frame inside an untouched content slot, target the slot itself.
@@ -693,10 +702,10 @@ export function Canvas({
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
 
-    if (held === undefined) return previewSheet(doc, pending);
+    if (held === undefined) return tidyDrawings(doc, previewSheet(doc, pending));
     const shown = () => held.byId;
 
-    return keepEmptiedStacks(doc, previewSheet(doc, pending, shown), shown);
+    return keepEmptiedStacks(doc, tidyDrawings(doc, previewSheet(doc, pending, shown)), shown);
   }, [doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
@@ -803,8 +812,11 @@ export function Canvas({
 
     if (chain.some((item) => item.locked)) return false;
 
-    if (layer.path && !chain.some((item) => item.hidden)) {
-      pen.edit(indexScene(doc, stage.current ?? undefined), layer.id);
+    const path = layer.path ? layer : onlyPath(active, layer);
+
+    if (path !== undefined && !path.locked && !chain.some((item) => item.hidden)) {
+      if (path !== layer) setSelection(new Set([path.id]));
+      pen.edit(indexScene(doc, stage.current ?? undefined), path.id);
 
       return true;
     }
@@ -1239,7 +1251,7 @@ export function Canvas({
 
     const penParent =
       tool === "Path" && !isSvgContainer(scene, hitParent)
-        ? (svgAt(scene, doc.layers, at) ?? hitParent)
+        ? (visibleContainerAt(scene, at, hit?.id) ?? hitParent)
         : hitParent;
 
     if (pen.begin(scene, penParent, at, target)) {
@@ -1259,7 +1271,7 @@ export function Canvas({
 
     if (!title && tool !== "Select") {
       lastPress.current = null;
-      const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
+      const parent = outsideDrawing(scene, hitParent);
       const origin = insideParent(scene, parent, at);
       const drawn = drawnLayer(fresh(), tool, origin, parent, pixels.point);
 
@@ -1282,7 +1294,10 @@ export function Canvas({
       return;
     }
 
-    if (id !== undefined && !title && !deep && e.button === 0) {
+    // A finger may rest on a layer to open its menu, so only a finished double tap goes inside.
+    const drills = !title && !deep && e.button === 0 && e.pointerType !== "touch";
+
+    if (id !== undefined && drills) {
       const prev = lastPress.current;
 
       const repeatPress =
@@ -1342,7 +1357,9 @@ export function Canvas({
     if (chosen && e.shiftKey) click = new Set([...selection].filter((item) => item !== hit.id));
     else if (chosen && selection.size > 1) click = new Set([hit.id]);
 
-    if (id !== undefined && !title && !deep && e.button === 0) {
+    // The press that opened a frame ends the double-click, so a third fast click goes no deeper.
+    if (openedOnPress.current !== null) lastPress.current = null;
+    else if (id !== undefined && drills) {
       lastPress.current = {
         at: e.timeStamp,
         x: e.clientX,
@@ -1445,18 +1462,22 @@ export function Canvas({
     if (
       (current.kind === "move" || current.kind === "reorder") &&
       !e.shiftKey &&
-      !keepParent.current
+      !keepParent.current &&
+      !staysInDrawing(current.scene, current.id, end, camera.zoom)
     ) {
-      const parent = destination(e, current.scene, current.moving, copies.current?.rootIds);
+      const over = destination(e, current.scene, current.moving, copies.current?.rootIds);
+      const keepAbsolute = e.ctrlKey || e.metaKey;
 
-      if (
-        parent !== undefined &&
-        (current.kind !== "reorder" ||
-          !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
-      ) {
+      const inOwnStack =
+        current.kind === "reorder" &&
+        over !== undefined &&
+        ancestry(current.scene, over).some((frame) => frame.id === current.parent);
+
+      const parent = inOwnStack ? current.parent : over;
+
+      if (parent !== undefined && (!inOwnStack || keepAbsolute)) {
         const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
         const target = parent === null ? undefined : current.scene.byId.get(parent);
-        const keepAbsolute = e.ctrlKey || e.metaKey;
 
         // A grabbed layer that stays in its stack moves by itself, and so do the others.
         const joinsFlow =
@@ -1483,7 +1504,10 @@ export function Canvas({
             : undefined;
 
         const command = relocate(current.scene, current.id, parent, delta, {
-          moving: current.moving.keys(),
+          // Layers from elsewhere stay out of a stack that the grabbed layer was already in.
+          moving: [...current.moving.values()].flatMap((item) =>
+            !inOwnStack || item.parent === parent ? [item.id] : [],
+          ),
           snap: current.pixels.point,
           ...(before !== undefined && { before }),
           ...(keepAbsolute && isStackFrame(target) && { absolute: true }),

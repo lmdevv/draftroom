@@ -7,7 +7,7 @@ import {
   type VectorPath,
 } from "@draftroom/core";
 import { Struct } from "effect";
-import { ancestry, insideParent, type Scene } from "./geometry.ts";
+import type { Scene } from "./geometry.ts";
 import {
   bendSegment,
   nearestOnSegment,
@@ -89,34 +89,6 @@ export function isSvgContainer(scene: Scene, id: LayerId | null): boolean {
   const layer = scene.byId.get(id);
 
   return layer?.kind === "Frame" && layer.group === true;
-}
-
-/** Find the topmost visible, unlocked SVG container whose bounds contain a world point. */
-export function svgAt(scene: Scene, layers: readonly Layer[], world: Point): LayerId | undefined {
-  for (let index = layers.length - 1; index >= 0; index -= 1) {
-    const layer = layers[index];
-
-    if (layer === undefined || layer.kind !== "Frame" || layer.group !== true) continue;
-
-    if (layer.hidden || layer.locked) continue;
-
-    if (ancestry(scene, layer.parent).some((parent) => parent.hidden || parent.locked)) continue;
-    const children = scene.children.get(layer.id);
-
-    if (
-      layer.name !== "SVG" &&
-      (children === undefined ||
-        children.length === 0 ||
-        !children.every((child) => child.path !== undefined))
-    )
-      continue;
-    const local = insideParent(scene, layer.id, world);
-
-    if (local.x >= 0 && local.x <= layer.width && local.y >= 0 && local.y <= layer.height)
-      return layer.id;
-  }
-
-  return undefined;
 }
 
 /** Wrap a newly drawn pen path in a transparent SVG group frame at its bounds. */

@@ -1202,7 +1202,10 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   // A protected, missing or overlapping selection invalidates the entire gesture.
   if (
     roots.length !== ids.size ||
-    (before === undefined && roots.every((layer) => layer.parent === parent))
+    (before === undefined &&
+      roots.every(
+        (layer) => layer.parent === parent && placements.get(layer.id)?.pins === undefined,
+      ))
   )
     return doc;
 

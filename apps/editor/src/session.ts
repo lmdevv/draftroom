@@ -136,6 +136,7 @@ import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
 import { indexScene, type Scene } from "./geometry.ts";
 import { keepEmptiedStacks } from "./stack-size.ts";
+import { tidyDrawings, tidyFileDrawings } from "./drawings.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
 import type { FileCall } from "./mcp-protocol.ts";
@@ -691,7 +692,7 @@ function replace(
   sheet: Sheet,
   { syncFrom, merge, shown = shownLayers(current.sheet) }: Replacement = {},
 ) {
-  const next = withSheet(current.design, sheet, shown);
+  const next = withSheet(current.design, tidyDrawings(current.sheet, sheet), shown);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
@@ -1250,7 +1251,12 @@ const edit = Effect.fn("document.edit")(function* (
           ? current
           : yield* record(
               current,
-              settleEdit(before, design, options?.propagated === true, shownLayers(current.sheet)),
+              settleEdit(
+                before,
+                tidyFileDrawings(before, design),
+                options?.propagated === true,
+                shownLayers(current.sheet),
+              ),
             );
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
@@ -2611,7 +2617,9 @@ export const session = {
 
         return commit(current.sheet, command, shown).pipe(
           Effect.map((sheet) =>
-            sheet === current.sheet ? sheet : keepEmptiedStacks(current.sheet, sheet, shown),
+            sheet === current.sheet
+              ? sheet
+              : keepEmptiedStacks(current.sheet, tidyDrawings(current.sheet, sheet), shown),
           ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),

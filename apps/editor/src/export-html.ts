@@ -945,7 +945,7 @@ function render(
 
     selected.append(camera);
   } else if (responsive !== undefined) {
-    const box = exportBounds(responsive.root);
+    const box = exportBounds(responsive.root, activeScene);
     selected = branch(responsive.root);
     selected.classList.add("draftroom-artboard");
     selected.style.removeProperty("width");
@@ -957,7 +957,7 @@ function render(
     });
   } else {
     // A selected child has no parent in the download. Preserve its visible size and rotation.
-    const box = exportBounds(source);
+    const box = exportBounds(source, activeScene);
     selected = branch(source);
     style(selected, {
       position: "relative",

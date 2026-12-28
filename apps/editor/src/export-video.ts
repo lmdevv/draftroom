@@ -484,7 +484,7 @@ export const exportVideo = Effect.fn("video.export")(function* (
 
   if (isAborted(signal)) return yield* new VideoExportFailure({ reason: "Cancelled" });
 
-  const bounds = exportBounds(layer);
+  const bounds = exportBounds(layer, scene);
   const rawSize = imageDimensions(bounds, scale);
   const dims = evenVideoDimensions(rawSize.width, rawSize.height);
 

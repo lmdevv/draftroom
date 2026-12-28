@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { timedClicks } from "./timed-clicks.ts";
 import { savedText } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -260,20 +261,25 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
       page.getByRole("dialog", { name: "Selection color #3B82F6 color picker" }),
     ).toBeVisible();
 
-    // Even as the pointer moves inside the color picker, outlines stay hidden.
+    // Opening the picker changes nothing, so the outlines stay until the color changes.
+    await expect(outlines).toHaveCount(1);
+    const value = page.getByRole("dialog").getByLabel("Color value", { exact: true });
+    await value.fill("#0ea5e9");
+    await value.press("Enter");
     await expect(outlines).toHaveCount(0);
     await expect(handles).toHaveCount(0);
     await expect(sizeLabel).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("chrome-hidden-selection-colors.png") });
 
-    // Closing the picker restores selection chrome.
-    await page.keyboard.press("Escape");
+    // The outlines come back while the picker is still open.
     await expect(outlines).toHaveCount(1);
+    await expect(value).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(handles).not.toHaveCount(0);
     await expect(sizeLabel).toBeVisible();
 
     // Editing a Selection colors hex field directly also hides chrome briefly.
-    const hexField = page.getByLabel("Selection color #3B82F6", { exact: true });
+    const hexField = page.getByLabel("Selection color #0EA5E9", { exact: true });
     await hexField.fill("#059669");
     await hexField.press("Enter");
     await expect(outlines).toHaveCount(0);
@@ -598,11 +604,10 @@ test.describe("double-click, hold and drag moves the inner layer at every depth"
     const x = beforeInner.x + beforeInner.width / 2;
     const y = beforeInner.y + beforeInner.height / 2;
 
+    const clicks = await timedClicks(page);
+
     // Click 1 selects Outer; second press immediately selects Middle and drags ONLY Middle.
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.mouse.down();
+    await clicks({ x, y, count: 2, hold: true });
     await expect(page.getByLabel("Layer name", { exact: true })).toHaveValue("Middle");
     await page.mouse.move(x + 40, y + 25, { steps: 5 });
     await page.mouse.up();
@@ -616,16 +621,13 @@ test.describe("double-click, hold and drag moves the inner layer at every depth"
     expect(afterMiddle1.x).toBeCloseTo(beforeMiddle.x + 40, 1);
     expect(afterMiddle1.y).toBeCloseTo(beforeMiddle.y + 25, 1);
 
-    // Undo and test a rapid triple-click-hold-drag straight down to Inner (3 levels deep).
+    // Undo and go down to Inner (3 levels deep) with two fast double clicks, the last press held.
     await page.keyboard.press("Control+z");
     await page.keyboard.press("Shift+Escape");
-
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.mouse.down();
+    await clicks({ x, y, count: 3 });
+    await expect(page.getByLabel("Layer name", { exact: true })).toHaveValue("Middle");
+    await page.keyboard.press("Shift+Escape");
+    await clicks({ x, y, count: 4, hold: true });
     await expect(page.getByLabel("Layer name", { exact: true })).toHaveValue("Inner");
     await page.mouse.move(x + 50, y + 30, { steps: 5 });
     await page.mouse.up();

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { LayerId, type Anchor, type Sheet } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
-import { penDrag, svgAt, svgWrapper } from "./pen-motion.ts";
+import { visibleContainerAt } from "./drawings.ts";
+import { penDrag, svgWrapper } from "./pen-motion.ts";
 
 describe("pen-motion editing and SVG wrapping", () => {
   const openLine: readonly Anchor[] = [
@@ -84,7 +85,7 @@ describe("pen-motion editing and SVG wrapping", () => {
 
     const sheet: Sheet = { version: 1, name: "SvgWrap", layers: [svg, child] };
     const scene = indexScene(sheet);
-    expect(svgAt(scene, sheet.layers, { x: 90, y: 90 })).toBe(svg.id);
-    expect(svgAt(scene, sheet.layers, { x: 10, y: 10 })).toBeUndefined();
+    expect(visibleContainerAt(scene, { x: 90, y: 90 }, undefined)).toBe(svg.id);
+    expect(visibleContainerAt(scene, { x: 10, y: 10 }, undefined)).toBeUndefined();
   });
 });

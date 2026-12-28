@@ -308,3 +308,34 @@ test("opening My files saves a pending edit", async ({ page }) => {
   await openFiles(page);
   expect(await colorNames(page)).toEqual(["edited"]);
 });
+
+test("Enter in the window saves an edit and never drops a new token that was started", async ({
+  page,
+}) => {
+  await start(page);
+  const head = tokenWindow(page).locator(".theme-popover-head");
+  const leaveField = () => field(page, "Token name").evaluate((element) => element.blur());
+
+  await tokenRow(page, "alpha").click();
+  await field(page, "Token name").fill("omega");
+  const box = await head.boundingBox();
+
+  if (box === null) throw new Error("Missing title");
+  await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y + box.height / 2 + 30, { steps: 4 });
+  await page.mouse.up();
+  await expect(field(page, "Token name")).toBeFocused();
+  await leaveField();
+  await page.keyboard.press("Enter");
+  await expect(tokenWindow(page)).toHaveCount(0);
+  expect(await colorNames(page)).toEqual(["omega", "beta", "gamma"]);
+
+  await button(page, "Add token").click();
+  await page.getByRole("menuitem", { name: "Color", exact: true }).click();
+  await enter(field(page, "Token value hex"), "#123456");
+  await leaveField();
+  await page.keyboard.press("Enter");
+  await expect(tokenWindow(page).getByRole("alert")).toContainText("Enter a token name");
+  await expect(field(page, "Token value hex")).toHaveValue("#123456");
+});

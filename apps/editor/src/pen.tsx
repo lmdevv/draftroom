@@ -9,7 +9,14 @@ import {
   type PageFill,
   type Sheet,
 } from "@draftroom/core";
-import { indexScene, insideParent, localPoint, type Scene } from "./geometry.ts";
+import {
+  ancestry,
+  indexScene,
+  insideParent,
+  isDrawing,
+  localPoint,
+  type Scene,
+} from "./geometry.ts";
 import { relativePose, worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import {
@@ -99,6 +106,24 @@ function targetOf(target: EventTarget | null) {
     } as const;
 
   return undefined;
+}
+
+/**
+ * A drawing moves as one, so it is selected as one. Someone who had opened it, or draws in an
+ * imported SVG, goes on with the new path.
+ */
+function drawnSelection(
+  { scene, parent, previous }: Extract<Mode, { kind: "draw" }>,
+  [first]: readonly [Layer, ...Layer[]],
+): LayerId {
+  if (parent === null || first.parent !== parent || !isDrawing(scene.byId.get(parent)))
+    return first.id;
+
+  const opened = [...previous].some((id) =>
+    ancestry(scene, scene.byId.get(id)?.parent ?? null).some((frame) => frame.id === parent),
+  );
+
+  return opened ? first.id : parent;
 }
 
 type Options = {
@@ -193,13 +218,13 @@ export function usePen({
     session.select(mode.previous);
     const color = readableColor(mode.scene, mode.parent, pageFill);
 
-    const layers = isSvgContainer(mode.scene, mode.parent)
+    const layers: readonly [Layer, ...Layer[]] = isSvgContainer(mode.scene, mode.parent)
       ? [penPath(id, mode.parent, { nodes, closed }, color)]
       : svgWrapper(fresh(), id, mode.parent, { nodes, closed }, color);
 
     session.dispatch({ kind: "add", layers });
     reset();
-    select(new Set([id]));
+    select(new Set([drawnSelection(mode, layers)]));
     choose("Select");
   }
 
@@ -443,13 +468,16 @@ export function usePen({
     dragging: drag !== null,
     cancel: () => setDrag(null),
     edit: (scene: Scene, id: LayerId) => {
+      const path = scene.byId.get(id)?.path;
+
       setMode({
         kind: "edit",
         tool: "move",
         source: doc.layers,
         id,
         scene,
-        selected: 0,
+        // Drawing goes on where it stopped, at the last point of an open path.
+        selected: path === undefined || path.closed ? 0 : path.nodes.length - 1,
         contour: 0,
         end: "end",
       });

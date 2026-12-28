@@ -98,6 +98,8 @@ test("close the hull, change paints and recover its native SVG after file and HT
   await skiff(page);
   await page.mouse.click(532, 406);
   await expect(hull(page)).toHaveAttribute("d", /Z$/);
+  // The drawing is selected. Its path has the paints.
+  await button(page, "Path").click();
   await field(page, "Fill hex").fill("#13827b");
   await field(page, "Fill hex").press("Enter");
   await field(page, "Stroke hex").fill("#173745");
@@ -228,6 +230,7 @@ test("the raster retains a centered stroke, transparent corners and painted inte
 }) => {
   await skiff(page);
   await page.mouse.click(532, 406);
+  await button(page, "Path").click();
   await field(page, "Fill hex").fill("#13827b");
   await field(page, "Fill hex").press("Enter");
   await field(page, "Stroke hex").fill("#173745");

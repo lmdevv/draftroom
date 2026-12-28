@@ -108,35 +108,6 @@ function paint(defs: Element, layer: Layer) {
   return reference(defs, gradient);
 }
 
-function nativeSvgBounds(scene: Scene, source: Layer) {
-  const base = exportBounds({ ...source, x: 0, y: 0 });
-
-  if (source.group !== true || source.overflow !== "visible") return base;
-  const children = (scene.children.get(source.id) ?? []).filter((child) => !child.hidden);
-
-  if (children.length === 0 || !children.every((child) => child.path !== undefined)) return base;
-  const offset = contentOffset(scene, source);
-  let left = base.x;
-  let top = base.y;
-  let right = base.x + base.width;
-  let bottom = base.y + base.height;
-
-  for (const child of children) {
-    const childBounds = exportBounds({
-      ...child,
-      x: child.x - offset.x,
-      y: child.y - offset.y,
-    });
-
-    left = Math.min(left, childBounds.x);
-    top = Math.min(top, childBounds.y);
-    right = Math.max(right, childBounds.x + childBounds.width);
-    bottom = Math.max(bottom, childBounds.y + childBounds.height);
-  }
-
-  return { x: left, y: top, width: right - left, height: bottom - top };
-}
-
 /** Whether an extra style does more than place the layer. The scene has the place and size already. */
 function changesLook(layer: Layer): boolean {
   const styles = activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {};
@@ -147,7 +118,7 @@ function changesLook(layer: Layer): boolean {
 }
 
 function nativeSvg(scene: Scene, source: Layer) {
-  const bounds = nativeSvgBounds(scene, source);
+  const bounds = exportBounds({ ...source, x: 0, y: 0 }, scene);
 
   const svg = element("svg", {
     width: bounds.width,
@@ -281,7 +252,7 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
   }
 
   const { css, selected, missingFonts } = yield* standalone(scene, layer, "image");
-  const bounds = exportBounds(layer);
+  const bounds = exportBounds(layer, scene);
 
   const svg = yield* Effect.try({
     try: () =>
