@@ -153,6 +153,20 @@ const slow = {
   "a page with rules that look around every element":
     `<style>${Array.from({ length: 40 }, (_, index) => `:has(:is(p:nth-child(${String(index)}n))) ~ * :not(:has(b)) { color: red }`).join("")}</style>` +
     "<div><p>x</p></div>".repeat(1_200),
+  "a page with slow rules for a name with a colon": page(
+    Array.from(
+      { length: 260 },
+      (_, index) => `.a\\:b:has(~ .o${String(index)}) { color: red; }`,
+    ).join(""),
+    '<p class="a:b">x</p>'.repeat(5_000),
+  ),
+  "a page with slow rules for a name with a bracket": page(
+    Array.from(
+      { length: 260 },
+      (_, index) => `.w-\\[9px\\]:has(~ .o${String(index)}) { color: red; }`,
+    ).join(""),
+    '<p class="w-[9px]">x</p>'.repeat(5_000),
+  ),
   "thousands of signs for the direction": "a\u202e\u2067".repeat(150_000) + "x",
   "letters that change their direction": "a\u05d0".repeat(100_000),
   "a page with letters that change their direction": page(
@@ -195,6 +209,27 @@ for (const [name, data] of Object.entries(slow))
       { timeout: 5_000 },
     );
   });
+
+test("slow scopes hardly hold up an import", async ({ page: tab }) => {
+  const scopes = Array.from(
+    { length: 3_000 },
+    (_, index) => `@scope (:has(~ .b .o${String(index)})) { .b { color: red; } }`,
+  ).join("");
+
+  const timeOf = async (css: string, status: RegExp) => {
+    await pasteInNewDocument(tab, page(css, '<p class="b">x</p>'.repeat(3_000)));
+    const start = Date.now();
+    await expect(tab.locator("output.status")).toHaveText(status, { timeout: 30_000 });
+    await expect(tab.locator(".camera [data-id]")).not.toHaveCount(0);
+
+    return Date.now() - start;
+  };
+
+  const plain = await timeOf(".b { color: red; }", /Saved locally$/);
+  const scoped = await timeOf(scopes, /Saved locally.*omitted slow styles/);
+
+  expect(scoped).toBeLessThan(3 * plain + 1_000);
+});
 
 test("refuses markup that is slow to read before it asks for a picture", async ({ page: tab }) => {
   const requests: string[] = [];
@@ -264,6 +299,83 @@ for (const [name, data, layers] of honest)
     await pasteInNewDocument(tab, data);
     await expect(tab.locator(".camera [data-id]")).toHaveCount(layers, { timeout: 25_000 });
     await expect(tab.locator("output.status")).toHaveText("Saved locally");
+  });
+
+test("a long list keeps the lines between its rows", async ({ page: tab }) => {
+  const between = ":not([hidden]) ~ :not([hidden])";
+
+  await pasteInNewDocument(
+    tab,
+    page(
+      [1, 2, 3, 4, 6, 8]
+        .map((step) => `.space-y-${String(step)} > ${between} { margin-top: ${String(step)}px; }`)
+        .join("") +
+        `.divide-y > ${between} { border-top: 1px solid rgb(187, 187, 187); } .space-x-4 > ${between} { margin-left: 16px; }`,
+      `<div class="space-y-2 divide-y">${'<div class="space-x-4" style="display:flex"><b>No</b><i>Sent</i></div>'.repeat(2_800)}</div>`,
+    ),
+  );
+  await expect(tab.locator(".camera")).toContainText("Sent", { timeout: 25_000 });
+  await expect(tab.locator("output.status")).toHaveText("Saved locally");
+
+  const lines = await tab
+    .locator(".camera [data-id]")
+    .evaluateAll(
+      (layers) =>
+        layers.filter((layer) => getComputedStyle(layer).borderTopColor === "rgb(187, 187, 187)")
+          .length,
+    );
+
+  expect(lines).toBe(2_799);
+});
+
+/** Fill the storage of the browser, but leave room for about this many letters. */
+const leaveRoom = (tab: Page, room: number) =>
+  tab.evaluate((letters) => {
+    localStorage.setItem("room", "x".repeat(letters));
+
+    for (let size = 1_000_000; size >= 100; size = Math.floor(size / 2))
+      for (let index = 0; index < 10; index += 1)
+        try {
+          localStorage.setItem(`filler-${String(size)}-${String(index)}`, "x".repeat(size));
+        } catch {
+          break;
+        }
+
+    localStorage.removeItem("room");
+  }, room);
+
+const mapMarkup = (count: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900">${'<path d="M1 1l9 3 2 8-9-2z" fill="#9c1"/>'.repeat(count)}</svg>`;
+
+const noRoom =
+  "This browser has no room left to save this. Nothing was added. " +
+  "Use a smaller part or delete files you no longer need.";
+
+test("a small paste is refused too when the storage is full", async ({ page: tab }) => {
+  await tab.goto("/");
+  await leaveRoom(tab, 60_000);
+  await pasteInNewDocument(tab, mapMarkup(200));
+  await expect(tab.locator("output.status")).toHaveText(noRoom);
+  await expect(tab.locator(".camera [data-id]")).toHaveCount(0);
+});
+
+for (const [name, room, message] of [
+  ["only fit alone", 400_000, /b\.svg: This browser has no room left to save this file too\.$/],
+  ["do not fit at all", 100_000, `a.svg, b.svg: ${noRoom}`],
+] as const)
+  test(`names the files of several that ${name}`, async ({ page: tab }) => {
+    await tab.goto("/");
+    await leaveRoom(tab, room);
+    await tab.getByRole("button", { name: "New document", exact: true }).click();
+    await tab.getByLabel("Image files", { exact: true }).setInputFiles(
+      ["a.svg", "b.svg"].map((file) => ({
+        name: file,
+        mimeType: "image/svg+xml",
+        buffer: Buffer.from(mapMarkup(500)),
+      })),
+    );
+    await expect(tab.locator("output.status")).toHaveText(message);
+    await expect(tab.locator(".camera [data-id]")).toHaveCount(room > 200_000 ? 501 : 0);
   });
 
 test("a file that this browser cannot save is refused with its reason", async ({ page: tab }) => {
