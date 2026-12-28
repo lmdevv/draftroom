@@ -701,6 +701,7 @@ export function ExportControls({
       {video ? (
         <VideoExportControls
           layer={layer}
+          scene={scene}
           stage={stage}
           scale={scale}
           onExportVideo={onExportVideo}

@@ -220,6 +220,10 @@ test("the container and every export follow the points of a path", async ({ page
 
     expect(ratio, format).toBeCloseTo(201 / 101, 2);
   });
+
+  await page.getByLabel("Export format", { exact: true }).selectOption("mp4");
+  await page.getByLabel("Export scale", { exact: true }).selectOption("1");
+  await expect(page.getByText("Encoded as 202 × 102 px")).toBeVisible();
 });
 
 test("P continues from the end point that is selected", async ({ page }) => {

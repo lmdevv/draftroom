@@ -191,6 +191,7 @@ test("a deleted frame tells the person and gives the typed text back", async () 
   await expect(editor(ann)).toHaveCount(0);
   const notice = ann.getByText("was deleted while you were typing");
   await expect(notice).toContainText("Harbor light and a careful sentence");
+  await expect(ann.getByRole("heading", { name: "Canvas", exact: true })).toBeVisible();
   await ann.screenshot({ path: test.info().outputPath("deleted-while-typing.png") });
 
   await button(ann, "Card").click();
@@ -319,6 +320,7 @@ test("a layer that goes away while its color picker is open leaves no broken win
   await bob.keyboard.press("Delete");
 
   await expect(picker).toHaveCount(0);
+  await expect(ann.getByRole("heading", { name: "Canvas", exact: true })).toBeVisible();
   await button(ann, "Hug").click();
   await expect(ann.locator(".selection-overlay [data-handle]")).not.toHaveCount(0);
   await bob.keyboard.press("Control+z");
