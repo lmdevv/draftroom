@@ -1459,6 +1459,9 @@ export function patchLayer(layer: Layer, patch: Patch): Layer {
   if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
     next = { ...next, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
 
+  if (edit.runs?.length === 0 && layer.sourceNodeId === undefined)
+    next = Struct.omit(next, ["runs"]);
+
   if (edit.fillBlendMode === "normal") next = Struct.omit(next, ["fillBlendMode"]);
 
   if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0)

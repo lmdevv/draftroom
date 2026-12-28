@@ -9,7 +9,7 @@ import {
   visibleContainerAt,
 } from "./drawings.ts";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
-import { InlineText } from "./rich-text.tsx";
+import { InlineText, type OpenTextState } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
 import { usePreviewedLayer, usePreviewedPageFill } from "./color-preview.ts";
 import { paintColor } from "./paint-css.ts";
@@ -167,6 +167,25 @@ function previewSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): S
   }
 
   return apply(doc, pending.kind === "copy" ? pending.command : pending, shown);
+}
+
+/** A text layer that is open for typing. */
+type OpenText = {
+  readonly kind: "text";
+  readonly id: LayerId;
+  readonly sessionKey: string;
+  /** How the layer was before the typing. New text has no such state. */
+  readonly opened?: Pick<Layer, "text" | "name">;
+  readonly open: OpenTextState;
+};
+
+/** Text that is typed back to what it was also takes back the name that it had. */
+function withOldName(layer: Layer, patch: Patch, { opened }: OpenText): Patch {
+  return opened?.name === "Text" &&
+    patch.text === opened.text &&
+    layer.name === nameFromText(layer.text)
+    ? { ...patch, name: opened.name }
+    : patch;
 }
 
 export function fresh() {
@@ -576,16 +595,13 @@ export function Canvas({
 
   const [editing, setEditing] = useState<
     | { kind: "title"; id: LayerId }
-    | { kind: "text"; id: LayerId; sessionKey: string; fromDraft?: true }
+    | OpenText
     // New text stays out of the document and its history until it has content.
-    | {
-        kind: "text";
-        id: LayerId;
-        sessionKey: string;
+    | (OpenText & {
         draft: Layer;
         before: LayerId | null;
         previous: ReadonlySet<LayerId>;
-      }
+      })
     | null
   >(null);
 
@@ -607,85 +623,84 @@ export function Canvas({
             id: editing.id,
             render: (layer) => {
               const merge = { key: editing.sessionKey, session: true as const };
+              const stored = () => session.get().sheet.layers.find(({ id }) => id === editing.id);
+
+              const store = (patch: Patch) => {
+                const current = stored();
+
+                if ("draft" in editing && current === undefined) {
+                  const text = patch.text ?? "";
+
+                  if (text === "") return;
+                  session.select(editing.previous);
+                  session.dispatch(
+                    {
+                      kind: "add",
+                      layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
+                      before: editing.before,
+                    },
+                    { merge },
+                  );
+                  setSelection(new Set([editing.id]));
+
+                  return;
+                }
+
+                const typed = current === undefined ? patch : withOldName(current, patch, editing);
+                session.dispatch(
+                  { kind: "change", edits: new Map([[editing.id, typed]]) },
+                  { merge },
+                );
+              };
 
               return (
                 <InlineText
                   layer={layer}
+                  open={editing.open}
                   checkpoint={(patch) => {
-                    const exists = session
-                      .get()
-                      .sheet.layers.some((item) => item.id === editing.id);
+                    store(patch);
 
-                    if ("draft" in editing && !exists) {
-                      const text = patch.text ?? "";
-
-                      if (text === "") return;
-                      session.select(editing.previous);
-                      session.dispatch(
-                        {
-                          kind: "add",
-                          layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
-                          before: editing.before,
-                        },
-                        { merge },
-                      );
-                      setSelection(new Set([editing.id]));
+                    if ("draft" in editing && stored() !== undefined)
                       setEditing({
                         kind: "text",
                         id: editing.id,
                         sessionKey: editing.sessionKey,
-                        fromDraft: true,
+                        open: editing.open,
                       });
-                    } else {
-                      const text = patch.text;
-
-                      const nextPatch =
-                        ("draft" in editing || editing.fromDraft === true) &&
-                        text !== undefined &&
-                        text !== ""
-                          ? { ...patch, name: nameFromText(text) }
-                          : patch;
-
-                      session.dispatch(
-                        { kind: "change", edits: new Map([[editing.id, nextPatch]]) },
-                        { merge },
-                      );
-                    }
                   }}
                   finish={(patch) => {
-                    const exists = session
-                      .get()
-                      .sheet.layers.some((item) => item.id === editing.id);
+                    // An empty text would stay behind as an invisible layer.
+                    if (patch?.text === "" && layer.sourceNodeId === undefined) {
+                      if (stored() !== undefined)
+                        session.dispatch({ kind: "remove", ids: new Set([layer.id]) }, { merge });
+                    } else if (patch !== undefined) store(patch);
 
-                    if ("draft" in editing && !exists) {
-                      const text = patch?.text ?? "";
+                    setEditing(null);
+                  }}
+                  interrupted={(text, patch) => {
+                    const scene = indexScene(session.get().sheet);
+                    const parent = "draft" in editing ? editing.draft.parent : null;
 
-                      if (text !== "") {
-                        session.select(editing.previous);
-                        session.dispatch(
-                          {
-                            kind: "add",
-                            layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
-                            before: editing.before,
-                          },
-                          { merge },
+                    const place =
+                      scene.byId.get(editing.id) ??
+                      (parent === null ? undefined : scene.byId.get(parent));
+
+                    if (place !== undefined) {
+                      // Another field goes on with the text, unless nobody can see it.
+                      if (![place, ...ancestry(scene, place.parent)].some((item) => item.hidden))
+                        return;
+
+                      if (patch !== undefined && patch.text !== "") store(patch);
+                    } else if (parent !== null || !("draft" in editing)) {
+                      const typed = text !== "" && text !== editing.opened?.text;
+
+                      if (typed || !("draft" in editing))
+                        session.reportNotice(
+                          "“" +
+                            (layer.name === "" ? "Text" : layer.name) +
+                            "” was deleted while you were typing." +
+                            (typed ? " Your text: “" + text + "”" : ""),
                         );
-                        setSelection(new Set([layer.id]));
-                      }
-                    } else if (patch?.text === "" && layer.sourceNodeId === undefined) {
-                      // An empty text would stay behind as an invisible layer.
-                      session.dispatch({ kind: "remove", ids: new Set([layer.id]) }, { merge });
-                    } else if (patch) {
-                      const nextPatch =
-                        ("draft" in editing || editing.fromDraft === true) &&
-                        patch.text !== undefined
-                          ? { ...patch, name: nameFromText(patch.text) }
-                          : patch;
-
-                      session.dispatch(
-                        { kind: "change", edits: new Map([[layer.id, nextPatch]]) },
-                        { merge },
-                      );
                     }
 
                     setEditing(null);
@@ -833,7 +848,13 @@ export function Canvas({
       session.dispatch({ kind: "change", edits }, { merge: { key: sessionKey, session: true } });
     }
 
-    setEditing({ kind: "text", id: layer.id, sessionKey });
+    setEditing({
+      kind: "text",
+      id: layer.id,
+      sessionKey,
+      open: { current: null },
+      opened: { text: layer.text, name: layer.name },
+    });
 
     return true;
   }
@@ -1631,6 +1652,7 @@ export function Canvas({
             kind: "text",
             id: draft.id,
             sessionKey: "inline-text:" + crypto.randomUUID(),
+            open: { current: null },
             draft,
             before: gesture.before,
             previous: selection,

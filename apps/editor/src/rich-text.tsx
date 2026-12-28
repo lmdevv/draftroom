@@ -139,43 +139,151 @@ function placesItself(layer: Layer, element: HTMLElement) {
   );
 }
 
-/** Persist in-progress text after a brief pause so crashes do not lose typing. */
-const checkpointDelayMs = 200;
+/** Every save redraws the whole file, so it waits for a pause in the typing. */
+const pauseMs = 2000;
+
+/** The longest that unsaved typing waits, for a person who does not pause. */
+const longestWaitMs = 10_000;
+
+/** Smaller differences between positions are rounding. */
+const tolerance = 1e-6;
+
+type Runs = NonNullable<Layer["runs"]>;
+
+/**
+ * An open text. It outlives its field, because the browser draws a new field when someone moves the
+ * text to another place in the tree.
+ */
+export type OpenTextState = {
+  current: {
+    readonly draft: Placement["draft"];
+    readonly range: { readonly start: number; readonly end: number };
+    /** The text and formatting that the document has from us, or had when the text was opened. */
+    readonly persisted: Placement["draft"];
+    readonly unsavedSince: number | null;
+    readonly history: typeof emptyTextHistory;
+  } | null;
+};
+
+/** Where the text stands while its size follows the typing. */
+type Placement = {
+  readonly draft: { readonly text: string; readonly runs: Runs };
+  readonly layer: Layer;
+  /** The drawn size that the typing started from. */
+  readonly opened: ReturnType<typeof drawnSize>;
+  readonly size: ReturnType<typeof drawnSize>;
+  /** The position without what the typing moved, with the moves that other people made. */
+  readonly base: Point;
+  readonly shift: Point;
+  /** The part of our own saves that the layer does not show yet. */
+  readonly awaited: Point;
+};
+
+/** What someone else moved the layer by, given what our own saves moved. */
+function movedBy(before: number, after: number, own: number) {
+  const moved = after === before ? 0 : after - before - own;
+
+  return Math.abs(moved) < tolerance ? 0 : moved;
+}
+
+function anchoredAlike(first: Layer, second: Layer) {
+  return (
+    typographyOf(first).align === typographyOf(second).align &&
+    first.verticalAlign === second.verticalAlign &&
+    first.rotation === second.rotation
+  );
+}
+
+/**
+ * Keep the point that the text is aligned to while typing changes its size. A move, resize or style
+ * change by someone else in the meantime stays as that person made it.
+ */
+function follow(
+  previous: Placement | null,
+  layer: Layer,
+  draft: Placement["draft"],
+  size: Placement["size"],
+): Placement {
+  if (previous === null) {
+    return {
+      draft,
+      layer,
+      opened: size,
+      size,
+      base: { x: layer.x, y: layer.y },
+      shift: { x: 0, y: 0 },
+      awaited: { x: 0, y: 0 },
+    };
+  }
+
+  const base = {
+    x: previous.base.x + movedBy(previous.layer.x, layer.x, previous.awaited.x),
+    y: previous.base.y + movedBy(previous.layer.y, layer.y, previous.awaited.y),
+  };
+
+  const awaited = {
+    x: layer.x === previous.layer.x ? previous.awaited.x : 0,
+    y: layer.y === previous.layer.y ? previous.awaited.y : 0,
+  };
+
+  const resized =
+    previous.draft === draft &&
+    previous.layer !== layer &&
+    (size.width !== previous.size.width ||
+      size.height !== previous.size.height ||
+      !anchoredAlike(previous.layer, layer));
+
+  if (resized) {
+    return {
+      draft,
+      layer,
+      opened: size,
+      size,
+      base: { x: base.x + previous.shift.x, y: base.y + previous.shift.y },
+      shift: { x: 0, y: 0 },
+      awaited,
+    };
+  }
+
+  const shift = typingShift(layer, previous.opened, size);
+
+  return { draft, layer, opened: previous.opened, size, base, shift, awaited };
+}
 
 /** Keep all text and formatting changes local until focus leaves both editor and toolbar. */
 export function InlineText({
   layer,
   checkpoint,
   finish,
+  interrupted,
+  open,
 }: {
   layer: Layer;
-  checkpoint?: (patch: Patch) => void;
+  open: OpenTextState;
+  checkpoint: (patch: Patch) => void;
   finish: (patch?: Patch) => void;
+  /** The field went away while it was open. The patch holds what the document does not have yet. */
+  interrupted: (text: string, patch: Patch | undefined) => void;
 }): ReactNode {
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  const opened = useRef<ReturnType<typeof drawnSize> | null>(null);
+  const placement = useRef<Placement | null>(null);
 
-  const origin = useRef({
-    text: layer.text,
-    runs: layer.runs ?? [],
-    hadRuns: layer.runs !== undefined,
-    x: layer.x,
-    y: layer.y,
-  });
+  const [resumed] = useState(open.current);
 
-  const persisted = useRef({
-    text: layer.text,
-    runs: layer.runs ?? [],
-    x: layer.x,
-    y: layer.y,
-  });
+  const persisted = useRef<Placement["draft"]>(
+    resumed?.persisted ?? { text: layer.text, runs: layer.runs ?? [] },
+  );
 
-  const hasCheckpointed = useRef(false);
-  const shift = useRef<Point>({ x: 0, y: 0 });
-  const [draft, setDraft] = useState({ text: layer.text, runs: layer.runs ?? [] });
-  const [range, setRange] = useState({ start: 0, end: layer.text.length });
+  const drawn = useRef(layer);
+  const unsavedSince = useRef(resumed?.unsavedSince ?? null);
+
+  const [draft, setDraft] = useState(
+    resumed?.draft ?? { text: layer.text, runs: layer.runs ?? [] },
+  );
+
+  const [range, setRange] = useState(resumed?.range ?? { start: 0, end: layer.text.length });
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const rangeRef = useRef(range);
@@ -183,9 +291,9 @@ export function InlineText({
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
   const [previewPaint, setPreviewPaint] = useState<ColorPanelChange | null>(null);
-  const savedRuns = useRef<NonNullable<Layer["runs"]> | null>(null);
+  const savedRuns = useRef<Runs | null>(null);
   const saved = useRef(false);
-  const history = useRef(emptyTextHistory);
+  const history = useRef(resumed?.history ?? emptyTextHistory);
   const restored = useRef<TextState | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
@@ -260,6 +368,11 @@ export function InlineText({
     setRange({ start: next.state.start, end: next.state.end });
   }
 
+  const placeCaret = useEffectEvent((field: HTMLTextAreaElement) => {
+    if (resumed === null) field.select();
+    else field.setSelectionRange(resumed.range.start, resumed.range.end);
+  });
+
   const stepFromMenu = useEffectEvent((event: InputEvent) => {
     if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
     event.preventDefault();
@@ -275,17 +388,55 @@ export function InlineText({
     input.current?.setSelectionRange(state.start, state.end);
   }, [draft]);
 
+  function remember() {
+    open.current = {
+      draft: draftRef.current,
+      range: rangeRef.current,
+      persisted: persisted.current,
+      unsavedSince: unsavedSince.current,
+      history: history.current,
+    };
+  }
+
+  // A new field is drawn before this one goes away, so every change is kept at once.
+  useLayoutEffect(remember);
+
+  // Someone else formatted the text. Our own unsaved formatting wins, unsaved typing does not lose theirs.
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = layer;
+    const theirs = layer.runs ?? [];
+
+    if (Equal.equals(before.runs ?? [], theirs) || Equal.equals(theirs, persisted.current.runs))
+      return;
+    const own = persisted.current;
+    persisted.current = { ...own, runs: theirs };
+
+    setDraft((current) =>
+      Equal.equals(current.runs, applyTextEdit(own.text, current.text, own.runs))
+        ? { text: current.text, runs: applyTextEdit(layer.text, current.text, theirs) }
+        : current,
+    );
+  }, [layer]);
+
   useLayoutEffect(() => {
     const element = input.current?.closest<HTMLElement>("[data-id]");
 
-    if (element == null || !placesItself(layer, element)) return undefined;
-    const size = drawnSize(element);
-    opened.current ??= size;
-    const { x, y } = typingShift(layer, opened.current, size);
-    shift.current = { x, y };
-    const dx = origin.current.x + x - layer.x;
-    const dy = origin.current.y + y - layer.y;
-    element.style.translate = dx === 0 && dy === 0 ? "" : String(dx) + "px " + String(dy) + "px";
+    if (element == null || !placesItself(layer, element)) {
+      placement.current = null;
+
+      return undefined;
+    }
+
+    const next = follow(placement.current, layer, draft, drawnSize(element));
+    placement.current = next;
+    const dx = next.base.x + next.shift.x - layer.x;
+    const dy = next.base.y + next.shift.y - layer.y;
+
+    element.style.translate =
+      Math.abs(dx) < tolerance && Math.abs(dy) < tolerance
+        ? ""
+        : String(dx) + "px " + String(dy) + "px";
 
     return () => {
       element.style.removeProperty("translate");
@@ -309,7 +460,7 @@ export function InlineText({
     field.addEventListener("beforeinput", native);
     document.addEventListener("scroll", keepPlace, true);
     field.focus();
-    field.select();
+    placeCaret(field);
     syncRange(field);
 
     return () => {
@@ -388,33 +539,48 @@ export function InlineText({
     );
   }
 
-  function flushCheckpoint() {
-    if (saved.current || checkpoint === undefined) return;
+  /** What the document does not have yet, or undefined when it has everything. */
+  function unsavedPatch(): Patch | undefined {
     const { text: currentText, runs: currentRuns } = draftRef.current;
-    const targetX = origin.current.x + shift.current.x;
-    const targetY = origin.current.y + shift.current.y;
+    const at = placement.current;
 
-    if (
-      currentText === persisted.current.text &&
-      Equal.equals(currentRuns, persisted.current.runs) &&
-      targetX === persisted.current.x &&
-      targetY === persisted.current.y
-    ) {
-      return;
-    }
+    const target =
+      at === null ? undefined : { x: at.base.x + at.shift.x, y: at.base.y + at.shift.y };
 
     const moved =
-      targetX === persisted.current.x && targetY === persisted.current.y
-        ? undefined
-        : { x: targetX, y: targetY };
+      at !== null &&
+      target !== undefined &&
+      (Math.abs(target.x - at.layer.x - at.awaited.x) >= tolerance ||
+        Math.abs(target.y - at.layer.y - at.awaited.y) >= tolerance)
+        ? target
+        : undefined;
 
-    const patch: Patch =
-      !origin.current.hadRuns && currentRuns.length === 0 && persisted.current.runs.length === 0
-        ? { ...moved, text: currentText }
-        : { ...moved, text: currentText, runs: currentRuns };
+    const typed = currentText !== persisted.current.text;
+    const formatted = !Equal.equals(currentRuns, persisted.current.runs);
 
-    persisted.current = { text: currentText, runs: currentRuns, x: targetX, y: targetY };
-    hasCheckpointed.current = true;
+    if (!typed && !formatted && moved === undefined) return undefined;
+
+    return {
+      ...moved,
+      ...((typed || formatted) && { text: currentText }),
+      ...((formatted || (typed && currentRuns.length > 0)) && { runs: currentRuns }),
+    };
+  }
+
+  /** Save what was typed so far. An empty text waits for the end, because nobody could see its layer. */
+  function flushCheckpoint() {
+    if (saved.current || draftRef.current.text === "") return;
+    const patch = unsavedPatch();
+    unsavedSince.current = null;
+
+    if (patch === undefined) return;
+    const at = placement.current;
+    persisted.current = draftRef.current;
+
+    if (at !== null && patch.x !== undefined && patch.y !== undefined)
+      placement.current = { ...at, awaited: { x: patch.x - at.layer.x, y: patch.y - at.layer.y } };
+
+    remember();
     checkpoint(patch);
   }
 
@@ -437,32 +603,18 @@ export function InlineText({
   function save() {
     if (saved.current) return;
     saved.current = true;
-    const { text: currentText, runs: currentRuns } = draftRef.current;
-    const { x, y } = shift.current;
-    const targetX = origin.current.x + x;
-    const targetY = origin.current.y + y;
-
-    const backToOrigin =
-      Equal.equals(currentRuns, origin.current.runs) &&
-      currentText === origin.current.text &&
-      x === 0 &&
-      y === 0;
-
-    if (backToOrigin && !hasCheckpointed.current) {
-      finish();
-
-      return;
-    }
-
-    const moved =
-      targetX === persisted.current.x && targetY === persisted.current.y
-        ? undefined
-        : { x: targetX, y: targetY };
-
-    if (!origin.current.hadRuns && currentRuns.length === 0 && persisted.current.runs.length === 0)
-      finish({ ...moved, text: currentText });
-    else finish({ ...moved, text: currentText, runs: currentRuns });
+    finish(unsavedPatch());
   }
+
+  const interrupt = useEffectEvent(() => {
+    if (saved.current) return;
+
+    // The next field takes the focus before the listeners of this one are gone.
+    saved.current = true;
+    interrupted(draftRef.current.text, unsavedPatch());
+  });
+
+  useLayoutEffect(() => () => interrupt(), []);
 
   const leaveByFocus = useEffectEvent(({ target }: globalThis.FocusEvent) => {
     if (!continues(target)) save();
@@ -488,7 +640,16 @@ export function InlineText({
   });
 
   useEffect(() => {
-    const timer = window.setTimeout(() => flushNow(), checkpointDelayMs);
+    if (draft.text === persisted.current.text && Equal.equals(draft.runs, persisted.current.runs)) {
+      unsavedSince.current = null;
+
+      return undefined;
+    }
+
+    const now = performance.now();
+    unsavedSince.current ??= now;
+    const wait = Math.min(pauseMs, unsavedSince.current + longestWaitMs - now);
+    const timer = window.setTimeout(() => flushNow(), Math.max(0, wait));
 
     return () => window.clearTimeout(timer);
   }, [draft]);
@@ -503,8 +664,9 @@ export function InlineText({
       if (document.hidden) flushNow();
     };
 
-    const onLeave = () => flushNow();
-    const release = holdOpenEdit(() => saveNow());
+    const onLeave = () => saveNow();
+    const onMaybeLeave = () => flushNow();
+    const release = holdOpenEdit(() => saveNow(), "page");
 
     document.addEventListener("focusin", onFocus);
     document.addEventListener("pointerdown", onPointer, true);
@@ -512,7 +674,7 @@ export function InlineText({
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("pagehide", onLeave);
-    window.addEventListener("beforeunload", onLeave);
+    window.addEventListener("beforeunload", onMaybeLeave);
 
     return () => {
       release();
@@ -522,7 +684,7 @@ export function InlineText({
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("pagehide", onLeave);
-      window.removeEventListener("beforeunload", onLeave);
+      window.removeEventListener("beforeunload", onMaybeLeave);
     };
   }, []);
 
