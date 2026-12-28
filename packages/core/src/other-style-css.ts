@@ -1,4 +1,5 @@
 import { canvasExcludedOtherStyles, type OtherStyles } from "./other-styles.ts";
+import { alignSelfValues, justifySelfValues } from "./item-styles.ts";
 
 function matchLiteral<const T extends readonly string[]>(
   allowed: T,
@@ -143,6 +144,27 @@ type OtherStyleCss = {
   perspective?: string | undefined;
   verticalAlign?: string | undefined;
   fontStretch?: string | undefined;
+  marginTop?: string | undefined;
+  marginRight?: string | undefined;
+  marginBottom?: string | undefined;
+  marginLeft?: string | undefined;
+  marginInlineStart?: string | undefined;
+  marginInlineEnd?: string | undefined;
+  marginBlockStart?: string | undefined;
+  marginBlockEnd?: string | undefined;
+  alignSelf?: (typeof alignSelfValues)[number] | undefined;
+  justifySelf?: (typeof justifySelfValues)[number] | undefined;
+  flexGrow?: number | string | undefined;
+  flexShrink?: number | string | undefined;
+  flexBasis?: string | undefined;
+  order?: number | string | undefined;
+  zIndex?: number | "auto" | undefined;
+  minWidth?: string | undefined;
+  maxWidth?: string | undefined;
+  minHeight?: string | undefined;
+  maxHeight?: string | undefined;
+  translate?: string | undefined;
+  transform?: string | undefined;
   WebkitFontSmoothing?: string | undefined;
   MozOsxFontSmoothing?: string | undefined;
 } & Partial<Record<"shapeRendering", (typeof vectorRenderingValues)[number] | undefined>> &
@@ -265,6 +287,34 @@ const writers: ReadonlyMap<string, PropertyWriter> = new Map<string, PropertyWri
   ["perspective", (target, value) => (target.perspective = value)],
   ["vertical-align", (target, value) => (target.verticalAlign = value)],
   ["font-stretch", (target, value) => (target.fontStretch = value)],
+  ["margin-top", (target, value) => (target.marginTop = value)],
+  ["margin-right", (target, value) => (target.marginRight = value)],
+  ["margin-bottom", (target, value) => (target.marginBottom = value)],
+  ["margin-left", (target, value) => (target.marginLeft = value)],
+  ["margin-inline-start", (target, value) => (target.marginInlineStart = value)],
+  ["margin-inline-end", (target, value) => (target.marginInlineEnd = value)],
+  ["margin-block-start", (target, value) => (target.marginBlockStart = value)],
+  ["margin-block-end", (target, value) => (target.marginBlockEnd = value)],
+  ["align-self", (target, value) => (target.alignSelf = matchLiteral(alignSelfValues, value))],
+  [
+    "justify-self",
+    (target, value) => (target.justifySelf = matchLiteral(justifySelfValues, value)),
+  ],
+  ["flex-grow", (target, value) => (target.flexGrow = Number(value))],
+  ["flex-shrink", (target, value) => (target.flexShrink = Number(value))],
+  ["flex-basis", (target, value) => (target.flexBasis = value)],
+  ["order", (target, value) => (target.order = Number.parseInt(value, 10))],
+  [
+    "z-index",
+    (target, value) =>
+      (target.zIndex = value.toLowerCase() === "auto" ? "auto" : Number.parseInt(value, 10)),
+  ],
+  ["min-width", (target, value) => (target.minWidth = value)],
+  ["max-width", (target, value) => (target.maxWidth = value)],
+  ["min-height", (target, value) => (target.minHeight = value)],
+  ["max-height", (target, value) => (target.maxHeight = value)],
+  ["translate", (target, value) => (target.translate = value)],
+  ["transform", (target, value) => (target.transform = value)],
   ["-webkit-font-smoothing", (target, value) => (target.WebkitFontSmoothing = value)],
   ["-moz-osx-font-smoothing", (target, value) => (target.MozOsxFontSmoothing = value)],
 ]);

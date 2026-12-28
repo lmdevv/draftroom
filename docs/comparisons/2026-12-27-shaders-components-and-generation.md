@@ -47,7 +47,7 @@ Both read inline styles.
 | Tailwind classes                                           | Layers without any style            | Layers without any style                   |
 | Headings, lists and buttons                                | Plain text at 16 px                 | The same                                   |
 
-Margins, item styles and units are the next work after the running branches are merged.
+Since then Draftroom keeps padding per side, margins and the item styles, and lists margins and item styles under **Other styles**.
 
 ## Generated images and vectors
 

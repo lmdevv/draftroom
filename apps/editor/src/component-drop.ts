@@ -10,7 +10,7 @@ import {
   type PageId,
   type Point,
 } from "@draftroom/core";
-import { drawnBefore } from "./flow-insertion.ts";
+import { drawnBefore, drawnFlow, drawnPlace } from "./flow-insertion.ts";
 import { ancestry, axis, insideParent, paddingBox, type Scene } from "./geometry.ts";
 import { worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
@@ -330,9 +330,10 @@ export function stackDropLine(
 
   if (frame === undefined) return undefined;
 
-  const children = (scene.children.get(insertion.parent) ?? [])
-    .filter((child) => !child.hidden && child.pins == null)
-    .map((child) => scene.byId.get(child.id) ?? child);
+  const siblings = scene.children.get(insertion.parent) ?? [];
+  const children = drawnFlow(siblings).map((child) => scene.byId.get(child.id) ?? child);
+  const place = drawnPlace(siblings, insertion.before);
+  const before = place?.side === "before" ? place.id : null;
 
   const thickness = 3 / zoom;
   const padTop = frame.layout?.padding ?? 8;
@@ -352,8 +353,8 @@ export function stackDropLine(
       localX = padLeft;
       localY = padTop;
       height = Math.max(16, frame.height - padTop - padBottom);
-    } else if (insertion.before !== null) {
-      const index = children.findIndex((child) => child.id === insertion.before);
+    } else if (before !== null) {
+      const index = children.findIndex((child) => child.id === before);
       const next = index >= 0 ? children[index] : undefined;
       const prev = index > 0 ? children[index - 1] : undefined;
 
@@ -379,8 +380,8 @@ export function stackDropLine(
       localX = padLeft;
       localY = padTop;
       width = Math.max(16, frame.width - padLeft - padRight);
-    } else if (insertion.before !== null) {
-      const index = children.findIndex((child) => child.id === insertion.before);
+    } else if (before !== null) {
+      const index = children.findIndex((child) => child.id === before);
       const next = index >= 0 ? children[index] : undefined;
       const prev = index > 0 ? children[index - 1] : undefined;
 

@@ -14,6 +14,7 @@ import {
 } from "./model.ts";
 
 import { applyTextEdit } from "./rich-text.ts";
+import { settleFlowStyles } from "./flow-styles.ts";
 import { axis, flowAxis } from "./layer-style.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
@@ -286,11 +287,15 @@ export {
 
 export {
   axis,
+  contentPerspective,
+  paddedItemStyles,
   flowAxis,
   frameStyle,
   isHollow,
   layerStyle,
+  paintOrder,
   savedStyles,
+  stackLevel,
   type StyleHost,
 } from "./layer-style.ts";
 
@@ -313,6 +318,7 @@ export {
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
+  isValidTranslationTransform,
   maxOtherStyleCount,
   maxOtherStylesTotalChars,
   maxOtherStyleValueLength,
@@ -320,7 +326,53 @@ export {
   otherStyleReactKey,
   parseOtherStyleDeclaration,
   splitTopLevel,
+  itemStyleProperties,
 } from "./other-styles.ts";
+
+export {
+  isZeroCssLength,
+  pixels,
+  resolveCssPixels,
+  settleCssLengths,
+  type CssLengthContext,
+} from "./css-length.ts";
+
+export {
+  addTranslateCss,
+  freePlacement,
+  placeFree,
+  placementShift,
+  placingProperties,
+  splitTransformCss,
+  translateShift,
+} from "./css-translate.ts";
+
+export { standInSides, movedLayer, sidesFromPlace, wrapperStyles } from "./flow-styles.ts";
+
+export {
+  alignSelfValues,
+  clearAxisItemStyles,
+  expandOtherStyleShorthand,
+  hasFlexItemSizing,
+  hasMarginOtherStyle,
+  hasSizingOtherStyle,
+  isOtherStyleShorthand,
+  itemOrder,
+  justifySelfValues,
+  layerItemStyles,
+  managedItemStyleProperties,
+  marginProperties,
+  mergeLayerTransformCss,
+  omitOtherStyles,
+  otherStyleShorthands,
+  parseAspectRatioValue,
+  parseItemPlacementStyles,
+  parseOrExpandOtherStyle,
+  ratioSides,
+  type AlignSelfValue,
+  type ItemPlacementStyles,
+  type JustifySelfValue,
+} from "./item-styles.ts";
 
 export {
   edgeVisible,
@@ -691,6 +743,7 @@ export {
   sharedRoomVersion,
   storesFillNames,
   RoomVersion,
+  itemStylesVersion,
   shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
@@ -704,6 +757,7 @@ export {
 
 export {
   canReadPatch,
+  namesItemStyles,
   patchForOlderApp,
   patchFromOlderApp,
   replicaForOlderApp,
@@ -1448,8 +1502,9 @@ function placedBy(doc: Sheet, command: Command): Omit<Parameters<typeof settlePl
       };
     }
 
-    case "add":
     case "change":
+      return { source, written: ({ id }) => command.edits.get(id) };
+    case "add":
     case "insert":
     case "order":
     case "remove":
@@ -1459,6 +1514,22 @@ function placedBy(doc: Sheet, command: Command): Omit<Parameters<typeof settlePl
   }
 
   return command satisfies never;
+}
+
+type Moving = "change" | "duplicate" | "reparent" | "stack" | "ungroup" | "wrap";
+
+const movingKinds: ReadonlySet<Command["kind"]> = new Set<Moving>([
+  "change",
+  "duplicate",
+  "reparent",
+  "stack",
+  "ungroup",
+  "wrap",
+]);
+
+/** Whether a command can give a layer another parent, layout or placement style. */
+function moves(command: Command): command is Extract<Command, { kind: Moving }> {
+  return movingKinds.has(command.kind);
 }
 
 /**
@@ -1472,12 +1543,16 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
 
   if (next === doc) return doc;
 
-  const placed =
-    command.kind === "change"
-      ? next.layers
-      : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
+  const wrote = { ...placedBy(doc, command), shown };
 
-  return { ...next, layers: dropRootSlots(settleFitted(placed, doc.layers, shown)) };
+  const placed =
+    command.kind === "change" ? next.layers : settlePlaced(doc.layers, next.layers, wrote);
+
+  const styled = moves(command)
+    ? settleFlowStyles(doc.layers, placed, { ...wrote, kind: command.kind })
+    : placed;
+
+  return { ...next, layers: dropRootSlots(settleFitted(styled, doc.layers, shown)) };
 }
 
 /** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */

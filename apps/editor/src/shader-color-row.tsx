@@ -8,7 +8,7 @@ import {
   type ColorTokenId,
 } from "@draftroom/core";
 import { NumberInput } from "./number-input.tsx";
-import { ColorSwatchButton } from "./color-panel.tsx";
+import { ColorSwatchButton } from "./color-swatch.tsx";
 import type { ColorPanelTarget } from "./color-panel-target.ts";
 import { joinShaderHex, splitShaderHex } from "./shader-hex.ts";
 import { ActiveMode } from "./token-controls.tsx";
