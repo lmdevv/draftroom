@@ -194,6 +194,9 @@ for (let part = 0; part < parts; part += 1) {
   test(
     "every command does the same in a styled SVG as in a plain one, part " + String(part + 1),
     async ({ browser }) => {
+      // About 15 seconds alone, and more than a minute beside other suites.
+      test.setTimeout(180_000);
+
       // Pages of one context would save their files in the same place.
       const contexts = await Promise.all(
         ["styled", "plain"].map(() =>
