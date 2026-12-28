@@ -4,9 +4,9 @@ import { readTailwindClasses } from "./code-tailwind.ts";
 import { codeMarker, ignoredAttribute, omittedTag } from "./html-tags.ts";
 import { decodeJsxEntities, jsxText } from "./jsx-text.ts";
 
-const voidHtmlTags = new Set(["br", "hr", "img", "input"]);
+const voidHtmlTags = new Set(["br", "col", "hr", "img", "input"]);
 
-const svgAttrToKebab: ReadonlyMap<string, string> = new Map([
+const attrAliases: ReadonlyMap<string, string> = new Map([
   ["fillRule", "fill-rule"],
   ["fillOpacity", "fill-opacity"],
   ["strokeWidth", "stroke-width"],
@@ -14,6 +14,11 @@ const svgAttrToKebab: ReadonlyMap<string, string> = new Map([
   ["strokeLinecap", "stroke-linecap"],
   ["strokeLinejoin", "stroke-linejoin"],
   ["vectorEffect", "vector-effect"],
+  ["defaultValue", "value"],
+  ["defaultChecked", "checked"],
+  ["htmlFor", "for"],
+  ["colSpan", "colspan"],
+  ["rowSpan", "rowspan"],
 ]);
 
 const passthroughAttrs = new Set([
@@ -37,8 +42,27 @@ const passthroughAttrs = new Set([
   "src",
   "alt",
   "type",
+  "name",
   "value",
   "placeholder",
+  "checked",
+  "selected",
+  "disabled",
+  "multiple",
+  "open",
+  "rows",
+  "cols",
+  "min",
+  "max",
+  "low",
+  "high",
+  "optimum",
+  "step",
+  "size",
+  "for",
+  "start",
+  "colspan",
+  "rowspan",
   "hidden",
   "xmlns",
   "viewBox",
@@ -512,7 +536,7 @@ class JsxReader {
       const name = this.take(attributeName);
 
       if (name === undefined) return undefined;
-      const mapped = svgAttrToKebab.get(name) ?? name;
+      const mapped = attrAliases.get(name) ?? name;
 
       if (!this.next("=")) {
         if (passthroughAttrs.has(mapped)) attrs.set(mapped, "");

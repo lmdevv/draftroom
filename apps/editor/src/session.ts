@@ -1036,13 +1036,13 @@ const paste = Effect.fn("document.paste")(function* (
       )
         return yield* new StaleDocument();
 
-      const { layers, root, skipped, failedImages } = yield* importHtml(
-        markup,
-        center,
-        fresh,
-        current.design,
-        { images },
-      );
+      const {
+        layers,
+        root,
+        skipped,
+        failedImages,
+        notes: importNotes,
+      } = yield* importHtml(markup, center, fresh, current.design, { images });
 
       const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
@@ -1050,6 +1050,11 @@ const paste = Effect.fn("document.paste")(function* (
       if (failedImages.length > 0) notes.push(failedImagesText(failedImages));
 
       if (skipped) notes.push("Some HTML omitted");
+
+      for (const note of importNotes) {
+        if (!notes.includes(note)) notes.push(note);
+      }
+
       const message = notes.length === 0 ? next.message : next.message + " · " + notes.join(" · ");
 
       return [root, { ...next, message }] as const;

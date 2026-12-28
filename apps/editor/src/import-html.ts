@@ -93,6 +93,13 @@ import {
 import { importColor, importShadows } from "./import-paint.ts";
 import { importBackgrounds, type ImportedBackgrounds } from "./import-backgrounds.ts";
 import { declaredVariables, linkVariables } from "./import-variables.ts";
+import {
+  buildDetailsTriangle,
+  buildFormControlChildren,
+  defaultControlAppearance,
+  defaultControlDimensions,
+  describeFormControl,
+} from "./import-forms.ts";
 import { importGradient } from "./import-gradient.ts";
 import {
   extractCssBackgroundUrl,
@@ -136,7 +143,7 @@ function isBlockLevel(element: HTMLElement | SVGSVGElement): boolean {
   );
 }
 
-const replacedTags = new Set(["BUTTON", "IMG", "INPUT", "SELECT", "TEXTAREA"]);
+const replacedTags = new Set(["BUTTON", "IMG", "INPUT", "METER", "PROGRESS", "SELECT", "TEXTAREA"]);
 
 type Sizing = NonNullable<Layer["widthSizing"]>;
 
@@ -918,10 +925,7 @@ function parse(
       } else if (child instanceof SVGSVGElement) {
         result.push(child);
       } else if (child instanceof HTMLElement && isImportTag(child.tagName)) {
-        if (
-          child instanceof HTMLInputElement &&
-          ["hidden", "password", "file"].includes(child.type)
-        ) {
+        if (child instanceof HTMLInputElement && ["hidden", "password"].includes(child.type)) {
           skipped = true;
           continue;
         }
@@ -1368,8 +1372,13 @@ function parse(
 
     if (!automatic && arrangeDrawings(content, importedType(style, inherited).fontSize))
       skipped = true;
-    const children = childrenOf(content);
-    const input = element instanceof HTMLInputElement;
+    const control = describeFormControl(element);
+    const isControl = control !== undefined;
+    const isFieldset = tagName === "FIELDSET";
+    const isDetails = tagName === "DETAILS";
+    const isSummary = tagName === "SUMMARY";
+    const isButton = tagName === "BUTTON";
+    const children = isControl ? [] : childrenOf(content);
     const img = element instanceof HTMLImageElement;
 
     if (style.fontWeight === "" && (tagName === "STRONG" || tagName === "B"))
@@ -1595,21 +1604,58 @@ function parse(
 
     const backdropFilters = parseFilterCss(backdropFilter, "backdrop", { clamp: true });
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
-    const empty = !input && !img && children.length === 0;
+    const empty = !isControl && !img && !isDetails && children.length === 0;
     const placeholder = imgFailed || (bgFailed && empty);
+
+    const authoredBg =
+      rawBgColor !== "" || style.backgroundColor !== "" || style.backgroundImage !== "";
+
+    const authoredBorder =
+      style.border !== "" ||
+      style.borderWidth !== "" ||
+      style.borderStyle !== "" ||
+      style.borderTopStyle !== "" ||
+      style.borderRightStyle !== "" ||
+      style.borderBottomStyle !== "" ||
+      style.borderLeftStyle !== "";
+
+    const authoredRadius =
+      style.borderRadius !== "" ||
+      style.borderTopLeftRadius !== "" ||
+      style.borderTopRightRadius !== "" ||
+      style.borderBottomRightRadius !== "" ||
+      style.borderBottomLeftRadius !== "";
+
+    const defaultButtonFill = isButton && !authoredBg ? "#efefef" : undefined;
+
+    const defaultButtonBorder: Layer["border"] =
+      isButton && !authoredBorder ? { width: 1, color: "#767676", style: "solid" } : undefined;
+
+    const defaultFieldsetBorder: Layer["border"] =
+      isFieldset && !authoredBorder ? { width: 1, color: "#c0c0c0", style: "solid" } : undefined;
 
     const paint = clippedPaint
       ? solid
-      : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
+      : (backgroundPaint ??
+        solid ??
+        (placeholder ? placeholderFill : undefined) ??
+        defaultButtonFill);
 
     const importedOutline = importOutline(style, current);
     const importedOther = importOtherStyles(style, element.getAttribute("style"), lengthCtx);
 
-    const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
+    const outline: Layer["border"] =
+      borderForBox ??
+      (placeholder ? placeholderBorder : undefined) ??
+      defaultButtonBorder ??
+      defaultFieldsetBorder;
 
     const flatten =
-      !input &&
+      !isControl &&
       !img &&
+      !isFieldset &&
+      !isDetails &&
+      !isSummary &&
       !automatic &&
       children.length > 0 &&
       children.every(
@@ -1629,6 +1675,7 @@ function parse(
 
     const plain =
       flatten &&
+      !isButton &&
       paint === undefined &&
       (outline === undefined || labelled) &&
       !hasPadding(style, lengthCtx);
@@ -1651,19 +1698,62 @@ function parse(
     const kind =
       declaredContentSlot !== undefined
         ? "Frame"
-        : img
-          ? style.borderRadius === "50%"
-            ? "Ellipse"
-            : "Rectangle"
-          : plain
-            ? "Text"
-            : empty && !automatic
-              ? emptyKind(element, hint, paint !== undefined, code)
-              : "Frame";
+        : isControl || isFieldset || isDetails || isSummary || isButton
+          ? "Frame"
+          : img
+            ? style.borderRadius === "50%"
+              ? "Ellipse"
+              : "Rectangle"
+            : plain
+              ? "Text"
+              : empty && !automatic
+                ? emptyKind(element, hint, paint !== undefined, code)
+                : "Frame";
 
     const frame = kind === "Frame";
-    const layout = layoutOf(content, children, code, lengthCtx);
-    const intrinsic = plain || (frame && !empty && layout.direction !== "free");
+    let layout = layoutOf(content, children, code, lengthCtx);
+
+    if (isFieldset && !automatic) {
+      layout = {
+        ...layout,
+        gap: layout.gap === 0 ? 6 : layout.gap,
+        ...(!hasPadding(style, lengthCtx) && {
+          padding: 10,
+          paddingSides: { right: 12, bottom: 12, left: 12 },
+        }),
+      };
+    } else if (isDetails && !automatic) {
+      layout = { ...layout, gap: layout.gap === 0 ? 4 : layout.gap };
+    } else if (isSummary && !automatic) {
+      layout = {
+        direction: "row",
+        align: "center",
+        justify: "start",
+        gap: 6,
+        ...parsePaddingSides(style, lengthCtx),
+      };
+    } else if (isButton && !automatic && !hasPadding(style, lengthCtx)) {
+      layout = {
+        direction: "row",
+        align: "center",
+        justify: "center",
+        gap: 0,
+        padding: 2,
+        paddingSides: { right: 6, bottom: 2, left: 6 },
+      };
+    }
+
+    const controlSize =
+      control !== undefined ? defaultControlDimensions(element, control, type.fontSize) : undefined;
+
+    const intrinsic =
+      plain ||
+      isSummary ||
+      isDetails ||
+      (isButton && !empty) ||
+      controlSize?.hugWidth === true ||
+      controlSize?.hugHeight === true ||
+      (frame && !empty && !isControl && layout.direction !== "free");
 
     // CSS ignores a percentage of a parent that fits its content. A frame that was there before gets
     // a size of its own instead.
@@ -1706,12 +1796,24 @@ function parse(
 
       w = givenW ?? fitW;
       h = givenH ?? fitH;
+    } else if (controlSize !== undefined) {
+      w = givenW ?? controlSize.width;
+      h = givenH ?? controlSize.height;
     } else if (placeholder) {
       w = givenW ?? 160;
       h = givenH ?? 120;
     } else {
       w = givenW ?? (plain ? 160 : 100);
       h = givenH ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
+    }
+
+    const controlAppearance =
+      control !== undefined ? defaultControlAppearance(control, w, h) : undefined;
+
+    if (controlAppearance !== undefined) {
+      layout = hasPadding(style, lengthCtx)
+        ? { ...controlAppearance.layout, ...parsePaddingSides(style, lengthCtx) }
+        : controlAppearance.layout;
     }
 
     // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
@@ -1748,6 +1850,26 @@ function parse(
 
     let heightSizing =
       verticalShares === undefined ? heightResult.sizing : fixedSizing(heightResult.sizing);
+
+    if (controlSize !== undefined) {
+      if (givenW === undefined && widthSizing.mode !== "fill" && widthSizing.mode !== "relative") {
+        widthSizing = {
+          ...widthSizing,
+          mode: controlSize.hugWidth === true ? "hug" : "fixed",
+        };
+      }
+
+      if (
+        givenH === undefined &&
+        heightSizing.mode !== "fill" &&
+        heightSizing.mode !== "relative"
+      ) {
+        heightSizing = {
+          ...heightSizing,
+          mode: controlSize.hugHeight === true ? "hug" : "fixed",
+        };
+      }
+    }
 
     if (aspectRatio !== undefined) {
       // A side that only flex sizing gives still starts from the ratio when the other side is set.
@@ -1931,13 +2053,31 @@ function parse(
       radius !== undefined &&
       (Predicate.isNumber(radius) || kind === "Frame" || kind === "Rectangle");
 
+    const defaultRadius =
+      !authoredRadius && controlAppearance?.radius !== undefined
+        ? controlAppearance.radius
+        : !authoredRadius && isButton
+          ? 2
+          : 0;
+
+    const effectiveOpacity =
+      style.opacity !== ""
+        ? Number(style.opacity)
+        : control !== undefined && "disabled" in control && control.disabled
+          ? 0.54
+          : 1;
+
+    const effectivePaint = paint ?? (!authoredBg ? controlAppearance?.fill : undefined);
+
+    const effectiveOutline = outline ?? (!authoredBorder ? controlAppearance?.border : undefined);
+
     let common: Layer = {
       ...base,
       name: imgName ?? labelName ?? (img ? "Image" : base.name),
       hidden,
       locked,
-      opacity: style.opacity === "" ? 1 : Number(style.opacity),
-      radius: supportedRadius ? radius : 0,
+      opacity: effectiveOpacity,
+      radius: supportedRadius && authoredRadius ? radius : defaultRadius,
       rotation: parsedTransform?.rotation ?? 0,
       widthSizing,
       heightSizing,
@@ -1978,7 +2118,7 @@ function parse(
 
     common = { ...common, ...Struct.pick(shadows, ["shadows", "shadowType"]) };
 
-    if (outline !== undefined) common = { ...common, border: outline };
+    if (effectiveOutline !== undefined) common = { ...common, border: effectiveOutline };
 
     if (importedOutline.outline !== undefined)
       common = { ...common, outline: importedOutline.outline };
@@ -2117,8 +2257,8 @@ function parse(
     const node = link({
       ...common,
       layout,
-      fillEnabled: paint !== undefined,
-      fill: paint ?? base.fill,
+      fillEnabled: effectivePaint !== undefined,
+      fill: effectivePaint ?? base.fill,
       ...(declaredContentSlot !== undefined && { contentSlot: declaredContentSlot }),
       ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
       overflow:
@@ -2126,42 +2266,71 @@ function parse(
           ? "hidden"
           : ["scroll", "auto"].includes(layoutStyle.overflow)
             ? "scroll"
-            : "visible",
+            : layoutStyle.overflow === "visible"
+              ? "visible"
+              : (controlAppearance?.overflow ?? "visible"),
     });
 
     layers.push(node);
 
-    if (input || flatten) {
-      const label = document.createElement("span");
+    if (control !== undefined) {
+      layers.push(...buildFormControlChildren(node, control, textType, fresh));
+    } else if (isDetails) {
+      const isOpen = element.hasAttribute("open");
+      const summaryIndex = children.findIndex((child) => child.tagName === "SUMMARY");
+      const summaryEl = summaryIndex >= 0 ? children[summaryIndex] : undefined;
 
-      if (input) label.textContent = element.value || element.placeholder;
-      else label.append(...element.childNodes);
+      const summaryNode =
+        summaryEl ??
+        (() => {
+          const fallback = document.createElement("summary");
+          fallback.textContent = "Details";
+
+          return fallback;
+        })();
+
+      const summaryAt = layers.length;
+      const summaryErr = visit(summaryNode, node, type);
+
+      if (summaryErr !== undefined) return summaryErr;
+      const summaryLayer = layers[summaryAt];
+
+      if (summaryLayer !== undefined && summaryLayer.kind === "Frame") {
+        const triangle = buildDetailsTriangle(summaryLayer.id, isOpen, type.fill, fresh);
+        layers.splice(summaryAt + 1, 0, triangle);
+      }
+
+      const bodyType: ImportedType = {
+        ...type,
+        typography: { ...type.typography, overflow: "visible", lines: 2 },
+      };
+
+      for (const [index, child] of children.entries()) {
+        if (index === summaryIndex) continue;
+        const at = layers.length;
+        const error = visit(child, node, bodyType);
+
+        if (error !== undefined) return error;
+        const added = layers[at];
+
+        if (!isOpen && added !== undefined && !added.hidden) {
+          layers[at] = { ...added, hidden: true };
+        }
+      }
+    } else if (isSummary) {
+      const label = document.createElement("span");
+      label.append(...element.childNodes);
+
+      if (label.textContent.trim() !== "" || label.children.length > 0) {
+        const error = visit(label, node, textType);
+
+        if (error !== undefined) return error;
+      }
+    } else if (flatten) {
+      const label = document.createElement("span");
+      label.append(...element.childNodes);
 
       if (label.textContent !== "") return visit(label, node, textType);
-
-      if (input) {
-        const textId = fresh();
-
-        const emptyLabel = newLayer(
-          textId,
-          "Text",
-          {
-            x: 0,
-            y: 0,
-            width: Math.max(1, node.width),
-            height: Math.ceil(textType.fontSize * 1.2),
-          },
-          node.id,
-        );
-
-        layers.push({
-          ...emptyLabel,
-          ...textProperties(textType),
-          text: "",
-          widthSizing: { mode: "hug", min: null, max: null },
-          heightSizing: { mode: "hug", min: null, max: null },
-        });
-      }
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {
@@ -2194,6 +2363,74 @@ function parse(
 
         if (error !== undefined) return error;
         const added = layers[at];
+
+        if (isFieldset && child.tagName === "LEGEND" && added !== undefined) {
+          const padTop = node.layout?.padding ?? 10;
+          const legendFont = added.fontSize;
+          const pullUp = -Math.round(padTop + Math.ceil(legendFont * 0.65));
+
+          const legendBg =
+            added.fillEnabled === true && Predicate.isString(added.fill)
+              ? added.fill
+              : node.fillEnabled === true && Predicate.isString(node.fill)
+                ? node.fill
+                : "#ffffff";
+
+          const existingMarginTop = added.otherStyles?.["margin-top"];
+
+          const nextOther = {
+            ...added.otherStyles,
+            ...(existingMarginTop === undefined && { "margin-top": String(pullUp) + "px" }),
+          };
+
+          const hasOther = Object.keys(nextOther).length > 0 && Schema.is(OtherStyles)(nextOther);
+
+          if (added.kind === "Text") {
+            // Wrap plain legend text in a tight opaque frame so it masks the fieldset border.
+            const legendFrameId = fresh();
+
+            const legendFrame: Layer = {
+              ...newLayer(
+                legendFrameId,
+                "Frame",
+                { x: 0, y: 0, width: added.width + 8, height: added.height },
+                node.id,
+              ),
+              name: added.name === "Text" ? "Legend" : added.name,
+              fill: legendBg,
+              fillEnabled: true,
+              layout: {
+                direction: "row",
+                align: "center",
+                justify: "start",
+                gap: 0,
+                padding: 0,
+                paddingSides: { right: 4, bottom: 0, left: 4 },
+              },
+              overflow: "visible",
+              widthSizing: { mode: "hug", min: null, max: null },
+              heightSizing: { mode: "hug", min: null, max: null },
+              ...(hasOther && { otherStyles: nextOther }),
+            };
+
+            layers[at] = legendFrame;
+            layers.splice(at + 1, 0, {
+              ...Struct.omit(added, ["otherStyles"]),
+              parent: legendFrameId,
+              x: 0,
+              y: 0,
+            });
+          } else {
+            layers[at] = {
+              ...added,
+              fill: legendBg,
+              fillEnabled: true,
+              ...(hasOther && { otherStyles: nextOther }),
+            };
+          }
+
+          continue;
+        }
 
         if (added !== undefined && child.style.flexShrink !== "0") shrinkable.add(added.id);
 

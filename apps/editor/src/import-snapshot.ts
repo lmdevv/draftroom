@@ -16,6 +16,7 @@ import {
   parentContentBox,
   relativeSizing,
   sharedPins,
+  typographyOf,
   type BasicAlign,
   type Border,
   type BorderEdge,
@@ -32,9 +33,17 @@ import {
 import { parseRadius } from "./corners.ts";
 import { inline } from "./html-tags.ts";
 import { importBackgrounds } from "./import-backgrounds.ts";
+import {
+  buildDetailsTriangle,
+  buildFormControlChildren,
+  defaultControlAppearance,
+  describeFormControl,
+  type FormControlDescriptor,
+} from "./import-forms.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows, importStroke } from "./import-paint.ts";
 import { importSvg } from "./import-svg.ts";
+import type { ImportedType } from "./import-type.ts";
 import { webFontFor } from "./web-fonts.ts";
 
 /** Failure returned when a web snapshot cannot be parsed, measured, or converted into layers. */
@@ -201,6 +210,8 @@ export type SnapshotNode =
       readonly image?: SnapshotImageAsset;
       readonly backgroundAsset?: SnapshotImageAsset;
       readonly inputText?: string;
+      readonly control?: FormControlDescriptor;
+      readonly detailsOpen?: boolean;
     }
   | {
       readonly kind: "text";
@@ -265,6 +276,8 @@ type ElementNodeExtras = {
   image?: SnapshotImageAsset;
   backgroundAsset?: SnapshotImageAsset;
   inputText?: string;
+  control?: FormControlDescriptor;
+  detailsOpen?: boolean;
 };
 
 /** Result of importing a web snapshot into validated native Draftroom layers. */
@@ -1524,6 +1537,14 @@ function defaultElementName(tagName: string, kind: Layer["kind"]): string {
     ["LI", "List item"],
     ["FORM", "Form"],
     ["INPUT", "Input"],
+    ["TEXTAREA", "Textarea"],
+    ["SELECT", "Select"],
+    ["PROGRESS", "Progress"],
+    ["METER", "Meter"],
+    ["FIELDSET", "Fieldset"],
+    ["LEGEND", "Legend"],
+    ["DETAILS", "Details"],
+    ["SUMMARY", "Summary"],
   ]);
 
   return friendly.get(tagName) ?? kind;
@@ -1869,17 +1890,26 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         filters.length > 0;
 
       const isImageElement = tagName === "IMG" && rasterFill !== undefined;
-      const isInputElement = tagName === "INPUT" && node.inputText !== undefined;
+      const control = node.control;
+      const isControlElement = control !== undefined;
+
+      const isInputElement =
+        !isControlElement && tagName === "INPUT" && node.inputText !== undefined;
 
       const canFlattenText =
         !isImageElement &&
+        !isControlElement &&
         !isInputElement &&
+        tagName !== "DETAILS" &&
+        tagName !== "SUMMARY" &&
         !layoutResult.autoLayout &&
         node.children.length > 0 &&
         node.children.every(isPlainInlineElement);
 
       const plainText = canFlattenText && !hasBoxDecoration && !hasBoxPadding;
-      const empty = !isImageElement && !isInputElement && node.children.length === 0;
+
+      const empty =
+        !isImageElement && !isControlElement && !isInputElement && node.children.length === 0;
 
       // Skip invisible, empty structural divs when outside auto-layout.
       if (empty && !hasBoxDecoration && !layoutResult.autoLayout && !parent.autoLayout) return;
@@ -1889,13 +1919,15 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       const kind: Layer["kind"] = plainText
         ? "Text"
-        : isImageElement
-          ? "Rectangle"
-          : empty && !layoutResult.autoLayout
-            ? hasBoxDecoration && isCircularCorners(style, width, height)
-              ? "Ellipse"
-              : "Rectangle"
-            : "Frame";
+        : isControlElement
+          ? "Frame"
+          : isImageElement
+            ? "Rectangle"
+            : empty && !layoutResult.autoLayout
+              ? hasBoxDecoration && isCircularCorners(style, width, height)
+                ? "Ellipse"
+                : "Rectangle"
+              : "Frame";
 
       const pinned =
         parent.autoLayout && (style.position === "absolute" || style.position === "fixed");
@@ -2122,27 +2154,49 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         Match.orElse(() => "start" as const),
       );
 
-      const frameLayout: NonNullable<Layer["layout"]> = singleInlineButton
-        ? {
-            direction: "row",
-            align: "center",
-            justify: inlineJustify,
-            gap: 0,
-            ...paddingFields(style),
-          }
-        : layoutResult.layout;
+      const controlAppearance =
+        control !== undefined ? defaultControlAppearance(control, width, height) : undefined;
+
+      const frameLayout: NonNullable<Layer["layout"]> =
+        controlAppearance !== undefined
+          ? controlAppearance.layout
+          : singleInlineButton
+            ? {
+                direction: "row",
+                align: "center",
+                justify: inlineJustify,
+                gap: 0,
+                ...paddingFields(style),
+              }
+            : tagName === "SUMMARY" && !layoutResult.autoLayout
+              ? {
+                  direction: "row",
+                  align: "center",
+                  justify: "start",
+                  gap: 6,
+                  ...paddingFields(style),
+                }
+              : layoutResult.layout;
+
+      const effectivePaint = paint ?? controlAppearance?.fill;
 
       let frameLayer: Layer = {
         ...layer,
         layout: frameLayout,
-        fill: paint ?? base.fill,
-        fillEnabled: paint !== undefined,
+        fill: effectivePaint ?? base.fill,
+        fillEnabled: effectivePaint !== undefined,
+        ...(layer.border === undefined &&
+          controlAppearance?.border !== undefined && { border: controlAppearance.border }),
+        ...(layer.radius === 0 &&
+          controlAppearance?.radius !== undefined && { radius: controlAppearance.radius }),
         overflow:
-          style.overflow === "hidden" || style.overflow === "clip"
-            ? "hidden"
-            : style.overflow === "scroll" || style.overflow === "auto"
-              ? "scroll"
-              : "visible",
+          controlAppearance !== undefined
+            ? controlAppearance.overflow
+            : style.overflow === "hidden" || style.overflow === "clip"
+              ? "hidden"
+              : style.overflow === "scroll" || style.overflow === "auto"
+                ? "scroll"
+                : "visible",
       };
 
       if (firstMulti !== undefined) {
@@ -2179,6 +2233,34 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         style,
         autoLayout: effectiveAutoLayout,
       };
+
+      if (control !== undefined) {
+        const importedTypeForControl: ImportedType = {
+          fill: type.current.color,
+          fontSize: type.fontSize,
+          bold: type.fields.bold,
+          typography: type.fields.typography ?? typographyOf(frameLayer),
+          paint: {
+            color: { kind: "solid", color: type.current.color, opacity: type.current.opacity },
+            fill: { kind: "currentColor" },
+            strokeColor: { kind: "currentColor" },
+            strokeWidth: 0,
+            strokeOrder: "above",
+          },
+        };
+
+        layers.push(
+          ...buildFormControlChildren(frameLayer, control, importedTypeForControl, fresh),
+        );
+
+        return;
+      }
+
+      if (tagName === "SUMMARY") {
+        layers.push(
+          buildDetailsTriangle(frameLayer.id, node.detailsOpen === true, type.current.color, fresh),
+        );
+      }
 
       if (singleInlineButton) {
         const text = isInputElement
@@ -2548,6 +2630,10 @@ function makeElementNode(
 
   if (extras.inputText !== undefined) node = { ...node, inputText: extras.inputText };
 
+  if (extras.control !== undefined) node = { ...node, control: extras.control };
+
+  if (extras.detailsOpen !== undefined) node = { ...node, detailsOpen: extras.detailsOpen };
+
   return node;
 }
 
@@ -2756,7 +2842,8 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
               ];
             }
 
-            const children = collectChildren(node, style);
+            const control = describeFormControl(node);
+            const children = control !== undefined ? [] : collectChildren(node, style);
             const bgUri = backgroundDataUri(style.backgroundImage);
             const backgroundAsset = bgUri === undefined ? undefined : bgAssets.get(bgUri);
 
@@ -2768,11 +2855,14 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
                 ? { width: node.offsetWidth, height: node.offsetHeight }
                 : undefined;
 
-            const inputText = isHtmlInputElement(node)
-              ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
-              : isHtmlTextAreaElement(node)
-                ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
-                : undefined;
+            const inputText =
+              control !== undefined
+                ? undefined
+                : isHtmlInputElement(node)
+                  ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
+                  : isHtmlTextAreaElement(node)
+                    ? (nonEmpty(node.value) ?? nonEmpty(node.placeholder))
+                    : undefined;
 
             const extras: ElementNodeExtras = {};
 
@@ -2781,6 +2871,15 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             if (backgroundAsset !== undefined) extras.backgroundAsset = backgroundAsset;
 
             if (inputText !== undefined) extras.inputText = inputText;
+
+            if (control !== undefined) extras.control = control;
+
+            if (
+              node.tagName.toUpperCase() === "SUMMARY" &&
+              node.parentElement?.tagName.toUpperCase() === "DETAILS"
+            ) {
+              extras.detailsOpen = node.parentElement.hasAttribute("open");
+            }
 
             return [
               makeElementNode(

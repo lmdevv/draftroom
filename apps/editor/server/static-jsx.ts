@@ -55,8 +55,39 @@ const attributes = new Set([
   "data-draftroom-shader",
   "type",
   "value",
+  "defaultValue",
   "placeholder",
+  "checked",
+  "defaultChecked",
+  "selected",
+  "disabled",
+  "multiple",
+  "open",
+  "rows",
+  "cols",
+  "min",
+  "max",
+  "low",
+  "high",
+  "optimum",
+  "step",
+  "size",
+  "for",
+  "htmlFor",
+  "start",
+  "colSpan",
+  "rowSpan",
+  "colspan",
+  "rowspan",
   "hidden",
+]);
+
+const htmlAttrAliases: ReadonlyMap<string, string> = new Map([
+  ["defaultValue", "value"],
+  ["defaultChecked", "checked"],
+  ["htmlFor", "for"],
+  ["colSpan", "colspan"],
+  ["rowSpan", "rowspan"],
 ]);
 
 const instanceLayerAttributes = new Set([
@@ -129,7 +160,7 @@ const isTag = (name: string) =>
   name === "foreignObject" ||
   (name === name.toLowerCase() && isImportTag(name.toUpperCase()));
 
-const voidTags = new Set(["img", "input", "br", "hr"]);
+const voidTags = new Set(["img", "input", "br", "hr", "col"]);
 
 function escape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
@@ -303,7 +334,19 @@ function isStyleMarkerElement(child: JSXChild, styleConst: string | undefined): 
   );
 }
 
-function attribute(name: string, value: JSXAttribute["value"]) {
+const booleanAttributes = new Set([
+  "hidden",
+  "data-paper-locked",
+  "data-draftroom-locked",
+  "checked",
+  "defaultChecked",
+  "selected",
+  "disabled",
+  "multiple",
+  "open",
+]);
+
+function attribute(name: string, value: JSXAttribute["value"]): string | null | undefined {
   if (name === "style") {
     if (value?.type !== "JSXExpressionContainer" || value.expression.type !== "ObjectExpression")
       return undefined;
@@ -314,15 +357,20 @@ function attribute(name: string, value: JSXAttribute["value"]) {
 
   if (!attributes.has(name)) return undefined;
 
-  if (value === null)
-    return name === "hidden" || name === "data-paper-locked" || name === "data-draftroom-locked"
-      ? ""
-      : undefined;
+  if (value === null) return booleanAttributes.has(name) ? "" : undefined;
 
   if (value.type === "Literal") return escape(decodeJsxEntities(value.value));
 
   if (value.type !== "JSXExpressionContainer" || value.expression.type === "JSXEmptyExpression")
     return undefined;
+
+  if (
+    booleanAttributes.has(name) &&
+    value.expression.type === "Literal" &&
+    Predicate.isBoolean(value.expression.value)
+  )
+    return value.expression.value ? "" : null;
+
   const literal = staticValue(value.expression);
 
   return literal === undefined ? undefined : escape(String(literal));
@@ -447,7 +495,8 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
 
           if (text === undefined)
             return yield* invalid("Use supported attributes and literal inline styles");
-          parts.push(" ", key, '="', text, '"');
+
+          if (text !== null) parts.push(" ", key, '="', text, '"');
           continue;
         }
 
@@ -559,7 +608,7 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
       if (key === "style") {
         const text = attribute(key, prop.value);
 
-        if (text === undefined)
+        if (text === undefined || text === null)
           return yield* invalid("Use supported, unique attributes and literal inline styles");
         inlineCss = text;
         continue;
@@ -576,7 +625,10 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
 
       if (text === undefined)
         return yield* invalid("Use supported, unique attributes and literal inline styles");
-      parts.push(" ", key, '="', text, '"');
+
+      if (text === null) continue;
+      const htmlKey = htmlAttrAliases.get(key) ?? key;
+      parts.push(" ", htmlKey, '="', text, '"');
     }
 
     if (classCss !== undefined || inlineCss !== undefined) {
