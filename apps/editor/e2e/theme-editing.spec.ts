@@ -13,7 +13,7 @@ import {
   ThemeTokenId,
   type DesignFile,
 } from "@draftroom/core";
-import { chooseLayer, showTab } from "./menu.ts";
+import { chooseLayer, savedText, showTab } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -70,7 +70,7 @@ async function open(page: Page, design: DesignFile) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

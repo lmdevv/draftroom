@@ -9,6 +9,7 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const shared = "#6346ed";
 
@@ -91,7 +92,7 @@ async function openDesign(page: Page) {
 }
 
 async function savedDesign(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

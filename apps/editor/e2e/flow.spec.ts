@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { Effect } from "effect";
 import { activePage, readDesign, LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const frame = {
   ...newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 400, height: 300 }),
@@ -182,7 +183,7 @@ test("resizing a flow child preserves its freeform origin in the saved file", as
   await page.mouse.move(handle.x + 34, handle.y + 9, { steps: 4 });
   await page.mouse.up();
   expect((await bounds(second)).x).toBe(initial.x + 25);
-  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await savedText(page);
 
   if (saved === null) throw new Error("Missing saved design");
   const file = await Effect.runPromise(readDesign(saved));

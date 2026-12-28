@@ -154,6 +154,8 @@ export interface CollabCommentHooks {
 
 /** Callbacks supplied by the document session and presence store. */
 interface CollabHandlers {
+  /** This tab opens a room that did not start from the document it shows. */
+  readonly onJoin?: () => void;
   readonly onRemoteReplica: (replica: Replica, notice?: string) => void;
   /** The next replica uses other names for some fills, so saved undo steps have to follow. */
   readonly onFillsRenamed?: (renames: FillRenames) => void;
@@ -539,9 +541,8 @@ export class CollabClient {
     const activeHandlers = options?.handlers ?? this.handlers;
     this.reconfigure(config, options?.clientOptions ?? this.options);
 
-    if (options?.initialReplica !== undefined) {
-      this.confirmed = options.initialReplica;
-    }
+    if (options?.initialReplica === undefined) activeHandlers?.onJoin?.();
+    else this.confirmed = options.initialReplica;
 
     if (activeHandlers !== null) {
       await this.start(activeHandlers);

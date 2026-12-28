@@ -8,6 +8,7 @@ import {
   archivedFolders,
   changeFolder,
   folderPath,
+  repairFolders,
 } from "./file-folders.ts";
 
 const decodeFolder = Schema.decodeUnknownResult(Folder);
@@ -422,5 +423,47 @@ describe("changeFolder", () => {
     assert.isUndefined(changeFolder(cyclic, aId, { kind: "move", parent: null }));
     assert.isUndefined(changeFolder(cyclic, aId, { kind: "archive" }));
     assert.isUndefined(changeFolder(cyclic, aId, { kind: "restore" }));
+  });
+});
+
+describe("repairFolders", () => {
+  it("leaves a valid collection as it is", () => {
+    const valid = [folder("work", "Work"), folder("specs", "Specs", FolderId.make("work"))];
+
+    assert.strictEqual(repairFolders(valid), valid);
+  });
+
+  it("numbers the later of two equal names in one folder", () => {
+    const repaired = repairFolders([
+      folder("a", "Work"),
+      folder("b", "work"),
+      folder("c", "Work 2"),
+      folder("d", "Work", FolderId.make("a")),
+    ]);
+
+    assert.deepEqual(
+      repaired.map(({ name }) => name),
+      ["Work", "work 2", "Work 2 2", "Work"],
+    );
+
+    assert.isTrue(Result.isSuccess(decodeFolders(repaired)));
+  });
+
+  it("moves folders without a reachable parent to the top and keeps the rest in place", () => {
+    const repaired = repairFolders([
+      folder("lost", "Lost", FolderId.make("gone")),
+      folder("a", "A", FolderId.make("b"), true),
+      folder("b", "B", FolderId.make("a")),
+      folder("c", "C", FolderId.make("b")),
+    ]);
+
+    assert.deepEqual(repaired, [
+      folder("lost", "Lost"),
+      folder("a", "A", null, true),
+      folder("b", "B", FolderId.make("a")),
+      folder("c", "C", FolderId.make("b")),
+    ]);
+
+    assert.isTrue(Result.isSuccess(decodeFolders(repaired)));
   });
 });

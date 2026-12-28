@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, PageId, newLayer, readDesign, type DesignFile } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const poster = {
   ...newLayer(LayerId.make("poster"), "Frame", { x: 60, y: 60, width: 260, height: 180 }),
@@ -45,7 +46,7 @@ async function openDesign(page: Page, file: DesignFile = fixture) {
 }
 
 async function savedDesign(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

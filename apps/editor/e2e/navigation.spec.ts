@@ -1,5 +1,6 @@
 import { LayerId, newLayer, type Layer } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { savedText } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -22,7 +23,7 @@ test("temporary zoom anchors the pointer, preserves selection and returns to dra
   const before = await box(frame);
   const x = before.x + 100;
   const y = before.y + 132;
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const original = await saved();
   await button(page, "FORMA").click();
   await button(page, "Rectangle").click();
@@ -383,7 +384,7 @@ test("scroll to zoom anchors at the pointer and inversion leaves pinch and Shift
   await page.goto("/");
   const poster = page.locator('[data-id="poster"]');
   const before = await box(poster);
-  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = () => savedText(page);
   const original = await saved();
   await expect(scrollZoom(page)).not.toBeChecked();
   await expect(invertZoom(page)).toBeDisabled();

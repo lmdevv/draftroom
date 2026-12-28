@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { savedText } from "./menu.ts";
 
 const id = (name: string) => LayerId.make(name);
 
@@ -15,7 +16,7 @@ async function open(page: Page, layers: Sheet["layers"], query = "") {
 }
 
 async function savedLayers(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

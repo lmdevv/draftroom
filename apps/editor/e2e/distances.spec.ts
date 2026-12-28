@@ -1,6 +1,7 @@
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { test, expect, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const paper = {
   ...newLayer(LayerId.make("card"), "Frame", { x: -200, y: -140, width: 400, height: 280 }),
@@ -52,7 +53,7 @@ test("Alt measures gaps and parent insets without changing the document or selec
   page,
 }, info) => {
   await open(page);
-  const snapshot = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const snapshot = () => savedText(page);
   const before = await snapshot();
   const target = page.locator('[data-id="tag"]');
   const overlay = guides(page);

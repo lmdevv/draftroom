@@ -20,7 +20,8 @@ import {
 import { desktopKey } from "./desktop-access.ts";
 import { namesOtherDocument, startedFromOwnAddress, startupTarget } from "./address-sync.ts";
 import { readPageStart } from "./address-storage.ts";
-import type { Directory, FileId } from "./file-directory.ts";
+import { inArchive, type Directory, type FileId } from "./file-directory.ts";
+import { archivedNotice } from "./local-files.ts";
 import { session } from "./session.ts";
 
 const OTHER_ROOM_NOTICE = "This link points to another shared file. Reload the page to open it.";
@@ -206,9 +207,7 @@ export function useDeepLink({
       }
 
       if (directory.current.id !== pending.fileId) {
-        const entry = directory.files.find(
-          (file) => file.id === pending.fileId && file.archived !== true,
-        );
+        const entry = directory.files.find((file) => file.id === pending.fileId);
 
         if (entry === undefined) {
           session.reportNotice(
@@ -219,7 +218,15 @@ export function useDeepLink({
           return;
         }
 
-        session.manageFiles(directory, entry);
+        // Another tab can archive the file at this moment, or storage can be full.
+        const problem = inArchive(entry, directory.folders)
+          ? archivedNotice(entry.design.name, design.name)
+          : session.openStored(entry);
+
+        if (problem !== null) {
+          session.reportNotice(problem);
+          setPending(null);
+        }
 
         return;
       }

@@ -2,6 +2,7 @@ import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroo
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const leaf = {
   ...newLayer(LayerId.make("leaf"), "Rectangle", { x: 0, y: 0, width: 160, height: 80 }),
@@ -30,7 +31,7 @@ async function open(page: Page, layers: Sheet["layers"] = [leaf]) {
 }
 
 async function stored(page: Page) {
-  const source = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const source = await savedText(page);
 
   if (source === null) throw new Error("Missing Petal");
 

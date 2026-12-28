@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const rowFrame: Layer = {
   ...newLayer(LayerId.make("row"), "Frame", { x: 40, y: 60, width: 340, height: 150 }),
@@ -102,7 +103,7 @@ async function centerOf(locator: Locator) {
 }
 
 async function savedLayer(page: Page, id: LayerId) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing document");
 

@@ -1,6 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { savedText } from "./menu.ts";
 
 const tag = {
   ...newLayer(LayerId.make("tag"), "Rectangle", { x: 0, y: 0, width: 88, height: 72 }),
@@ -44,7 +45,7 @@ async function open(page: Page, layers: Sheet["layers"] = [tag]) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing Flags file");
 

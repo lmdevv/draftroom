@@ -252,7 +252,9 @@ In the desktop app, each file has its own place on disk. A new file or a copy as
 
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
-All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. You can edit different files in several tabs, and each tab saves its own. If the same file changes in two tabs, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+
+When you leave a room you joined, its content becomes a new file in **My files**. A file you shared yourself stays the same file, unless you changed or archived it in the meantime.
 
 ## Connect a browser agent with WebMCP
 

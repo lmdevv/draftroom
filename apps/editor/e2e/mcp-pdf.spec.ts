@@ -21,6 +21,7 @@ import {
   renderPdfPagePng,
   writePdfArtifact,
 } from "./pdf-verify.ts";
+import { savedText } from "./menu.ts";
 
 function card(name: string, index: number, fill: string, ink: string) {
   const id = LayerId.make(name);
@@ -259,7 +260,7 @@ test("Atlas exports vector PDFs in canvas and request order with selectable text
     await page.keyboard.press("Escape");
     const manifest = (await client.listTools()).tools.find((item) => item.name === name);
     expect(manifest?.annotations?.readOnlyHint).toBe(true);
-    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const saved = () => savedText(page);
     const before = await saved();
     const view = await invoke(client, "get_selection");
     await page.screenshot({ path: info.outputPath("atlas-canvas.png") });

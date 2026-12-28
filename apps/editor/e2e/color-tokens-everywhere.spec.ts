@@ -11,7 +11,7 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
-import { showTab } from "./menu.ts";
+import { savedText, showTab } from "./menu.ts";
 
 test.use({ viewport: { width: 1484, height: 1066 } });
 
@@ -141,7 +141,7 @@ async function openFixture(page: Page) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

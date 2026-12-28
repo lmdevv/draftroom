@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 
 const quay =
   '<article layer-name="Quay" style="display:flex;flex-direction:column;gap:18px;padding:32px;width:440px;height:260px;background:#172e3d"><p layer-name="Masthead" style="font-family:serif;font-weight:700;font-size:46px;line-height:1.1;letter-spacing:-1px;color:#ffd898">Tide tables</p><p layer-name="Subhead" style="font-size:18px;color:#d9eff3">Low water at noon</p></article>';
@@ -15,7 +15,7 @@ const label = (page: Page, name: string) => page.locator('[data-name="' + name +
 const binding = (page: Page) => field(page, "Type token");
 
 const saved = async (page: Page) => {
-  const text = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const text = await savedText(page);
 
   if (text === null) throw new Error("Missing saved design");
 

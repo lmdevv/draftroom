@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { addPage } from "./menu.ts";
+import { addPage, savedText } from "./menu.ts";
 
 const cove =
   '<article layer-name="Cove" style="display:flex;gap:18px;padding:30px;width:440px;height:236px;background:#f7eee1"><div layer-name="Sail" style="width:142px;height:172px;border-radius:0 132px 0 0;background:#22646f"></div><p layer-name="Flag" style="flex:1;color:#a74931;font-size:39px;font-weight:700">Mooring 09</p></article>';
@@ -20,7 +20,7 @@ async function pickFillToken(page: Page, name: string) {
 }
 
 async function saved(page: Page) {
-  const text = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const text = await savedText(page);
 
   if (text === null) throw new Error("Missing document");
 

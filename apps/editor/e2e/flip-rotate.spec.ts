@@ -2,6 +2,7 @@ import { text } from "node:stream/consumers";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
+import { savedText } from "./menu.ts";
 
 const redPixelPng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgZGBgY/gMAD4ID/aY6xQkAAAAASUVORK5CYII=";
@@ -75,7 +76,7 @@ async function openSheet(page: Page, sheet: Sheet = fixture) {
 }
 
 async function savedLayers(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

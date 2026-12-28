@@ -1,6 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Layer } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page } from "@playwright/test";
+import { savedText } from "./menu.ts";
 
 const id = (name: string) => LayerId.make(name);
 
@@ -43,7 +44,7 @@ const node = (page: Page, name: string) => page.locator('[data-id="' + name + '"
 const chosen = (page: Page) => page.locator('.item[aria-pressed="true"]');
 
 async function saved(page: Page) {
-  const source = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const source = await savedText(page);
 
   if (source === null) throw new Error("Missing file");
 

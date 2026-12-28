@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 import { comparePixels } from "./compare-pixels.ts";
-import { pick } from "./menu.ts";
+import { pick, savedText } from "./menu.ts";
 
 const folio =
   '<article layer-name="Folio" style="display:flex;width:420px;height:240px;padding:20px;gap:12px;background:#f9ebdd">' +
@@ -19,7 +19,7 @@ const rule = (page: Page) => field(page, "Layer CSS");
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 async function open(page: Page, html = folio) {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

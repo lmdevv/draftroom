@@ -2,6 +2,7 @@ import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroo
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { zoomBy } from "./zoom.ts";
+import { savedText } from "./menu.ts";
 
 const board = {
   ...newLayer(LayerId.make("stock"), "Frame", { x: 0, y: 0, width: 80, height: 56 }),
@@ -59,7 +60,7 @@ async function open(page: Page, sheet: Sheet = sample) {
 }
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("No saved file");
 

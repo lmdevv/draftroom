@@ -15,7 +15,7 @@ import {
   type Layer,
 } from "@draftroom/core";
 import { inTurn } from "./in-turn.ts";
-import { showTab } from "./menu.ts";
+import { savedText, showTab } from "./menu.ts";
 
 test.use({ viewport: { width: 1484, height: 1066 } });
 
@@ -116,7 +116,7 @@ async function open(page: Page) {
 }
 
 async function saved(page: Page): Promise<DesignFile> {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

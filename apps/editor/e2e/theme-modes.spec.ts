@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
-import { chooseLayer, showTab } from "./menu.ts";
+import { chooseLayer, savedText, showTab } from "./menu.ts";
 
 const beacon =
   '<section layer-name="Beacon" style="display:flex;flex-direction:column;gap:16px;padding:28px;width:376px;height:224px;border-radius:24px;background:#eee9db"><article layer-name="Signal" style="display:flex;width:320px;height:72px;background:#f47e42;border-radius:14px;padding:12px"><p layer-name="Heading" style="color:#143749;font-size:30px">Lake bulletin</p></article><p layer-name="Caption" style="color:#ce6635;font-size:16px">North shore · 06:30</p></section>';
@@ -21,7 +21,7 @@ const nightColor = "rgb(20, 55, 73)";
 const baseColor = "rgb(238, 233, 219)";
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

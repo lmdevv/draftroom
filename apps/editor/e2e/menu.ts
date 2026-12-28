@@ -20,9 +20,55 @@ export async function expectItems(page: Page, menu: string, names: readonly stri
   ).toHaveText(names.map((name) => new RegExp("^" + name.replaceAll(/[()/]/g, "\\$&"))));
 }
 
-/** The document as the browser keeps it. Preferences live elsewhere. */
+/**
+ * The text of the file that was saved or opened last, as the browser keeps it. The file that the
+ * list calls `home` has the key from before every file had one. Preferences live elsewhere.
+ */
 export function savedText(page: Page) {
-  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  return page.evaluate(() => {
+    const last = localStorage.getItem("draftroom.files.v2.last");
+    const own = localStorage.getItem("draftroom.files.v2.design:" + String(last));
+
+    if (own !== null) return own;
+    const list = localStorage.getItem("draftroom.files.v1") ?? "";
+
+    if (last !== null && !list.startsWith('{"version":2,"home":{"id":' + JSON.stringify(last)))
+      throw new Error("The file that was used last is not stored: " + last);
+
+    return localStorage.getItem("draftroom.document.v1");
+  });
+}
+
+/** Everything that the browser keeps about files, for comparing it before and after. */
+export function savedFiles(page: Page): Promise<(readonly [string, string])[]> {
+  return page.evaluate(() =>
+    Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "")
+      .map((key) => [key, localStorage.getItem(key) ?? ""] as const)
+      .filter(([key]) => key === "draftroom.document.v1" || key.startsWith("draftroom.files."))
+      .toSorted(([a], [b]) => (a < b ? -1 : 1)),
+  );
+}
+
+/** Let the page store files again after {@link fillStorage}. */
+export function freeStorage(page: Page) {
+  return page.evaluate(() => {
+    document.documentElement.dataset.storage = "free";
+  });
+}
+
+/** Refuse to store files from now on, as a browser does when its storage is full. */
+export function fillStorage(page: Page, part = "") {
+  return page.evaluate((text) => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      const file = key === "draftroom.document.v1" || key.startsWith("draftroom.files.");
+
+      const free = document.documentElement.dataset.storage === "free";
+
+      if (file && !free && key.includes(text)) throw new DOMException("Full", "QuotaExceededError");
+      save(key, value);
+    };
+  }, part);
 }
 
 /** Open the file list from the main menu. */

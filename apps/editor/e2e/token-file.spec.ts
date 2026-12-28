@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect, type Schema } from "effect";
 import { readDesign } from "@draftroom/core";
-import { chooseLayer, showTab } from "./menu.ts";
+import { chooseLayer, savedText, showTab } from "./menu.ts";
 
 const tern =
   '<article layer-name="Tern" style="display:flex;gap:20px;padding:24px;width:416px;height:144px;background:#163744;border-radius:16px"><div layer-name="Marker" style="width:40px;height:96px;background:#63dec2;border-radius:8px"></div><p layer-name="Route" style="font-size:26px;color:#e9f6e9">Channel 12</p></article>';
@@ -11,7 +11,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 
 async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const raw = await savedText(page);
 
   if (raw === null) throw new Error("Missing saved document");
 

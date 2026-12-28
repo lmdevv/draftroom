@@ -12,7 +12,7 @@ import {
 } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page } from "@playwright/test";
-import { menuItem, pick } from "./menu.ts";
+import { menuItem, pick, savedText } from "./menu.ts";
 
 const poster = {
   ...newLayer(LayerId.make("poster"), "Frame", { x: 0, y: 0, width: 554, height: 340 }),
@@ -106,7 +106,7 @@ const node = (page: Page, id: string) => page.locator('[data-id="' + id + '"]');
 
 const status = (page: Page) => page.locator("output.status");
 
-const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+const saved = (page: Page) => savedText(page);
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
