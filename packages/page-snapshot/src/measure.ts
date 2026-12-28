@@ -1925,7 +1925,7 @@ export async function measurePage(
   if (typedInto.some(isFilled)) omissions.add(typedText);
 
   const noted = (isHidden: boolean) => {
-    if (isHidden) omissions.add(typedText);
+    if (isHidden) omissions.add(typedInto.some(isFilled) ? typedText : formChoices);
 
     return isHidden;
   };

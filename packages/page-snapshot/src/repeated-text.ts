@@ -36,17 +36,64 @@ type Folded = {
   readonly starts: readonly number[];
   /** The end of a letter with the accents behind it. */
   readonly ends: readonly number[];
-  /** Where words start in `letters`, and the end of the last one. */
-  readonly words: readonly number[];
+  /** Where a word can start in `letters`, and the end of the last one. */
+  readonly edges: readonly number[];
+  /** What stands in front of each edge. */
+  readonly gaps: readonly Gap[];
 };
 
-const unwritten = /[^\p{L}\p{N}]/gu;
+/**
+ * Nothing between two parts of a word, such as `VISA6135` or words in elements that touch each
+ * other. Other signs or spaces end a word, and a line also ends a number.
+ */
+const gap = { none: 0, sign: 1, line: 2 } as const;
+
+type Gap = (typeof gap)[keyof typeof gap];
+
+/** Signs for vowels are as much of a word as letters. Hebrew and Arabic can leave them out. */
+const written =
+  /^(?:[\p{L}\p{N}]|(?=\p{Alphabetic})(?![\u0345\p{Script_Extensions=Hebrew}\p{Script_Extensions=Arabic}])\p{M})$/u;
 
 /** Marks and invisible characters stand inside a word without ending it. */
-const insideWord = /^[\p{M}\p{Cf}]$/u;
+const insideWord = /^[\p{M}\p{Cf}\u02B9-\u02BC\u0640]$/u;
+
+/** Letters by their class, but only signs such as the Hawaiian okina or a stretched Arabic line. */
+const silent = /^[\u02B9-\u02BC\u0640]$/;
 
 /** Writing that puts no spaces between words, or says a name in two letters. */
 const dense = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+const korean = /^[\uAC00-\uD7A3]+$/;
+
+/** Parts of a Korean letter, which is one syllable. */
+const koreanParts = /[\u1100-\u1112][\u1161-\u1175][\u11A8-\u11C2]?|[^]/gu;
+
+/** Letters with a stroke or of two letters, which Unicode does not split. People write them plain. */
+const plainLetters = new Map(
+  Object.entries({
+    ł: "l",
+    ø: "o",
+    đ: "d",
+    ð: "d",
+    þ: "th",
+    æ: "ae",
+    œ: "oe",
+    ı: "i",
+    ħ: "h",
+    ŧ: "t",
+    ŋ: "n",
+    ƀ: "b",
+    ɓ: "b",
+    ɖ: "d",
+    ɗ: "d",
+    ɨ: "i",
+    ƙ: "k",
+    ɲ: "n",
+    ʉ: "u",
+    ƶ: "z",
+    ƴ: "y",
+  }),
+);
 
 const knownLetters = new Map<string, string>();
 
@@ -55,30 +102,53 @@ function foldLetter(letter: string): string {
   const known = knownLetters.get(letter);
 
   if (known !== undefined) return known;
+  const whole = letter.normalize("NFC");
 
   // Only capitals show that `ß` and `ss` or both forms of the Greek `σ` are the same.
-  const folded = letter.normalize("NFKD").toUpperCase().toLowerCase().replace(unwritten, "");
+  const folded = korean.test(whole)
+    ? whole
+    : Array.from(letter.normalize("NFKD").toUpperCase().toLowerCase())
+        .filter((part) => written.test(part) && !silent.test(part))
+        .map((part) => plainLetters.get(part) ?? part)
+        .join("");
 
   if (knownLetters.size < 20_000) knownLetters.set(letter, folded);
 
   return folded;
 }
 
-function fold(text: string): Folded {
+const isDigit = (letter: string) => /^\p{N}/u.test(letter);
+
+const isCapital = (letter: string) => letter !== letter.toLowerCase();
+
+/** @param parts - Places where another element starts. A word can start there without a space. */
+function fold(text: string, parts: ReadonlySet<number> = new Set()): Folded {
   const letters: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];
-  const words: number[] = [];
+  const edges: number[] = [];
+  const gaps: Gap[] = [];
   let at = 0;
-  let between = true;
+  let between: Gap = gap.line;
+  let digit = false;
+  let capital = false;
 
-  for (const letter of text) {
+  for (const letter of /[\u1161-\u1175]/.test(text) ? (text.match(koreanParts) ?? []) : text) {
     const end = at + letter.length;
     const folded = foldLetter(letter);
 
-    if (folded !== "" && !insideWord.test(letter)) {
-      if (between) words.push(starts.length);
-      between = false;
+    if (folded !== "") {
+      const isNumber = isDigit(folded);
+      const isLarge = !isNumber && isCapital(letter);
+
+      if (between !== gap.none || parts.has(at) || digit !== isNumber || (isLarge && !capital)) {
+        edges.push(starts.length);
+        gaps.push(between);
+      }
+
+      between = gap.none;
+      digit = isNumber;
+      capital = isLarge;
 
       for (const part of folded.split("")) {
         letters.push(part);
@@ -86,18 +156,24 @@ function fold(text: string): Folded {
         ends.push(end);
       }
     } else if (insideWord.test(letter)) {
-      if (ends.length > 0 && !between) ends[ends.length - 1] = end;
-    } else between = true;
+      if (ends.length > 0 && between === gap.none) ends[ends.length - 1] = end;
+    } else if (letter === "\n") between = gap.line;
+    else between = between === gap.line ? between : gap.sign;
     at = end;
   }
 
-  words.push(starts.length);
+  edges.push(starts.length);
+  gaps.push(gap.line);
 
-  return { letters: letters.join(""), starts, ends, words };
+  return { letters: letters.join(""), starts, ends, edges, gaps };
 }
 
-const wordsOf = ({ letters, words }: Folded): readonly string[] =>
-  words.slice(0, -1).map((from, index) => letters.slice(from, words[index + 1]));
+/** Words between spaces or signs. */
+function wordsOf({ letters, edges, gaps }: Folded): readonly string[] {
+  const starts = edges.filter((_, index) => gaps[index] !== gap.none || index === 0);
+
+  return starts.slice(0, -1).map((from, index) => letters.slice(from, starts[index + 1]));
+}
 
 /** So many letters in the same order are no accident, wherever they stand. */
 const longRun = 8;
@@ -115,12 +191,15 @@ const shortestAnywhere = 5;
 
 const shortestText = 3;
 
-const shortestDenseText = 2;
+/** A Korean word gets its ending without a space. This many letters count in front of one too. */
+const koreanName = 3;
+
+const shortestDense = 2;
 
 type Needles = {
   /** Letters that are found inside of words too, by their number. */
   readonly runs: ReadonlyMap<number, ReadonlySet<string>>;
-  /** Words that are found as a whole. */
+  /** Words that are found as a whole. The runs find longer ones. */
   readonly words: ReadonlySet<string>;
   /** Short texts with a space between their words. */
   readonly short: ReadonlySet<string>;
@@ -154,8 +233,7 @@ function readNeedles(texts: readonly string[]): Needles {
     const isDense = dense.test(letters);
 
     if (letters.length >= longRun) eachPart(letters, longRun, addRun);
-    else if (letters.length >= shortestAnywhere) addRun(letters);
-    else if (isDense && new Set(folded.starts).size >= shortestDenseText) addRun(letters);
+    else if (letters.length >= (isDense ? shortestDense : shortestAnywhere)) addRun(letters);
     else if (letters.length >= shortestText) short.add(letters).add(found.join(" "));
 
     if (isDense)
@@ -169,9 +247,20 @@ function readNeedles(texts: readonly string[]): Needles {
     }
 
     for (const word of found) {
-      if (word.length >= shortestWord) words.add(word);
+      const isShort = dense.test(word);
 
-      for (let length = shortestText; length < Math.min(word.length, longRun); length += 1)
+      if (word.length === koreanName && korean.test(word)) addRun(word);
+
+      // A name with a year behind it, such as `anna1985`, is a word without the year too.
+      for (const part of [word, ...(word.match(/\p{N}+|\P{N}+/gu) ?? [])])
+        if (part.length < longRun && part.length >= (isShort ? shortestDense : shortestWord))
+          words.add(part);
+
+      for (
+        let length = isShort ? shortestDense : shortestText;
+        length < Math.min(word.length, longRun);
+        length += 1
+      )
         beginnings.add(word.slice(0, length));
     }
   }
@@ -185,7 +274,8 @@ const covered = 1;
 const joined = 2;
 
 function findRepeated(text: string, folded: Folded, needles: Needles, whole: boolean): Uint8Array {
-  const { letters, ends, words } = folded;
+  const { letters, ends, edges, gaps } = folded;
+  const { runs, words, short, beginnings } = needles;
   const marks = new Uint8Array(letters.length);
 
   const mark = (from: number, to: number) => {
@@ -193,36 +283,56 @@ function findRepeated(text: string, folded: Folded, needles: Needles, whole: boo
     marks[to - 1] = Math.max(marks[to - 1] ?? 0, covered);
   };
 
-  for (const [length, runs] of needles.runs)
+  for (const [length, known] of runs)
     for (let from = 0; from + length <= letters.length; from += 1)
-      if (runs.has(letters.slice(from, from + length))) mark(from, from + length);
+      if (known.has(letters.slice(from, from + length))) mark(from, from + length);
 
-  for (const [index, from] of words.slice(0, -1).entries()) {
-    const to = words[index + 1] ?? letters.length;
-    const word = letters.slice(from, to);
-    const isCut = () => /^\s?(?:…|\.{3})/.test(text.slice(ends[to - 1], (ends[to - 1] ?? 0) + 4));
+  if (words.size === 0 && short.size === 0 && beginnings.size === 0) return marks;
 
-    if (
-      needles.short.has(word) ||
-      (!whole && (needles.words.has(word) || (needles.beginnings.has(word) && isCut())))
-    )
-      mark(from, to);
+  const isCut = (to: number) => {
+    const end = ends[to - 1] ?? 0;
 
-    if (needles.short.size === 0 || to - from >= shortestAnywhere) continue;
-    let written = word;
-    let spelled = to - from === 1;
+    return /^\s?(?:…|\.{3})/.test(text.slice(end, end + 4));
+  };
 
-    // A short text of several words, or one with every letter in a box of its own.
-    for (let next = index + 1; next < words.length - 1; next += 1) {
-      const start = words[next] ?? letters.length;
-      const end = words[next + 1] ?? letters.length;
+  for (const [index, from] of edges.slice(0, -1).entries()) {
+    let spaced = "";
+    /** Nothing stands between the parts. */
+    let isWord = true;
+    /** Every letter stands alone, such as in boxes of their own. */
+    let isSpelled = true;
+    /** Only signs stand between the digits, such as in an amount or a time. */
+    let isNumber = true;
 
-      if (end - from >= shortestAnywhere) break;
-      written += " " + letters.slice(start, end);
-      spelled &&= end - start === 1;
+    for (let next = index; next < edges.length - 1; next += 1) {
+      const start = edges[next] ?? 0;
+      const to = edges[next + 1] ?? 0;
 
-      if (needles.short.has(written) || (spelled && needles.short.has(letters.slice(from, end))))
-        mark(from, end);
+      if (to - from >= longRun) break;
+      const part = letters.slice(start, to);
+
+      if (next > index && gaps[next] !== gap.none) {
+        isWord = false;
+        spaced += " ";
+      }
+
+      if (next > index && gaps[next] === gap.line) isNumber = false;
+      isSpelled &&= to - start === 1;
+      isNumber &&= isDigit(part);
+      spaced += part;
+      const parts = letters.slice(from, to);
+
+      if (
+        short.has(spaced) ||
+        (isSpelled && short.has(parts)) ||
+        (!whole &&
+          (((isWord || isSpelled || (isNumber && parts.length === shortestWord)) &&
+            words.has(parts)) ||
+            (isWord && beginnings.has(parts) && isCut(to))))
+      )
+        mark(from, to);
+
+      if (!isWord && !isSpelled && parts.length >= shortestWord) break;
     }
   }
 
@@ -248,11 +358,11 @@ export function repeatedText({ texts, more }: TypedTexts): RepeatedText {
       : findRepeated(text, folded, needles, whole).some((mark) => mark !== 0);
   };
 
-  const hide = (text: string) => {
+  const hideParts = (text: string, starts?: ReadonlySet<number>) => {
     if (isEmpty || text === "") return text;
 
     if (more) return standInFor(text);
-    const folded = fold(text);
+    const folded = fold(text, starts);
     const marks = findRepeated(text, folded, needles, false);
     const parts: string[] = [];
     let done = 0;
@@ -273,15 +383,22 @@ export function repeatedText({ texts, more }: TypedTexts): RepeatedText {
   return {
     isIn: search(false),
     isWholeIn: search(true),
-    hide,
+    hide: (text) => hideParts(text),
     hideTogether: (parts) => {
-      const hidden = hide(parts.join(""));
+      const starts: number[] = [];
       let at = 0;
 
-      return parts.map((part) => {
+      for (const part of parts) {
+        starts.push(at);
         at += part.length;
+      }
 
-        return hidden.slice(at - part.length, at);
+      const hidden = hideParts(parts.join(""), new Set(starts));
+
+      return parts.map((part, index) => {
+        const from = starts[index] ?? 0;
+
+        return hidden.slice(from, from + part.length);
       });
     },
   };

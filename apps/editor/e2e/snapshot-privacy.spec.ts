@@ -311,6 +311,32 @@ const changed = cases({
     leak: /415\D|555|0137/,
     keeps: /We call/,
   },
+  "four digits as an amount and a time": {
+    html: field("0615", "<p>Total $0,615.00</p>At 06:15"),
+    leak: /0,615|06:15/,
+    keeps: /Total/,
+  },
+  "the end of a card number in pairs": {
+    html: field("4929174402886135", "ending 61 35, <b>Visa</b><b>6135</b>, VISA6135"),
+    leak: /61 35|6135/,
+    keeps: /VISA/,
+  },
+  "a name that touches the word before it": {
+    html: field(secret, `<span>Hello</span><span style="margin-left:4px">Quimby</span>`),
+    keeps: /Hello/,
+  },
+  "a name that touches a word in a drawing": {
+    html: field(
+      secret,
+      `<svg width="200" height="40"><text y="20"><tspan>Hello</tspan><tspan dx="4">Quimby</tspan></text></svg>`,
+    ),
+    keeps: /Hello/,
+  },
+  "a user name without its strokes": {
+    html: field("Łukasz Sørvik", "Try lukasz/sorvik"),
+    leak: /lukasz|sorvik/i,
+    keeps: /Try/,
+  },
   "a first name in a greeting": {
     html: field(secret, "Hi Quimby, welcome"),
     keeps: /Hi samplete?, welcome|Hi sample, welcome/,
@@ -462,6 +488,16 @@ test("the message stays away when nothing was typed", async () => {
     html: `<input placeholder="Name"><textarea></textarea><div contenteditable></div>`,
   });
   const { note } = await copySnapshot(browser, page, "Full page");
+  expect(note).not.toContain("Text in fields");
+});
+
+test("the label of a chosen option is a choice and not typed text", async () => {
+  await open({
+    html: `<select><option>None</option><option selected>Quimby fever</option></select><p>You chose Quimby fever</p>`,
+  });
+  const { text, note } = await copySnapshot(browser, page, "Full page");
+  expect(text).not.toMatch(leaked);
+  expect(note).toContain("choices in forms");
   expect(note).not.toContain("Text in fields");
 });
 

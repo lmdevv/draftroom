@@ -54,6 +54,19 @@ describe("repeatedText", () => {
     ["a short name", "Lam", "LAM", "sam"],
     ["a name with initials", "J. Li", "J. Li", "sa mp"],
     ["a code of four digits in boxes", "4929", "4 9 2 9", "s a m p"],
+    ["four digits as an amount", "1234", "$1,234.00", "$sampl.00"],
+    ["four digits with a point", "7350", "7.350 €", "sampl €"],
+    ["four digits as a time", "0615", "06:15", "sampl"],
+    ["the last digits of a card in pairs", "4929174402886135", "61 35", "sa mp"],
+    ["digits behind letters", "4929174402886135", "VISA6135", "VISAsamp"],
+    ["a word in front of a number", "Walter Whitcomb", "Walter2", "sample2"],
+    ["a name without its year", "anna1985", "Anna", "samp"],
+    ["letters with a stroke", "Łukasz Sørvik", "lukasz/sorvik", "sampletextsam"],
+    ["letters of two letters", "Þórđur Æskœl", "thordur aeskoel", "samplet extsamp"],
+    ["a dot that is missing", "Yıldız", "yildiz", "sample"],
+    ["a short name with a vowel sign", "राम", "राम", "sam"],
+    ["a Korean name with its ending", "주문 김서윤 확인", "김서윤님", "sam님"],
+    ["a word in single letters", "Lisbon street", "L i s b o n", "s a m p l e"],
   ])("hides %s", (_name, typed, shown, hidden) => {
     expect(hide(typed, "Hello " + shown)).toBe("Hello " + hidden);
   });
@@ -69,6 +82,12 @@ describe("repeatedText", () => {
     ["1000", "10000 or 1000", "10000 or samp"],
     ["cat dog", "concatenate dogma", "concatenate dogma"],
     ["on", "on and on", "on and on"],
+    ["1234", "12\n34 or 12, 345", "12\n34 or 12, 345"],
+    [
+      "안녕하세요 문의 드립니다",
+      "로그인 하시면 확인할 수 있습니다",
+      "로그인 하시면 확인할 수 있습니다",
+    ],
     ["", "nothing typed", "nothing typed"],
     ["**", "a ** b", "a ** b"],
   ])("leaves ordinary words when a person typed “%s”", (typed, shown, kept) => {
@@ -86,6 +105,20 @@ describe("repeatedText", () => {
       "plete",
       "!",
     ]);
+  });
+
+  it("finds a word that touches the text of the next element", () => {
+    const { hideTogether } = repeatedText({ texts: ["Walter Whitcomb", "6135"], more: false });
+    expect(hideTogether(["Hello", "Walter", "Visa", "6135", "Whit", "comb", "s"])).toEqual([
+      "Hello",
+      "sample",
+      "Visa",
+      "samp",
+      "samp",
+      "lete",
+      "s",
+    ]);
+    expect(hideTogether(["Walters"])).toEqual(["Walters"]);
   });
 
   it("tells a whole text from one of its words", () => {
