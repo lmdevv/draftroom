@@ -8,6 +8,7 @@ import {
   canonicalJson,
   changeColorToken,
   changeComponent,
+  changePage,
   changeTheme,
   ClientId,
   ColorTokenId,
@@ -27,6 +28,7 @@ import {
   newLayer,
   normalizeReplica,
   OperationSeq,
+  PageId,
   patchForOlderApp,
   patchFromOlderApp,
   replicaForOlderApp,
@@ -40,25 +42,28 @@ import {
   UNSTATED_ROOM_VERSION,
   withoutColorLinks,
   withShaderColorToken,
+  type ColorTokenRecord,
   type ComponentCommand,
   type DesignFile,
   type FillPaint,
   type Layer,
   type OpId,
   type RegisterDelta,
-  type Replica,
-  type SyncPatch,
+  Replica,
+  SyncPatch,
 } from "./index.ts";
 import { layerModes } from "./model.ts";
 import { RoomVersion } from "./room-version.ts";
 import type { Random } from "./random-layers.ts";
+import { trackWrites } from "./random-room-writes.ts";
 import { setShaderColorSlot, shaderColorSlotValue } from "./shaders.ts";
 
 /**
  * Random edits with color tokens, made by several people in one room that stays open.
  *
  * The same edits run in a plain local file. Whatever a room stores beside a link, everybody has to
- * see what the local file shows.
+ * see what the local file shows. Every copy of the room stores the same, also one that was saved,
+ * and an undo leaves alone what someone else wrote last.
  */
 
 /** The parts of an app that decide what a person in a room sees and sends. */
@@ -323,31 +328,97 @@ const layersOf = (file: DesignFile): readonly Layer[] => file.pages.flatMap(({ l
 
 const settled = (before: DesignFile, next: DesignFile) => settleEdit(before, next, false);
 
+function mapPages(
+  file: DesignFile,
+  revise: (page: DesignFile["pages"][number]) => DesignFile["pages"][number],
+): DesignFile {
+  const [first, ...rest] = file.pages;
+
+  return { ...file, pages: [revise(first), ...rest.map(revise)] };
+}
+
 function reviseLayer(
   file: DesignFile,
   target: LayerId,
   revise: (layer: Layer) => Layer,
 ): DesignFile | undefined {
-  const [first, ...rest] = file.pages;
+  if (!layersOf(file).some((layer) => layer.id === target)) return undefined;
 
-  const next: DesignFile = {
-    ...file,
-    pages: [
-      {
-        ...first,
-        layers: first.layers.map((layer) => (layer.id === target ? revise(layer) : layer)),
-      },
-      ...rest,
-    ],
-  };
+  const next = mapPages(file, (page) => ({
+    ...page,
+    layers: page.layers.map((layer) => (layer.id === target ? revise(layer) : layer)),
+  }));
 
-  return first.layers.some((layer) => layer.id === target) ? settled(file, next) : undefined;
+  return settled(file, next);
 }
 
 const component = (file: DesignFile, command: ComponentCommand): DesignFile | undefined =>
   Option.getOrUndefined(Effect.runSync(Effect.option(changeComponent(file, command))));
 
 const extraPaint = (fill: Color): FillPaint => ({ fill, fillEnabled: true, fillOpacity: 0.5 });
+
+/** The blur names a shadow and the opacity names a stop, so a test can tell which one is which. */
+const addedShadow = (blur: number, color: Color): NonNullable<Layer["shadows"]>[number] => ({
+  inset: false,
+  visible: true,
+  x: blur * 3,
+  y: blur * 5,
+  blur,
+  spread: 0,
+  opacity: 0.6,
+  color,
+});
+
+const notes = PageId.make("notes");
+
+/** A second page with an instance, a frame for layers that move, and a token that follows another. */
+function withNotes(file: DesignFile): DesignFile {
+  const frame = { x: 0, y: 0, width: 300, height: 300 };
+  const box = { x: 10, y: 10, width: 80, height: 40 };
+  const added = changePage(file, { kind: "add", id: notes, name: "Notes" });
+
+  const drawn = mapPages(added, (page) =>
+    page.id === notes
+      ? {
+          ...page,
+          layers: [
+            newLayer(id("board"), "Frame", frame),
+            { ...newLayer(id("pin"), "Rectangle", box, id("board")), fill: "#112233" },
+          ],
+        }
+      : page,
+  );
+
+  const next = component(drawn, {
+    kind: "instantiate",
+    id: id("far"),
+    source: id("card"),
+    parent: null,
+    x: 400,
+    y: 0,
+  });
+
+  if (next === undefined) throw new Error("The second page refused an instance");
+
+  const aliased = run(
+    Effect.option(
+      changeColorToken(
+        {
+          ...next,
+          colorTokens: [
+            ...(next.colorTokens ?? []),
+            { id: tokenId("tide"), name: "Tide", value: "#008899" },
+          ],
+        },
+        { kind: "alias", id: tokenId("tide"), target: tokenId("sea") },
+      ),
+    ),
+  );
+
+  if (aliased === undefined) throw new Error("The start file refused an alias");
+
+  return changePage(aliased, { kind: "select", id: file.activePageId });
+}
 
 /** A component with every kind of color, a variant and a slot, used on its own and nested. */
 export function startColorRoom(withSlot: boolean): DesignFile {
@@ -394,6 +465,7 @@ export function startColorRoom(withSlot: boolean): DesignFile {
           opacity: 0.4,
           color: "#101010",
         },
+        { ...addedShadow(2, "#112233"), y: 1 },
       ],
     },
     {
@@ -443,9 +515,9 @@ export function startColorRoom(withSlot: boolean): DesignFile {
     { kind: "instantiate", id: id("whole"), source: id("shell"), parent: id("host"), ...at },
   ];
 
-  return commands.reduce<DesignFile>(
-    (file, command) => {
-      const next = component(file, command);
+  const file = commands.reduce<DesignFile>(
+    (made, command) => {
+      const next = component(made, command);
 
       if (next === undefined) throw new Error("The start file refused to " + command.kind);
 
@@ -477,6 +549,8 @@ export function startColorRoom(withSlot: boolean): DesignFile {
       ],
     },
   );
+
+  return withNotes(file);
 }
 
 const run = (change: Effect.Effect<Option.Option<DesignFile>>): DesignFile | undefined =>
@@ -543,12 +617,122 @@ function linkSome(start: DesignFile, random: Random, version: RoomVersion): Desi
   for (const { id: target } of layersOf(start)) {
     for (const place of places) {
       if (version < place.since || !random.chance(0.35)) continue;
-      const token = random.pick(["ink", "ink", "rose", "sea"]) ?? "ink";
+      const token = random.pick(["ink", "ink", "rose", "sea", "tide"]) ?? "ink";
       file = setColor(target, place, tokenId(token))(file) ?? file;
     }
   }
 
   return file;
+}
+
+/** Change something other than a color in a value that holds colors. */
+function resizeAt(layer: Layer, at: number, amount: number): Layer {
+  const { border, shadows, outline, textStroke, typography, fill } = layer;
+
+  if (shadows !== undefined && at === 0)
+    return { ...layer, shadows: replaceAt(shadows, 0, (item) => ({ ...item, x: amount })) };
+
+  if (border !== undefined && at === 1) return { ...layer, border: { ...border, width: amount } };
+
+  if (border?.sides !== undefined) {
+    const left = { ...border.sides.left, width: amount };
+
+    return { ...layer, border: { ...border, sides: { ...border.sides, left } } };
+  }
+
+  if (outline !== undefined) return { ...layer, outline: { ...outline, width: amount } };
+
+  if (textStroke !== undefined && at === 0)
+    return { ...layer, textStroke: { ...textStroke, width: amount } };
+
+  if (typography?.underline !== undefined) {
+    const underline = { ...typography.underline, thickness: amount };
+
+    return { ...layer, typography: { ...typography, underline } };
+  }
+
+  return isShaderFill(fill)
+    ? { ...layer, fill: { ...fill, speed: amount / 40 } }
+    : { ...layer, fillOpacity: amount / 40 };
+}
+
+/** The text that belongs to the same component or instance as another part of it. */
+function wordsNear(file: DesignFile, part: LayerId): LayerId {
+  const layers = layersOf(file);
+  const parent = layers.find((layer) => layer.id === part)?.parent;
+
+  return layers.find((layer) => layer.runs !== undefined && layer.parent === parent)?.id ?? part;
+}
+
+/** Add, remove, reorder or split shadows, gradient stops and text runs. */
+function changeParts(layer: Layer, what: number, at: number, color: Color, serial: number): Layer {
+  const { shadows = [], fill, runs = [] } = layer;
+
+  if (what === 3) {
+    const divided = runs[at % Math.max(runs.length, 1)];
+
+    if (divided === undefined || divided.end - divided.start < 2) return layer;
+    const middle = divided.start + 1;
+
+    const halves = [
+      { ...divided, end: middle },
+      { ...divided, start: middle, bold: divided.bold !== true },
+    ];
+
+    return { ...layer, runs: runs.flatMap((item) => (item === divided ? halves : [item])) };
+  }
+
+  if (at === 2 && isGradient(fill)) {
+    const stops =
+      what === 0
+        ? [...fill.stops, { position: 100, color, opacity: Math.round(1 + serial * 13) / 1000 }]
+        : what === 1 && fill.stops.length > 2
+          ? fill.stops.slice(1)
+          : replaceAt(fill.stops, 0, (stop) => ({ ...stop, position: serial % 40 }));
+
+    return isSortedStops(stops) ? { ...layer, fill: { ...fill, stops } } : layer;
+  }
+
+  if (what === 0) return { ...layer, shadows: [addedShadow(10 + serial / 8, color), ...shadows] };
+
+  return { ...layer, shadows: what === 1 ? shadows.slice(1) : shadows.toReversed() };
+}
+
+const isSortedStops = (stops: readonly { readonly position: number }[]) =>
+  stops.every((stop, index) => stop.position >= (stops[index - 1]?.position ?? 0));
+
+/** Move one layer without children to the end of a frame, or of a page. */
+function moved(
+  file: DesignFile,
+  target: LayerId,
+  parent: LayerId | null,
+  page: PageId | undefined,
+): DesignFile | undefined {
+  const layer = layersOf(file).find((item) => item.id === target);
+
+  const goal = file.pages.find((item) =>
+    parent === null ? item.id === page : item.layers.some((other) => other.id === parent),
+  );
+
+  if (layer === undefined || goal === undefined || layer.parent === parent) return undefined;
+
+  const next = mapPages(file, (item) => {
+    const rest = item.layers.filter((other) => other.id !== target);
+
+    if (item !== goal) return rest.length === item.layers.length ? item : { ...item, layers: rest };
+
+    const inside = new Set(parent === null ? [] : [parent]);
+
+    for (const other of rest)
+      if (other.parent !== null && inside.has(other.parent)) inside.add(other.id);
+
+    const last =
+      parent === null ? rest.length : rest.findLastIndex(({ id: at }) => inside.has(at)) + 1;
+
+    return { ...item, layers: rest.toSpliced(last, 0, { ...layer, parent }) };
+  });
+
+  return settled(file, next);
 }
 
 /** One random edit. It names what it changes, so that it can also run in another copy of the file. */
@@ -584,7 +768,7 @@ function randomEdit(
 
   if (spot === undefined || color === undefined || layer === undefined) return undefined;
 
-  switch (random.below(22)) {
+  switch (random.below(30)) {
     case 0:
     case 1:
     case 2:
@@ -647,6 +831,19 @@ function randomEdit(
       if (token === undefined) return undefined;
       const other = random.chance(0.3) ? random.pick(tokens) : undefined;
 
+      if (version >= colorLinkVersion && random.chance(0.15))
+        return {
+          name: "remove " + token.id + " and mode dim",
+          apply: (from) => {
+            if (from.colorTokens?.some(({ id: known }) => known === token.id) !== true)
+              return undefined;
+
+            const left = deleteTokens(from, [{ family: "color", id: token.id }]);
+
+            return run(Effect.option(changeTheme(left, { kind: "delete", id: dim })));
+          },
+        };
+
       return {
         name: "delete " + [...new Set([token.id, other?.id ?? token.id])].join(" and "),
         keepsColors: "all",
@@ -665,7 +862,7 @@ function randomEdit(
     }
 
     case 14:
-      if (tokens.length > 3) return undefined;
+      if (tokens.length > 4) return undefined;
 
       return {
         name: "define a token",
@@ -755,6 +952,58 @@ function randomEdit(
           };
     }
 
+    case 21:
+    case 22:
+    case 23: {
+      const at = random.below(3);
+      const amount = 1 + random.below(40);
+
+      return {
+        name: "shape " + spot.layer.id,
+        apply: (from) => reviseLayer(from, spot.layer.id, (item) => resizeAt(item, at, amount)),
+      };
+    }
+
+    case 24:
+    case 25: {
+      const styled = random.pick(layers.filter(({ shadows }) => shadows !== undefined));
+      const [what, at] = [random.below(4), random.below(3)];
+
+      if (styled === undefined) return undefined;
+
+      return {
+        name: (["add", "remove", "turn", "split"][what] ?? "") + " a part of " + styled.id,
+        apply: (from) =>
+          reviseLayer(from, what === 3 ? wordsNear(from, styled.id) : styled.id, (item) =>
+            changeParts(item, what, at, color, Number(/\d+/.exec(name)?.[0] ?? 0)),
+          ),
+      };
+    }
+
+    case 26:
+    case 27: {
+      const target = random.pick(["loose", "free", "pin"]) ?? "loose";
+      const parent = random.pick([null, "host", "board"]) ?? null;
+      const page = random.pick(file.pages.map((item) => item.id));
+
+      return {
+        name: "move " + target + " to " + (parent ?? "a page"),
+        apply: (from) => moved(from, id(target), parent === null ? null : id(parent), page),
+      };
+    }
+
+    case 28: {
+      const target = random.chance(0.7) ? random.pick(tokens)?.id : null;
+
+      if (token === undefined || target === undefined) return undefined;
+
+      return {
+        name: "alias " + token.id + " to " + (target ?? "nothing"),
+        apply: (from) =>
+          run(Effect.option(changeColorToken(from, { kind: "alias", id: token.id, target }))),
+      };
+    }
+
     default: {
       const slot = random.pick(
         layers.filter((item) => item.contentSlot !== undefined && item.sourceNodeId !== undefined),
@@ -769,15 +1018,20 @@ function randomEdit(
         return {
           name: "fill the slot " + slot.id,
           apply: (from) => {
-            const [first, ...rest] = from.pages;
+            const page = from.pages.find((item) =>
+              item.layers.some(({ id: at }) => at === slot.id),
+            );
 
-            if (!first.layers.some((item) => item.id === slot.id)) return undefined;
-            const sheet = { version: 1 as const, name: from.name, layers: first.layers };
+            if (page === undefined) return undefined;
+            const sheet = { version: 1 as const, name: from.name, layers: page.layers };
 
             return Option.getOrUndefined(
               Effect.runSync(Effect.option(commit(sheet, { kind: "add", layers: [added] }))).pipe(
                 Option.map(({ layers: next }) =>
-                  settled(from, { ...from, pages: [{ ...first, layers: next }, ...rest] }),
+                  settled(
+                    from,
+                    mapPages(from, (item) => (item === page ? { ...item, layers: next } : item)),
+                  ),
                 ),
               ),
             );
@@ -786,11 +1040,11 @@ function randomEdit(
       }
 
       if (!newLinks) return undefined;
+      const painted = random.pick(file.pages.map((page) => page.id));
 
       return {
         name: "color the page",
         apply: (from) => {
-          const [first, ...rest] = from.pages;
           const follows = from.colorTokens?.find((item) => item.id === token?.id);
 
           const fill =
@@ -802,7 +1056,10 @@ function randomEdit(
                   opacity: 1,
                 };
 
-          return settled(from, { ...from, pages: [{ ...first, fill }, ...rest] });
+          return settled(
+            from,
+            mapPages(from, (page) => (page.id === painted ? { ...page, fill } : page)),
+          );
         },
       };
     }
@@ -832,7 +1089,7 @@ const fieldsOf = (json: string): ReadonlyMap<string, string> =>
 function looks(file: DesignFile): Looks {
   return new Map<string, ReadonlyMap<string, string>>([
     ...file.pages.map(
-      (page) => ["page", fieldsOf(JSON.stringify({ color: page.fill?.color }))] as const,
+      (page) => ["page " + page.id, fieldsOf(JSON.stringify({ color: page.fill?.color }))] as const,
     ),
     ...layersOf(file).map(
       (layer) =>
@@ -845,19 +1102,60 @@ function looks(file: DesignFile): Looks {
 }
 
 /** The file as an app shows it that cannot read every link. */
-const plain = (file: DesignFile): DesignFile => {
-  const [first, ...rest] = file.pages;
+const plain = (file: DesignFile): DesignFile =>
+  mapPages(file, (page) => ({
+    ...page,
+    layers: page.layers.map((layer) => Struct.omit(withoutColorLinks(layer), ["overrides"])),
+  }));
 
-  const layers = first.layers.map((layer) => Struct.omit(withoutColorLinks(layer), ["overrides"]));
+const isList = (value: Schema.Json): value is Schema.JsonArray => Array.isArray(value);
 
-  return { ...file, pages: [{ ...first, layers }, ...rest] };
-};
+const isObject = (value: Schema.Json): value is Schema.JsonObject =>
+  Predicate.isObject(value) && !Array.isArray(value);
 
-const sameFile = (a: DesignFile, b: DesignFile) =>
-  canonicalDesignJson(a) === canonicalDesignJson(b);
+/** Nothing reads the color beside a link, and an override can keep an old one there. */
+function withoutLinkedColors(value: Schema.Json): Schema.Json {
+  if (isList(value)) return value.map(withoutLinkedColors);
+
+  if (!isObject(value)) return value;
+  const { colorTokens } = value;
+  const slots = colorTokens !== undefined && isObject(colorTokens) ? colorTokens : {};
+
+  return Object.fromEntries(
+    Object.entries(value).map(([field, item]) => {
+      if (field === "color" && value["colorToken"] !== undefined) return [field, null];
+
+      if (field === "fill" && value["fillToken"] !== undefined) return [field, null];
+
+      if (slots[field] !== undefined) return [field, null];
+
+      if (field === "colors" && isList(item))
+        return [
+          field,
+          item.map((color, at) => (slots["colors." + String(at)] === undefined ? color : null)),
+        ];
+
+      return [field, withoutLinkedColors(item)];
+    }),
+  );
+}
+
+/** The document as far as anyone can tell. */
+const readableText = (file: DesignFile) =>
+  canonicalJson(withoutLinkedColors(parseJson(canonicalDesignJson(file))));
+
+const sameFile = (a: DesignFile, b: DesignFile) => readableText(a) === readableText(b);
 
 const looksText = (file: DesignFile) =>
   text(JSON.stringify([...looks(file)].map(([key, look]) => [key, [...look]])));
+
+/** Two values where they start to differ. Overrides are long. */
+function aroundDifference(is: string, was: string): string {
+  const at = Array.from(is).findIndex((letter, index) => letter !== was[index]);
+  const from = Math.max(0, (at === -1 ? is.length : at) - 80);
+
+  return is.slice(from, from + 200) + " instead of " + was.slice(from, from + 200);
+}
 
 /** The first differences between two documents, to read in a failure. */
 function differences(actual: DesignFile, expected: DesignFile): string {
@@ -871,7 +1169,7 @@ function differences(actual: DesignFile, expected: DesignFile): string {
     for (const key of new Set([...Struct.keys(layer), ...Struct.keys(other ?? {})])) {
       const [is, was] = [text(JSON.stringify(layer[key])), text(JSON.stringify(other?.[key]))];
 
-      if (is !== was) lines.push(layer.id + "." + key + ": " + is + " instead of " + was);
+      if (is !== was) lines.push(layer.id + "." + key + ": " + aroundDifference(is, was));
     }
   }
 
@@ -891,12 +1189,11 @@ function differences(actual: DesignFile, expected: DesignFile): string {
       );
   }
 
-  const [is, was] = [
-    text(JSON.stringify(actual.pages[0].fill)),
-    text(JSON.stringify(expected.pages[0].fill)),
-  ];
+  const fills = (file: DesignFile) =>
+    text(JSON.stringify(file.pages.map(({ fill }) => fill ?? null)));
 
-  if (is !== was) lines.push("page fill: " + is + " instead of " + was);
+  if (fills(actual) !== fills(expected))
+    lines.push("page fills: " + fills(actual) + " instead of " + fills(expected));
 
   const order = (file: DesignFile) => layersOf(file).map((layer) => layer.id);
 
@@ -910,12 +1207,18 @@ function differences(actual: DesignFile, expected: DesignFile): string {
 
 type Entry = {
   readonly deltas: readonly RegisterDelta[];
+  readonly deletes: boolean;
   /** The local file without this edit and with it. */
   readonly without: DesignFile;
   readonly with: DesignFile;
   /** How far the room was when the edit started. */
   readonly since: number;
 };
+
+const deletedTokens = ({ without, with: after }: Entry): readonly ColorTokenId[] =>
+  (without.colorTokens ?? [])
+    .filter((token) => !(after.colorTokens ?? []).some((left) => left.id === token.id))
+    .map((token) => token.id);
 
 type Lane = RoomMember & {
   room: Replica;
@@ -926,7 +1229,38 @@ type Lane = RoomMember & {
   others: number;
 };
 
-type Sent = { readonly lane: Lane; readonly patch: SyncPatch; readonly name: string };
+type Sent = {
+  readonly lane: Lane;
+  readonly patch: SyncPatch;
+  readonly name: string;
+  readonly undoes?: Entry;
+};
+
+const encodeRoom = Schema.encodeSync(Schema.fromJsonString(Replica));
+
+const decodeRoom = Schema.decodeUnknownSync(Schema.fromJsonString(Replica));
+
+const encodePatch = Schema.encodeSync(Schema.fromJsonString(SyncPatch));
+
+const decodePatch = Schema.decodeUnknownSync(Schema.fromJsonString(SyncPatch));
+
+/** The room as it comes back from the disk of a server or a browser. */
+const reloaded = (room: Replica): Replica => decodeRoom(encodeRoom(room));
+
+const withTokens = (room: Replica, tokens: readonly ColorTokenRecord[]): Replica => ({
+  ...room,
+  colorTokens: {
+    ...room.colorTokens,
+    ...Object.fromEntries(tokens.map((token) => [token.id, { ...token, alive: true }])),
+  },
+});
+
+/** What the room stores beside its layers is not a link, so it is not in the way here. */
+const storedLinks = ({ layers, pages }: Replica) =>
+  JSON.stringify([
+    Object.values(layers).map((layer) => Struct.omit(layer, ["ended", "kept"])),
+    Object.values(pages).map((page) => page.fill ?? null),
+  ]).matchAll(/"(?:colorToken|fillToken)":"([^"]+)"/g);
 
 const orders = <Item>(items: readonly Item[]): readonly (readonly Item[])[] =>
   items.length < 2
@@ -938,6 +1272,8 @@ const orders = <Item>(items: readonly Item[]): readonly (readonly Item[])[] =>
 /** How much a run did, so that a test can tell that it did not skip everything. */
 export type ColorRoomReport = {
   readonly edits: ReadonlyMap<string, number>;
+  /** Links that an undo of a deletion gave back, and ones it was not sure about. */
+  readonly links: { readonly returned: number; readonly unclear: number };
   readonly trail: readonly string[];
 };
 
@@ -959,7 +1295,10 @@ export function runColorRoom(
   const edits = new Map<string, number>();
   let server = designToReplica(linkSome(startColorRoom(oldest >= 6), random, oldest));
   let local = normalizeReplica(server);
+  // The room as a server has it that starts again from a saved copy and the patches since.
+  let onDisk = reloaded(server);
   let revision = 0;
+  const writes = trackWrites();
   const trail: string[] = [];
 
   const lanes = members.map((member): Lane => {
@@ -984,7 +1323,8 @@ export function runColorRoom(
   };
 
   /** What the server does with a patch, and what everybody gets. */
-  function deliver({ lane, patch: sent, name }: Sent, receivers: readonly Lane[]): void {
+  function deliver(edit: Sent, receivers: readonly Lane[], current = true): void {
+    const { lane, patch: sent, name, undoes } = edit;
     const known = lane.version < shaderLinkVersion ? patchFromOlderApp(sent, server) : sent;
     const patch = lane.version < colorLinkVersion ? deletingColorsLast(known) : known;
     const before = server;
@@ -998,12 +1338,33 @@ export function runColorRoom(
 
     const alive = (token: string) => server.colorTokens[tokenId(token)]?.alive === true;
 
-    const stored = text(JSON.stringify([server.layers, server.pages])).matchAll(
-      /"(?:colorToken|fillToken)":"([^"]+)"/g,
-    );
-
-    for (const [, token = ""] of stored)
+    for (const [, token = ""] of storedLinks(server))
       if (!alive(token)) fail("The room still stores a link to " + token);
+
+    onDisk = applyPatch(onDisk, decodePatch(encodePatch(patch)), seq);
+
+    if (text(encodeRoom(onDisk)) !== text(encodeRoom(server)))
+      fail("A saved copy of the room stores something else");
+
+    if (random.chance(0.1)) onDisk = reloaded(server);
+
+    const lostTokens = Object.values(before.colorTokens).filter((token) => !token.alive);
+    const patchText = encodePatch(patch);
+
+    const wanted = lostTokens.some(({ id: lost }) => patchText.includes(lost))
+      ? applyPatch(withTokens(before, lostTokens), patch, seq)
+      : server;
+
+    const problems = writes.change(before, server, wanted, {
+      by: lane.name,
+      undoes: undoes !== undefined,
+      current: current || (undoes?.deletes === true && lane.version >= colorLinkVersion),
+      deleted: undoes === undefined ? [] : deletedTokens(undoes),
+      spellsLinks: lane.version < colorLinkVersion,
+    });
+
+    if (problems.length > 0)
+      fail("The " + name + " went too far:\n" + problems.slice(0, 6).join("\n"));
 
     // An app that only does what a patch says has to end up in the same place.
     const explicit = explicitPatch(before, patch);
@@ -1040,6 +1401,12 @@ export function runColorRoom(
     for (const lane of lanes) {
       const own = lane.app.normalizeReplica(lane.room);
 
+      if (
+        lane.version >= colorLinkVersion &&
+        text(encodeRoom(lane.room)) !== text(encodeRoom(server))
+      )
+        fail(lane.name + " stores something else");
+
       const same =
         lane.version >= colorLinkVersion
           ? canonicalDesignJson(own) === canonicalDesignJson(shown)
@@ -1056,7 +1423,8 @@ export function runColorRoom(
   function draft(lane: Lane, edit: Edit, own: DesignFile, next: DesignFile): Sent {
     const patch = lane.app.diffReplica(lane.room, next, opId(lane));
     const deltas = lane.app.captureUndoEntry(lane.room, patch);
-    lane.past.push({ deltas, without: own, with: next, since: revision });
+    const deletes = edit.name.startsWith("delete ");
+    lane.past.push({ deltas, deletes, without: own, with: next, since: revision });
     lane.future = [];
     note(edit.name);
 
@@ -1075,7 +1443,7 @@ export function runColorRoom(
     const name = forward ? "redo" : "undo";
     note(name);
 
-    return { entry, sent: { lane, patch, name } };
+    return { entry, sent: { lane, patch, name, undoes: entry } };
   }
 
   const drafted = (lane: Lane, name: string) => {
@@ -1132,7 +1500,7 @@ export function runColorRoom(
     while (queues.some((queue) => queue.length > 0)) {
       const sent = random.pick(queues.filter((queue) => queue.length > 0))?.shift();
 
-      if (sent !== undefined) deliver(sent, lanes);
+      if (sent !== undefined) deliver(sent, lanes, false);
     }
 
     const shown = compare(undefined);
@@ -1174,7 +1542,7 @@ export function runColorRoom(
 
     if (random.chance(0.05)) {
       // A new connection starts with a full copy, which went through the saved format.
-      lane.room = lane.version < shaderLinkVersion ? replicaForOlderApp(server) : server;
+      lane.room = reloaded(lane.version < shaderLinkVersion ? replicaForOlderApp(server) : server);
       trail.push(lane.name + " reconnects");
       compare(undefined);
     }
@@ -1192,8 +1560,17 @@ export function runColorRoom(
       const { entry, sent } = back;
       // Otherwise the undo has to keep what someone else changed since, also in a deleted token.
       const alone = entry.since >= lane.others;
+      const looked = looksText(local);
       deliver(sent, lanes);
       const shown = compare(undefined);
+
+      if (
+        forward &&
+        entry.deletes &&
+        lane.version >= colorLinkVersion &&
+        looksText(shown) !== looked
+      )
+        fail("The redo of a deletion changed a color:\n" + differences(plain(shown), plain(local)));
       const wanted = forward ? entry.with : entry.without;
 
       if (alone && lane.version >= colorLinkVersion && !sameFile(shown, wanted))
@@ -1226,5 +1603,5 @@ export function runColorRoom(
         fail("Another color on " + key);
   }
 
-  return { edits, trail };
+  return { edits, trail, links: writes.links };
 }

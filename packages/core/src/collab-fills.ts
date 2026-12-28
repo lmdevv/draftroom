@@ -344,10 +344,10 @@ export function applyFillOp(record: LayerRecord, op: FillOp): LayerRecord {
 
       // Only the layer's own fill can follow an opacity token, so a paint that does keeps the place.
       // One that follows a color token does too, because older apps cannot read such a link on
-      // another fill.
+      // another fill, unless the undo says that it had the link before it got the place.
       const leads =
         source.primary === true &&
-        lead?.paint.fillToken === undefined &&
+        (op.leads === true || lead?.paint.fillToken === undefined) &&
         lead?.paint.fillOpacityToken === undefined;
 
       return writeRows(record, {
@@ -977,15 +977,12 @@ export function undoFillDelta(
       // A restored fill does not take the place of a linked one, so say which fill is the main one.
       const takesPlace = delta.restore && delta.linkedHeir === state.primary;
 
-      const restored: FillOp = takesPlace
-        ? {
-            op: "layer.fill.replace",
-            id: delta.id,
-            list: state.list,
-            primary: delta.fill,
-            rows: [...state.rows, { id: delta.fill, order: copy.order, paint: copy.paint }],
-          }
-        : { op: "layer.fill.restore", ...target, copy };
+      const restored: FillOp = {
+        op: "layer.fill.restore",
+        ...target,
+        copy,
+        ...(takesPlace && { leads: true }),
+      };
 
       return {
         op: delta.restore ? restored : { op: "layer.fill.remove", ...target },

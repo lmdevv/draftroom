@@ -17,6 +17,7 @@ import {
   diffReplica,
   EmailAddress,
   fromSheet,
+  FillId,
   isShaderFill,
   LayerId,
   newLayer,
@@ -639,7 +640,90 @@ describe("apps of different versions in one room", () => {
 
       expect(late.received[0]?.raw).toContain('"#ff0000"');
       expect(late.received[0]?.raw).not.toContain('"#112233"');
+
+      // The undo is one short message. The older app gets the link in its own words, and what it
+      // changed since stays.
+      older.edit({
+        op: "layer.set",
+        id: card.id,
+        set: { field: "border", value: { width: 3, color: "#00ff00" } },
+      });
+      current.edit({ op: "colorToken.alive", id: ink, value: true, links: true });
+      await older.until(() => older.count("PatchAccepted") === 6);
+      await current.until(() => current.count("PatchAccepted") === 6);
+      expect(sentOps(current)).toEqual(["colorToken.alive"]);
+      expect(sentOps(older)).toEqual(["colorToken.alive", "layer.set", "layer.set"]);
+      expect(older.received.at(-1)?.raw).not.toContain('"links"');
+
+      for (const person of [current, older]) {
+        const shown = replicaToDesign(person.room()).pages[0].layers.find(
+          ({ id }) => id === card.id,
+        );
+
+        expect(shown).toMatchObject({
+          x: 301,
+          fill: "#ff0000",
+          fillToken: ink,
+          border: { width: 3, color: "#00ff00" },
+        });
+      }
     });
+
+  it("asks a version 6 app to update when a main fill returns above a linked one", async () => {
+    const v7 = await join(server, room, "v7-client", currentVersion);
+    const edit = editor(v7, "v7-client");
+    const ink = ColorTokenId.make("ink");
+
+    const card: Layer = {
+      ...note("card"),
+      fill: "#aabbcc",
+      fillStack: { above: [paint({ fill: "#112233", fillToken: ink })], below: [] },
+    };
+
+    await edit((doc) => ({
+      ...setLayers((layers) => [...layers, card])(doc),
+      colorTokens: [{ id: ink, name: "Ink", value: "#112233" }],
+    }));
+    await v7.until(() => v7.count("PatchAccepted") === 1);
+
+    // The other fill takes the place of the removed one, where version 6 can read its link.
+    const removal = await edit(
+      setLayers((layers) =>
+        layers.map((layer) =>
+          layer.id === card.id
+            ? { ...Struct.omit(layer, ["fillStack"]), fill: "#112233", fillToken: ink }
+            : layer,
+        ),
+      ),
+    );
+
+    await v7.until(() => v7.count("PatchAccepted") === 2);
+    const v6 = await join(server, room, "v6-client", "?roomVersion=6");
+    expect(v6.count("ServerError")).toBe(0);
+    v6.edit({
+      op: "layer.fill.set",
+      id: card.id,
+      fill: FillId.make("start-0"),
+      write: { field: "fillOpacity", value: 0.5 },
+    });
+    await v7.until(() => v7.count("PatchAccepted") === 3);
+
+    const { patch } = buildUndoPatch(v7.room(), removal.inverse, {
+      clientId: ClientId.make("v7-client"),
+      seq: OperationSeq.make(200),
+    });
+
+    expect(patch.ops.map(({ op }) => op)).toEqual(["layer.fill.restore", "layer.fill.set"]);
+    v7.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+    await v6.until(() => v6.count("ServerError") === 1);
+    expect(v6.received.at(-1)?.raw).toContain("color token links");
+    const stored = await Effect.runPromise(server.store.currentReplica(room.roomId));
+    const shown = replicaToDesign(stored).pages[0].layers.find(({ id }) => id === card.id);
+    expect(shown?.fill).toBe("#aabbcc");
+    expect(shown?.fillStack?.above).toEqual([
+      { fill: "#112233", fillToken: ink, fillEnabled: true, fillOpacity: 0.5 },
+    ]);
+  });
 
   it("opens for a version 6 app once everything with a version 7 link is deleted", async () => {
     const v7 = await join(server, room, "v7-client", currentVersion);

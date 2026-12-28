@@ -1012,6 +1012,17 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
         const pushed = socket.sent.findLast((text) => text.includes("PushPatch")) ?? "";
         expect(pushed).toContain("colorToken.alive");
         expect(pushed.includes('"#ff0000"')).toBe(roomVersion !== ROOM_VERSION);
+
+        // The undo asks this server for the links. An older one is told each of them.
+        client.enqueueLocalPatch({
+          opId: client.allocateOpId(),
+          ops: [{ op: "colorToken.alive", id: ink, value: true, links: true }],
+        });
+        await client.flushStorage();
+        const undone = socket.sent.findLast((text) => text.includes("PushPatch")) ?? "";
+        expect(undone).toContain('"value":true');
+        expect(undone.includes('"links":true')).toBe(roomVersion === ROOM_VERSION);
+        expect(undone.includes('"field":"fillToken"')).toBe(roomVersion !== ROOM_VERSION);
         client.stop();
       });
 

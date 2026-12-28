@@ -674,84 +674,85 @@ export function validPageColorLink(
   return validLinkedColor(page.fill.color, page.fill.colorToken, tokens, mode);
 }
 
-function reviseColorLinkFields(layer: ColorLinkFields, revise: ReviseColor): ColorLinkFields {
-  let next: ColorLinkFields = layer;
+type Changed<Fields> = { -readonly [Field in keyof Fields]?: Fields[Field] };
 
-  if (next.fillToken !== undefined) {
-    if (!Predicate.isString(next.fill)) {
-      next = Struct.omit(next, ["fillToken"]);
-    } else {
-      const { color, token } = revise(next.fill, next.fillToken, false);
+/** Copies the layer once, however many of its values change. A deletion does this to every layer. */
+function reviseColorLinkFields<Target extends ColorLinkFields>(
+  layer: Target,
+  revise: ReviseColor,
+): Target | Omit<Target, "fillToken"> {
+  const changed: Changed<ColorLinkFields> = {};
+  let fillColor = layer.fill;
+  let endsFillToken = false;
 
-      if (color !== next.fill || token !== next.fillToken) {
-        next =
-          token === undefined
-            ? { ...Struct.omit(next, ["fillToken"]), fill: color }
-            : { ...next, fill: color, fillToken: token };
-      }
-    }
+  if (layer.fillToken !== undefined) {
+    if (Predicate.isString(layer.fill)) {
+      const { color, token } = revise(layer.fill, layer.fillToken, false);
+      fillColor = color;
+      endsFillToken = token === undefined;
+
+      if (token !== undefined && token !== layer.fillToken) changed.fillToken = token;
+    } else endsFillToken = true;
   }
 
-  const fill = reviseFill(next.fill, revise);
+  const fill = reviseFill(fillColor, revise);
 
-  if (fill !== next.fill) next = { ...next, fill };
+  if (fill !== layer.fill) changed.fill = fill;
 
-  if (next.fillStack !== undefined) {
-    const above = mapArray(next.fillStack.above, (row) => reviseFillPaint(row, revise));
-    const below = mapArray(next.fillStack.below, (row) => reviseFillPaint(row, revise));
+  if (layer.fillStack !== undefined) {
+    const above = mapArray(layer.fillStack.above, (row) => reviseFillPaint(row, revise));
+    const below = mapArray(layer.fillStack.below, (row) => reviseFillPaint(row, revise));
 
-    if (above !== next.fillStack.above || below !== next.fillStack.below)
-      next = { ...next, fillStack: { above, below } };
+    if (above !== layer.fillStack.above || below !== layer.fillStack.below)
+      changed.fillStack = { above, below };
   }
 
-  if (next.border !== undefined) {
-    const border = reviseBorder(next.border, revise);
+  if (layer.border !== undefined) {
+    const border = reviseBorder(layer.border, revise);
 
-    if (border !== next.border) next = { ...next, border };
+    if (border !== layer.border) changed.border = border;
   }
 
-  if (next.outline !== undefined) {
-    const outline = reviseItem(next.outline, revise);
+  if (layer.outline !== undefined) {
+    const outline = reviseItem(layer.outline, revise);
 
-    if (outline !== next.outline) next = { ...next, outline };
+    if (outline !== layer.outline) changed.outline = outline;
   }
 
-  if (next.textStroke !== undefined) {
-    const textStroke =
-      next.kind === "Text"
-        ? reviseItem(next.textStroke, revise)
-        : reviseItem(next.textStroke, (color) => ({ color, token: undefined }));
+  // Only text can follow a token with these.
+  const reviseText: ReviseColor =
+    layer.kind === "Text" ? revise : (color) => ({ color, token: undefined });
 
-    if (textStroke !== next.textStroke) next = { ...next, textStroke };
+  if (layer.textStroke !== undefined) {
+    const textStroke = reviseItem(layer.textStroke, reviseText);
+
+    if (textStroke !== layer.textStroke) changed.textStroke = textStroke;
   }
 
-  if (next.shadows !== undefined) {
-    const shadows = mapArray(next.shadows, (shadow) => reviseItem(shadow, revise));
+  if (layer.shadows !== undefined) {
+    const shadows = mapArray(layer.shadows, (shadow) => reviseItem(shadow, revise));
 
-    if (shadows !== next.shadows) next = { ...next, shadows };
+    if (shadows !== layer.shadows) changed.shadows = shadows;
   }
 
-  if (next.typography !== undefined) {
-    const typography =
-      next.kind === "Text"
-        ? reviseTypography(next.typography, revise)
-        : reviseTypography(next.typography, (color) => ({ color, token: undefined }));
+  if (layer.typography !== undefined) {
+    const typography = reviseTypography(layer.typography, reviseText);
 
-    if (typography !== next.typography) next = { ...next, typography };
+    if (typography !== layer.typography) changed.typography = typography;
   }
 
-  if (next.runs !== undefined) {
-    const runs =
-      next.kind === "Text"
-        ? mapArray(next.runs, (run) => reviseOptionalItem(run, revise))
-        : mapArray(next.runs, (run) =>
-            reviseOptionalItem(run, (color) => ({ color, token: undefined })),
-          );
+  if (layer.runs !== undefined) {
+    const runs = mapArray(layer.runs, (run) => reviseOptionalItem(run, reviseText));
 
-    if (runs !== next.runs) next = { ...next, runs };
+    if (runs !== layer.runs) changed.runs = runs;
   }
 
-  return next;
+  const nothing = Struct.keys(changed).length === 0;
+
+  if (!endsFillToken) return nothing ? layer : { ...layer, ...changed };
+  const { fillToken: _dropped, ...unlinked } = layer;
+
+  return nothing ? unlinked : { ...unlinked, ...changed };
 }
 
 function follower(tokens: ColorTokens, mode: ThemeModeId | null, lost?: ColorTokens): ReviseColor {
@@ -856,10 +857,14 @@ function releaser({ ends, lastColor }: LinkRelease): ReviseColor {
 }
 
 /** End some links of a layer, without touching the colors beside the other ones. */
-export function releaseColorLinks(layer: ColorLinkFields, release: LinkRelease): ColorLinkFields {
+export function releaseColorLinks<Target extends ColorLinkFields>(
+  layer: Target,
+  release: LinkRelease,
+): Target | Omit<Target, "fillToken"> {
   if (!hasColorLinks(layer)) return layer;
 
-  if (layer.group === true) return withoutShaderLinks(stripColorLinkFields(layer, false));
+  if (layer.group === true)
+    return mergeColorLinkFields(layer, withoutShaderLinks(stripColorLinkFields(layer, false)));
 
   return reviseColorLinkFields(layer, releaser(release));
 }

@@ -9,6 +9,7 @@ import {
   type ShownFills,
 } from "./collab-replica.ts";
 import { everyFill, firstFill, firstFillFields, paintOf } from "./collab-fills.ts";
+import { slotRecords } from "./collab-lost-links.ts";
 import {
   isShaderFill,
   type Fill,
@@ -427,25 +428,6 @@ function restoredShader(sent: ShaderFill, original: Fill | undefined): ShaderFil
   return carryShaderLinks(original, { ...sent, params, speed });
 }
 
-/** The layer that an override of this instance belongs to. */
-function slotRecord(room: Replica, instance: LayerId, slot: LayerId): LayerRecord | undefined {
-  const inside = Object.values(room.layers).find((record) => {
-    if (!record.alive || record.fields.sourceNodeId !== slot) return false;
-    let above = record.parent;
-
-    for (const seen = new Set<LayerId>(); above !== null && !seen.has(above);) {
-      if (above === instance) return true;
-      seen.add(above);
-      above = room.layers[above]?.parent ?? null;
-    }
-
-    return false;
-  });
-
-  // The instance's own override is stored under the ID of its main component.
-  return inside ?? room.layers[instance];
-}
-
 function originalFill(
   room: Replica,
   sent: ShaderFill,
@@ -476,7 +458,7 @@ function originalFill(
 
   const stored =
     record.fields.overrides?.[target.slot]?.fill ??
-    slotRecord(room, target.id, target.slot)?.fields;
+    slotRecords(room.layers)(target.id, target.slot)?.fields;
 
   return stored === undefined ? undefined : fillAt(stored, place);
 }

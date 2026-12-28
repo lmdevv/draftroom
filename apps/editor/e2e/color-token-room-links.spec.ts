@@ -63,6 +63,21 @@ const plain: Layer = {
   ...link,
 };
 
+/** Without its main fill, the linked one below shows. */
+const crate: Layer = {
+  ...newLayer(LayerId.make("crate"), "Rectangle", { ...box, y: 400 }),
+  name: "Crate",
+  fill: "#16a34a",
+  fillStack: { above: [], below: [{ ...link, fillEnabled: true, fillOpacity: 1 }] },
+};
+
+const panel: Layer = {
+  ...newLayer(LayerId.make("panel"), "Frame", { ...box, x: 240, y: 400 }),
+  name: "Panel",
+  fill: "#ffffff",
+  border: { width: 2, color: "#2563eb", colorToken: brand },
+};
+
 const { componentId: _main, ...instance } = copy;
 
 /** This one has the theme mode of its main component, so it stores no color of its own. */
@@ -154,6 +169,39 @@ async function openRoom(browser: Browser, layers: readonly Layer[], guests: read
   });
 
   return Promise.all(pages);
+}
+
+/** Lets a test keep what one person sends for a while, as a slow connection does. */
+async function slowConnection(page: Page) {
+  const waiting: (() => void)[] = [];
+  let isHeld = false;
+
+  await page.routeWebSocket(/\/ws\?/, (socket) => {
+    const room = socket.connectToServer();
+
+    socket.onMessage((message) => {
+      if (isHeld) waiting.push(() => room.send(message));
+      else room.send(message);
+    });
+  });
+  await page.reload();
+  await expect(page.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+
+  return {
+    hold: () => {
+      isHeld = true;
+    },
+    release: () => {
+      isHeld = false;
+
+      for (const send of waiting.splice(0)) send();
+    },
+  };
+}
+
+async function enter(page: Page, name: string, value: string) {
+  await field(page, name).fill(value);
+  await field(page, name).press("Enter");
 }
 
 /** Change the token on purpose while a layer that follows it is selected. */
@@ -270,6 +318,79 @@ test("a fill takes a new color after its token was deleted, and keeps it in anot
   await showTab(bob, "Theme");
   await expect(field(bob, "Document mode")).toHaveValue(night);
   await expectFills(pages, { Plain: green });
+});
+
+test("a removed main fill returns without undoing what someone else did to the other one", async ({
+  browser,
+}) => {
+  const pages = await openRoom(browser, [crate, plain], [{ name: "Ann" }, { name: "Bob" }]);
+  const [ann, bob] = pages;
+
+  if (ann === undefined || bob === undefined) throw new Error("Two people are needed");
+  const connection = await slowConnection(ann);
+  await selectLayer(ann, "Crate");
+  await button(ann, "Remove fill 1").click();
+  await expectFills(pages, { Crate: "rgb(37, 99, 235)" });
+
+  // Bob fades the fill that is left while the undo is still on its way.
+  connection.hold();
+  await button(ann, "Undo").click();
+  await expect(ann.locator(".fill-row")).toHaveCount(2);
+  await selectLayer(bob, "Crate");
+  await enter(bob, "Fill opacity", "50");
+  await expectFills([bob], { Crate: "rgba(37, 99, 235, 0.5)" });
+  connection.release();
+
+  await Promise.all(
+    pages.map(async (page) => {
+      await expect(page.locator(".fill-row .fill-label")).toHaveText(["#16A34A", "#2563EB"]);
+      await expect(page.locator(".fill-row small")).toHaveText(["100%", "50%"]);
+    }),
+  );
+  await bob.screenshot({ path: "test-results/token-room-main-fill.png" });
+  await mirrorE2eShot("test-results/token-room-main-fill.png", "token-room-main-fill.png");
+});
+
+test("undo of a deleted token brings back only the links, and redo keeps the colors shown", async ({
+  browser,
+}) => {
+  const pages = await openRoom(browser, [plain, panel], [{ name: "Ann" }, { name: "Bob" }]);
+  const [ann, bob] = pages;
+
+  if (ann === undefined || bob === undefined) throw new Error("Two people are needed");
+
+  const borders = (color: string) =>
+    Promise.all(
+      pages.map(async (page) => {
+        await expect(canvasLayer(page, "Panel")).toHaveCSS("border-top-color", color);
+        await expect(canvasLayer(page, "Panel")).toHaveCSS("border-top-width", "7px");
+      }),
+    );
+
+  const connection = await slowConnection(ann);
+  await deleteToken(ann, "Plain");
+  await selectLayer(bob, "Panel");
+  await expect(button(bob, "Border token")).not.toHaveAttribute("data-token-id");
+
+  // Bob changes the border while the undo is still on its way.
+  connection.hold();
+  await button(ann, "Undo").click();
+  await enter(bob, "Border width", "7");
+  connection.release();
+  await expect(button(bob, "Border token")).toHaveAttribute("data-token-id", brand);
+  await borders("rgb(37, 99, 235)");
+
+  await recolorTo(bob, "Plain", "#e11d48");
+  await expectFills(pages, { Plain: red });
+  await borders(red);
+  await selectLayer(bob, "Panel");
+  await bob.screenshot({ path: "test-results/token-room-undo.png" });
+  await mirrorE2eShot("test-results/token-room-undo.png", "token-room-undo.png");
+
+  await button(ann, "Redo").click();
+  await expect(button(bob, "Border token")).not.toHaveAttribute("data-token-id");
+  await expectFills(pages, { Plain: red });
+  await borders(red);
 });
 
 for (const version of [6, 5, 3])

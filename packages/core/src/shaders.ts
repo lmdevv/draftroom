@@ -1286,6 +1286,16 @@ export function shaderColorSlotValue(fill: ModernShaderFill, slot: string): stri
   return Predicate.isString(raw) ? raw : undefined;
 }
 
+/** Every color slot that a shader has a value for, in a fixed order. */
+export function shaderColorSlots(fill: ModernShaderFill): readonly string[] {
+  const params = registryByKind.get(fill.kind)?.params ?? [];
+
+  return [
+    ...(fill.colors ?? []).map((_color, index) => "colors." + String(index)),
+    ...params.flatMap(({ type, key }) => (type === "color" ? [key] : [])),
+  ].filter((slot) => shaderColorSlotValue(fill, slot) !== undefined);
+}
+
 /** Write a 6-digit sRGB hex into a shader color slot while preserving any 2-digit alpha suffix. */
 export function setShaderColorSlot(
   fill: ModernShaderFill,

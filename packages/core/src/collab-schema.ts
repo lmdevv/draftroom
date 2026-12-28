@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Color } from "./color.ts";
 import {
   ColorToken,
   ColorTokenId,
@@ -711,6 +712,8 @@ export const FillOp = Schema.Union([
     ...fillTarget,
     /** The paint to bring back when the room no longer keeps it. */
     copy: Schema.optionalKey(RemovedFill),
+    /** The paint had the place of the layer's own fill, and takes it back from a linked one. */
+    leads: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ op: Schema.Literal("layer.fill.order"), ...fillTarget, value: OrderKey }),
   Schema.Struct({ op: Schema.Literal("layer.fill.set"), ...fillTarget, write: FillWrite }),
@@ -827,6 +830,8 @@ export const PatchOp = Schema.Union([
     op: Schema.Literal("colorToken.alive"),
     id: ColorTokenId,
     value: Schema.Boolean,
+    /** An undo of the deletion: every place that still has the color of the token follows it again. */
+    links: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     op: Schema.Literal("colorToken.name"),
@@ -1030,12 +1035,14 @@ const pageRecordSchema = Schema.Struct({
   icon: Schema.optionalKey(PageIcon),
   fill: Schema.optionalKey(PageFill),
   order: OrderKey,
+  /** Links of the background that ended with their token, and the color each one left behind. */
+  ended: Schema.optionalKey(Schema.Array(Schema.Struct({ token: ColorTokenId, color: Color }))),
 });
 
 type PageSchemaProof = RequireAllTrue<{
   readonly pageFieldsMatchModel: ExactEqual<
     Exclude<keyof DesignFile["pages"][number], "layers">,
-    Exclude<keyof typeof pageRecordSchema.Type, "alive" | "order">
+    Exclude<keyof typeof pageRecordSchema.Type, "alive" | "order" | "ended">
   >;
 }>;
 
@@ -1112,6 +1119,53 @@ export type ThemeTokenRecord = typeof ThemeTokenRecord.Type;
 
 const fillPlace = { id: FillId, order: OrderKey };
 
+/** The values of a layer that can hold color token links. */
+export const linkedValues = [
+  "fill",
+  "border",
+  "outline",
+  "textStroke",
+  "shadows",
+  "typography",
+  "runs",
+] as const;
+
+export type LinkedValue = (typeof linkedValues)[number];
+
+/** Links to one deleted color token that a value of a layer had, for an undo of the deletion. */
+export const EndedLink = Schema.Struct({
+  token: ColorTokenId,
+  at: Schema.Literals(linkedValues),
+  /** The fill it was on. Only for the layer's own fills. */
+  fill: Schema.optionalKey(FillId),
+  /** The part of an instance whose override it was in. */
+  slot: Schema.optionalKey(LayerId),
+  /** The color it left behind. A place with another color was changed since. */
+  color: Color,
+  /** Names of the places, as in `color-places.ts`. */
+  places: Schema.Array(Schema.String),
+  /** Indexes of the places that had the same color, but no link. */
+  unlinked: Schema.optionalKey(Schema.Array(Schema.Int)),
+});
+
+export type EndedLink = typeof EndedLink.Type;
+
+/**
+ * Overrides that a room added or dropped when a color token went. Without its token, an instance
+ * can need an override to keep its color, or look like its main component without one.
+ */
+export const KeptOverride = Schema.Struct({
+  /** An undo takes effect once all of them are back. */
+  tokens: Schema.Array(ColorTokenId),
+  slot: LayerId,
+  /** The overrides with their links. */
+  sets: Schema.Array(LayerOverrideFieldSet),
+  /** The room dropped them. Otherwise it added them. */
+  dropped: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export type KeptOverride = typeof KeptOverride.Type;
+
 export const LayerRecord = Schema.Struct({
   id: LayerId,
   alive: Schema.Boolean,
@@ -1131,6 +1185,9 @@ export const LayerRecord = Schema.Struct({
       list: Schema.optionalKey(FillListId),
     }),
   ),
+  /** Links that ended with their color token. An undo of the deletion gives them back. */
+  ended: Schema.optionalKey(Schema.Array(EndedLink)),
+  kept: Schema.optionalKey(Schema.Array(KeptOverride)),
 });
 
 export type LayerRecord = typeof LayerRecord.Type;
