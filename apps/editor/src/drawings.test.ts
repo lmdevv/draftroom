@@ -222,6 +222,30 @@ describe("exportBounds", () => {
     const dropBounds = exportBounds(dropped, indexScene(sheetOf(dropped, line)));
     expect(dropBounds.x).toBeLessThanOrEqual(76);
     expect(dropBounds.y).toBeLessThanOrEqual(28);
+
+    // Ordinary artboard frames keep their exact box size (shadows do not bloat PDF page bounds).
+    const artboard: Layer = {
+      ...newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 320, height: 200 }),
+      shadows: [
+        {
+          inset: false,
+          visible: true,
+          x: 0,
+          y: 8,
+          blur: 16,
+          spread: 0,
+          color: "#000000",
+          opacity: 0.4,
+        },
+      ],
+    };
+
+    expect(exportBounds(artboard, indexScene(sheetOf(artboard)))).toEqual({
+      x: 0,
+      y: 0,
+      width: 320,
+      height: 200,
+    });
   });
 });
 

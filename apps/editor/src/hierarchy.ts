@@ -295,58 +295,40 @@ export function exportBounds(node: Layer, scene?: Scene): Box {
 
   if (node.path) {
     const pad = Math.max((visibleStroke(node.border)?.width ?? 0) / 2, extra);
+    const box = enclosingBox([node]);
 
-    const painted = expandForShadows(node, {
-      left: -pad,
-      top: -pad,
-      right: node.width + pad,
-      bottom: node.height + pad,
-    });
-
-    const left = Math.max(0, -painted.left);
-    const top = Math.max(0, -painted.top);
-    const right = Math.max(0, painted.right - node.width);
-    const bottom = Math.max(0, painted.bottom - node.height);
-
-    if (left === pad && top === pad && right === pad && bottom === pad) {
-      const box = enclosingBox([node]);
-
-      return {
-        x: box.x - pad,
-        y: box.y - pad,
-        width: box.width + 2 * pad,
-        height: box.height + 2 * pad,
-      };
-    }
-
-    const shift = applyMatrix(layerMatrix(node), {
-      x: (right - left) / 2,
-      y: (bottom - top) / 2,
-    });
-
-    const width = node.width + left + right;
-    const height = node.height + top + bottom;
-
-    return enclosingBox([
-      {
-        x: node.x + (node.width - width) / 2 + shift.x,
-        y: node.y + (node.height - height) / 2 + shift.y,
-        width,
-        height,
-        rotation: node.rotation,
-      },
-    ]);
+    return {
+      x: box.x - pad,
+      y: box.y - pad,
+      width: box.width + 2 * pad,
+      height: box.height + 2 * pad,
+    };
   }
 
   const border = borderOutsets(node.border);
   const strokes = drawingOutsets(node, scene);
+  const baseLeft = Math.max(border.left, strokes.left, extra);
+  const baseTop = Math.max(border.top, strokes.top, extra);
+  const baseRight = Math.max(border.right, strokes.right, extra);
+  const baseBottom = Math.max(border.bottom, strokes.bottom, extra);
 
-  const painted = expandForShadows(node, {
-    left: -Math.max(border.left, strokes.left, extra),
-    top: -Math.max(border.top, strokes.top, extra),
-    right: node.width + Math.max(border.right, strokes.right, extra),
-    bottom: node.height + Math.max(border.bottom, strokes.bottom, extra),
-  });
+  const includeShadows =
+    node.group === true &&
+    (scene === undefined || scene.svgGroups.has(node.id) || isDrawing(node, scene.byId));
+
+  const painted = includeShadows
+    ? expandForShadows(node, {
+        left: -baseLeft,
+        top: -baseTop,
+        right: node.width + baseRight,
+        bottom: node.height + baseBottom,
+      })
+    : {
+        left: -baseLeft,
+        top: -baseTop,
+        right: node.width + baseRight,
+        bottom: node.height + baseBottom,
+      };
 
   const top = Math.max(0, -painted.top);
   const right = Math.max(0, painted.right - node.width);
