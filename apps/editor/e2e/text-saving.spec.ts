@@ -182,6 +182,33 @@ test("a rename in another tab stays when typing is taken back and a step is redo
   await expect(name).toHaveValue("Renamed elsewhere");
 });
 
+test("closing a text right after typing past the edge leaves the canvas in place", async ({
+  page,
+}) => {
+  await openLayers(page, [
+    card,
+    {
+      ...note,
+      widthSizing: { mode: "hug", min: null, max: null },
+      heightSizing: { mode: "hug", min: null, max: null },
+      typography: { ...typographyOf(note), align: "left" },
+    },
+  ]);
+  const place = async () => (await page.locator('[data-id="card"]').boundingBox())?.x;
+  const before = await place();
+  await openNote(page);
+
+  // The browser reveals the caret at once, and tells the page later. Here the editor closes first.
+  await page.evaluate(() => {
+    window.addEventListener("scroll", (event) => event.stopImmediatePropagation(), true);
+  });
+  await page.keyboard.type(" over the quiet water and far beyond the edge of the canvas");
+  await expect.poll(place).not.toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).toHaveCount(0);
+  expect(await place()).toBe(before);
+});
+
 test("the text of a centered layer grows around its middle over several saves", async ({
   page,
 }) => {
@@ -241,12 +268,15 @@ test("outlines come back while the Selection colors picker stays open", async ({
   const hex = valueField(page);
   await expect(hex).toBeVisible();
   await expect(outlines).not.toHaveCount(0);
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
 
   await inTurn(["#ef4444", "#22c55e"], async (color) => {
     await hex.fill(color);
     await hex.press("Enter");
     await expect(outlines).toHaveCount(0);
     await expect(picker(page)).toBeVisible();
+    await page.clock.runFor(700);
     await expect(outlines).not.toHaveCount(0);
   });
   await page.screenshot({ path: info.outputPath("outlines-with-open-picker.png") });

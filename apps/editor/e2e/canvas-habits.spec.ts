@@ -14,6 +14,12 @@ async function openSheet(page: Page, sheet: Sheet, fileName = "canvas-habits.jso
   });
 }
 
+/** Stop the page's timers, so that a slow machine does not miss what shows only for a moment. */
+async function stopClock(page: Page) {
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+}
+
 async function selectRange(field: Locator, start: number, end: number) {
   await field.evaluate(
     (element, offsets) => {
@@ -207,6 +213,8 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await expect(handles).not.toHaveCount(0);
     await expect(sizeLabel).toBeVisible();
 
+    await stopClock(page);
+
     // Nudging hides outlines, handles, and the size label immediately.
     await page.keyboard.press("ArrowRight");
     await expect(outlines).toHaveCount(0);
@@ -215,6 +223,7 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await page.screenshot({ path: info.outputPath("chrome-hidden-nudge.png") });
 
     // They return automatically shortly after the last arrow key.
+    await page.clock.runFor(700);
     await expect(outlines).toHaveCount(1);
     await expect(handles).not.toHaveCount(0);
     await expect(sizeLabel).toBeVisible();
@@ -237,6 +246,7 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await page.keyboard.press("Control+Shift+z");
     await expect(outlines).toHaveCount(0);
     await expect(sizeLabel).toHaveCount(0);
+    await page.clock.runFor(700);
     await expect(outlines).toHaveCount(1);
     await expect(sizeLabel).toBeVisible();
   });
@@ -264,6 +274,7 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     // Opening the picker changes nothing, so the outlines stay until the color changes.
     await expect(outlines).toHaveCount(1);
     const value = page.getByRole("dialog").getByLabel("Color value", { exact: true });
+    await stopClock(page);
     await value.fill("#0ea5e9");
     await value.press("Enter");
     await expect(outlines).toHaveCount(0);
@@ -272,6 +283,7 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await page.screenshot({ path: info.outputPath("chrome-hidden-selection-colors.png") });
 
     // The outlines come back while the picker is still open.
+    await page.clock.runFor(700);
     await expect(outlines).toHaveCount(1);
     await expect(value).toBeVisible();
     await page.keyboard.press("Escape");
@@ -284,6 +296,7 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await hexField.press("Enter");
     await expect(outlines).toHaveCount(0);
     await expect(sizeLabel).toHaveCount(0);
+    await page.clock.runFor(700);
     await expect(outlines).toHaveCount(1);
     await expect(sizeLabel).toBeVisible();
   });

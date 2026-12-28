@@ -500,9 +500,12 @@ export function InlineText({
     const update = () => syncRange(field);
 
     // The browser scrolls clipped frames to reveal the caret, which would move their artwork.
+    const putBack = (element: HTMLElement) => {
+      if (!isScrollable(element)) element.scrollTo(0, 0);
+    };
+
     const keepPlace = ({ target }: Event) => {
-      if (target instanceof HTMLElement && target.contains(field) && !isScrollable(target))
-        target.scrollTo(0, 0);
+      if (target instanceof HTMLElement && target.contains(field)) putBack(target);
     };
 
     const native = (event: InputEvent) => stepFromMenu(event);
@@ -517,6 +520,10 @@ export function InlineText({
       field.removeEventListener("selectionchange", update);
       field.removeEventListener("beforeinput", native);
       document.removeEventListener("scroll", keepPlace, true);
+
+      // The event of the last scroll may come only after the field is gone.
+      for (let parent = field.parentElement; parent !== null; parent = parent.parentElement)
+        if (parent.scrollLeft !== 0 || parent.scrollTop !== 0) putBack(parent);
     };
   }, []);
 
