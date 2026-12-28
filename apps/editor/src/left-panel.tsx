@@ -7,6 +7,7 @@ import { ComponentLibrary } from "./component-library.tsx";
 import { describeCommand, shortcutLabel } from "./commands.ts";
 import { isMac } from "./editor-menus.tsx";
 import type { Scene } from "./geometry.ts";
+import { ResizeSeparator } from "./resize-separator.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { ThemeTokensSection } from "./theme-panel.tsx";
 import { ActiveMode } from "./token-controls.tsx";
@@ -19,6 +20,15 @@ const tabs = [
 
 export type LeftTab = (typeof tabs)[number]["id"];
 
+export type SidebarResizeProps = {
+  readonly width: number;
+  readonly min: number;
+  readonly max: number;
+  readonly onPreview: (width: number | null) => void;
+  readonly onCommit: (width: number) => void;
+  readonly onReset: () => void;
+};
+
 /**
  * Switch the left panel between the layers, the components and the theme. Visited tabs stay in place
  * behind the open one, which keeps their scroll position and half-finished forms.
@@ -29,12 +39,14 @@ export function LeftPanel({
   design,
   components,
   theme,
+  resize,
 }: {
   readonly tab: LeftTab;
   readonly choose: (tab: LeftTab) => void;
   readonly design: ReactNode;
   readonly components: ReactNode;
   readonly theme: ReactNode;
+  readonly resize?: SidebarResizeProps;
 }) {
   const [visited, setVisited] = useState<ReadonlySet<LeftTab>>(new Set(["design"]));
 
@@ -103,6 +115,21 @@ export function LeftPanel({
           </div>
         ))}
       </div>
+      {resize === undefined ? null : (
+        <ResizeSeparator
+          orientation="vertical"
+          label="Resize left sidebar"
+          controls={"left-panel-" + tab}
+          className="left-resize-handle"
+          title="Drag to resize sidebar. Double-click to reset."
+          value={resize.width}
+          min={resize.min}
+          max={resize.max}
+          onPreview={resize.onPreview}
+          onCommit={resize.onCommit}
+          onReset={resize.onReset}
+        />
+      )}
     </aside>
   );
 }

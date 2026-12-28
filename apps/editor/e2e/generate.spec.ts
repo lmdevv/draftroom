@@ -56,6 +56,7 @@ test("preview, cancel and replace a PNG without changing the layer bounds", asyn
   await button(page, "Insert artwork").click();
   const layer = roots(page);
   await expect(layer).toHaveCount(1);
+  await expect(button(page, "Coral waves at sunset")).toBeVisible();
   const bounds = await layer.boundingBox();
   const id = await layer.getAttribute("data-id");
   const before = await background(layer);
@@ -135,7 +136,7 @@ test("GIF preview plays, persists and reopens from HTML with exact original byte
   await button(page, "Redo").click();
   await page.reload();
   expect(await background(roots(page))).toContain(output.src);
-  await button(page, "Animated GIF").click();
+  await button(page, "Violet orbit").click();
   const download = page.waitForEvent("download");
   await button(page, "Export HTML").click();
   const path = info.outputPath("orbit.html");

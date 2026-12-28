@@ -120,6 +120,30 @@
 .art-settings .art-row {
   justify-content: space-between;
 }
+.art-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.art-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--art-tint);
+}
+.art-job-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--art-sub);
+}
 @media (max-width: 490px) {
   .art-bar {
     bottom: 62px;

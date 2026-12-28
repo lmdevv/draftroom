@@ -507,6 +507,9 @@ export const Layers = memo(function Layers({
     scroller.addEventListener("scroll", onScroll, { passive: true });
     const observer = new ResizeObserver(syncWindow);
     observer.observe(scroller);
+    const pagesSection = scroller.querySelector(".pages-section");
+
+    if (pagesSection !== null) observer.observe(pagesSection);
 
     return () => {
       scroller.removeEventListener("scroll", onScroll);
@@ -1762,7 +1765,14 @@ export function Inspector({
                   <div>
                     <dt>Size</dt>
                     <dd>
-                      {Math.round(inspected.width)} × {Math.round(inspected.height)}
+                      {inspected.widthSizing !== undefined ||
+                      inspected.heightSizing !== undefined ? (
+                        <RenderedSize key={inspected.id} layer={inspected} stage={stage} />
+                      ) : (
+                        <>
+                          {Math.round(inspected.width)} × {Math.round(inspected.height)}
+                        </>
+                      )}
                     </dd>
                   </div>
                   {inspected.rotation !== 0 ? (

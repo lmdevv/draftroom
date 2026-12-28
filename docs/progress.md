@@ -850,6 +850,18 @@ Known gaps: with several tabs, a reload can open the file that another tab opene
 
 Tests: [long lists](../apps/editor/e2e/layer-list-large.spec.ts), [two people](../apps/editor/e2e/layer-list-room.spec.ts), [icons and address](../apps/editor/e2e/layer-list-and-address.spec.ts) and [reloads](../apps/editor/e2e/address-reload.spec.ts).
 
+## Panels, dashboard, menus and combined PDF
+
+The left panel and the page list can be resized with the pointer or the arrow keys, and a double click restores the default. The sizes stay in the browser, outside the document and undo.
+
+The dashboard has a **Recents** view, and folders have a menu and accept dropped files and folders. New files get a random two-word name. **Copy theme** and **Paste theme** are also in the canvas, page and main menus. In the desktop app, Ctrl/Command+L copies a link to the open file or shared room without its credentials.
+
+Several selected frames export as one PDF in canvas order or as separate files. Several artwork requests can run at once, each can be canceled, and a double click pays only once. Removing the picture of a shader leaves it empty. It stores a transparent pixel, so older apps read these files too.
+
+Known gaps: Command+L was not tried on a Mac, and a comparison with Paper is pending.
+
+Tests: [panel sizes](../apps/editor/e2e/panel-resize.spec.ts), [the dashboard](../apps/editor/e2e/dashboard-recents-folders.spec.ts), [themes](../apps/editor/e2e/theme-copy.spec.ts), [links](../apps/editor/e2e/desktop-copy-link.spec.ts), [combined PDF](../apps/editor/e2e/combined-pdf.spec.ts), [artwork](../apps/editor/e2e/live-artwork.spec.ts), [shaders](../apps/editor/e2e/shader-panels.spec.ts) and [sizes](../apps/editor/e2e/selection-size.spec.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

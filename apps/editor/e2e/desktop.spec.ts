@@ -362,7 +362,7 @@ test("Electron desktop opens, saves, watches conflicts, loads local fonts and se
 
     // New document, then reopen from recents.
     await menu.selectOption("New");
-    await expect(name).toHaveValue("Untitled");
+    await expect(name).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
     await menu.selectOption(copy);
     await expect(name).toHaveValue("Revised");
 
@@ -396,7 +396,7 @@ test("Electron desktop opens, saves, watches conflicts, loads local fonts and se
 
     await queueConfirm(electronApp, true);
     await menu.selectOption("New");
-    await expect(name).toHaveValue("Untitled");
+    await expect(name).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
 
     expect(errors).toEqual([]);
   } finally {
@@ -3019,7 +3019,7 @@ test("Saving another dashboard file never replaces the disk file of the first on
     await expect(status).toHaveText("Unsaved changes");
     await page.keyboard.press("Control+Shift+d");
     await button(page, "New file").click();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
     await queueSave(electronApp, null);
     await page.keyboard.press("Control+s");
     await expect(status).toHaveText("Unsaved changes");
@@ -3083,7 +3083,8 @@ test("Each dashboard file keeps its disk changes, comments and unsaved work in i
     // Coming back to a file brings its own unsaved comments, not those of the other tab.
     await page.keyboard.press("Control+Shift+d");
     await button(page, "New file").click();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    const blankName = await page.getByLabel("Document name").inputValue();
+    expect(blankName).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
     await openFromDashboard(page, "Mill");
     await expect(status).toHaveText("Unsaved changes");
     await page.keyboard.press("Control+s");
@@ -3092,7 +3093,7 @@ test("Each dashboard file keeps its disk changes, comments and unsaved work in i
     expect(saved.comments.map((thread) => thread.messages[0].body)).toEqual(["Check the mill"]);
 
     // A change on disk while another file was open is still a conflict.
-    await openFromDashboard(page, "Untitled");
+    await openFromDashboard(page, blankName);
     await writeFile(mill, makeDoc("Outside"));
     await openFromDashboard(page, "Mill");
     await expect(button(page, "Keep mine")).toBeVisible();
@@ -3197,14 +3198,14 @@ test("Every file of a tab survives a reload, a page crash and an app crash", asy
     await postComment(page, "Check the mill");
     await page.keyboard.press("Control+Shift+d");
     await button(page, "New file").click();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
     await renameDocument(page, "Dock");
     await queueSave(electronApp, dock);
     await page.keyboard.press("Control+s");
     await expect(page.locator("header .status")).toHaveText("Saved");
     await page.keyboard.press("Control+Shift+d");
     await button(page, "New file").click();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
     await renameDocument(page, "Sketch");
     await expectTabFiles(page, profile);
 
@@ -3310,7 +3311,7 @@ test("The other files of a tab stay protected when it joins, reloads in and leav
     await postComment(page, "Check the mill");
     await page.keyboard.press("Control+Shift+d");
     await button(page, "New file").click();
-    await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+    await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
     await renameDocument(page, "Shared");
 
     // Approving the server reloads the tab, and the upload then moves it into the room.

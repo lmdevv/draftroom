@@ -108,7 +108,7 @@ test("a selected artboard stays on the cover through reload, new file and reopen
   );
   expect((await saved(page))[0]).toBe(harbor);
   await button(page, "New file").click();
-  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+  await expect(page.getByLabel("Document name")).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
   await page.reload();
   await openFiles(page);
   await expect(cover).toHaveValue("Pier");
@@ -203,10 +203,12 @@ test("undo and redo across New preserve both file identities, even after a stale
   await other.goto("/");
   await expect(button(other, "Bay")).toBeVisible();
   await button(page, "New document").click();
+  const createdName = await page.getByLabel("Document name").inputValue();
+  expect(createdName).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
   await button(page, "Undo").click();
   await expect(button(page, "Bay")).toBeVisible();
   await button(page, "Redo").click();
-  await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
+  await expect(page.getByLabel("Document name")).toHaveValue(createdName);
   const before = await saved(page);
   await addPage(other);
   await expect(other.locator("output.status")).toContainText("Files changed in another tab");

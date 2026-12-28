@@ -81,6 +81,13 @@ const pdfQualities: readonly Choice<PdfQualityValue>[] = [
   { value: "low", label: pdfQualityPresets.low.label },
 ];
 
+type PdfOutputMode = "combined" | "separate";
+
+const pdfOutputs: readonly Choice<PdfOutputMode>[] = [
+  { value: "combined", label: "Combined PDF" },
+  { value: "separate", label: "Separate PDFs" },
+];
+
 const pdfQualityByValue = new Map<string, PdfQualityValue>(
   pdfQualities.map((option) => [option.value, option.value]),
 );
@@ -155,6 +162,8 @@ export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
   readonly onExportSaved: () => Promise<boolean>;
   /** Files that this writes. Layers selected inside another selected layer count too. */
   readonly savedFiles: number;
+  /** Number of selected artboards, hidden ones too. One PDF can combine several. */
+  readonly selectedArtboards: number;
   readonly onExportVideo: VideoExportHandler;
   /** Settings of the selected layer's last download. */
   readonly saved: SavedExport | undefined;
@@ -483,6 +492,7 @@ export function ExportControls({
   onExport,
   onExportSaved,
   savedFiles,
+  selectedArtboards,
   onExportVideo,
   saved,
   save,
@@ -490,8 +500,10 @@ export function ExportControls({
   answer,
   readOnly = false,
 }: ExportControlsProps & Selection) {
-  const { format, scale, pdfQuality, liveShaders } = settings;
+  const { format, scale, pdfQuality, pdfCombine, liveShaders } = settings;
   const multiple = layers.length > 1;
+  const canCombine = selectedArtboards > 1;
+  const combinedPdf = format === "pdf" && canCombine && pdfCombine;
   const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
   const [pending, setPending] = useState(false);
   const [videoStart, setVideoStart] = useState<{ readonly settings: SavedVideo | undefined }>();
@@ -653,7 +665,7 @@ export function ExportControls({
     : image
       ? { format, scale }
       : format === "pdf"
-        ? { format, quality: pdfQuality }
+        ? { format, quality: pdfQuality, ...(combinedPdf && { combine: true }) }
         : reactFormat
           ? { format, liveShaders }
           : { format };
@@ -694,6 +706,14 @@ export function ExportControls({
       ) : null}
       {format === "pdf" ? (
         <>
+          {canCombine ? (
+            <SelectField<PdfOutputMode>
+              label="PDF files"
+              value={pdfCombine ? "combined" : "separate"}
+              options={pdfOutputs}
+              onChange={(next) => setSettings({ pdfCombine: next === "combined" })}
+            />
+          ) : null}
           <SelectField
             label="PDF quality"
             value={pdfQuality}
@@ -730,9 +750,11 @@ export function ExportControls({
           }}
         >
           <Download aria-hidden="true" />
-          {multiple
-            ? "Export " + String(layers.length) + " elements"
-            : "Download " + (fileType === "webp" ? "WebP" : fileType.toUpperCase())}
+          {combinedPdf
+            ? "Download combined PDF"
+            : multiple
+              ? "Export " + String(layers.length) + " elements"
+              : "Download " + (fileType === "webp" ? "WebP" : fileType.toUpperCase())}
         </button>
       ) : null}
       {!hasSavedRows && saved !== undefined && exportShortcutText !== undefined ? (
