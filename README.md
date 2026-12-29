@@ -1,5 +1,8 @@
 # Draftroom
 
+> [!WARNING]
+> **Deprecated:** This repository is no longer actively maintained and has been archived. For a free, MIT-licensed, local-first design tool with MCP/agent support, see [Bleed](https://bleed.build/).
+
 Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. Version one focuses on individual design work, including reusable styles and themes. Team workspaces and collaboration are planned for later.
 
 ## Run locally
