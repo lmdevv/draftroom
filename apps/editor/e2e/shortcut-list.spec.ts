@@ -139,7 +139,7 @@ const preparations: Partial<Record<ListedShortcut["id"], (page: Page) => Promise
     await page.keyboard.press("Control+z");
   },
   ungroup: async (page) => {
-    await button(page, "Two").click({ modifiers: ["Shift"] });
+    await button(page, "Two").click({ modifiers: ["ControlOrMeta"] });
     await page.keyboard.press("Control+g");
   },
   "detach-instance": async (page) => {
@@ -213,7 +213,7 @@ test.describe("every listed shortcut reaches its handler", () => {
 
         await others.reduce(async (before, name) => {
           await before;
-          await button(page, name).click({ modifiers: ["Shift"] });
+          await button(page, name).click({ modifiers: ["ControlOrMeta"] });
         }, Promise.resolve());
 
         await preparations[item.id]?.(page);

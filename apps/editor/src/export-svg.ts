@@ -1,7 +1,10 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
+  cropStops,
+  flattenGradientStops,
   hasVisibleFilters,
   isShaderFill,
+  isSizedRadial,
   layerSvgTransform,
   visibleOutline,
   visibleStroke,
@@ -45,28 +48,52 @@ function paint(defs: Element, layer: Layer) {
   if (Predicate.isString(fill)) return fill;
 
   if (fill.kind === "image" || fill.kind === "conic" || isShaderFill(fill)) return undefined;
-  const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
+  let gradient: Element;
+  let stops = flattenGradientStops(fill.stops, fill.mix);
+  // SVG has no stops past 100%, so a radial gradient that uses them gets a larger circle.
+  const reach = fill.kind === "radial" ? Math.max(1, (stops.at(-1)?.position ?? 100) / 100) : 1;
 
-  const dx = Math.abs(end.x - start.x),
-    dy = Math.abs(end.y - start.y);
+  if (reach > 1) stops = stops.map((stop) => ({ ...stop, position: stop.position / reach }));
 
-  const radius = Math.hypot(dx, dy);
-  const rx = fill.kind === "radial" && fill.contour === "ellipse" ? dx * Math.SQRT2 : radius;
-  const ry = fill.kind === "radial" && fill.contour === "ellipse" ? dy * Math.SQRT2 : radius;
+  if (fill.kind === "linear") {
+    const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
+    gradient = element("linearGradient", { x1: start.x, y1: start.y, x2: end.x, y2: end.y });
+  } else if (isSizedRadial(fill)) {
+    const cx = (fill.x / 100) * layer.width;
+    const cy = (fill.y / 100) * layer.height;
+    const rx = (fill.radius.x / 100) * layer.width * reach;
+    const ry = (fill.radius.y / 100) * layer.height * reach;
 
-  const gradient =
-    fill.kind === "linear"
-      ? element("linearGradient", { x1: start.x, y1: start.y, x2: end.x, y2: end.y })
-      : element("radialGradient", {
-          cx: 0,
-          cy: 0,
-          r: 1,
-          gradientTransform: "matrix(" + [rx, 0, 0, ry, start.x, start.y].join(" ") + ")",
-        });
+    gradient =
+      rx <= 0 || ry <= 0
+        ? element("radialGradient", { cx, cy, r: 0 })
+        : element("radialGradient", {
+            cx: 0,
+            cy: 0,
+            r: 1,
+            gradientTransform: "matrix(" + [rx, 0, 0, ry, cx, cy].join(" ") + ")",
+          });
+  } else {
+    const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
+
+    const dx = Math.abs(end.x - start.x),
+      dy = Math.abs(end.y - start.y);
+
+    const radius = Math.hypot(dx, dy);
+    const rx = (fill.contour === "ellipse" ? dx * Math.SQRT2 : radius) * reach;
+    const ry = (fill.contour === "ellipse" ? dy * Math.SQRT2 : radius) * reach;
+
+    gradient = element("radialGradient", {
+      cx: 0,
+      cy: 0,
+      r: 1,
+      gradientTransform: "matrix(" + [rx, 0, 0, ry, start.x, start.y].join(" ") + ")",
+    });
+  }
 
   gradient.setAttribute("gradientUnits", "userSpaceOnUse");
 
-  for (const stop of fill.stops)
+  for (const stop of cropStops(stops))
     gradient.append(
       element("stop", {
         offset: String(stop.position) + "%",

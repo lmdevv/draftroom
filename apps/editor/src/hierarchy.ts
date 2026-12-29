@@ -7,14 +7,18 @@ import {
   mulMatrix,
   newLayer,
   outlineOutset,
+  setLayoutAlign,
+  setLayoutDirection,
   visibleStroke,
   type Layer,
   type LayerId,
   type Point,
   type Box,
   type Command,
+  type DimensionPatch,
   type Patch,
   type ReparentPlacement,
+  type Sheet,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
@@ -22,6 +26,7 @@ import {
   ancestry,
   axis,
   contentOffset,
+  flowAxis,
   insideParent,
   worldMatrix,
   type Scene,
@@ -98,9 +103,34 @@ export function relativePose(
 }
 
 type Drop = {
-  readonly moving: Iterable<LayerId>;
-  readonly snap: (position: Point) => Point;
+  readonly moving?: Iterable<LayerId>;
+  readonly snap?: (position: Point) => Point;
+  readonly before?: LayerId | null;
 };
+
+function editableTarget(
+  layers: ReadonlyMap<LayerId, Layer>,
+  id: LayerId,
+  parent: LayerId | null,
+  allowSameParent: boolean,
+): Layer | undefined {
+  if (!allowSameParent) return movableLayer(layers, id, parent);
+  const source = layers.get(id);
+
+  if (source === undefined || source.locked || source.hidden) return undefined;
+
+  for (let cursor of [source.parent, parent]) {
+    while (cursor !== null) {
+      const frame = layers.get(cursor);
+
+      if (frame?.kind !== "Frame" || frame.locked || frame.hidden || cursor === id)
+        return undefined;
+      cursor = frame.parent;
+    }
+  }
+
+  return source;
+}
 
 /** The grabbed layer determines when a drag crosses a parent boundary and how the set snaps. */
 export function relocate(
@@ -110,28 +140,60 @@ export function relocate(
   delta: Point,
   drop?: Drop,
 ): Extract<Command, { kind: "reparent" }> | null {
-  const grabbed = movableLayer(scene.byId, id, parent);
+  const grabbed = editableTarget(scene.byId, id, parent, drop?.before !== undefined);
 
   if (grabbed === undefined) return null;
 
   const anchor = relativePose(scene, grabbed, parent, delta);
-  const snapped = drop?.snap(anchor) ?? anchor;
+  const snapped = drop?.snap?.(anchor) ?? anchor;
   const dx = snapped.x - anchor.x;
   const dy = snapped.y - anchor.y;
   const placements = new Map<LayerId, ReparentPlacement>();
-  placements.set(id, { ...freezeFill(grabbed), ...anchor, x: snapped.x, y: snapped.y });
+  const placedAnchor = { ...anchor, x: snapped.x, y: snapped.y };
+  placements.set(
+    id,
+    grabbed.parent === parent ? placedAnchor : { ...freezeFill(grabbed), ...placedAnchor },
+  );
+
+  const ancestors = new Set(ancestry(scene, parent).map((frame) => frame.id));
 
   for (const other of drop?.moving ?? []) {
     if (other === id) continue;
     const item = scene.byId.get(other);
 
-    if (item === undefined) return null;
+    if (item === undefined || item.locked || item.hidden || ancestors.has(other)) return null;
     const pose = relativePose(scene, item, parent, delta);
     const placed = { ...pose, x: pose.x + dx, y: pose.y + dy };
     placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
   }
 
-  return { kind: "reparent", parent, placements };
+  return drop?.before === undefined
+    ? { kind: "reparent", parent, placements }
+    : { kind: "reparent", parent, placements, before: drop.before };
+}
+
+/**
+ * Move layer list rows to another place in the tree, keeping them where they are on the canvas.
+ * Without a sibling to go before, a row that is already in the parent keeps its place.
+ */
+export function moveRows(
+  scene: Scene,
+  rows: readonly Layer[],
+  parent: LayerId | null,
+  before?: LayerId | null,
+): Extract<Command, { kind: "reparent" }> | null {
+  // A row that is already in the parent cannot start a move into it.
+  const anchor = rows.find((row) => row.parent !== parent) ?? rows[0];
+
+  if (anchor === undefined) return null;
+
+  return relocate(
+    scene,
+    anchor.id,
+    parent,
+    { x: 0, y: 0 },
+    { moving: rows.map((row) => row.id), ...(before !== undefined && { before }) },
+  );
 }
 
 /** A raster includes the full outer stroke and outline, rotated about the original layer center. */
@@ -287,7 +349,13 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
   const block = Math.max(0, Math.min(...children.map((child) => child.y)));
   const widest = Math.max(...children.map((child) => child.width));
   const gap = children.length === 1 ? block : inferred.gap;
-  const even = { ...inferred, gap, padding: block };
+
+  // Removing the flow keeps its baseline setting, which positions alone cannot show.
+  const kept = frame.layout?.direction === "free" ? frame.layout.baseline : undefined;
+  const spaced = { ...inferred, gap, padding: block };
+
+  const even =
+    direction === "row" && kept !== undefined ? (setLayoutAlign(spaced, kept) ?? spaced) : spaced;
 
   const layout =
     inline === block
@@ -306,6 +374,44 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
       heightSizing: hug,
     },
   };
+}
+
+/**
+ * A frame drawn around whole siblings takes them in, unless they share a stack. The scene comes
+ * from the start of the drag, so a sibling that has changed in the live sheet since stays outside.
+ */
+export function adoptEnclosed(
+  scene: Scene,
+  live: Sheet,
+  command: Extract<Command, { kind: "add" }>,
+): Extract<Command, { kind: "add" | "wrap" }> {
+  const [frame] = command.layers;
+
+  if (frame?.kind !== "Frame") return command;
+  const parent = frame.parent === null ? undefined : scene.byId.get(frame.parent);
+
+  if (flowAxis(parent, frame) !== undefined || parent?.layout?.direction === "grid") return command;
+  const members = new Map<LayerId, Point & DimensionPatch>();
+  const current = new Map(live.layers.map((layer) => [layer.id, layer]));
+
+  for (const child of scene.children.get(frame.parent) ?? []) {
+    const item = scene.byId.get(child.id) ?? child;
+    const now = current.get(child.id);
+    const box = enclosingBox([item]);
+
+    if (
+      now?.parent === frame.parent &&
+      !now.hidden &&
+      !now.locked &&
+      box.x >= frame.x &&
+      box.y >= frame.y &&
+      box.x + box.width <= frame.x + frame.width &&
+      box.y + box.height <= frame.y + frame.height
+    )
+      members.set(item.id, { ...freezeFill(item), x: item.x - frame.x, y: item.y - frame.y });
+  }
+
+  return members.size === 0 ? command : { kind: "wrap", frame, members, front: true };
 }
 
 /** Capture the measured contents before replacing siblings with a single branch. */
@@ -373,7 +479,7 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
   const measured = scene.byId.get(frame.id) ?? frame;
   const edits = new Map<LayerId, Patch>();
   edits.set(frame.id, {
-    layout: { ...frame.layout, direction: "free" },
+    layout: setLayoutDirection(frame.layout, "free"),
     ...fixedDimensions(
       frame,
       frame.widthSizing?.mode === "hug" ? measured.width : undefined,

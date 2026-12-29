@@ -1,9 +1,9 @@
 import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
 import type { GuideFrame } from "./smart-guides.ts";
-import { distances, type Measurement } from "./distances.ts";
+import { distances, type Distances, type Measurement } from "./distances.ts";
 import { canvasLayer, indexScene, type Scene } from "./geometry.ts";
-import { pointerTarget } from "./selection.ts";
+import { isArtboardBody, pointerTarget } from "./selection.ts";
 import { selectionBounds } from "./viewport.ts";
 
 function distanceLabel({ start, end, axis }: Measurement) {
@@ -12,7 +12,16 @@ function distanceLabel({ start, end, axis }: Measurement) {
   return value < 0.01 ? "<0.01" : String(Number(value.toFixed(2)));
 }
 
-function Guide({ measure, camera }: { measure: Measurement; camera: Camera }) {
+function Guide({
+  measure,
+  camera,
+  label: side,
+}: {
+  measure: Measurement;
+  camera: Camera;
+  /** Where the number of a horizontal line goes. */
+  label: "above" | "below";
+}) {
   const { start, end, axis } = measure;
   const x1 = camera.x + start.x * camera.zoom;
   const x2 = camera.x + end.x * camera.zoom;
@@ -21,7 +30,7 @@ function Guide({ measure, camera }: { measure: Measurement; camera: Camera }) {
   const label = distanceLabel(measure);
   const width = label.length * 7 + 10;
   const x = (x1 + x2) / 2 + (axis === "y" ? width / 2 + 6 : 0);
-  const y = (y1 + y2) / 2 - (axis === "x" ? 15 : 0);
+  const y = (y1 + y2) / 2 + (axis === "x" ? (side === "above" ? -15 : 16) : 0);
 
   return (
     <g>
@@ -34,9 +43,34 @@ function Guide({ measure, camera }: { measure: Measurement; camera: Camera }) {
   );
 }
 
-type Comparison = { readonly target: Box; readonly guides: readonly Measurement[] };
+type Comparison = { readonly boxes: readonly [Box, Box]; readonly guides: Distances };
 
-function compare(doc: Sheet, stage: HTMLElement, outlines: ReadonlySet<LayerId>, id: LayerId) {
+function Extension({ line: { axis, start, end }, camera }: { line: Measurement; camera: Camera }) {
+  const x = camera.x + start.x * camera.zoom;
+  const y = camera.y + start.y * camera.zoom;
+
+  return (
+    <path
+      d={
+        "M" +
+        String(x) +
+        " " +
+        String(y) +
+        (axis === "x" ? "H" : "V") +
+        String(camera[axis] + end[axis] * camera.zoom)
+      }
+      stroke="currentColor"
+      strokeDasharray="4 4"
+    />
+  );
+}
+
+function compare(
+  doc: Sheet,
+  stage: HTMLElement,
+  outlines: ReadonlySet<LayerId>,
+  id: LayerId,
+): Comparison | null {
   const measured = indexScene(doc, stage);
   const target = selectionBounds(measured, new Set([id]));
   const source = selectionBounds(measured, outlines);
@@ -44,7 +78,7 @@ function compare(doc: Sheet, stage: HTMLElement, outlines: ReadonlySet<LayerId>,
   if (source === undefined || target === undefined) return null;
   const guides = distances(source, target);
 
-  return guides.length === 0 ? null : { target, guides };
+  return guides.measures.length === 0 ? null : { boxes: [source, target], guides };
 }
 
 /** Resolve hover once for both the outline and Alt measurements, including stationary key changes. */
@@ -85,7 +119,13 @@ export function HoverFeedback({
         ? undefined
         : pointerTarget(scene, LayerId.make(id), selection, deep ? "deep" : "shallow");
 
-    if (layer === undefined || outlines.has(layer.id)) {
+    const body =
+      layer !== undefined &&
+      !measuring &&
+      element?.closest("[data-artboard]") === null &&
+      isArtboardBody(scene, layer, selection);
+
+    if (layer === undefined || body || outlines.has(layer.id)) {
       clear();
 
       return;
@@ -160,26 +200,37 @@ export function HoverFeedback({
       {comparison !== null ? (
         <>
           <desc id={description}>
-            {comparison.guides
+            {comparison.guides.measures
               .map(
                 (guide) =>
                   (guide.axis === "x" ? "Horizontal " : "Vertical ") + distanceLabel(guide) + " px",
               )
               .join(", ")}
           </desc>
-          <rect
-            x={camera.x + comparison.target.x * camera.zoom}
-            y={camera.y + comparison.target.y * camera.zoom}
-            width={comparison.target.width * camera.zoom}
-            height={comparison.target.height * camera.zoom}
-            stroke="currentColor"
-            fill="none"
-          />
-          {comparison.guides.map((measure) => (
+          {comparison.boxes.map((box, index) => (
+            <rect
+              key={index === 0 ? "selection" : "target"}
+              x={camera.x + box.x * camera.zoom}
+              y={camera.y + box.y * camera.zoom}
+              width={box.width * camera.zoom}
+              height={box.height * camera.zoom}
+              stroke="currentColor"
+              fill="none"
+            />
+          ))}
+          {comparison.guides.extensions.map((line) => (
+            <Extension
+              key={line.axis + String(line.start.x) + "," + String(line.start.y)}
+              line={line}
+              camera={camera}
+            />
+          ))}
+          {comparison.guides.measures.map((measure) => (
             <Guide
               key={measure.axis + String(measure.start[measure.axis])}
               measure={measure}
               camera={camera}
+              label="below"
             />
           ))}
         </>
@@ -233,6 +284,7 @@ export function SnapFeedback({ guides, camera }: { guides: GuideFrame; camera: C
             key={measure.axis + String(measure.start[measure.axis])}
             measure={measure}
             camera={local}
+            label="above"
           />
         ))}
       </g>

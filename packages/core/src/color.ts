@@ -140,10 +140,85 @@ function oklabToXyzD65([L, a, b]: Channels): Channels {
   ];
 }
 
-function oklchToOklab([L, C, H]: Channels): Channels {
+/** Convert OKLCH `[L, C, H]` coordinates into rectangular OKLab `[L, a, b]` coordinates. */
+export function oklchChannelsToOklab([L, C, H]: Channels): Channels {
   const rad = (H * Math.PI) / 180;
 
   return [L, C * Math.cos(rad), C * Math.sin(rad)];
+}
+
+/** Convert any document color to full-precision rectangular OKLab `[L, a, b]` coordinates. */
+export function colorToOklab(color: Color): Channels {
+  const parsed = parseColor(color);
+
+  if (parsed.colorSpace === "oklch") return oklchChannelsToOklab(parsed.components);
+
+  const [c0, c1, c2] = parsed.components;
+  const lin: Channels = [linear(c0), linear(c1), linear(c2)];
+  const xyz = parsed.colorSpace === "srgb" ? linearSrgbToXyzD65(lin) : linearP3ToXyzD65(lin);
+
+  return xyzD65ToOklab(xyz);
+}
+
+/** Convert any document color to full-precision OKLCH `[L, C, H]` coordinates without rounding. */
+export function colorToOklchChannels(color: Color): Channels {
+  const parsed = parseColor(color);
+
+  if (parsed.colorSpace === "oklch") return parsed.components;
+
+  const [L, a, b] = colorToOklab(color);
+  const c = Math.hypot(a, b);
+  const chroma = c < 1e-7 ? 0 : c;
+  const hue = chroma === 0 ? 0 : ((((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360;
+
+  return [L, chroma, hue];
+}
+
+/** Convert OKLab `[L, a, b]` coordinates to gamma-encoded sRGB `[r, g, b]` clamped to `[0, 1]`. */
+export function oklabToSrgbChannels(lab: Channels): Channels {
+  const [r, g, b] = xyzD65ToLinearSrgb(oklabToXyzD65(lab));
+
+  return [
+    encode(Math.max(0, Math.min(1, r))),
+    encode(Math.max(0, Math.min(1, g))),
+    encode(Math.max(0, Math.min(1, b))),
+  ];
+}
+
+/** Convert OKLab `[L, a, b]` coordinates to gamma-encoded Display P3 `[r, g, b]` clamped to `[0, 1]`. */
+export function oklabToDisplayP3Channels(lab: Channels): Channels {
+  const [r, g, b] = xyzD65ToLinearP3(oklabToXyzD65(lab));
+
+  return [
+    encode(Math.max(0, Math.min(1, r))),
+    encode(Math.max(0, Math.min(1, g))),
+    encode(Math.max(0, Math.min(1, b))),
+  ];
+}
+
+/** Read any document color as clamped gamma-encoded sRGB `[r, g, b]` in `[0, 1]`. */
+export function srgbChannelsOf(color: Color): Channels {
+  const parsed = parseColor(color);
+
+  if (parsed.colorSpace === "srgb") return parsed.components;
+  const [r, g, b] = linearSrgbOf(color);
+
+  return [
+    encode(Math.max(0, Math.min(1, r))),
+    encode(Math.max(0, Math.min(1, g))),
+    encode(Math.max(0, Math.min(1, b))),
+  ];
+}
+
+function channelByte(value: number): string {
+  return Math.round(Math.max(0, Math.min(1, value)) * 255)
+    .toString(16)
+    .padStart(2, "0");
+}
+
+/** Encode clamped `[0, 1]` sRGB channels as a lowercase six-digit hex color. */
+export function srgbHexFromChannels([r, g, b]: Channels): Color {
+  return "#" + channelByte(r) + channelByte(g) + channelByte(b);
 }
 
 /** Convert OKLab coordinates into canonical bounded OKLCH channels. */
@@ -206,7 +281,7 @@ function linearSrgbOf(color: Color): Channels {
 
   if (parsed.colorSpace === "display-p3") return linearSrgbFromP3(parsed.components);
 
-  return xyzD65ToLinearSrgb(oklabToXyzD65(oklchToOklab(parsed.components)));
+  return xyzD65ToLinearSrgb(oklabToXyzD65(oklchChannelsToOklab(parsed.components)));
 }
 
 function linearP3Of(color: Color): Channels {
@@ -232,7 +307,7 @@ function linearP3Of(color: Color): Channels {
     ];
   }
 
-  return xyzD65ToLinearP3(oklabToXyzD65(oklchToOklab(parsed.components)));
+  return xyzD65ToLinearP3(oklabToXyzD65(oklchChannelsToOklab(parsed.components)));
 }
 
 /** Normalize computed unit channels to six decimal places for CSS and storage. */
@@ -293,6 +368,43 @@ export function toSrgbHex(color: Color): Color {
       )
       .join("")
   );
+}
+
+/** Find the sRGB color of the same hue that is nearest in OKLCH lightness and chroma. */
+export function fitSrgb(color: Color): Color {
+  const wide = toOklch(color);
+
+  if (!isOutOfSrgbGamut(wide)) return toSrgbHex(wide);
+  const [lightness, chroma, hue] = parseColor(wide).components;
+
+  // The most colorful in-gamut paint at this lightness, and its distance from the wanted one.
+  const nearest = (l: number) => {
+    let low = 0;
+    let high = chroma;
+
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+
+      if (isOutOfSrgbGamut(oklch([l, middle, hue]))) high = middle;
+      else low = middle;
+    }
+
+    return { color: oklch([l, low, hue]), distance: Math.hypot(l - lightness, low - chroma) };
+  };
+
+  let start = 0;
+  let end = 1;
+
+  // The gamut narrows on both sides of its most colorful point. Very dark hues bulge a little, which
+  // can cost up to 0.02 in distance.
+  for (let step = 0; step < 24; step++) {
+    const third = (end - start) / 3;
+
+    if (nearest(start + third).distance < nearest(end - third).distance) end -= third;
+    else start += third;
+  }
+
+  return toSrgbHex(nearest((start + end) / 2).color);
 }
 
 /** Test before clipping, allowing for six-place rounding along the sRGB boundary. */

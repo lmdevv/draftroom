@@ -64,6 +64,14 @@ const api: DesktopPreload = {
 
     return Option.isSome(parsed) ? parsed.value : { path: null, overwrite: false };
   },
+  chooseExportFolder: async () => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.chooseExportFolder);
+
+    return result === true;
+  },
+  exportFinished: (files: number) => {
+    ipcRenderer.send(desktopIpcChannels.exportFinished, { files });
+  },
   confirm: async (options: typeof IpcConfirmPayload.Type) => {
     const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.confirm, options);
 

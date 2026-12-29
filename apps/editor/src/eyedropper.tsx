@@ -162,7 +162,13 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       for (const { id, fill } of layers) {
         if (isGradient(fill))
           edits.set(id, {
-            fill: { ...fill, stops: addStop(fill.stops, color) },
+            fill: {
+              ...fill,
+              stops: addStop(
+                fill.stops,
+                fill.mix === undefined ? { sample: color } : { sample: color, mix: fill.mix },
+              ),
+            },
             fillEnabled: true,
           });
       }

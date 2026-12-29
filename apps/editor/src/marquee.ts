@@ -79,10 +79,13 @@ function hasPositiveArea(polygon: readonly Point[], width: number, height: numbe
  */
 export function marqueeHits(scene: Scene, start: Point, end: Point): Set<LayerId> {
   const hits = new Set<LayerId>();
+
+  if (start.x === end.x && start.y === end.y) return hits;
   const left = Math.min(start.x, end.x);
-  const right = Math.max(start.x, end.x);
   const top = Math.min(start.y, end.y);
-  const bottom = Math.max(start.y, end.y);
+  // A straight drag still selects what it crosses.
+  const right = Math.max(start.x, end.x, left + 0.001);
+  const bottom = Math.max(start.y, end.y, top + 0.001);
 
   if (
     !Number.isFinite(left) ||

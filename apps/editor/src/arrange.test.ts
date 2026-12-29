@@ -110,8 +110,9 @@ it("splits a fractional gap between four layers without accumulating another und
   const doc = documentWith([frame, ...members]);
   const edits = arrangementEdits(indexScene(doc), members, across);
   assert.equal(edits.size, 2);
-  assert.closeTo(edits.get(b.id)?.x ?? NaN, 50 + 20 / 3, 1e-12);
-  assert.closeTo(edits.get(c.id)?.x ?? NaN, 80 + 40 / 3, 1e-12);
+  // The third layer reaches further right than the last one, so it stays in place.
+  assert.closeTo(edits.get(b.id)?.x ?? NaN, 50 + 50 / 3, 1e-12);
+  assert.closeTo(edits.get(d.id)?.x ?? NaN, 80 + 100 / 3, 1e-12);
   const next = apply(doc, { kind: "change", edits });
   assert.isEmpty(arrangementEdits(indexScene(next), next.layers.slice(1), across));
 });
@@ -154,5 +155,46 @@ it("aligns and distributes across rotated, scrolled frames without projection dr
     }
 
     assert.isEmpty(arrangementEdits(next, after.layers.slice(2), action));
+  }
+});
+
+it("shares gaps out as Paper does when layers overlap", () => {
+  for (const [before, after] of [
+    [
+      ["0 240", "50 20", "110 20"],
+      [0, 50, 110],
+    ],
+    [
+      ["0 200", "10 20", "100 110"],
+      [0, 140, 100],
+    ],
+    [
+      ["0 20", "40 20", "0 240"],
+      [0, 0, 0],
+    ],
+    [
+      ["0 100", "20 40", "30 170", "150 110"],
+      [0, 46.67, 33.33, 150],
+    ],
+    [
+      ["0 50", "40 260", "200 40"],
+      [0, 40, 25],
+    ],
+    // The first of two layers that start together stays, even when the other is longer.
+    [
+      ["0 40", "0 60", "200 40"],
+      [0, 90, 200],
+    ],
+  ] as const) {
+    const layers = before.map((text, index) => {
+      const [x = 0, width = 0] = text.split(" ").map(Number);
+
+      return newLayer(LayerId.make(String(index)), "Rectangle", { x, y: 0, width, height: 30 });
+    });
+
+    const edits = arrangementEdits(indexScene(documentWith(layers)), layers, across);
+
+    for (const [index, layer] of layers.entries())
+      assert.closeTo(edits.get(layer.id)?.x ?? layer.x, after[index] ?? NaN, 0.01);
   }
 });

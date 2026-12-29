@@ -22,8 +22,18 @@ export function isCloneTag(tag: string) {
   return cloneTags.has(tag);
 }
 
+const instanceTag = "X-DRAFTROOM-INSTANCE";
+
+export function isInstanceTag(tag: string) {
+  return tag === instanceTag;
+}
+
+/** Matches elements that stand for other layers, which plain text can never hold. */
+export const referenceSelector = [...cloneTags, instanceTag].join(",").toLowerCase();
+
 const blocks = new Set([
   ...cloneTags,
+  instanceTag,
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
@@ -57,3 +67,15 @@ const blocks = new Set([
 export function isImportTag(tag: string) {
   return inline.has(tag) || blocks.has(tag);
 }
+
+/**
+ * Starts HTML that was converted from copied code. There, every declaration is explicit, so an
+ * empty box or a missing size means exactly what CSS says.
+ */
+export const codeMarker = "<!--copied-code-->";
+
+/** Lists the utility classes and attributes of an element that no layer can hold. */
+export const ignoredAttribute = "data-draftroom-ignored";
+
+/** Stands where the code would compute some of its content. */
+export const omittedTag = "x-draftroom-omitted";

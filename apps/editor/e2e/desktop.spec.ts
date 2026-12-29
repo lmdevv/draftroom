@@ -41,6 +41,7 @@ type QueuedUnsavedClose =
 
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
+  readonly queueFolder: (path: string | null) => void;
   readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
   readonly queueUnsavedClose: (choice: QueuedUnsavedClose) => void;
@@ -61,6 +62,12 @@ declare global {
 async function queueOpen(electronApp: ElectronApplication, path: string | null) {
   await electronApp.evaluate((_electron, nextPath) => {
     globalThis.draftroomTestHarness?.queueOpen(nextPath);
+  }, path);
+}
+
+async function queueFolder(electronApp: ElectronApplication, path: string | null) {
+  await electronApp.evaluate((_electron, nextPath) => {
+    globalThis.draftroomTestHarness?.queueFolder(nextPath);
   }, path);
 }
 
@@ -452,7 +459,7 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
         Object.defineProperty(window, "__stayAlive", { value: true, configurable: true });
       });
       await tab2.keyboard.press("Control+r");
-      await expect(tab2.getByLabel("Layer name")).toBeFocused();
+      await expect(tab2.getByLabel("Rename layer")).toBeFocused();
       expect(await tab2.evaluate(() => "__stayAlive" in window)).toBe(true);
 
       // CmdOrCtrl+Shift+R also stays in the editor (paste-to-replace) while a layer is selected.
@@ -2570,6 +2577,55 @@ test("Desktop export settings stay with their own file", async () => {
     await button(page, "Sign").click();
     await expect(exports).toContainText("exports PNG");
   } finally {
+    await electronApp.close();
+  }
+});
+
+test("Desktop asks once for the folder of a batch export and never replaces a file", async () => {
+  const info = test.info();
+  const profile = info.outputPath("export-batch-profile");
+  const file = info.outputPath("Mill.draftroom");
+  const folder = info.outputPath("exports");
+  await Promise.all([profile, folder].map((path) => mkdir(path, { recursive: true })));
+  await writeFile(file, makeDoc("Mill"));
+  await writeFile(resolve(folder, "Sign.svg"), "mine");
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, file);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await button(page, "Sign").click();
+    await button(page, "Add export").click();
+    await page.getByLabel("Export 1 format").selectOption("svg");
+    await button(page, "Add export").click();
+    await page.getByLabel("Export 1 format").selectOption("html");
+    const status = page.locator("header .status");
+
+    // Cancelling the dialog exports nothing.
+    await queueFolder(electronApp, null);
+    await page.locator(".export-batch-action").click();
+    await expect(page.locator(".export-batch-action")).toBeEnabled();
+    await queueFolder(electronApp, folder);
+    await page.locator(".export-batch-action").click();
+    await expect(status).toHaveText("Exported 2 files");
+    await expect
+      .poll(async () => (await readdir(folder)).toSorted())
+      .toEqual(["Sign (2).svg", "Sign.html", "Sign.svg"]);
+    expect(await readFile(resolve(folder, "Sign.svg"), "utf8")).toBe("mine");
+
+    // The next single file asks for its own location again.
+    await button(page, "Remove export 1").click();
+    await page.locator(".export-batch-action").click();
+    await expect(status).toHaveText("Downloaded Sign.svg");
+    await expect
+      .poll(() => readFile(resolve(profile, "download-Sign.svg"), "utf8").catch(() => ""))
+      .toContain("<svg");
+    expect(await readdir(folder)).toHaveLength(3);
+  } finally {
+    await queueUnsavedClose(electronApp, "discard");
     await electronApp.close();
   }
 });

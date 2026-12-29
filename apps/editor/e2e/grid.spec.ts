@@ -149,17 +149,21 @@ test("absolute overrides release grid cells, obey pins and keep authored spans w
   await button(page, "Jetty").click();
   await field(page, "Position").selectOption("absolute");
   const absolute = await positions(grid(page));
-  expect(absolute[0]).toEqual(original[0]);
-  expect(absolute[1]?.[0]).toBe(12);
+  // An absolute layer moves above its siblings, so it is the last one now.
+  expect(absolute.at(-1)).toEqual(original[0]);
+  expect(absolute[0]?.[0]).toBe(12);
   await expect(field(page, "Grid column")).toHaveCount(0);
   await field(page, "Horizontal pin").selectOption("end");
   await button(page, "Harbor").click();
   await change(page, "width", "520");
-  expect((await positions(grid(page)))[0]).toEqual([112, 12, 200, 80]);
+  expect((await positions(grid(page))).at(-1)).toEqual([112, 12, 200, 80]);
   await change(page, "width", "420");
   await button(page, "Jetty").click();
   await field(page, "Position").selectOption("flow");
   await expect(field(page, "Grid column")).toHaveValue("span 2");
+  await page.keyboard.press("Escape");
+  await button(page, "Jetty").click();
+  await page.keyboard.press("BracketLeft");
   expect(await positions(grid(page))).toEqual(original);
 });
 

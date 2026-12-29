@@ -21,6 +21,7 @@ import {
   EditCall,
   editTools,
   getCommentThread,
+  listCommentThreadAuthors,
   listCommentThreads,
   UNTRUSTED_COMMENT_NOTICE,
   mcpInstructions,
@@ -445,6 +446,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
         color: AGENT_COLOR,
         role: grant.role,
         canComment: true,
+        identity: "personal",
       },
       {
         opId: { clientId: ClientId.make("mcp:" + grant.credentialId), seq },
@@ -553,16 +555,26 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
         return toolResult(true, { code: "InvalidArguments" });
       }
 
-      if (decoded.name === "list_comment_threads" || decoded.name === "get_comment_thread") {
+      if (
+        decoded.name === "list_comment_threads" ||
+        decoded.name === "get_comment_thread" ||
+        decoded.name === "list_comment_thread_authors"
+      ) {
         return await Effect.runPromise(
           Effect.gen(function* () {
             const replica = yield* ctx.store.currentReplica(authResult.roomId);
             const design = normalizeReplica(replica);
             const threads = yield* ctx.commentStore.listThreads(authResult.roomId);
 
-            return decoded.name === "list_comment_threads"
-              ? listCommentThreads(design, threads, decoded.arguments)
-              : yield* getCommentThread(design, threads, decoded.arguments);
+            if (decoded.name === "list_comment_threads") {
+              return listCommentThreads(design, threads, decoded.arguments);
+            }
+
+            if (decoded.name === "list_comment_thread_authors") {
+              return listCommentThreadAuthors(design, threads, decoded.arguments);
+            }
+
+            return yield* getCommentThread(design, threads, decoded.arguments);
           }).pipe(
             Effect.match({
               onFailure: commentFailure,
@@ -599,6 +611,8 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                       toolResult(true, { code: "BrowserRequired", tool, requires, message }),
                     RemoteNodeNotFound: ({ nodeId }) =>
                       toolResult(true, { code: "NodeNotFound", nodeId }),
+                    NoImageFill: ({ nodeId, reason }) =>
+                      toolResult(true, { code: "NoImageFill", nodeId, reason }),
                     RemoteSearchScopeNotFound: () =>
                       toolResult(true, { code: "SearchScopeNotFound" }),
                     RoomNotFound: () =>
@@ -613,7 +627,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                       }),
                   }),
                 ),
-              onSuccess: (res) => toolResult(false, res.data),
+              onSuccess: (res) => toolResult(false, res.data, res.attachment),
             }),
           ),
         );

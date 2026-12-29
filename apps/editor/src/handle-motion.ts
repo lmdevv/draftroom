@@ -19,6 +19,7 @@ import {
 import { relativePose } from "./hierarchy.ts";
 import { selectionBounds } from "./viewport.ts";
 import type { pixelSnapping } from "./pixel-snapping.ts";
+import { wrapDegrees } from "./number-entry.ts";
 import { fixedDimensions } from "./sizing.ts";
 
 const directions = {
@@ -83,6 +84,44 @@ function limitScale(layers: readonly Layer[], factor: number, axis: "width" | "h
   return Math.max(min, Math.min(max, factor));
 }
 
+type Stretch = {
+  /** Signed scale of the old size. A negative scale has crossed the fixed edge. */
+  readonly x: number;
+  readonly y: number;
+};
+
+/** With Shift both axes follow the one that changed most, and each keeps its own side. */
+function proportionalStretch(
+  layers: readonly Layer[],
+  [u, v]: readonly [number, number],
+  raw: Stretch,
+): Stretch {
+  const wanted = Math.max(u === 0 ? 0 : Math.abs(raw.x), v === 0 ? 0 : Math.abs(raw.y));
+  const factor = limitScale(layers, wanted, "both");
+
+  return {
+    x: u !== 0 && raw.x < 0 ? -factor : factor,
+    y: v !== 0 && raw.y < 0 ? -factor : factor,
+  };
+}
+
+/** Scale one side around the edge opposite the handle, or around its middle. */
+function stretched(
+  start: number,
+  length: number,
+  direction: number,
+  scale: number,
+  centered: boolean,
+) {
+  const size = length * Math.abs(scale);
+
+  if (centered || direction === 0) return { start: start + (length - size) / 2, length: size };
+  const fixed = direction > 0 ? start : start + length;
+  const forward = direction > 0 === scale >= 0;
+
+  return { start: forward ? fixed : fixed - size, length: size };
+}
+
 function resizeOne(
   scene: Scene,
   item: Layer,
@@ -97,23 +136,63 @@ function resizeOne(
   const origin = toBoundsLocal(insideParent(scene, item.parent, start));
   const current = toBoundsLocal(insideParent(scene, item.parent, end));
   const parent = item.parent === null ? undefined : scene.byId.get(item.parent);
-  const proportional = options.shift && u * v !== 0;
+  const inFlow = flowAxis(parent, item) !== undefined;
+  // A crop keeps showing the same picture, and a stack places its own children.
+  const crosses = !inFlow && options.crop !== true;
   const dx = (current.x - origin.x) * u * factor;
   const dy = (current.y - origin.y) * v * factor;
-  const x = proportional && Math.abs(dx) < 1e-9 ? (dy * item.width) / item.height : dx;
-  const resized = options.pixels.resize(item, parent, { x, y: dy }, proportional);
+  let scale: Stretch = { x: 1 + dx / item.width, y: 1 + dy / item.height };
 
-  if (resized === undefined) return undefined;
-  const ratio = (resized.width ?? item.width) / item.width;
-  const scale = proportional ? limitScale([item], ratio, "both") : ratio;
+  if (!crosses) scale = { x: Math.max(0, scale.x), y: Math.max(0, scale.y) };
 
-  const patch =
-    scale === ratio ? resized : fixedDimensions(item, item.width * scale, item.height * scale);
+  let patch: Patch | undefined;
 
-  if (scale === 1 && proportional) return undefined;
+  if (options.shift) {
+    scale = proportionalStretch([item], directions[handle], scale);
 
-  const w = ((patch.width ?? item.width) - item.width) / 2;
-  const h = ((patch.height ?? item.height) - item.height) / 2;
+    if (Math.abs(Math.abs(scale.x) - 1) < 1e-9 && scale.x > 0 && scale.y > 0) return undefined;
+
+    if (item.rotation === 0 && !inFlow && options.crop !== true) {
+      const across = options.pixels.span(
+        { start: item.x, length: item.width },
+        stretched(item.x, item.width, u, scale.x, options.centered),
+      );
+
+      const down = options.pixels.span(
+        { start: item.y, length: item.height },
+        stretched(item.y, item.height, v, scale.y, options.centered),
+      );
+
+      return {
+        ...fixedDimensions(item, across.length, down.length),
+        x: across.start,
+        y: down.start,
+      };
+    }
+
+    patch = fixedDimensions(
+      item,
+      options.pixels.length(item.width * Math.abs(scale.x), scale.x * u),
+      options.pixels.length(item.height * Math.abs(scale.y), scale.y * v),
+    );
+  } else {
+    const grown = {
+      x: scale.x < 0 ? -scale.x * item.width - item.width : dx,
+      y: scale.y < 0 ? -scale.y * item.height - item.height : dy,
+    };
+
+    patch = options.pixels.resize(item, parent, grown, false);
+
+    // Crossing to an equal size on the other side moves the layer without changing it.
+    if (patch === undefined && (scale.x < 0 || scale.y < 0)) patch = {};
+  }
+
+  if (patch === undefined) return undefined;
+
+  const width = patch.width ?? item.width;
+  const height = patch.height ?? item.height;
+  const w = (width - item.width) / 2;
+  const h = (height - item.height) / 2;
   const fill = paintLayer(item, options.fillIndex).fill;
 
   const sx = item.flipX === true ? -1 : 1;
@@ -135,8 +214,15 @@ function resizeOne(
         })
       : patch;
 
-  if (flowAxis(parent, item) !== undefined) return resizedPatch;
-  const local = options.centered ? { x: 0, y: 0 } : turn({ x: u * w, y: v * h }, item.rotation);
+  if (inFlow) return resizedPatch;
+
+  const local = turn(
+    {
+      x: options.centered ? 0 : (u * ((scale.x < 0 ? -width : width) - item.width)) / 2,
+      y: options.centered ? 0 : (v * ((scale.y < 0 ? -height : height) - item.height)) / 2,
+    },
+    item.rotation,
+  );
 
   return { ...resizedPatch, x: item.x + local.x - w, y: item.y + local.y - h };
 }
@@ -173,13 +259,17 @@ export function transformSelection(
   const pivot = center(box);
 
   if (handle === "rotate") {
-    const delta = rotationDelta(start, end, pivot, single ? first.rotation : 0, options.shift);
+    const mirrored = (item: Layer) => matrixDeterminant(worldMatrix(scene, item.parent)) < 0;
+    // Inside a mirrored parent the saved angle runs the other way.
+    const initial = !single ? 0 : mirrored(first) ? -first.rotation : first.rotation;
+    const delta = rotationDelta(start, end, pivot, initial, options.shift);
 
     if (Math.abs(delta) < 1e-9) return edits;
 
     for (const item of layers) {
-      const parentDet = matrixDeterminant(worldMatrix(scene, item.parent));
-      const patch = { rotation: item.rotation + (parentDet < 0 ? -delta : delta) };
+      const turned = wrapDegrees(item.rotation + (mirrored(item) ? -delta : delta));
+      // Two decimals, as Paper keeps. Rounding can reach a full turn again.
+      const patch = { rotation: Number(turned.toFixed(2)) % 360 };
 
       if (
         single ||
@@ -208,48 +298,58 @@ export function transformSelection(
   const delta = { x: (end.x - start.x) * factor * u, y: (end.y - start.y) * factor * v };
   const size = options.pixels.move({ x: box.width, y: box.height }, delta, false);
 
-  const ratioX = size.x / box.width,
-    ratioY = size.y / box.height;
+  const stacked = layers.some(
+    (item) =>
+      flowAxis(item.parent === null ? undefined : scene.byId.get(item.parent), item) !== undefined,
+  );
 
-  const uniform = u * v !== 0;
-  const dominant = Math.abs(ratioX - 1) < Math.abs(ratioY - 1) ? ratioY : ratioX;
+  const raw = { x: size.x / box.width, y: size.y / box.height };
+  const reach = stacked ? { x: Math.max(0, raw.x), y: Math.max(0, raw.y) } : raw;
 
-  const scaleX = uniform
-    ? limitScale(layers, dominant, "both")
-    : u === 0
-      ? 1
-      : limitScale(layers, ratioX, "width");
+  const limit = (value: number, axis: "width" | "height") =>
+    limitScale(layers, Math.abs(value), axis) * (value < 0 ? -1 : 1);
 
-  const scaleY = uniform ? scaleX : v === 0 ? 1 : limitScale(layers, ratioY, "height");
+  const scale: Stretch = options.shift
+    ? proportionalStretch(layers, [u, v], reach)
+    : { x: u === 0 ? 1 : limit(reach.x, "width"), y: v === 0 ? 1 : limit(reach.y, "height") };
 
-  if (scaleX === 1 && scaleY === 1) return edits;
+  if (scale.x === 1 && scale.y === 1) return edits;
 
-  const anchor = {
-    x: pivot.x - (options.centered ? 0 : (box.width * u) / 2),
-    y: pivot.y - (options.centered ? 0 : (box.height * v) / 2),
-  };
+  const scaleX = Math.abs(scale.x);
+  const scaleY = Math.abs(scale.y);
+  const left = stretched(box.x, box.width, u, scale.x, options.centered).start;
+  const top = stretched(box.y, box.height, v, scale.y, options.centered).start;
 
   for (const item of layers) {
     const pos = center({ ...item, ...relativePose(scene, item, null, { x: 0, y: 0 }) });
-    const width = item.width * scaleX;
-    const height = item.height * scaleY;
+
+    const placed = insideParent(scene, item.parent, {
+      x: left + (pos.x - box.x) * scaleX,
+      y: top + (pos.y - box.y) * scaleY,
+    });
+
+    const upright = item.rotation === 0;
+
+    const span = (from: number, length: number, at: number, by: number) => {
+      const next = { start: at - (length * by) / 2, length: length * by };
+
+      return upright ? options.pixels.span({ start: from, length }, next) : next;
+    };
+
+    const across = span(item.x, item.width, placed.x, scaleX);
+    const down = span(item.y, item.height, placed.y, scaleY);
 
     const dimensions = fixedDimensions(
       item,
-      width === item.width ? undefined : width,
-      height === item.height ? undefined : height,
+      across.length === item.width ? undefined : across.length,
+      down.length === item.height ? undefined : down.length,
     );
-
-    const local = insideParent(scene, item.parent, {
-      x: anchor.x + (pos.x - anchor.x) * scaleX,
-      y: anchor.y + (pos.y - anchor.y) * scaleY,
-    });
 
     if (
       flowAxis(item.parent === null ? undefined : scene.byId.get(item.parent), item) !== undefined
     )
       edits.set(item.id, dimensions);
-    else edits.set(item.id, { ...dimensions, x: local.x - width / 2, y: local.y - height / 2 });
+    else edits.set(item.id, { ...dimensions, x: across.start, y: down.start });
   }
 
   return edits;

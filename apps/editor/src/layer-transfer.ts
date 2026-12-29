@@ -1,13 +1,14 @@
 import {
   copyLayers,
   descendants,
+  type Box,
   type Layer,
   type LayerId,
   type PasteMode,
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { axis, contentOffset, pasteOffset, type Scene } from "./geometry.ts";
+import { axis, contentOffset, type Scene } from "./geometry.ts";
 import { freezeFill } from "./sizing.ts";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 
@@ -39,63 +40,155 @@ export function detachBranches(
   return layers;
 }
 
-function destination(
-  scene: Scene,
-  selection: readonly Layer[],
-  center: Point,
-  roots: readonly Layer[],
-) {
-  const target = selection[0];
+/** Paper leaves this much room between a frame and its copy on the page. */
+const frameGap = 20;
 
-  if (target === undefined) return { parent: null, center };
+type Placement = {
+  readonly parent: LayerId | null;
+  /** The sibling the copy goes behind, or null to put it in front. */
+  readonly before: LayerId | null;
+  /** How far the clipboard's envelope moves from where it was copied. */
+  readonly delta: Point;
+};
+
+function meets(a: Box, b: Box) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/** The place itself when it is free, or the next one to its right past every top-level layer. */
+export function freePlace(scene: Scene, place: Box): Point {
+  const taken = (scene.children.get(null) ?? [])
+    // The page can show a fitted frame at another size than the saved one.
+    .flatMap((layer) => (layer.hidden ? [] : [enclosingBox([scene.byId.get(layer.id) ?? layer])]))
+    .toSorted((a, b) => a.x - b.x);
+
+  let { x } = place;
+
+  for (const box of taken)
+    if (meets(box, { ...place, x })) x = Math.max(x, box.x + box.width + frameGap);
+
+  return { x, y: place.y };
+}
+
+/** A selected frame holds the copy. Any other selected layer gets it as its next sibling. */
+function destination(scene: Scene, selection: readonly Layer[], sources: readonly Layer[]) {
+  const target = selection.at(-1);
+
+  if (target === undefined) return { parent: null, before: null };
 
   if (
     selection.length === 1 &&
     target.kind === "Frame" &&
     target.group !== true &&
-    !roots.some((root) => root.id === target.id)
-  ) {
-    const frame = scene.byId.get(target.id) ?? target;
-    const offset = contentOffset(scene, frame);
+    !sources.some((source) => source.id === target.id)
+  )
+    return { parent: target.id, before: null };
 
-    return {
-      parent: frame.id,
-      center: { x: frame.width / 2 + offset.x, y: frame.height / 2 + offset.y },
-    };
+  const siblings = scene.children.get(target.parent) ?? [];
+  const next = siblings[siblings.findIndex((layer) => layer.id === target.id) + 1];
+
+  return { parent: target.parent, before: next?.id ?? null };
+}
+
+/** A copied artboard lands beside the original when the selected artboard has the same size. */
+function framePlacement(
+  scene: Scene,
+  selection: readonly Layer[],
+  roots: readonly Layer[],
+): Placement | undefined {
+  const [root, ...others] = roots;
+  const [target, ...rest] = selection.map((layer) => scene.byId.get(layer.id) ?? layer);
+  const source = root === undefined ? undefined : scene.byId.get(root.id);
+
+  if (root === undefined || others.length > 0 || target === undefined || rest.length > 0)
+    return undefined;
+
+  const matches = [root, source, target].every(
+    (layer) =>
+      layer?.kind === "Frame" &&
+      layer.group !== true &&
+      layer.parent === null &&
+      layer.width === target.width &&
+      layer.height === target.height,
+  );
+
+  if (source === undefined || !matches) return undefined;
+  const { x, y } = freePlace(scene, { ...source, x: source.x + source.width + frameGap });
+  const { before } = destination(scene, selection, [target]);
+
+  return { parent: null, before, delta: { x: x - root.x, y: y - root.y } };
+}
+
+function placement(
+  scene: Scene,
+  selection: readonly Layer[],
+  roots: readonly Layer[],
+  view: Box,
+): Placement {
+  const beside = framePlacement(scene, selection, roots);
+
+  if (beside !== undefined) return beside;
+
+  const sources = roots.flatMap((root) => scene.byId.get(root.id) ?? []);
+  const { parent, before } = destination(scene, selection, sources);
+  const bounds = enclosingBox(roots);
+
+  const visible = () =>
+    meets(
+      view,
+      enclosingBox(
+        sources.map((layer) => ({
+          ...layer,
+          ...relativePose(scene, layer, null, { x: 0, y: 0 }),
+        })),
+      ),
+    );
+
+  let area = view;
+
+  if (sources.length === roots.length && sources.every((layer) => layer.parent === parent)) {
+    if (visible()) area = enclosingBox(sources);
   }
 
-  if (!selection.every((layer) => layer.parent === target.parent)) return { parent: null, center };
-  const bounds = enclosingBox(selection.map((item) => scene.byId.get(item.id) ?? item));
+  const frame = parent === null ? undefined : scene.byId.get(parent);
+
+  if (area === view && frame !== undefined) {
+    const { x, y } = contentOffset(scene, frame);
+    area = { x, y, width: frame.width, height: frame.height };
+  }
 
   return {
-    parent: target.parent,
-    center: {
-      x: bounds.x + bounds.width / 2 + pasteOffset,
-      y: bounds.y + bounds.height / 2 + pasteOffset,
+    parent,
+    before,
+    delta: {
+      x: area.x + (area.width - bounds.width) / 2 - bounds.x,
+      y: area.y + (area.height - bounds.height) / 2 - bounds.y,
     },
   };
 }
 
-/** Move the clipboard's entire envelope as one unit, then remap all internal links. */
+/**
+ * Move the clipboard's entire envelope as one unit, then remap all internal links. A copy that stays
+ * beside its original covers it exactly. Anywhere else it goes to the middle of the frame or view.
+ */
 export function placeBranches(
   layers: readonly Layer[],
   scene: Scene,
   selection: readonly Layer[],
-  center: Point,
+  view: Box,
   fresh: () => LayerId,
 ) {
   const roots = layers.filter((layer) => layer.parent === null);
-  const bounds = enclosingBox(roots);
-  const at = destination(scene, selection, center, roots);
-  const dx = at.center.x - bounds.width / 2 - bounds.x;
-  const dy = at.center.y - bounds.height / 2 - bounds.y;
+  const { parent, before, delta } = placement(scene, selection, roots, view);
 
-  return copyLayers(layers, fresh, (root) => ({
-    x: root.x + dx,
-    y: root.y + dy,
-    parent: at.parent,
-    pins: at.parent === null ? null : (root.pins ?? null),
+  const copied = copyLayers(layers, fresh, (root) => ({
+    x: root.x + delta.x,
+    y: root.y + delta.y,
+    parent,
+    pins: parent === null ? null : (root.pins ?? null),
   }));
+
+  return { ...copied, before };
 }
 
 export const styleCommands = [
@@ -111,28 +204,26 @@ export function styleKeys(key: (typeof styleCommands)[number]["key"]) {
   return "Meta+Alt+" + key + " Alt+Shift+" + key;
 }
 
-/** Place each independent copy in the target's own coordinate system. */
+/** Each independent copy starts at its target's top left corner, in the target's coordinates. */
 export function targetedCopies(
   source: readonly Layer[],
   scene: Scene,
   mode: PasteMode,
   fresh: () => LayerId,
 ) {
-  const bounds = enclosingBox(source.filter((layer) => layer.parent === null));
-  const cx = bounds.x + bounds.width / 2;
-  const cy = bounds.y + bounds.height / 2;
+  const roots = source.filter((layer) => layer.parent === null);
+  const left = Math.min(...roots.map((root) => root.x));
+  const top = Math.min(...roots.map((root) => root.y));
 
   return (target: Layer) => {
     const measured = scene.byId.get(target.id) ?? target;
     const parent = target.parent === null ? undefined : scene.byId.get(target.parent);
     const overlayInStack = mode === "overlay" && axis(parent) !== undefined;
-    const dx = measured.x + measured.width / 2 - cx;
-    const dy = measured.y + measured.height / 2 - cy;
 
     return copyLayers(source, fresh, (root) => ({
       ...freezeFill(root),
-      x: root.x + dx,
-      y: root.y + dy,
+      x: root.x + measured.x - left,
+      y: root.y + measured.y - top,
       parent: target.parent,
       pins: target.pins ?? (overlayInStack ? { horizontal: "start", vertical: "start" } : null),
     }));

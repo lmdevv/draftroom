@@ -1,14 +1,20 @@
-import type { ExportSize } from "./export-size.ts";
+import type { RasterSize } from "./export-size.ts";
 import { exportSvg } from "./export-svg.ts";
 import { Effect, Result } from "effect";
 import { Base64 } from "effect/encoding";
-import type { Layer } from "@draftroom/core";
-import type { CopyOptions } from "./copy-layer.ts";
+import {
+  exportFileName,
+  toRasterSize,
+  type ExportColorSpace,
+  type Layer,
+  type LayerExport,
+} from "@draftroom/core";
+import type { CopyCodeContext, CopyOptions } from "./copy-layer.ts";
+import { exportIdiomaticComponent } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
 import { collectVisibleSubtree, exportHtml } from "./export-html.ts";
-import { exportComponent } from "./export-jsx.ts";
 import { encodePdf, PdfFailure } from "./pdf.ts";
 import {
   buildPrintablePage,
@@ -22,8 +28,12 @@ import { prepareShaderAssets } from "./shader-gl.ts";
 const emptyWarnings: readonly string[] = [];
 
 export type ExportOptions =
-  | { readonly format: ImageFormat; readonly scale: ExportSize }
-  | { readonly format: "pdf"; readonly quality: PdfQualityValue }
+  | {
+      readonly format: ImageFormat;
+      readonly scale: RasterSize;
+      readonly colorSpace?: ExportColorSpace;
+    }
+  | { readonly format: "pdf"; readonly quality: PdfQualityValue; readonly resample?: boolean }
   | { readonly format: "tsx" | "tailwind"; readonly liveShaders?: boolean }
   | { readonly format: "html" | "css" | "svg" };
 
@@ -31,20 +41,50 @@ export type ExportRequest =
   | ({ readonly destination: "clipboard" } & CopyOptions)
   | ({ readonly destination: "download" } & ExportOptions);
 
+/** Convert a saved layer export row into concrete layer exporter options. */
+export function exportOptionsFromRow(row: LayerExport): ExportOptions {
+  switch (row.format) {
+    case "png":
+    case "jpeg":
+    case "webp":
+    case "avif":
+      return {
+        format: row.format,
+        scale: toRasterSize(row.size),
+        colorSpace: row.colorSpace ?? "srgb",
+      };
+    case "pdf":
+      return { format: "pdf", quality: row.quality ?? "high" };
+    case "tsx":
+    case "tailwind":
+      return row.liveShaders === undefined
+        ? { format: row.format }
+        : { format: row.format, liveShaders: row.liveShaders };
+    case "svg":
+    case "html":
+    case "css":
+      return { format: row.format };
+  }
+
+  return row satisfies never;
+}
+
 /** Capture one measured branch without modifying editor state or undo history. */
 export const exportLayer = Effect.fn("layer.export")(function* (
   scene: Scene,
   layer: Layer,
   options: ExportOptions,
+  fileName?: string,
+  context?: CopyCodeContext,
 ) {
-  const name = layer.name + ".";
+  const outputName = fileName ?? exportFileName(layer.name, undefined, options.format);
 
   switch (options.format) {
     case "svg": {
       const { svg: source, missingFonts } = yield* exportSvg(scene, layer);
 
       return {
-        name: name + "svg",
+        name: outputName,
         blob: new Blob([source], { type: "image/svg+xml;charset=utf-8" }),
         missingFonts,
       };
@@ -56,7 +96,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       const missingFonts: readonly string[] = [];
 
       return {
-        name: name + "css",
+        name: outputName,
         blob: new Blob([css], { type: "text/css;charset=utf-8" }),
         missingFonts,
       };
@@ -66,7 +106,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       const { html, missingFonts } = yield* exportHtml(scene, layer);
 
       return {
-        name: name + "html",
+        name: outputName,
         blob: new Blob([html], { type: "text/html;charset=utf-8" }),
         missingFonts,
       };
@@ -74,15 +114,23 @@ export const exportLayer = Effect.fn("layer.export")(function* (
 
     case "tailwind":
     case "tsx": {
-      const { code: component, missingFonts } = yield* exportComponent(
+      const { code: component, missingFonts } = yield* exportIdiomaticComponent(
         scene,
         layer,
         options.format === "tsx" ? "inline" : "tailwind",
-        { liveShaders: options.liveShaders === true },
+        {
+          liveShaders: options.liveShaders === true,
+          embedFonts: true,
+          named: layer.componentId !== undefined,
+          ...(context?.link !== undefined && { link: context.link }),
+          ...(context?.linkedComponents !== undefined && {
+            linkedComponents: context.linkedComponents,
+          }),
+        },
       );
 
       return {
-        name: name + "tsx",
+        name: outputName,
         blob: new Blob([component], { type: "text/plain;charset=utf-8" }),
         missingFonts,
       };
@@ -91,7 +139,12 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     case "pdf": {
       const bounds = exportBounds(layer);
 
-      const printed = yield* buildPrintablePage(scene, layer, options.quality).pipe(
+      const printed = yield* buildPrintablePage(
+        scene,
+        layer,
+        options.quality,
+        options.resample ?? true,
+      ).pipe(
         Effect.flatMap(({ page, warnings, missingFonts }) =>
           printVectorPdfPages([page]).pipe(
             Effect.map((base64) => ({ base64, warnings, missingFonts })),
@@ -121,7 +174,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       if (Result.isFailure(decoded)) return yield* new PdfFailure();
 
       return {
-        name: name + "pdf",
+        name: outputName,
         blob: new Blob([new Uint8Array(decoded.success)], { type: "application/pdf" }),
         warnings: printed.warnings,
         missingFonts: printed.missingFonts,
@@ -137,10 +190,11 @@ export const exportLayer = Effect.fn("layer.export")(function* (
         layer,
         options.format,
         options.scale,
+        options.colorSpace,
       );
 
       return {
-        name: name + (options.format === "jpeg" ? "jpg" : options.format),
+        name: outputName,
         blob,
         missingFonts,
       };

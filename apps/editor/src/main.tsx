@@ -1,4 +1,11 @@
-import { paintEditsAt, paintRow, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
+import {
+  hasImage,
+  paintEditsAt,
+  paintRow,
+  paintLayer,
+  primaryIndex,
+  orderedFills,
+} from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
@@ -55,6 +62,8 @@ import {
 import {
   activePage,
   apply,
+  type Command,
+  canDeleteCommentThread,
   defaultShaderFill,
   editableRoots,
   isCommentThreadUnread,
@@ -68,47 +77,57 @@ import {
   type ClientId,
   type CommentAnchor,
   type CommentAttachment,
+  type CommentStatus,
   type CommentThreadId,
   type Layer,
   type LayerId,
   type LayerOrder,
+  type PageCommand,
   type PageId,
   type Patch,
   type PeerPresence,
   type Point,
   type ShaderKind,
+  canDissolve,
+  type Box,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
-import { nextArtboardX, type ArtboardSpec } from "./artboard.ts";
+import { nextArtboardX, readingOrder, type ArtboardSpec } from "./artboard.ts";
 import { ArtboardNavigator } from "./artboard-navigator.tsx";
 import { isVisibleArtboard } from "./artboard-title.tsx";
 import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
+import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
-import { detachBranches, type TransferAction } from "./layer-transfer.ts";
+import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
   useDeepSelection,
+  useNumberZoom,
   useGoogleFontsPreference,
   useNavigationPreferences,
   useWheelSettings,
 } from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
+import { measureNow } from "./measure-sheet.tsx";
+import { holdFilledStacks } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
 import {
   addAutoLayout,
   wrapLayers,
   removeAutoLayout,
   relativePose,
-  relocate,
+  moveRows,
 } from "./hierarchy.ts";
-import { type FitTarget, nextZoom, fit, selectionBounds } from "./viewport.ts";
+import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
+import { visibleEditableRows } from "./row-name.tsx";
 import {
   ancestry,
   axis,
@@ -119,8 +138,16 @@ import {
   indexScene,
   type Scene,
 } from "./geometry.ts";
-import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
-import { Inspector, Layers, Toolbar, type Tool } from "./panels.tsx";
+import {
+  arrowEdits,
+  clippingEdits,
+  flowStep,
+  navigate,
+  protectionEdits,
+  type RowClick,
+  rowSelection,
+} from "./selection.ts";
+import { Inspector, Layers, Toolbar, type SizingMode, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
 import { orderRoom } from "./stack-controls.tsx";
 import { arrangeCommands, matchCommand, orderCommands, type EditorCommand } from "./commands.ts";
@@ -131,6 +158,7 @@ import {
   type EditorMenu,
 } from "./editor-menus.tsx";
 import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
+import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
 import { useExportMemory } from "./export-memory.ts";
@@ -145,6 +173,9 @@ import {
 } from "./export-video.ts";
 import { collectVisibleSubtree } from "./export-html.ts";
 import { prepareAnimatedGifs } from "./gif-frames.ts";
+import { pastedText, pastedWords } from "./pasted-text.ts";
+import { drawnLayer } from "./drawn-layer.ts";
+import { textDefaults } from "./text-defaults.ts";
 import { layerSource, type CopyOptions, type LayerSource, type Paste } from "./copy-layer.ts";
 import { sizeLabel } from "./export-size.ts";
 import { useExportSettings } from "./export-settings.ts";
@@ -157,6 +188,7 @@ import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
+import { CommentDeleteDialog } from "./comment-delete-dialog.tsx";
 import { createCanvasCommentAnchor, resolveCanvasCommentAnchor } from "./comment-geometry.ts";
 import {
   CommentOverlay,
@@ -189,13 +221,18 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
-import { useDeepLink } from "./use-deep-link.ts";
+import { useCommentFocus } from "./use-comment-focus.ts";
+import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
+
+/** What a page looked like when it was left. */
+type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
 
 const initialFolds: FoldState = new Map();
 
 const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
+  held: "Edits not shared",
   offline: "Offline",
   "access-denied": "Access denied",
 } as const;
@@ -204,12 +241,38 @@ const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
 const noDesktopFamilies: readonly string[] = [];
 
+/** Screen pixels that an arrow key moves the view when nothing is selected. */
+const panStep = 20;
+
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
   ["ArrowDown", { x: 0, y: 1 }],
   ["ArrowLeft", { x: -1, y: 0 }],
   ["ArrowRight", { x: 1, y: 0 }],
 ]);
+
+/** Selected layers, nested ones too, unless they or a parent are hidden or locked. */
+function selectedLayers(
+  layers: readonly Layer[],
+  selection: ReadonlySet<LayerId>,
+  includeLocked: boolean,
+) {
+  const blocked = new Set<LayerId>();
+
+  return layers.filter((layer) => {
+    if (
+      layer.hidden ||
+      (layer.locked && !includeLocked) ||
+      (layer.parent !== null && blocked.has(layer.parent))
+    ) {
+      blocked.add(layer.id);
+
+      return false;
+    }
+
+    return selection.has(layer.id);
+  });
+}
 
 function isEditing(target: EventTarget | null) {
   return (
@@ -241,6 +304,7 @@ function Editor() {
   const presenceState = useSyncExternalStore(presence.subscribe, presence.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
+  const numberZoom = useNumberZoom();
   const wheel = useWheelSettings();
   const navigationPreferences = useNavigationPreferences();
   const googleFonts = useGoogleFontsPreference();
@@ -308,6 +372,13 @@ function Editor() {
   });
 
   const [activeThreadId, setActiveThreadId] = useState<CommentThreadId | null>(null);
+
+  const [commentMenu, setCommentMenu] = useState<{
+    readonly threadId: CommentThreadId;
+    readonly anchor: MenuAnchor;
+  } | null>(null);
+
+  const [pendingDeleteThreadId, setPendingDeleteThreadId] = useState<CommentThreadId | null>(null);
   const [pendingComposer, setPendingComposer] = useState<PendingCommentComposer | null>(null);
   const [resolvedToast, setResolvedToast] = useState<ResolvedCommentToast | null>(null);
   const resolvedToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -320,7 +391,7 @@ function Editor() {
         thread.status === "open" &&
         isCommentThreadUnread(
           thread,
-          commentsState.readTimestamps.get(thread.id),
+          commentsState.readState.get(thread.id),
           commentsState.selfAuthorId,
         )
       ) {
@@ -329,7 +400,7 @@ function Editor() {
     }
 
     return count;
-  }, [commentsState.threads, commentsState.readTimestamps, commentsState.selfAuthorId]);
+  }, [commentsState.threads, commentsState.readState, commentsState.selfAuthorId]);
 
   const selectTool = useCallback(
     (next: Tool) => {
@@ -360,11 +431,15 @@ function Editor() {
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
   const main = useRef<HTMLElement>(null);
+  useEffect(
+    () => session.measureWith((source) => measureNow(source, main.current ?? undefined)),
+    [],
+  );
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
   const offline = useRef<GenerateHandle>(null);
-  const layerName = useRef<HTMLInputElement>(null);
+  const [renamingId, setRenamingId] = useState<LayerId | null>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
@@ -416,18 +491,23 @@ function Editor() {
   function center(target: FitTarget, bottomInset = 0) {
     const element = main.current;
 
-    if (element === null || (target !== "page" && target !== "all" && target.size === 0)) return;
+    if (element === null || (target !== "page" && target !== "all" && target.size === 0))
+      return undefined;
     const scene = indexScene(session.get().sheet, element);
 
     const next = fit(scene, element.clientWidth, element.clientHeight - bottomInset, target);
 
     if (next !== undefined) setCamera(next);
+
+    return next;
   }
+
+  const visited = useRef<{ readonly id: LayerId; readonly camera: Camera } | null>(null);
 
   const views = useRef({
     file: activeFile,
     page: design.activePageId,
-    cameras: new Map<PageId, Camera>(),
+    pages: new Map<PageId, PageView>(),
   });
 
   const restoredSelection = useRef<Set<LayerId> | null>(null);
@@ -436,16 +516,16 @@ function Editor() {
     const previous = views.current;
 
     if (previous.file !== activeFile) {
-      previous.cameras.clear();
+      previous.pages.clear();
       fold({ kind: "reset" });
-    } else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
-    views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
+    } else if (previous.page !== design.activePageId)
+      previous.pages.set(previous.page, { camera, selection });
+    views.current = { file: activeFile, page: design.activePageId, pages: previous.pages };
+    const saved = previous.pages.get(design.activePageId);
 
     if (followingId === null) {
-      const saved = previous.cameras.get(design.activePageId);
-
       if (saved === undefined) center("page");
-      else setCameraRaw(saved);
+      else setCameraRaw(saved.camera);
     }
 
     setBreakpointPreview(new Set());
@@ -453,6 +533,10 @@ function Editor() {
 
     // Undo can return to another page or file and brings its selection along.
     if (restoredSelection.current !== null) setSelection(restoredSelection.current);
+    else if (saved !== undefined) {
+      const present = new Set(sheet.layers.map((layer) => layer.id));
+      setSelection(new Set([...saved.selection].filter((id) => present.has(id))));
+    }
   });
 
   useLayoutEffect(() => {
@@ -516,8 +600,22 @@ function Editor() {
     [],
   );
 
+  useEffect(() => {
+    const ids = new Set(commentsState.threads.map((item) => item.id));
+
+    if (activeThreadId !== null && !ids.has(activeThreadId)) setActiveThreadId(null);
+
+    if (commentMenu !== null && !ids.has(commentMenu.threadId)) setCommentMenu(null);
+
+    if (pendingDeleteThreadId !== null && !ids.has(pendingDeleteThreadId)) {
+      setPendingDeleteThreadId(null);
+    }
+  }, [commentsState.threads, activeThreadId, commentMenu, pendingDeleteThreadId]);
+
+  useCommentFocus(commentsState.threads);
+
   const openCommentThread = useCallback(
-    (threadId: CommentThreadId) => {
+    (threadId: CommentThreadId, link?: LinkSource) => {
       const currentDesign = session.get().design;
       const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
 
@@ -536,26 +634,65 @@ function Editor() {
       }
 
       if (stage !== null) {
-        const sx = resolved.x * camera.zoom + camera.x;
-        const sy = resolved.y * camera.zoom + camera.y;
-        const pad = 48;
+        setCamera((current) => {
+          const sx = resolved.x * current.zoom + current.x;
+          const sy = resolved.y * current.zoom + current.y;
+          const pad = 48;
 
-        if (sx < pad || sx > stage.clientWidth - pad || sy < pad || sy > stage.clientHeight - pad) {
-          setCamera({
-            zoom: camera.zoom,
-            x: stage.clientWidth / 2 - resolved.x * camera.zoom,
-            y: stage.clientHeight / 2 - resolved.y * camera.zoom,
-          });
-        }
+          if (
+            link !== undefined ||
+            sx < pad ||
+            sx > stage.clientWidth - pad ||
+            sy < pad ||
+            sy > stage.clientHeight - pad
+          ) {
+            return {
+              zoom: current.zoom,
+              x: stage.clientWidth / 2 - resolved.x * current.zoom,
+              y: stage.clientHeight / 2 - resolved.y * current.zoom,
+            };
+          }
+
+          return current;
+        });
+      }
+
+      if (thread.status === "resolved") {
+        setCommentFilters((current) =>
+          current.showResolved ? current : { ...current, showResolved: true },
+        );
       }
 
       setCommentsHidden(false);
       setPendingComposer(null);
       setActiveThreadId(threadId);
-      commentStore.markThreadRead(threadId);
+
+      // A reload repeats the address, so only a link the person follows counts as opening it.
+      if (link !== "startup") commentStore.markThreadRead(threadId);
     },
-    [camera.x, camera.y, camera.zoom, setCamera, viewer],
+    [setCamera, viewer],
   );
+
+  const handleOpenCommentMenu = useCallback((threadId: CommentThreadId, anchor: MenuAnchor) => {
+    setMenu(null);
+    setCommentMenu({ threadId, anchor });
+  }, []);
+
+  const handleMarkThreadUnread = useCallback((threadId: CommentThreadId) => {
+    commentStore.markThreadUnread(threadId);
+  }, []);
+
+  const handleConfirmDeleteThread = useCallback((threadId: CommentThreadId) => {
+    const result = commentStore.deleteThread(threadId);
+    setPendingDeleteThreadId(null);
+
+    if (result.ok) {
+      setActiveThreadId((current) => (current === threadId ? null : current));
+      setResolvedToast((current) =>
+        current !== null && current.threadId === threadId ? null : current,
+      );
+    }
+  }, []);
 
   const handleCommentCanvasClick = useCallback(
     (click: {
@@ -593,7 +730,7 @@ function Editor() {
   );
 
   const handleThreadResolved = useCallback((threadId: CommentThreadId) => {
-    setActiveThreadId(null);
+    setActiveThreadId((current) => (current === threadId ? null : current));
     setResolvedToast({ threadId });
 
     if (resolvedToastTimer.current !== null) clearTimeout(resolvedToastTimer.current);
@@ -602,6 +739,15 @@ function Editor() {
       setResolvedToast(null);
     }, 8_000);
   }, []);
+
+  const handleSetThreadStatus = useCallback(
+    (threadId: CommentThreadId, status: CommentStatus) => {
+      const result = commentStore.setThreadStatus(threadId, status);
+
+      if (result.ok && status === "resolved") handleThreadResolved(threadId);
+    },
+    [handleThreadResolved],
+  );
 
   const handleUndoResolved = useCallback((threadId: CommentThreadId) => {
     if (resolvedToastTimer.current !== null) {
@@ -686,6 +832,11 @@ function Editor() {
     };
   }, []);
 
+  function changePage(command: PageCommand) {
+    if (!viewer) session.pageCommand(command);
+    else if (command.kind === "select") selectViewerPage(command.id);
+  }
+
   function showInterface(next: InterfaceMode) {
     const stage = main.current;
 
@@ -699,9 +850,9 @@ function Editor() {
 
     if (dx === 0 && dy === 0) return;
     const shift = (view: Camera) => ({ ...view, x: view.x + dx, y: view.y + dy });
-    const saved = views.current.cameras;
+    const saved = views.current.pages;
 
-    for (const [id, view] of saved) saved.set(id, shift(view));
+    for (const [id, view] of saved) saved.set(id, { ...view, camera: shift(view.camera) });
     setCamera(shift);
   }
 
@@ -750,21 +901,14 @@ function Editor() {
     choose("Select");
   }
 
-  const select = useCallback((layer: Layer, extend: boolean) => {
-    setSelection((current) => {
-      const next = new Set(extend ? current : []);
-
-      if (next.has(layer.id)) next.delete(layer.id);
-      else next.add(layer.id);
-
-      return next;
-    });
+  function select(layer: Layer) {
+    setSelection(new Set([layer.id]));
     choose("Select");
-  }, []);
+  }
 
   function jump(layer: Layer) {
     if (hasActiveGesture() || sample !== null) return;
-    select(layer, false);
+    select(layer);
     center(new Set([layer.id]));
   }
 
@@ -772,12 +916,17 @@ function Editor() {
     const stage = main.current;
 
     if (!stage || hasActiveGesture() || sample !== null) return;
-    const x = nextArtboardX(indexScene(sheet, stage).byId.values());
-    const { name, width, height } = spec;
-    const frame = { ...newLayer(fresh(), "Frame", { x, y: 0, width, height }), name };
+    const { clientWidth, clientHeight } = stage;
+    const middle = toWorld(camera, { x: clientWidth / 2, y: clientHeight / 2 });
+    const { name, ...size } = spec;
+    const start = { x: Math.round(middle.x), y: Math.round(middle.y), ...size };
+    const box = { ...start, ...freePlace(indexScene(sheet, stage), start) };
+    const frame = { ...newLayer(fresh(), "Frame", box), name };
     session.dispatch({ kind: "add", layers: [frame] });
 
-    if (session.get().sheet !== sheet) jump(frame);
+    if (session.get().sheet === sheet) return;
+    select(frame);
+    setCamera(reveal(camera, box, clientWidth, clientHeight));
   }
 
   function placeShader(kind: ShaderKind) {
@@ -869,7 +1018,7 @@ function Editor() {
 
       const patch: Patch =
         mode === "flow"
-          ? { pins: null }
+          ? { ...freezeFill(measured), pins: null }
           : {
               ...freezeFill(measured),
               pins: { horizontal: "start", vertical: "start" },
@@ -880,7 +1029,10 @@ function Editor() {
       edits.set(layer.id, patch);
     }
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    if (edits.size === 0) return;
+
+    // An absolute layer paints above its siblings, and one that rejoins the flow becomes the last.
+    session.dispatch({ kind: "change", edits, raise: new Set(edits.keys()) });
   }
 
   function selected() {
@@ -888,14 +1040,15 @@ function Editor() {
   }
 
   const reparent = useCallback(
-    (id: LayerId, parent: LayerId | null) => {
+    (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => {
+      const roots = editableRoots(sheet.layers, ids);
       const scene = indexScene(sheet, main.current ?? undefined);
-      const command = relocate(scene, id, parent, { x: 0, y: 0 });
+      const command = moveRows(scene, roots, parent, before);
 
       if (command === null) return;
       session.dispatch(command);
       choose("Select");
-      setSelection(new Set([id]));
+      setSelection(new Set(roots.map((layer) => layer.id)));
     },
     [sheet],
   );
@@ -905,16 +1058,111 @@ function Editor() {
   const emptyFolds = useMemo(() => new Set<LayerId>(), []);
   const folded = folds.get(page) ?? emptyFolds;
 
+  const clickedRow = useRef<LayerId | null>(null);
+
+  const selectRow = useCallback(
+    ({ id }: Layer, click: RowClick) => {
+      const anchor = clickedRow.current;
+      clickedRow.current = id;
+      setSelection((current) => rowSelection(tree, current, { id, click, anchor }, folded));
+      choose("Select");
+    },
+    [tree, folded],
+  );
+
   const toggleFold = useCallback((id: LayerId) => fold({ kind: "toggle", page, id }), [page]);
-  const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
+
+  const openFolds = useCallback(
+    (ids: readonly LayerId[]) => fold({ kind: "open", page, ids }),
+    [page],
+  );
+
+  const stopRename = useCallback(() => setRenamingId(null), []);
+
+  // Someone else can lock, hide or delete the layer. End the rename then, so that the field does not
+  // come back with the layer and rows can be dragged again.
+  if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
+    setRenamingId(null);
+
+  // Collapsing keeps the branches of selected layers open.
+  const openFor = new Set(
+    [...selection].flatMap((id) =>
+      ancestry(tree, tree.byId.get(id)?.parent ?? null).map((layer) => layer.id),
+    ),
+  );
+
+  const allClosed =
+    folded.size > 0 &&
+    tree.children.keys().every((id) => id === null || folded.has(id) || openFor.has(id));
+
+  function openSelectedBranches() {
+    if (selection.size > 0) fold({ kind: "reveal", page, scene: tree, ids: selection });
+  }
+
+  const revealSelection = useEffectEvent(openSelectedBranches);
+
+  // The layer list opens to show what was just selected. It can still be closed by hand.
+  useEffect(() => {
+    revealSelection();
+  }, [selection]);
 
   function collapseTree() {
     if (hasActiveGesture()) return;
     fold({ kind: "collapse", page, scene: tree });
+    openSelectedBranches();
   }
 
   const members = editableRoots(sheet.layers, selection);
-  const exportSettings = useExportSettings(activeFile, members);
+
+  const exportTargets = viewer
+    ? (() => {
+        const blocked = new Set<LayerId>();
+        const visible: Layer[] = [];
+
+        for (const layer of sheet.layers) {
+          if (layer.hidden || (layer.parent !== null && blocked.has(layer.parent))) {
+            blocked.add(layer.id);
+            continue;
+          }
+
+          if (selection.has(layer.id)) {
+            blocked.add(layer.id);
+            visible.push(layer);
+          }
+        }
+
+        return visible;
+      })()
+    : members;
+
+  // Other exports draw a selected layer with its parent. Saved rows are files of their own.
+  const savedRows = selectedLayers(sheet.layers, selection, viewer).flatMap((layer) =>
+    (layer.exports ?? []).map((row) => ({ layer, row })),
+  );
+
+  // New text copies the style of the text that was selected last.
+  const lastText = useRef<Layer | null>(null);
+
+  useEffect(() => {
+    const text = sheet.layers.findLast((layer) => layer.kind === "Text" && selection.has(layer.id));
+
+    if (text !== undefined) lastText.current = text;
+  }, [sheet, selection]);
+
+  const [marked, setMarked] = useState<ReadonlySet<LayerId> | null>(null);
+
+  const previewSelection = useCallback((ids: ReadonlySet<LayerId> | null) => {
+    setMarked((current) =>
+      current !== null &&
+      ids !== null &&
+      current.size === ids.size &&
+      [...ids].every((id) => current.has(id))
+        ? current
+        : ids,
+    );
+  }, []);
+
+  const exportSettings = useExportSettings(activeFile, exportTargets);
   const { scale } = exportSettings.settings;
 
   function beginSample(target: SampleTarget, layers: readonly Layer[] = members) {
@@ -1020,17 +1268,27 @@ function Editor() {
   const artboards = tree.children.get(null)?.filter(isVisibleArtboard) ?? [];
 
   function visitArtboard(by: 1 | -1) {
+    if (hasActiveGesture() || sample !== null) return;
+    const ordered = readingOrder(artboards);
+    const last = visited.current;
+
+    // The keys walk on only while the view stays where they left it.
+    const shown = last?.camera === camera ? ordered.find((item) => item.id === last.id) : undefined;
+
     // A locked artboard can be selected, so look past the editable layers.
     const chosen = sheet.layers.find((layer) => selection.has(layer.id));
-    const current = chosen && ancestry(tree, chosen.id).at(-1);
+    const root = chosen && (ancestry(tree, chosen.id).at(-1)?.id ?? chosen.id);
 
-    const next = neighbor(
-      artboards,
-      artboards.find((item) => item.id === (current?.id ?? chosen?.id)),
-      by,
-    );
+    const next =
+      shown === undefined
+        ? (ordered.find((item) => item.id === root) ?? ordered[0])
+        : neighbor(ordered, shown, by);
 
-    if (next !== undefined) jump(next);
+    if (next === undefined) return;
+
+    if (chosen !== undefined) select(next);
+    const view = center(new Set([next.id]));
+    visited.current = view === undefined ? null : { id: next.id, camera: view };
   }
 
   function swapSelectionPaints() {
@@ -1046,13 +1304,32 @@ function Editor() {
     session.dispatch({ kind: "order", ids: selection, direction });
   }
 
-  function resizeSelection(action: ResizeAction) {
+  function resizeSelection(action: ResizeAction, side?: Side) {
     const stage = main.current;
 
     if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
-    const edits = resizeEdits(indexScene(sheet, stage), members, action);
+    const scene = indexScene(sheet, stage);
+    const edits = holdFilledStacks(scene, resizeEdits(scene, members, action, side));
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
+
+  function setSizing(
+    layers: readonly Layer[],
+    field: "widthSizing" | "heightSizing",
+    mode: SizingMode,
+  ) {
+    if (layers.length === 0) return;
+    const scene = indexScene(sheet, main.current ?? undefined);
+
+    const edits = new Map(
+      layers.map((layer) => [
+        layer.id,
+        { [field]: { min: null, max: null, ...layer[field], mode } },
+      ]),
+    );
+
+    session.dispatch({ kind: "change", edits: holdFilledStacks(scene, edits) });
   }
 
   function arrange(action: Arrangement) {
@@ -1069,7 +1346,7 @@ function Editor() {
     members.every((item) => item.parent === common);
 
   const canGroup = canWrap && members.length > 1 && axis(parent) === undefined;
-  const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
+  const canUngroup = members.some(canDissolve);
   const canAddLayout = members.length === 1 && first?.kind === "Frame" && axis(first) === undefined;
   const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
@@ -1088,13 +1365,23 @@ function Editor() {
 
     const scene = request.format === "css" ? tree : indexScene(sheet, main.current ?? undefined);
 
-    return session.exportSelection(scene, members, request);
+    return session.exportSelection(scene, exportTargets, request);
+  }
+
+  function exportSavedRowsSelection() {
+    const skipped = exportTargets.filter((layer) => (layer.exports?.length ?? 0) === 0);
+
+    return session.exportSavedRows(
+      indexScene(sheet, main.current ?? undefined),
+      savedRows,
+      skipped.map((layer) => layer.name),
+    );
   }
 
   function exportVideoSelection(options: VideoExportOptions) {
     return session.exportVideoSelection(
       indexScene(sheet, main.current ?? undefined),
-      members,
+      exportTargets,
       options,
     );
   }
@@ -1125,22 +1412,28 @@ function Editor() {
     setExportRequest(request);
   }
 
-  /** Repeat the saved exports of the selected layers, or show the settings when there are none. */
+  /** Export saved layer rows when present, or repeat last one-off exports otherwise. */
   async function exportSaved() {
-    if (members.length === 0) {
+    if (exportTargets.length === 0) {
       session.reportNotice("Select a layer to export it.");
 
       return;
     }
 
-    const exports = members.flatMap((layer) => {
+    if (savedRows.length > 0) {
+      await exportSavedRowsSelection();
+
+      return;
+    }
+
+    const exports = exportTargets.flatMap((layer) => {
       const settings = exportMemory.find(layer.id);
 
       return settings === undefined ? [] : [{ layer, settings }];
     });
 
-    if (exports.length < members.length) {
-      if (members.length === 1) showExport({ kind: "open" });
+    if (exports.length < exportTargets.length) {
+      if (exportTargets.length === 1) showExport({ kind: "open" });
       else session.reportNotice("Export each of these layers once to choose its settings.");
 
       return;
@@ -1154,7 +1447,7 @@ function Editor() {
           destination: "download",
           ...settings,
         });
-      else if (members.length === 1) showExport({ kind: "video", settings });
+      else if (exportTargets.length === 1) showExport({ kind: "video", settings });
       else session.reportNotice("Select " + layer.name + " alone to export its video.");
     }
 
@@ -1209,6 +1502,49 @@ function Editor() {
     choose("Select");
   }
 
+  /** One plain rectangle becomes the frame. Pictures and other layers go inside a new one. */
+  /** A plain rectangle can turn into a frame. Anything else gets a frame around it. */
+  const becomesFrame =
+    members.length === 1 &&
+    first?.kind === "Rectangle" &&
+    first.sourceNodeId === undefined &&
+    !hasImage(first);
+
+  function makeFrame() {
+    if (becomesFrame) {
+      session.dispatch({ kind: "shape", ids: new Set([first.id]), layerKind: "Frame" });
+      choose("Select");
+    } else wrap("frame");
+  }
+
+  const isPlainFrame =
+    first?.kind === "Frame" &&
+    first.group !== true &&
+    first.componentId === undefined &&
+    first.variantOf === undefined;
+
+  /** Only a frame can be a component, so another layer becomes one, or gets one, in the same step. */
+  function createComponent() {
+    if (first === undefined) return;
+
+    if (first.kind === "Frame") {
+      session.component({ kind: "promote", id: first.id });
+
+      return;
+    }
+
+    if (!canWrap) return;
+
+    const framing: Command = becomesFrame
+      ? { kind: "shape", ids: new Set([first.id]), layerKind: "Frame" }
+      : wrapLayers(indexScene(sheet, main.current ?? undefined), members, fresh(), "frame");
+
+    const id = framing.kind === "wrap" ? framing.frame.id : first.id;
+    session.promoteAs({ kind: "promote", framing, id });
+    setSelection(new Set([id]));
+    choose("Select");
+  }
+
   function removeLayout() {
     if (!canRemoveLayout || first === undefined) return;
     const scene = indexScene(sheet, main.current ?? undefined);
@@ -1222,16 +1558,26 @@ function Editor() {
     const scene = indexScene(sheet, main.current ?? undefined);
     const placements = new Map<LayerId, Pick<Layer, "x" | "y" | "rotation">>();
 
-    for (const child of scene.children.get(first.id) ?? []) {
-      const measured = scene.byId.get(child.id) ?? child;
-      placements.set(child.id, {
-        ...relativePose(scene, measured, common, { x: 0, y: 0 }),
-        ...freezeFill(measured),
-      });
+    const frames = members.filter(canDissolve);
+    const next = new Set(members.flatMap((layer) => (canDissolve(layer) ? [] : [layer.id])));
+
+    for (const frame of frames) {
+      for (const child of scene.children.get(frame.id) ?? []) {
+        const measured = scene.byId.get(child.id) ?? child;
+        next.add(child.id);
+        placements.set(child.id, {
+          ...relativePose(scene, measured, frame.parent, { x: 0, y: 0 }),
+          ...freezeFill(measured),
+        });
+      }
     }
 
-    session.dispatch({ kind: "ungroup", id: first.id, placements });
-    setSelection(new Set(placements.keys()));
+    session.dispatch({
+      kind: "ungroup",
+      ids: new Set(frames.map((frame) => frame.id)),
+      placements,
+    });
+    setSelection(next);
   }
 
   function remove() {
@@ -1332,7 +1678,20 @@ function Editor() {
     if (hasActiveGesture()) return;
     const previous = repeat.current?.selected === selection ? repeat.current.origins : undefined;
     const { layers, roots } = copies(sheet, selected(), fresh, previous);
-    commitCopies({ command: { kind: "add", layers }, roots, sources: members });
+
+    const above = new Map(
+      roots.flatMap((root, index) => {
+        const source = members[index];
+
+        return source === undefined ? [] : [[root, source.id] as const];
+      }),
+    );
+
+    commitCopies({
+      command: { kind: "duplicate", layers, sources: above },
+      roots,
+      sources: members,
+    });
   }
 
   async function addImages(files: readonly File[], point?: { x: number; y: number }) {
@@ -1340,7 +1699,14 @@ function Editor() {
 
     if (!stage || !files.length || hasActiveGesture() || sample !== null) return;
     const at = toWorld(camera, point ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-    const ids = await session.importImages(files, { kind: "add", at, fresh });
+
+    const ids = await session.importImages(files, {
+      kind: "add",
+      at,
+      density: devicePixelRatio,
+      fresh,
+    });
+
     selectPasted(ids);
   }
 
@@ -1452,9 +1818,9 @@ function Editor() {
     source: LayerSource,
     scene: Scene,
     selectedMembers: readonly Layer[],
-    at: { readonly x: number; readonly y: number },
+    view: Box,
   ) {
-    const outcome = await session.pasteLayers(source, scene, selectedMembers, at, fresh);
+    const outcome = await session.pasteLayers(source, scene, selectedMembers, view, fresh);
 
     if (outcome === undefined) return;
     selectPasted(outcome.roots);
@@ -1470,6 +1836,29 @@ function Editor() {
       setSelection(new Set([id]));
       choose("Select");
     }
+  }
+
+  async function addWords(words: string, stage: HTMLElement) {
+    const middle = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
+    const { file, design: target } = session.get();
+    const at = toWorld(camera, middle);
+    const scene = indexScene(sheet, stage);
+
+    const draft = textDefaults(
+      drawnLayer(fresh(), "Text", at, null, (point) => point),
+      lastText.current,
+      scene,
+      activePage(target).fill,
+    );
+
+    const layer = await pastedText(draft, words, at);
+    const current = session.get();
+
+    // Another page or file may have opened while the font loaded.
+    if (current.file !== file || current.design.activePageId !== target.activePageId) return;
+    session.dispatch({ kind: "add", layers: [layer] });
+
+    if (session.get().sheet !== current.sheet) selectPasted([layer.id]);
   }
 
   const clipboard = useEffectEvent((event: ClipboardEvent) => {
@@ -1529,12 +1918,22 @@ function Editor() {
       return true;
     }
 
+    const words = pastedWords(plain, source);
+
+    if (words !== undefined) {
+      void addWords(words, stage);
+
+      return true;
+    }
+
     if (source.format === "unsupported") return false;
 
     if (source.format === "native" || source.format === "figma") {
       if (selection.size > 0 && members.length === 0) return true;
-      const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-      void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, at);
+      const { x, y } = toWorld(camera, { x: 0, y: 0 });
+      const end = toWorld(camera, { x: stage.clientWidth, y: stage.clientHeight });
+      const view = { x, y, width: end.x - x, height: end.y - y };
+      void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, view);
 
       return true;
     }
@@ -1559,10 +1958,13 @@ function Editor() {
   }
 
   function renameLayer() {
-    if (hasActiveGesture() || selection.size !== 1 || layerName.current === null) return;
+    if (hasActiveGesture() || selection.size !== 1 || first === undefined) return;
     showInterface("full");
-    layerName.current.focus();
-    layerName.current.select();
+    setLeftTab("design");
+    const parents = ancestry(tree, first.parent).map((layer) => layer.id);
+
+    if (parents.some((id) => folded.has(id))) openFolds(parents);
+    setRenamingId(first.id);
   }
 
   const desktopActionsRef = useRef<Pick<
@@ -1635,25 +2037,54 @@ function Editor() {
     collabState.roomId ?? (desktop === null ? directory.current.id : desktopFileKey(desktop.path)),
   );
 
-  const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;
+  const preferenceWarning =
+    navigationPreferences.warning ?? numberZoom.warning ?? exportMemory.warning;
 
   useEffect(() => {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
   }, [preferenceWarning]);
 
-  const { copyPageLink, copyLayerLink } = useDeepLink({
+  const { copyPageLink, copyLayerLink, copyCommentLink } = useDeepLink({
     design,
     directory,
     room:
       collabState.roomId === null || collabState.wsUrl === null
         ? null
-        : { id: collabState.roomId, wsUrl: collabState.wsUrl },
+        : {
+            id: collabState.roomId,
+            wsUrl: collabState.wsUrl,
+            connected: collabState.connected,
+            offline: collabState.status === "offline",
+          },
     roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
+    threads: commentsState.threads,
+    commentsLoaded: commentsState.loaded,
+    commentsComplete: commentsState.complete,
+    commentsFileId: commentsState.activeFileId,
     onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
     onSelect: setSelection,
     onCenter: center,
+    onOpenComment: openCommentThread,
   });
+
+  const handleCopyCommentLink = useCallback(
+    (threadId: CommentThreadId) => {
+      const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
+
+      if (thread === undefined) return;
+      const stage = main.current;
+
+      const resolved = resolveCanvasCommentAnchor(
+        session.get().design,
+        thread.anchor,
+        stage === null ? undefined : indexScene(session.get().sheet, stage),
+      );
+
+      copyCommentLink(thread.id, resolved.pageId);
+    },
+    [copyCommentLink],
+  );
 
   desktopActionsRef.current = desktop;
 
@@ -1759,8 +2190,7 @@ function Editor() {
 
   const visitSibling = (direction: "next" | "previous"): CommandAction => ({
     run: () => setSelection(navigate(tree, selection, direction)),
-    enabled: () =>
-      selection.size > 0 && tool === "Select" && navigate(tree, selection, direction).size > 0,
+    enabled: () => tool === "Select" && navigate(tree, selection, direction).size > 0,
   });
 
   const navigating = navigationPreferences.value;
@@ -1769,6 +2199,10 @@ function Editor() {
     run: () => navigationPreferences.update({ ...navigating, [key]: !navigating[key] }),
     checked: () => navigating[key],
   });
+
+  const stacked = members.filter(
+    (layer) => layer.parent !== null && axis(tree.byId.get(layer.parent)) !== undefined,
+  );
 
   const chosen = () => members.length > 0;
   const styled = () => members.some((layer) => layer.group !== true);
@@ -1801,6 +2235,24 @@ function Editor() {
     "place-image": { run: idle(() => images.current?.click()) },
 
     dashboard: { run: idle(() => setDashboard(true)) },
+    "duplicate-file": {
+      run: idle(session.duplicateFile),
+      // The desktop app keeps files on disk, where Save As makes the copy.
+      enabled: () => desktop === null && !collab.isCollaborative(),
+    },
+    "set-cover": {
+      run: idle(() => {
+        if (first === undefined) return;
+        session.manageFiles({ ...directory, current: { ...directory.current, cover: first.id } });
+      }),
+      // Only My files has thumbnails.
+      shown: () =>
+        single() &&
+        first !== undefined &&
+        isVisibleArtboard(first) &&
+        desktop === null &&
+        !collab.isCollaborative(),
+    },
     "next-page": { run: idle(() => turnPage(1)) },
     "previous-page": { run: idle(() => turnPage(-1)) },
     "next-artboard": { run: idle(() => visitArtboard(1)), enabled: () => artboards.length > 0 },
@@ -1833,8 +2285,12 @@ function Editor() {
     "zoom-out": { run: () => stepZoom("out") },
     "zoom-actual": { run: idle(() => zoom(1 / camera.zoom)) },
     "zoom-fit": { run: idle(() => center("all")) },
-    "zoom-selection": { run: idle(() => center(selection)), enabled: () => selection.size > 0 },
+    "zoom-selection": { run: idle(() => center(selection.size === 0 ? "all" : selection)) },
     "zoom-centers-selection": setting("zoomCentersSelection"),
+    "zoom-number-keys": {
+      run: () => numberZoom.update(!numberZoom.value),
+      checked: () => numberZoom.value,
+    },
     "invert-zoom": {
       run: () => wheel.update({ ...wheel.value, invert: !wheel.value.invert }),
       checked: () => wheel.value.invert,
@@ -1927,18 +2383,27 @@ function Editor() {
     "distribute-vertical": align("distribute-vertical"),
 
     "frame-selection": { run: idle(() => wrap("frame")), enabled: () => canWrap },
-    "wrap-flex": { run: idle(() => wrap("flex")), enabled: () => canWrap },
+    "make-frame": {
+      run: idle(makeFrame),
+      enabled: () => canWrap,
+      label: () => "Frame selection",
+    },
+    "wrap-flex": {
+      run: idle(() => wrap("flex")),
+      enabled: () => canWrap,
+      label: () => (canAddLayout ? "Add flex layout" : "Wrap in flex"),
+    },
     "remove-flex": { run: idle(removeLayout), enabled: () => canRemoveLayout },
     group: { run: idle(() => wrap("group")), enabled: () => canGroup },
-    ungroup: { run: idle(ungroup), enabled: () => canUngroup },
+    ungroup: { run: idle(ungroup), enabled: () => canUngroup, shown: () => canUngroup },
     "fit-content": { run: () => resizeSelection("fit"), enabled: chosen },
     "fill-container": { run: () => resizeSelection("fill"), enabled: chosen },
     "toggle-absolute": {
       run: idle(() => {
-        if (first !== undefined)
-          setAbsolute([first], flowAxis(parent, first) === undefined ? "flow" : "absolute");
+        const flowing = stacked.some((layer) => layer.pins == null);
+        setAbsolute(stacked, flowing ? "absolute" : "flow");
       }),
-      enabled: () => single() && axis(parent) !== undefined,
+      enabled: () => stacked.length > 0,
     },
     "clip-content": {
       run: idle(() => session.dispatch({ kind: "change", edits: clippingEdits(members) })),
@@ -1946,21 +2411,24 @@ function Editor() {
     },
 
     "create-component": {
-      run: idle(() => {
-        if (first !== undefined) session.component({ kind: "promote", id: first.id });
-      }),
+      run: idle(createComponent),
       enabled: () =>
         single() &&
-        first?.kind === "Frame" &&
-        first.group !== true &&
-        first.componentId === undefined &&
-        first.variantOf === undefined,
+        (isPlainFrame || (canWrap && first?.kind !== "Frame" && instance === undefined)),
     },
     "detach-instance": {
       run: idle(() => {
         if (instance !== undefined) session.component({ kind: "detach", id: instance.id });
       }),
       enabled: () => instance !== undefined,
+    },
+    "reset-instance": {
+      run: idle(() => {
+        if (instance !== undefined) session.component({ kind: "reset", id: instance.id });
+      }),
+      enabled: () =>
+        instance !== undefined &&
+        (instance.variantProps !== undefined || Object.keys(instance.overrides ?? {}).length > 0),
     },
     "swap-paints": { run: swapSelectionPaints, enabled: chosen },
     "edit-gradient": { run: toggleGradient, enabled: () => hasGradient },
@@ -2029,7 +2497,7 @@ function Editor() {
     if (row !== null && rowLayer !== undefined) {
       const box = row.getBoundingClientRect();
 
-      if (!selection.has(rowLayer.id)) select(rowLayer, false);
+      if (!selection.has(rowLayer.id)) select(rowLayer);
       setMenu({ kind: "tree", anchor: { x: box.left + 24, y: box.bottom } });
 
       return;
@@ -2053,6 +2521,11 @@ function Editor() {
     });
   }
 
+  // Leaving a field saves it, so read the rows after that.
+  const exportLatest = useEffectEvent(() => {
+    actions.export.run();
+  });
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
@@ -2062,6 +2535,7 @@ function Editor() {
       dashboard ||
       snapshotDialog ||
       figmaImagesDialog ||
+      pendingDeleteThreadId !== null ||
       sample !== null ||
       e.defaultPrevented ||
       e.isComposing ||
@@ -2076,6 +2550,17 @@ function Editor() {
       if (desktop && command && !e.altKey && ["n", "o", "s"].includes(key)) {
         if (e.target instanceof HTMLElement) e.target.blur();
         desktop.shortcut(e);
+      }
+
+      // The Export panel shows this shortcut, so it works from the panel's own fields.
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest(".export-section") !== null &&
+        matchCommand(e, () => true)?.command.id === "export"
+      ) {
+        e.preventDefault();
+        e.target.blur();
+        setTimeout(exportLatest);
       }
 
       return;
@@ -2134,7 +2619,7 @@ function Editor() {
       return;
     }
 
-    const numeric = numericShortcut(e);
+    const numeric = numericShortcut(e, numberZoom.value);
 
     if (numeric !== undefined && (numeric.kind === "zoom" || !viewer)) {
       if (numeric.kind === "opacity" && members.length === 0) return;
@@ -2166,8 +2651,9 @@ function Editor() {
       }
     }
 
-    if (e.altKey) return;
     const arrow = offsets.get(e.key);
+
+    if (e.altKey && (arrow === undefined || command || e.shiftKey)) return;
 
     if (arrow !== undefined) {
       const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
@@ -2175,8 +2661,22 @@ function Editor() {
 
       if (viewer || selection.size === 0) {
         if (command) return;
-        setCamera((current) => ({ ...current, x: current.x - delta.x, y: current.y - delta.y }));
+        // The view moves by the same distance with and without Shift, as in Paper.
+        setCamera((current) => ({
+          ...current,
+          x: current.x - arrow.x * panStep,
+          y: current.y - arrow.y * panStep,
+        }));
       } else {
+        const direction = command ? undefined : flowStep(tree, members, arrow);
+
+        if (direction !== undefined) {
+          session.dispatch({ kind: "order", ids: selection, direction, flow: true });
+          e.preventDefault();
+
+          return;
+        }
+
         const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
@@ -2235,6 +2735,12 @@ function Editor() {
       clipboard(event);
     }
 
+    // Linux pastes the last selected text after a middle click, also at the end of a pan.
+    function endMiddleClick(event: MouseEvent) {
+      if (event.button === 1 && !isEditing(event.target)) event.preventDefault();
+    }
+
+    window.addEventListener("mouseup", endMiddleClick);
     window.addEventListener("paste", onClipboard);
     window.addEventListener("copy", onClipboard);
     window.addEventListener("cut", onClipboard);
@@ -2246,6 +2752,7 @@ function Editor() {
     document.addEventListener("visibilitychange", visibilityChange);
 
     return () => {
+      window.removeEventListener("mouseup", endMiddleClick);
       window.removeEventListener("paste", onClipboard);
       window.removeEventListener("copy", onClipboard);
       window.removeEventListener("cut", onClipboard);
@@ -2361,10 +2868,15 @@ function Editor() {
             if (name !== sheet.name) session.dispatch({ kind: "rename", name });
           }}
         />
+        {interfaceMode === "minimal" ? (
+          <PageSwitcher design={design} readOnly={viewer} change={changePage} />
+        ) : null}
         <output
           className="status"
           data-autosave={
-            collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+            collabState.storageWarning !== null ||
+            collabState.heldWarning !== null ||
+            collabState.unsyncedBackup !== null
               ? "failed"
               : autosave
           }
@@ -2373,7 +2885,10 @@ function Editor() {
             ? message ||
               (commentsState.notice ??
                 (collabState.status !== "local"
-                  ? (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")
+                  ? (collabState.storageWarning ??
+                    collabState.heldWarning ??
+                    collabState.unsyncedBackup?.reason ??
+                    "")
                   : desktop.dirty
                     ? "Unsaved changes"
                     : desktop.path
@@ -2383,6 +2898,7 @@ function Editor() {
               ? message
               : (commentsState.notice ??
                 collabState.storageWarning ??
+                collabState.heldWarning ??
                 collabState.unsyncedBackup?.reason ??
                 "")}
         </output>
@@ -2593,10 +3109,10 @@ function Editor() {
               offline={(format) => offline.current?.open(format)}
               focus={(ids) => {
                 selectPasted(ids);
-                center(
-                  new Set(ids),
-                  main.current?.querySelector<HTMLElement>(".art-bar")?.offsetHeight ?? 0,
-                );
+                // The bar floats above the bottom edge and covers everything below its top.
+                const bar = main.current?.querySelector(".art-bar")?.getBoundingClientRect();
+                const stage = main.current?.getBoundingClientRect();
+                center(new Set(ids), bar && stage ? stage.bottom - bar.top : 0);
               }}
             />
             <GeneratePanel
@@ -2689,6 +3205,7 @@ function Editor() {
             scene={tree}
             target={inspected}
             editable={first !== undefined}
+            googleFontsEnabled={googleFonts.enabled}
           />
         }
         design={
@@ -2697,13 +3214,7 @@ function Editor() {
               design={design}
               readOnly={viewer}
               onCopyLink={copyPageLink}
-              change={
-                viewer
-                  ? (command) => {
-                      if (command.kind === "select") selectViewerPage(command.id);
-                    }
-                  : session.pageCommand
-              }
+              change={changePage}
             />
             <div className="layers-bar">
               <h2>
@@ -2736,10 +3247,14 @@ function Editor() {
                 key={design.activePageId}
                 folded={folded}
                 toggleFold={toggleFold}
+                openFolds={openFolds}
                 scene={tree}
-                selected={selection}
-                select={select}
+                selected={marked ?? selection}
+                select={selectRow}
                 reparent={reparent}
+                renamingId={renamingId}
+                startRename={setRenamingId}
+                stopRename={stopRename}
                 openMenu={openTreeMenu}
               />
             )}
@@ -2755,9 +3270,14 @@ function Editor() {
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
         }
+        data-panel={
+          selection.size > 0 || tool === "Frame" || commentsPanelOpen ? "true" : undefined
+        }
       >
         <Canvas
           readOnly={viewer}
+          lastText={lastText}
+          previewSelection={previewSelection}
           pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
@@ -2768,7 +3288,7 @@ function Editor() {
           key={design.activePageId}
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
-          openMenu={(kind, anchor) => setMenu({ kind, anchor })}
+          openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
           doc={sheet}
           tool={
             viewer
@@ -2813,9 +3333,12 @@ function Editor() {
           commentsHidden={commentsHidden}
           showResolved={commentFilters.showResolved}
           activeThreadId={activeThreadId}
+          openMenuThreadId={commentMenu?.threadId ?? null}
+          suppressPopoverEscape={commentMenu !== null || pendingDeleteThreadId !== null}
           pendingComposer={pendingComposer}
           resolvedToast={resolvedToast}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
+          onOpenThreadMenu={handleOpenCommentMenu}
           onCloseThread={() => setActiveThreadId(null)}
           onSubmitComposer={handleSubmitComposer}
           onCancelComposer={() => setPendingComposer(null)}
@@ -3060,12 +3583,16 @@ function Editor() {
           filters={commentFilters}
           commentsHidden={commentsHidden}
           activeThreadId={activeThreadId}
+          openMenuThreadId={commentMenu?.threadId ?? null}
           selfAuthorId={commentsState.selfAuthorId}
+          role={commentsState.role}
           canComment={commentsState.canComment}
-          readTimestamps={commentsState.readTimestamps}
+          readState={commentsState.readState}
           onChangeFilters={setCommentFilters}
           onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
+          onSetThreadStatus={handleSetThreadStatus}
+          onOpenThreadMenu={handleOpenCommentMenu}
           onClose={() => setCommentsPanelOpen(false)}
         />
       ) : !viewer && tool === "Frame" ? (
@@ -3087,7 +3614,6 @@ function Editor() {
             stage={main}
             resizeSelection={resizeSelection}
             sample={beginSample}
-            nameRef={layerName}
             styles={(action) => {
               void transfer(action);
             }}
@@ -3095,11 +3621,16 @@ function Editor() {
             exportControls={{
               ...exportSettings,
               onExport: exportSelection,
+              onExportSaved: exportSavedRowsSelection,
+              savedFiles: savedRows.length,
               onExportVideo: exportVideoSelection,
-              saved: first && members.length === 1 ? exportMemory.find(first.id) : undefined,
+              saved:
+                exportTargets.length === 1 && exportTargets[0] !== undefined
+                  ? exportMemory.find(exportTargets[0].id)
+                  : undefined,
               save: (settings) =>
                 exportMemory.save(
-                  members.map((layer) => layer.id),
+                  exportTargets.map((layer) => layer.id),
                   settings,
                 ),
               request: exportRequest,
@@ -3119,6 +3650,7 @@ function Editor() {
             group={canGroup ? () => wrap("group") : undefined}
             ungroup={canUngroup ? ungroup : undefined}
             setAbsolute={setAbsolute}
+            setSizing={setSizing}
             scene={tree}
             layers={members}
             selection={selection}
@@ -3133,11 +3665,83 @@ function Editor() {
           menu={menu}
           actions={actions}
           viewer={viewer}
+          instance={instance !== undefined}
           count={selection.size}
+          nested={first !== undefined && first.parent !== null}
+          choose={(id) => {
+            setSelection(new Set([id]));
+            choose("Select");
+          }}
           pngDetail={sizeLabel(scale)}
           close={() => setMenu(null)}
         />
       )}
+      {(() => {
+        if (commentMenu === null) return null;
+        const thread = commentsState.threads.find((item) => item.id === commentMenu.threadId);
+
+        if (thread === undefined) return null;
+
+        const canDelete = canDeleteCommentThread(
+          thread,
+          commentsState.selfAuthorId,
+          commentsState.role,
+          commentsState.canComment,
+          commentsState.commentIdentity,
+        );
+
+        const groups: readonly (readonly MenuItem[])[] = [
+          [
+            {
+              id: "mark-unread",
+              label: "Mark as unread",
+              run: () => handleMarkThreadUnread(thread.id),
+            },
+            {
+              id: "copy-link",
+              label: "Copy link",
+              run: () => handleCopyCommentLink(thread.id),
+            },
+          ],
+          ...(canDelete
+            ? [
+                [
+                  {
+                    id: "delete-comment",
+                    label: "Delete comment",
+                    danger: true,
+                    run: () => setPendingDeleteThreadId(thread.id),
+                  },
+                ],
+              ]
+            : []),
+        ];
+
+        return (
+          <Menu
+            label="Comment thread actions"
+            groups={groups}
+            anchor={commentMenu.anchor}
+            close={() => setCommentMenu(null)}
+            passKey={() => false}
+          />
+        );
+      })()}
+      {(() => {
+        if (pendingDeleteThreadId === null) return null;
+        const thread = commentsState.threads.find((item) => item.id === pendingDeleteThreadId);
+
+        if (thread === undefined) return null;
+
+        return (
+          <CommentDeleteDialog
+            thread={thread}
+            isCollaborative={commentsState.isCollaborative}
+            onCancel={() => setPendingDeleteThreadId(null)}
+            onConfirm={() => handleConfirmDeleteThread(thread.id)}
+          />
+        );
+      })()}
     </>
   );
 }

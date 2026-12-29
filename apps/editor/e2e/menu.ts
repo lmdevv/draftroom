@@ -42,3 +42,9 @@ export async function chooseLayer(page: Page, row: Locator, tab: "Components" | 
   await row.click();
   await showTab(page, tab);
 }
+
+/** Add a page and keep the name it starts with. */
+export async function addPage(page: Page) {
+  await page.getByRole("button", { name: "Add page", exact: true }).click();
+  await page.getByLabel("Page name", { exact: true }).press("Enter");
+}

@@ -906,7 +906,7 @@ test("dragging a mixed optical size keeps the difference between the selected la
       buffer: Buffer.from(JSON.stringify(sheet)),
     });
     await button(page, "Size 20").click();
-    await button(page, "Size 29").click({ modifiers: ["Shift"] });
+    await button(page, "Size 29").click({ modifiers: ["ControlOrMeta"] });
     const slider = page.getByRole("slider", { name: "Optical Size" });
     await expect(slider).toHaveAccessibleDescription("Mixed");
     await slider.scrollIntoViewIfNeeded();

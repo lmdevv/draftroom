@@ -19,7 +19,22 @@ function shortcut(code: string, key: string, mods: Modifiers = {}) {
   });
 }
 
+/** A plain digit while number keys are set to zoom. */
+const read = (code: string) =>
+  numericShortcut(
+    { code, key: "", altKey: false, shiftKey: false, ctrlKey: false, metaKey: false },
+    true,
+  );
+
 describe("numericShortcut", () => {
+  it("lets plain digits zoom when they are set to, and then never sets an opacity", () => {
+    assert.deepEqual(read("Digit0"), { kind: "zoom", target: "actual" });
+    assert.deepEqual(read("Digit1"), { kind: "zoom", target: "page" });
+    assert.deepEqual(read("Digit2"), { kind: "zoom", target: "selection" });
+    assert.isUndefined(read("Digit3"));
+    assert.isUndefined(read("Digit9"));
+  });
+
   it("matches plain top-row digits for opacity on QWERTY and AZERTY layouts", () => {
     const azerty: ReadonlyArray<readonly [string, string, number]> = [
       ["Digit0", "à", 0],

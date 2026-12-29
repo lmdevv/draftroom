@@ -57,6 +57,15 @@ test("Skiff cancels and completes an open path in one undo step, with stroke hit
   await skiff(page);
   await page.keyboard.press("Backspace");
   await expect(nodes(page)).toHaveCount(3);
+  // Escape finishes a path, as Enter does.
+  await page.keyboard.press("Escape");
+  await expect(hull(page)).toHaveAttribute("d", "M 0 0 L 40 56 L 192 56");
+  await expect(hull(page)).toHaveAttribute("stroke-width", "1");
+  await expect(hull(page)).toHaveAttribute("stroke", "#000000");
+  await page.keyboard.press("Control+z");
+  await expect(layer(page)).toHaveCount(0);
+  await page.keyboard.press("p");
+  await page.mouse.click(532, 406);
   await page.keyboard.press("Escape");
   await expect(layer(page)).toHaveCount(0);
   await skiff(page);
@@ -73,9 +82,9 @@ test("Skiff cancels and completes an open path in one undo step, with stroke hit
     const box = await rect(layer(page));
     expect(box.width).toBeCloseTo(236 * zoom, 1);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(layer(page).locator(".bounds")).toHaveCount(0);
+    await expect(page.locator(".bounds")).toHaveCount(0);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height);
-    await expect(layer(page).locator(".bounds")).toHaveCount(1);
+    await expect(page.locator(".bounds")).toHaveCount(1);
   }
 
   await checkHits(1);
@@ -99,7 +108,7 @@ test("close the hull, change paints and recover its native SVG after file and HT
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(doc);
   await expect(hull(page)).toHaveAttribute("fill", "#13827b");
-  await page.mouse.click(650, 430);
+  await hull(page).click();
   await field(page, "Export format").selectOption("svg");
   const svg = await download(page, "Download SVG", "Skiff.svg");
   const offline = await page.context().newPage();
@@ -279,7 +288,7 @@ test("painted curves keep their clip and path commands in SVG and copied React",
   await button(page, "Copy React").click();
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const source = await page.evaluate(() => navigator.clipboard.readText());
-  expect(source).toContain('strokeLinecap={"round"}');
+  expect(source).not.toContain("strokeLinecap");
   expect(source).toContain("clipPath");
   expect(source).toContain(curve);
   await field(page, "Export format").selectOption("svg");

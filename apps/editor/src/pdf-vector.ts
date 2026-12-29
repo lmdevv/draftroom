@@ -1,8 +1,13 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  addBackdropFill,
   dropShadows,
+  flattenGradientStops,
   formatFilterCss,
+  gradientMixOf,
+  isGradient,
   layerFilterCss,
+  toSrgbHex,
   type Fill,
   type FillPaint,
   type ImageFill,
@@ -14,6 +19,7 @@ import { currentDesktopFonts, desktopPreload } from "./desktop-access.ts";
 import type { DesktopFont, IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
 import { standalone } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
+import { omitMix } from "./gradients.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
 import { surfaceSvg } from "./raster.ts";
@@ -290,6 +296,65 @@ async function downsampleLayerImages(
     : { ...layer, fill: primary, fillStack };
 }
 
+function replaceLayersInScene(scene: Scene, root: Layer, updates: ReadonlyMap<LayerId, Layer>) {
+  if (updates.size === 0) return { scene, root };
+  const byId = new Map(scene.byId);
+
+  for (const [id, layer] of updates) byId.set(id, layer);
+
+  const children = new Map<LayerId | null, readonly Layer[]>();
+
+  for (const [parentId, items] of scene.children) {
+    children.set(
+      parentId,
+      items.map((item) => updates.get(item.id) ?? item),
+    );
+  }
+
+  const nextScene: Scene = { byId, children, scroll: scene.scroll };
+
+  return { scene: nextScene, root: updates.get(root.id) ?? root };
+}
+
+/** Chromium prints every gradient mixed in sRGB, so spell the other color spaces out in stops. */
+function printableFill(fill: Fill): Fill {
+  if (!isGradient(fill)) return fill;
+  const mix = gradientMixOf(fill.stops, fill.mix);
+
+  if (mix === undefined) return fill;
+
+  const stops = flattenGradientStops(fill.stops, mix).map(({ position, color, opacity }) => ({
+    position,
+    color: toSrgbHex(color),
+    opacity,
+  }));
+
+  return { ...omitMix(fill), stops };
+}
+
+const printableRow = (row: FillPaint): FillPaint => ({ ...row, fill: printableFill(row.fill) });
+
+function printableGradients(scene: Scene, root: Layer) {
+  const updates = new Map<LayerId, Layer>();
+
+  for (const layer of collectVisibleSubtree(scene, root)) {
+    const { fillStack } = layer;
+
+    updates.set(layer.id, {
+      ...layer,
+      fill: printableFill(layer.fill),
+      ...(fillStack !== undefined && {
+        fillStack: {
+          above: fillStack.above.map(printableRow),
+          below: fillStack.below.map(printableRow),
+        },
+      }),
+    });
+  }
+
+  return replaceLayersInScene(scene, root, updates);
+}
+
 const downsampleSceneRasters = Effect.fn("pdf.downsampleRasters")(function* (
   scene: Scene,
   root: Layer,
@@ -319,24 +384,7 @@ const downsampleSceneRasters = Effect.fn("pdf.downsampleRasters")(function* (
     catch: () => new VectorPdfFailure(),
   });
 
-  if (updates.size === 0) return { scene, root };
-
-  const byId = new Map(scene.byId);
-
-  for (const [id, layer] of updates) byId.set(id, layer);
-
-  const children = new Map<LayerId | null, readonly Layer[]>();
-
-  for (const [parentId, items] of scene.children) {
-    children.set(
-      parentId,
-      items.map((item) => updates.get(item.id) ?? item),
-    );
-  }
-
-  const nextScene: Scene = { byId, children, scroll: scene.scroll };
-
-  return { scene: nextScene, root: updates.get(root.id) ?? root };
+  return replaceLayersInScene(scene, root, updates);
 });
 
 /** Scale pixel lengths in a CSS filter chain (such as `blur(6px)`) for high-DPI canvas baking. */
@@ -472,20 +520,7 @@ function stripBackdropFilters(layer: Layer): Layer {
 }
 
 function replaceLayerInScene(scene: Scene, root: Layer, nextLayer: Layer) {
-  const byId = new Map(scene.byId);
-  byId.set(nextLayer.id, nextLayer);
-  const children = new Map<LayerId | null, readonly Layer[]>();
-
-  for (const [parentId, items] of scene.children) {
-    children.set(
-      parentId,
-      items.map((item) => (item.id === nextLayer.id ? nextLayer : item)),
-    );
-  }
-
-  const nextScene: Scene = { byId, children, scroll: scene.scroll };
-
-  return { scene: nextScene, root: nextLayer.id === root.id ? nextLayer : root };
+  return replaceLayersInScene(scene, root, new Map([[nextLayer.id, nextLayer]]));
 }
 
 function layerBoxInExportRoot(scene: Scene, root: Layer, layer: Layer) {
@@ -751,20 +786,7 @@ const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function*
     }
 
     const cleaned = stripBackdropFilters(liveLayer);
-    const existingStack = cleaned.fillStack;
-
-    const withBackdrop: Layer = {
-      ...cleaned,
-      fillStack: {
-        above: existingStack?.above ?? [],
-        below: [
-          ...(existingStack?.below ?? []),
-          { fill: baked, fillEnabled: true, fillOpacity: 1 },
-        ],
-      },
-    };
-
-    const updated = replaceLayerInScene(currentScene, currentRoot, withBackdrop);
+    const updated = replaceLayerInScene(currentScene, currentRoot, addBackdropFill(cleaned, baked));
     currentScene = updated.scene;
     currentRoot = updated.root;
   }
@@ -790,15 +812,21 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
   scene: Scene,
   layer: Layer,
   quality: PdfQualityValue,
+  resample: boolean = true,
 ) {
   const bounds = exportBounds(layer);
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);
 
-  const downsampled = yield* downsampleSceneRasters(scene, layer, width, quality);
+  const downsampled = resample
+    ? yield* downsampleSceneRasters(scene, layer, width, quality)
+    : { scene, root: layer };
+
   const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
 
-  const { doc, missingFonts } = yield* standalone(flattened.scene, flattened.root, "html", {
+  const printed = printableGradients(flattened.scene, flattened.root);
+
+  const { doc, missingFonts } = yield* standalone(printed.scene, printed.root, "html", {
     pixelRatio: shaderMinLivePixelRatio,
   });
 

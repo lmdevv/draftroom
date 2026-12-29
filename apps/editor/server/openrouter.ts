@@ -101,6 +101,9 @@ function classify(status: number): Code {
       return "credits";
     case 403:
       return "denied";
+    // The account's privacy or provider settings can exclude every provider of a listed model.
+    case 404:
+      return "unrouted";
     case 413:
       return "large";
     case 429:

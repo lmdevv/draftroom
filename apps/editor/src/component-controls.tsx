@@ -222,7 +222,24 @@ function Definitions({
   );
 }
 
-const keys: readonly (keyof SlotOverrides)[] = ["text", "fill", "hidden", "typography", "opacity"];
+const keys: readonly (keyof SlotOverrides)[] = [
+  "text",
+  "fill",
+  "hidden",
+  "typography",
+  "opacity",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout",
+  "exports",
+];
+
+const resetLabels: Partial<Record<keyof SlotOverrides, string>> = {
+  hidden: "visibility",
+};
 
 function Instance({
   main,
@@ -327,7 +344,7 @@ function Instance({
               onClick={() => run({ kind: "reset", id, field: { slot, key } })}
             >
               <RotateCcw />
-              Reset {key === "hidden" ? "visibility" : key}
+              Reset {resetLabels[key] ?? key}
               <small>{node.name}</small>
             </button>
           ),

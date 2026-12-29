@@ -21,6 +21,7 @@ type QueuedUnsavedClose =
 
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
+  readonly queueFolder: (path: string | null) => void;
   readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
   readonly queueUnsavedClose: (choice: QueuedUnsavedClose) => void;
@@ -39,6 +40,8 @@ declare global {
 }
 
 const openQueue: (string | null)[] = [];
+
+const folderQueue: (string | null)[] = [];
 
 const saveQueue: QueuedSaveSelection[] = [];
 
@@ -59,6 +62,9 @@ let currentContextMenu: readonly TabContextMenuItem[] = [];
 globalThis.draftroomTestHarness = {
   queueOpen(path) {
     openQueue.push(path);
+  },
+  queueFolder(path) {
+    folderQueue.push(path);
   },
   queueSave(selection) {
     saveQueue.push(selection);
@@ -113,6 +119,7 @@ const dialogs: DialogProvider = {
 
       return Option.some({ path: next.path, overwrite: next.overwrite });
     }),
+  chooseFolder: () => Effect.sync(() => Option.fromNullishOr(folderQueue.shift())),
   confirm: () => Effect.sync(() => confirmQueue.shift() === true),
   confirmUnsavedClose: () =>
     Effect.promise(async () => {

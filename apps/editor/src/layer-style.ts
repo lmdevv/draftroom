@@ -10,6 +10,8 @@ type LayerStyleOptions = {
   /** Seconds into the animation, for a video frame. Leave it out for a still. */
   readonly time?: number;
   readonly canvas?: boolean;
+  /** Nothing flows in this stack, so a fitted side keeps its last size. */
+  readonly hollow?: boolean;
 };
 
 /** Saved layer CSS with shader fills rasterized by this browser. */

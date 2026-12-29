@@ -25,6 +25,29 @@
   height: 15px;
 }
 
+.pages-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+
+button.pages-toggle > svg:first-child {
+  width: 13px;
+  height: 13px;
+  margin-left: -5px;
+  color: var(--muted);
+}
+
+.pages-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pages-count {
   margin-right: auto;
   color: var(--muted);
@@ -49,6 +72,10 @@
 button.pages-add svg {
   width: 15px;
   height: 15px;
+}
+
+.pages-list[hidden] {
+  display: none;
 }
 
 .pages-list {
@@ -79,6 +106,35 @@ button.pages-add svg {
 .pages-row[data-active="true"] {
   background: #eeeaff;
   color: #5433cd;
+}
+
+.pages-row,
+.pages-divider-row {
+  position: relative;
+}
+
+.pages-divider-row[data-dragging="true"],
+.pages-row[data-dragging="true"] {
+  opacity: 0.45;
+}
+
+.pages-list > [data-drop-edge]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.pages-list > [data-drop-edge="above"]::after {
+  top: -2px;
+}
+
+.pages-list > [data-drop-edge="below"]::after {
+  bottom: -2px;
 }
 
 .pages-indicator {

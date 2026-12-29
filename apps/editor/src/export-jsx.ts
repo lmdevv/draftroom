@@ -55,11 +55,39 @@ type LinkedImport = {
   readonly localName: string;
 };
 
+const editorOnlyAttributes = new Set([
+  "id",
+  "layer-name",
+  "data-paper-locked",
+  "data-draftroom-shader",
+]);
+
+function cleanComponentIdentifier(name: string): string {
+  const parts = name
+    .replaceAll(/[^A-Za-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((part) => part.length > 0);
+
+  if (parts.length === 0) return "Component";
+
+  const pascal = parts.map((part) => (part[0]?.toUpperCase() ?? "") + part.slice(1)).join("");
+
+  if (!/^[A-Za-z_$]/.test(pascal)) return "Component" + pascal;
+
+  return pascal === "React" ? "ReactComponent" : pascal;
+}
+
 const jsxIdentifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 class ImportCollector {
   private readonly byKey = new Map<string, LinkedImport>();
-  private readonly usedNames = new Set<string>();
+  private readonly usedNames: Set<string>;
+
+  /** @param reserved - Names the surrounding module declares, which an import would redeclare. */
+  constructor(reserved: Iterable<string> = []) {
+    this.usedNames = new Set(reserved);
+  }
 
   register(link: LinkedInstance["link"]): string {
     const isDefault = link.isDefault === true;
@@ -126,6 +154,7 @@ function serializeTree(
   linked: ReadonlyMap<Element, LinkedInstance> | undefined,
   collector: ImportCollector,
   liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
+  clean = false,
 ): string {
   function serialize(element: Element, depth: number): string {
     const pad = "  ".repeat(depth);
@@ -144,6 +173,7 @@ function serializeTree(
     const pairs = [];
 
     for (const key of attributes) {
+      if (clean && editorOnlyAttributes.has(key)) continue;
       const value = element.getAttribute(key);
 
       if (value !== null)
@@ -251,9 +281,10 @@ export function exportLinkedJsx(
   bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
   linked?: ReadonlyMap<Element, LinkedInstance>,
   liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
+  clean = false,
 ): ExportedJsx {
   const collector = new ImportCollector();
-  const body = serializeTree(root, props, styles, bindings, linked, collector, liveShaders);
+  const body = serializeTree(root, props, styles, bindings, linked, collector, liveShaders, clean);
   const imports = collector.entries();
 
   if (imports.length === 0) return { jsx: body, imports };
@@ -261,21 +292,11 @@ export function exportLinkedJsx(
   return { jsx: collector.lines().join("\n") + "\n\n" + body, imports };
 }
 
-/** Keep the original React style values, including numeric units, before CSS serialization. */
-export function exportJsx(
-  root: HTMLElement,
-  props: ReadonlyMap<HTMLElement, CSSProperties>,
-  styles: "inline" | "tailwind" = "inline",
-  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
-  liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
-): string {
-  return exportLinkedJsx(root, props, styles, bindings, undefined, liveShaders).jsx;
-}
-
 type ExportComponentOptions = {
   readonly variants?: readonly { readonly scene: Scene; readonly frame: Layer }[];
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
   readonly liveShaders?: boolean;
+  readonly clean?: boolean;
 };
 
 /** A reusable module omits editor IDs and includes the font faces used by this branch. */
@@ -285,6 +306,9 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   styles: "inline" | "tailwind",
   options: ExportComponentOptions = {},
 ) {
+  const clean = options.clean === true;
+  const fnName = clean ? cleanComponentIdentifier(node.name) : "DraftroomLayer";
+  const propsTypeName = clean ? fnName + "Props" : "DraftroomProps";
   const definitions = node.componentProps ?? [];
 
   const variantEntries: readonly { readonly scene: Scene; readonly frame: Layer }[] =
@@ -300,7 +324,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   const lines: string[] = [];
 
   if (definitions.length > 0) {
-    lines.push("export type DraftroomProps = {");
+    lines.push("export type " + propsTypeName + " = {");
 
     for (const prop of definitions) {
       const type =
@@ -313,11 +337,17 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       lines.push("  " + literal(prop.name) + "?: " + type + ";");
     }
 
-    lines.push("};", "", "export default function DraftroomLayer(props: DraftroomProps = {}) {");
-  } else lines.push("export default function DraftroomLayer() {");
+    lines.push(
+      "};",
+      "",
+      "export default function " + fnName + "(props: " + propsTypeName + " = {}) {",
+    );
+  } else lines.push("export default function " + fnName + "() {");
   const fonts = new Set<string>();
   const missingFonts = new Set<string>();
-  const collector = new ImportCollector();
+
+  // Classic JSX compiles to React.createElement, so an import must not take that name either.
+  const collector = new ImportCollector([fnName, propsTypeName, "props", "styles", "React"]);
 
   for (const entry of [...variantEntries, { scene, frame: node }]) {
     const { frame, scene: frameScene } = entry;
@@ -345,7 +375,16 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
 
     for (const family of variantMissing) missingFonts.add(family);
 
-    const body = serializeTree(selected, props, styles, bindings, linked, collector, liveShaders)
+    const body = serializeTree(
+      selected,
+      props,
+      styles,
+      bindings,
+      linked,
+      collector,
+      liveShaders,
+      clean,
+    )
       .split("\n")
       .map((line) => "      " + line);
 
@@ -385,5 +424,6 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       "",
     ].join("\n"),
     missingFonts: Array.from(missingFonts),
+    componentName: fnName,
   };
 });

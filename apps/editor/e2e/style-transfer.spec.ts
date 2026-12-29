@@ -180,9 +180,9 @@ test("one mixed paste crosses shape and text kinds without changing geometry or 
   const before = await saved(page);
   await copy(page, "Cover", "Alt+Shift+c");
   await button(page, "City").click();
-  await button(page, "Spine").click({ modifiers: ["Shift"] });
-  await button(page, "Seal").click({ modifiers: ["Shift"] });
-  await button(page, "Slogan").click({ modifiers: ["Shift"] });
+  await button(page, "Spine").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Seal").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Slogan").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Alt+Shift+v");
   await expect(status(page)).toHaveText("Pasted styles");
   const common = { fill: cover.fill, opacity: cover.opacity };
@@ -368,8 +368,8 @@ test("a multi-selection accepts styles in the inspector and Ctrl Alt V still dis
   const payload = await clipboard(page);
   const before = await saved(page);
   await button(page, "Cover").click();
-  await button(page, "Spine").click({ modifiers: ["Shift"] });
-  await button(page, "Seal").click({ modifiers: ["Shift"] });
+  await button(page, "Spine").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Seal").click({ modifiers: ["ControlOrMeta"] });
   await expect(button(page, "Copy styles")).toBeDisabled();
   await page.keyboard.press(copyKey);
   expect(await clipboard(page)).toBe(payload);

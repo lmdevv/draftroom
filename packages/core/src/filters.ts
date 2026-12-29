@@ -129,9 +129,9 @@ export type FilterSpec = {
 
 /** Display labels, units, numeric bounds, and initial values for every filter kind. */
 export const filterSpecs: Readonly<Record<FilterKind, FilterSpec>> = {
-  blur: { label: "Blur", unit: "px", min: 0, max: undefined, defaultValue: 8 },
-  brightness: { label: "Brightness", unit: "%", min: 0, max: undefined, defaultValue: 120 },
-  contrast: { label: "Contrast", unit: "%", min: 0, max: undefined, defaultValue: 120 },
+  blur: { label: "Blur", unit: "px", min: 0, max: undefined, defaultValue: 4 },
+  brightness: { label: "Brightness", unit: "%", min: 0, max: undefined, defaultValue: 150 },
+  contrast: { label: "Contrast", unit: "%", min: 0, max: undefined, defaultValue: 150 },
   grayscale: { label: "Grayscale", unit: "%", min: 0, max: 100, defaultValue: 100 },
   "hue-rotate": {
     label: "Hue rotate",
@@ -171,6 +171,13 @@ export function defaultFilter(
   }
 
   return kind satisfies never;
+}
+
+/** Add the kinds in menu order, so that each new filter brings one the layer does not use yet. */
+export function nextFilter(filters: readonly LayerFilter[]): LayerFilter {
+  const used = new Set(filters.map((filter) => filter.kind));
+
+  return defaultFilter(filterKinds.find((kind) => !used.has(kind)) ?? "blur");
 }
 
 /** Construct a single validated blur filter when value is positive. */

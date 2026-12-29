@@ -9,7 +9,8 @@ import {
 } from "@draftroom/core";
 import { relocate } from "./hierarchy.ts";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
-import { measureSheet } from "./measure-sheet.tsx";
+import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
+import { keepEmptiedStacks } from "./stack-size.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
 type Move = Extract<EditCall, { name: "move_nodes" }>["arguments"]["moves"][number];
@@ -63,6 +64,8 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
   const branch = descendants(source, new Set([id]));
   let design = file;
 
+  const before = siblings[index]?.id ?? null;
+
   if (from !== to || layer.parent !== parent) {
     if (layer.parent !== parent) {
       const origin = yield* measureSheet(source, from.layers === live.layers ? stage : undefined);
@@ -81,7 +84,13 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
               children: new Map([...origin.scene.children, ...destination.scene.children]),
             };
 
-      const command = relocate(scene, id, parent, { x: 0, y: 0 });
+      const command = relocate(
+        scene,
+        id,
+        parent,
+        { x: 0, y: 0 },
+        from === to ? { before } : undefined,
+      );
 
       if (command === null) return yield* reject("Invalid parent");
 
@@ -90,29 +99,36 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
 
       const moved = yield* commit(combined, command);
 
-      if (from === to) dest = moved;
+      if (from === to) dest = keepEmptiedStacks(source, moved, () => scene);
       else
         dest = yield* commit(dest, {
           kind: "add",
           layers: moved.layers.filter((item) => branch.has(item.id)),
+          before,
         });
     } else {
       dest = yield* commit(dest, {
         kind: "add",
         layers: source.layers.filter((item) => branch.has(item.id)),
+        before,
       });
     }
 
     if (from !== to) {
-      const remaining = yield* commit(source, { kind: "remove", ids: new Set([id]) });
+      const remaining = yield* keepMeasuredStacks(
+        source,
+        yield* commit(source, { kind: "remove", ids: new Set([id]) }),
+        from.layers === live.layers ? stage : undefined,
+      );
+
       design = replaceLayers(file, from.id, remaining.layers);
     }
+  } else {
+    dest = yield* commit(dest, { kind: "insert", id, before });
   }
 
-  const sorted = yield* commit(dest, { kind: "insert", id, before: siblings[index]?.id ?? null });
-
   return {
-    design: replaceLayers(design, to.id, sorted.layers),
+    design: replaceLayers(design, to.id, dest.layers),
     previous: layer.parent ?? sourceRoot,
     resolved: { nodeId: id, parentId: parent ?? destRoot, index },
   };

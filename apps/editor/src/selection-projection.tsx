@@ -1,17 +1,76 @@
 import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
-import { borderSpace } from "./borders.ts";
-import { layerTransformCss, type LayerId } from "@draftroom/core";
+import { borderInsets, borderSpace } from "./borders.ts";
+import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
+import { pinLines } from "./pin-lines.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
-import { SelectionBounds } from "./render-tree.tsx";
+import { TransformHandles } from "./transform-handles.tsx";
 import { SpacingHandles } from "./spacing-handles.tsx";
 import type { SpacingHandleKind } from "./spacing-handles.ts";
 
 type Handles = "transform" | { readonly gradientIndex: number } | "none";
+
+function SelectionBounds({
+  scene,
+  layer,
+  zoom,
+  handles,
+}: {
+  scene: Scene;
+  layer: Layer;
+  zoom: number;
+  handles: boolean;
+}) {
+  const inset = borderInsets(layer.path ? undefined : layer.border);
+
+  return (
+    <span
+      className="bounds"
+      data-bounds={layer.id}
+      style={{
+        top: -inset.top,
+        right: -inset.right,
+        bottom: -inset.bottom,
+        left: -inset.left,
+        transform: layerFlipCss(layer),
+      }}
+    >
+      {handles && !layer.locked ? (
+        <TransformHandles scene={scene} layer={layer.id} size={layer} zoom={zoom} />
+      ) : null}
+    </span>
+  );
+}
+
+/** Dashed lines from the only selected layer to the sides of its frame that hold it. */
+function PinLines({ layer, frame, zoom }: { layer: Layer; frame: Layer; zoom: number }) {
+  const inset = borderInsets(frame.border);
+
+  const inside = {
+    width: frame.width - inset.left - inset.right,
+    height: frame.height - inset.top - inset.bottom,
+  };
+
+  return (
+    <svg className="pin-lines" aria-hidden="true">
+      {pinLines(layer, inside, zoom).map(({ from, to }) => (
+        <line
+          key={[from.x, from.y, to.x, to.y].join(" ")}
+          x1={from.x}
+          y1={from.y}
+          x2={to.x}
+          y2={to.y}
+          strokeWidth={1 / zoom}
+          strokeDasharray={3 / zoom}
+        />
+      ))}
+    </svg>
+  );
+}
 
 function renderBranch(
   scene: Scene,
@@ -23,6 +82,7 @@ function renderBranch(
   ancestors: ReadonlySet<LayerId>,
   zoom: number,
   handles: Handles,
+  clipped: boolean,
 ): ReactNode {
   const siblings = scene.children.get(parent);
 
@@ -44,6 +104,17 @@ function renderBranch(
     const node = scene.byId.get(child.id);
 
     if (node === undefined || node.hidden) continue;
+
+    const pinned = node.pins != null || axis(container) === undefined;
+
+    if (
+      isSelected &&
+      handles === "transform" &&
+      container !== undefined &&
+      container.group !== true &&
+      pinned
+    )
+      items.push(<PinLines key="pins" layer={node} frame={container} zoom={zoom} />);
 
     items.push(
       <div
@@ -67,7 +138,7 @@ function renderBranch(
               position: "absolute",
               inset: 0,
               borderRadius: "inherit",
-              overflow: node.overflow === "visible" ? "visible" : "hidden",
+              overflow: clipped && node.overflow !== "visible" ? "hidden" : "visible",
             }}
           >
             {renderBranch(
@@ -80,6 +151,7 @@ function renderBranch(
               ancestors,
               zoom,
               handles,
+              clipped,
             )}
           </div>
         ) : null}
@@ -107,8 +179,8 @@ function renderBranch(
 }
 
 /**
- * Project guides and selection bounds outside transparent layer subtrees while preserving
- * ancestor transforms, borders, scroll offsets, and frame overflow clipping.
+ * Draw guides and selection bounds outside the layers, so that opacity and filters leave them alone,
+ * while following ancestor transforms, borders and scroll offsets. Frames clip only the guides.
  */
 export function SelectionProjection({
   scene,
@@ -118,6 +190,7 @@ export function SelectionProjection({
   spacingActive,
   zoom,
   handles,
+  clipped,
 }: {
   readonly scene: Scene;
   readonly selected: ReadonlySet<LayerId>;
@@ -126,6 +199,7 @@ export function SelectionProjection({
   readonly spacingActive?: SpacingHandleKind | undefined;
   readonly zoom: number;
   readonly handles: Handles;
+  readonly clipped: boolean;
 }): ReactNode {
   const ancestors = new Set<LayerId>();
 
@@ -153,5 +227,6 @@ export function SelectionProjection({
     ancestors,
     zoom,
     handles,
+    clipped,
   );
 }

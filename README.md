@@ -22,9 +22,9 @@ Double-click a path or select it and press Enter to edit its points. Click a seg
 
 Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
-Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
+Press F to see phone, tablet, desktop, presentation, smartwatch, paper and social media sizes in the right panel. Open a group and pick a size, or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears in the middle of the view, or to the right of artwork in its way. Select a frame and choose **Layout** in the inspector to give it one of these sizes later. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
-Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter saves and Escape cancels. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Locked artboards are view-only.
+Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter, Escape or a click elsewhere keeps the new name. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Press N or Shift+N to go to the next or previous artboard, row by row. The first press shows the artboard of the selected layer. Locked artboards are view-only.
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
@@ -32,15 +32,15 @@ The hover outline shows what a click will select. A nested frame or group stays 
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
-Press Alt or Option with L to collapse every branch on the current page. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
+Press Alt or Option with L to collapse every branch on the current page except the one with the selected layer. Selecting a layer on the canvas opens its branch. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.
 
-Select one editable layer and press Ctrl or Command with R to edit its name in the inspector. Enter or a click outside saves the name. Escape cancels.
+Double-click an editable row in **Layers**, or select one editable layer and press Ctrl or Command with R, to rename it inline. The shortcut opens the **Design** tab, expands folded parents and scrolls the row into view. Enter, Escape or leaving the field keeps the typed name in one undo step (an empty name keeps the old one), and Tab or Shift+Tab moves to the next or previous visible row without changing the selection. You can also edit the name in the inspector.
 
 Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
-Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
+Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The inspector opens while a layer is selected, and the button beside the file name switches pages. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
 
 Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser and are also in the zoom menu, beside the zoom percentage. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
 
@@ -58,7 +58,7 @@ Press Ctrl or Command with Shift and `?` for a list of every shortcut. Search by
 
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
-Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
+Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels, and how far their other edges are out of line. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
 
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
@@ -72,11 +72,11 @@ Use the alignment buttons in the inspector or hold Alt or Option and press A, W,
 
 Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.
 
-Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
+Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. On one plain rectangle, Shift+F turns it into a frame. Ctrl or Command with Alt+G always adds a frame around the selection. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
 
 Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
 
-Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
+Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. In a row, Align can also line children up on their first or last baseline. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
 
 Set **Direction** to **Grid** for rows and columns. Try `repeat(3, minmax(0, 1fr))` in **Grid columns** and `2fr 1fr` in **Grid rows**. Choose **Auto flow** to fill rows or columns in order or to fill holes with a dense layout. Set both gaps and use **Pack columns** and **Pack rows** to distribute spare space. Expand **Implicit tracks** to size extra rows and columns.
 
@@ -84,7 +84,7 @@ Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a 
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
-Use **Fit content** in the inspector or double-click the resize handle. Text and flex frames switch to Hug on both axes. Freeform frames resize once to enclose their visible children. **Fill container** or Alt/Option-double-click fills both axes inside a parent. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
+Use **Fit content** in the inspector or double-click a corner handle to fit both directions. Double-click an edge handle to fit only that direction. Text and flex frames switch to Hug. Freeform frames resize once to enclose their visible children. **Fill container** fills both axes inside a parent. Alt/Option-double-click does the same for the directions of the handle. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
 
 From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** to fit content or **F** to fill the container. The command applies to eligible layers in the selection as one undo step.
 
@@ -92,27 +92,27 @@ In **Variables**, choose a property and **Create number variable** to name its c
 
 The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
 
-For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
+For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines. While you edit, undo goes back one burst of typing or one format at a time. After you leave the text, one undo reverses the whole edit.
 
 Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.
 
 Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
+Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Shift+S or Shift+X with the same key strikes text through. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
-Drag a layer or a selection of freely positioned layers into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Layers dropped into a stack keep their positions as absolute children. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
+Drag a layer or selection into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Loose layers, free-frame children and flow children from another stack join a target stack’s flow at the slot under the pointer in layer order (with Alt or Option copies following the same rule); an absolute child dragged from one stack to another stays absolute at its screen position. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
 
-In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
+In **Layers**, drag a selected row to move the whole selection (or an unselected row to select and move only that one) into any gap between visible rows across parents and depths. Move horizontally below a frame’s last child to choose whether to stay inside the frame or step out to an ancestor; drop on the middle of a closed or empty frame to open and nest inside it, or drop on **Move to canvas** to lift layers out. Moving between free parents keeps screen positions, while moving into a stack joins its flow at that gap. Rows dropped together keep their list order. **Move to canvas** places a layer just above the frame it left, and rows already on the canvas stay where they are. If a frame and a layer inside it are both selected, dragging either row moves the frame. A rename ends without saving if someone else locks, hides or deletes the layer.
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
-Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it (Enter, Escape or leaving the field keeps the typed name). Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Drag a page or a divider to move it. Right-click a divider to duplicate or delete it, or tab to its remove button. Click the **Pages** heading to fold the list. Each page remembers which layers were selected.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
+Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. On the canvas, **Select layer** in this menu lists every layer under the pointer, and **Select parent** picks the layer around the selected one. An artboard also offers **Set as file thumbnail**. **Create component** works on any single layer. Draftroom puts a frame around a layer that isn't one. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
 Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
 
@@ -122,13 +122,15 @@ Select one editable layer and choose **Copy styles** in the inspector or right-c
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
 
+Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
+
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
 The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
-Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at the size it has on your screen, so a screenshot from a 2x display arrives at half its pixel size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
 
@@ -168,6 +170,8 @@ Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The 
 
 Choose **Fill type** to switch between Solid, Image, Linear, Radial and Conic. Set the angle or center, edit each stop’s position and opacity as percentages, or reverse the colors. The plus button splits the widest interval. Select Solid to keep the first color. Use **Show fill** to hide a gradient without losing its settings. Text uses the same controls.
 
+Choose how colors mix between stops: sRGB, OKLAB or OKLCH. A midpoint sets where two stops meet halfway. A radial gradient has a width and a height, and **Distribute colors** spaces the stops evenly. SVG and PDF exports spell OKLAB and OKLCH mixes out in extra stops.
+
 Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color stop along the line or ring. The square moves the center of a radial or conic gradient. The outlined circle turns a linear or conic gradient. Shift constrains angles to 15° steps. Hold Ctrl or Command to bypass snapping. Escape cancels a drag or leaves gradient editing.
 
 For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking with the eyedropper to add the sampled color as a stop instead.
@@ -179,6 +183,8 @@ Press Shift+X or click Swap fill and stroke to exchange solid colors and visibil
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
 
 Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, or to open **Export** when a layer has none yet. This browser remembers the settings, not the document. Ctrl/Command+Alt/Option+R starts a video of an animated layer. With text selected it aligns the text right.
+
+Use **Add export** to save a list of exports with a layer. Each row has a format, a size and an optional file suffix. **Export** or Shift+Command+E writes every row of the selected layers. The desktop app asks once for a folder and never replaces a file that is already there.
 
 Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout.
 
@@ -207,6 +213,16 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
+### Comments
+
+Press **C** or pick the **Comment** tool, then click the canvas or a layer to leave a pinned comment thread. Open **Comments** in the top bar to browse, search, filter, sort, or resolve threads across pages.
+
+Each thread card and each row in the **Comments** panel has a **Comment thread actions** menu (`⋯`) with **Mark as unread**, **Copy link**, and **Delete comment**, and each panel row also has its own resolve button. **Mark as unread** marks the thread unread for you only (updating its pin ring, panel row dot, and toolbar unread count) and persists across reloads until you open the thread again; marking from an open card leaves the card open without marking it read again. **Copy link** copies a secret-free link (`#...&page=...&comment=...`) that opens the file, switches to the thread’s page, centers its pin, and opens the card (or opens the page with a notice if the thread was deleted). **Delete comment** asks for confirmation and permanently removes the whole thread for everyone outside design undo history; only the author of the thread’s first message or a room admin can delete a thread. People who share one room token count as the same author, so they can delete a thread only until someone replies to it.
+
+If someone deletes a thread while you are writing a reply, a notice gives your text back to copy.
+
+Rooms keep working when the app and the server are different versions. If the server is older and cannot read a change, the app says which kind of change it cannot share. A comment change is refused, and design edits stay in this browser until the server is updated.
+
 ### Personal files
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
@@ -219,7 +235,7 @@ All files share the browser’s local storage limit. Keep JSON backups, especial
 
 In a browser with WebMCP, open **MCP** in the top bar. Choose **WebMCP** if both connection types appear. **Enable WebMCP** lets browser agents read all layers (including hidden ones) and design tokens in this file. To grant edits, check **Allow edits to this file** before clicking **Enable WebMCP edits**. Each edit uses the same undo history as the editor.
 
-**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server.
+**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server, so `write_jsx` is not offered here.
 
 ## Connect a local tab with MCP
 
@@ -229,14 +245,16 @@ Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** a
 
 For file organization, disconnect any existing client. Check **Manage personal files**, choose **Enable file management**, then copy the new token. The orange **MCP · Files** badge stays visible while the connection is active. This token lets the client see names and IDs and organize all files and folders in this browser, including archived items. It has no layer, export, page, or font tools. Canvas tokens cannot list or organize the library. File access continues across file switches until you disconnect, reload or close the tab.
 
-Call `list_files` to get `currentFileId`, `files` and `folders`. Each change returns a stable `fileId` or `folderId`. Use the returned IDs in subsequent calls.
+Call `list_files` or `list_resources` to get `currentFileId`, `files`, `folders`, and unified `resources`. Each change returns a stable `fileId` or `folderId` (or `resourceId`). Use the returned IDs in subsequent calls.
 
-| Action             | Files                                                | Folders                                                  |
-| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
-| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      |
-| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               |
-| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` |
-| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     |
+| Action             | Files                                                | Folders                                                  | Unified resources                                                    |
+| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| List               | `list_files`                                         | `list_files`                                             | `list_resources` with optional `folderId`, `kind`, `includeArchived` |
+| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      | —                                                                    |
+| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               | `rename_resource` with `resourceId`, `name` and optional `kind`      |
+| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` | `move_resources` with `resourceIds` and `parentId` (or `folderId`)   |
+| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     | `archive_resources` or `unarchive_resources` with `resourceIds`      |
+| Open               | `open_file` with `fileId`                            | —                                                        | `open_file` with `fileId`                                            |
 
 Use `null` for the root destination. New designs are blank and stay closed. Close the dashboard before sending changes. The current file and its parent folders cannot be archived. Archiving a folder hides its contents. Pass `{"includeArchived":true}` to list them. Check `archivedDirectly` to distinguish individual archives from inherited ones. Restore parents first, then individually archived children. You can also use **Archived items** in **My files**.
 
@@ -256,13 +274,13 @@ Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_
 
 ### Check a font family
 
-Call `get_font_family_info` with `{"family":"Inter"}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900`. Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
+Call `get_font_family_info` with `{"family":"Inter"}` or batch lookup `{"familyNames":["Inter","Playfair Display"]}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900` (or per-family `fontsPerFamily` and `errors` maps in batch mode). Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
 
 In browsers with local font access, enable **Allow local font lookup** in the connected MCP panel to include installed families. This gives anyone with the token access to matching font names and styles for that connection. Draftroom keeps a snapshot in memory. Uncheck the option or disconnect to clear it. Lookup requests never trigger a browser permission prompt or read font files. Local weights are estimates from style names. Unrecognized styles return `null` for weight. Finding a local font does not add it to the editor’s font picker.
 
 ### Read design tokens
 
-Call `get_tokens` without arguments to read `colorTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
+Call `get_tokens` without arguments to read `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
 
 `get_tokens`, `get_basic_info` and `get_node_info` return `document.themeModes` with the available IDs and names. `document.themeMode` gives the file default. The ID is `null` for Base.
 
@@ -272,7 +290,11 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 ### Export artwork through MCP
 
-Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_image` for a layer's original full-resolution embedded image fill, `get_jsx` / `get_jsx_component` for editing-oriented React markup with internal IDs, or `export_jsx` / `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+
+Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
+
+To use the export rows saved on a layer in the inspector or with `set_exports`, pass `"savedExports": true` instead of a `format`. Each row keeps its own format, size, suffix and options. Leave out `nodeId` and `nodeIds` to export every visible layer in the file that has saved rows. The call fails with `NoSavedExports` if a requested layer, or the whole file, has none. Cancelling an `export` call or closing the client stops the work in the tab.
 
 Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
 
@@ -296,15 +318,18 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `update_pages`            | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`           | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
 | `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
-| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`                       |
+| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`, and optional `slot`  |
+| `write_jsx`               | `targetNodeId`, `jsx` and `mode` of `insert-children` or `replace`. Supports component instances and optional named `slot` targets        |
+| `duplicate_nodes`         | `nodeIds` to deep-clone and optional `parentId`. Use a frame on any page or a page's `rootNodeId`. `null` means the canvas of their page  |
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
+| `set_exports`             | `updates` with `nodeIds` and the complete `exports` list for each. An empty list removes the saved exports.                               |
 | `move_nodes`              | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
 | `delete_nodes`            | `nodeIds` identifying branches to remove                                                                                                  |
 | `finish_working_on_nodes` | Optional `nodeIds` with 1 to 100 artboard or descendant IDs. Unknown IDs have no effect.                                                  |
 
-Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
+Both token tools return the resulting `colorTokens`, `themeTokens`, `numberVariables` and `typographyTokens` lists. A list without tokens is empty. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`. The `themeTokens` list holds the typed kinds `opacity`, `radius`, `spacing`, `container`, `breakpoint`, `fontFamily`, `fontWeight`, `fontSize`, `lineHeight` and `letterSpacing`.
 
 Update each token once per batch. A value changes Base unless you supply a `modeId`. Rename an alias without changing its target. To change its value, edit the source token. Deleting a token keeps each layer’s current appearance. An edit that would modify a hidden or locked layer on any page rejects the entire batch.
 
@@ -385,7 +410,7 @@ The collaboration server serves MCP over Streamable HTTP at `<PUBLIC_URL>/mcp` (
 2. **Connect your MCP client**: Point your Streamable HTTP MCP client at `<PUBLIC_URL>/mcp` and send `Authorization: Bearer <token>` (credentials in URL query parameters are rejected). Open editors see remote agent edits live as one undoable server patch per tool call and show the agent in presence until its session ends.
 3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, role, and where access is sent. To sign in there, choose **Get sign-in code** under **Remote MCP agents** in the Share dialog. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
 4. **Revoke access immediately**: Click **Revoke** beside any token in the Share dialog (or remove / downgrade the member who created it). Open MCP SSE streams close immediately, the agent leaves presence, and its next call is rejected.
-5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
+5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, comments, guides, fill images, duplication, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export`, `export_combined_pdf`, `get_jsx`, `export_jsx`, `get_jsx_component`, `export_jsx_component`, `write_html`, `write_jsx`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
 
 ## Desktop app
 

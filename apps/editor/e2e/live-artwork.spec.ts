@@ -9,6 +9,7 @@ import { imagePack, cutout } from "../src/openrouter-protocol.ts";
 import { generateGif } from "../src/generate-gif.ts";
 import { defaults } from "../src/artwork.ts";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { addPage } from "./menu.ts";
 
 const test = base.extend<{
   provider: Awaited<ReturnType<typeof artworkFixture>> & {
@@ -642,7 +643,7 @@ test("switching pages does not discard paid artwork", async ({ page, provider })
   await model(page).selectOption({ label: "GPT Image Flare" });
   await generate(page, "wait");
   await expect.poll(() => provider.requests.length).toBe(1);
-  await button(page, "Add page").click();
+  await addPage(page);
   provider.release();
   await expect(roots(page)).toHaveCount(1);
   await button(page, "Close artwork bar").click();

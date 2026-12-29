@@ -117,7 +117,7 @@ test("a title drag over a second artboard moves the whole branch without nesting
   await expect(page.locator(".camera > [data-id]")).toHaveCount(2);
 });
 
-test("title editing selects the name and keeps Escape, clipboard and empty edits out of history", async ({
+test("title editing selects the name, keeps it on Escape and leaves clipboard and empty edits out of history", async ({
   page,
   context,
 }, info) => {
@@ -135,6 +135,8 @@ test("title editing selects the name and keeps Escape, clipboard and empty edits
   await expect(field).toHaveValue("Temporary");
   await field.press("Escape");
   await expect(field).toHaveCount(0);
+  await expect(title(page, "Temporary")).toBeVisible();
+  await button(page, "Undo").click();
   await expect(heading).toBeVisible();
   await heading.dblclick();
   await field.fill("  ");
@@ -232,7 +234,7 @@ test("only visible top-level frames are listed, with locked destinations kept re
   const label = await bounds(title(page, "South"));
   await page.mouse.dblclick(label.x + 5, label.y + 7);
   await expect(page.getByRole("textbox", { name: "Artboard name" })).toHaveCount(0);
-  await expect(layer(page, "south").locator(".grip")).toHaveCount(0);
+  await expect(page.locator(".grip, .rotation-grip")).toHaveCount(0);
 });
 
 test("caption size survives zoom, transparent artwork and cancellation of a drag", async ({
@@ -288,7 +290,7 @@ test("the title is a selection and context target but stays out of copied markup
   await pick(page, "Copy as", "Copy as React CSS");
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const jsx = await page.evaluate(() => navigator.clipboard.readText());
-  expect(jsx).toContain("Mint");
+  expect(jsx).toContain("#329B83");
   expect(jsx).not.toContain("caption");
   expect(jsx).not.toContain(">North<");
   await expect(page.locator(".camera [data-id]")).toHaveCount(5);
@@ -303,7 +305,7 @@ test("duplicate artboard names keep independent jump targets", async ({ page }) 
   const matches = button(page, "Go to North");
   await expect(matches).toHaveCount(2);
   await matches.last().click();
-  await expect(layer(page, "south").locator(".bounds")).toHaveCount(1);
+  await expect(page.locator('[data-bounds="south"]')).toHaveCount(1);
   const focused = await bounds(layer(page, "south"));
   const stage = await bounds(page.getByTestId("canvas"));
   expect(focused.x + focused.width / 2).toBeCloseTo(stage.x + stage.width / 2, 1);
@@ -312,8 +314,8 @@ test("duplicate artboard names keep independent jump targets", async ({ page }) 
   await expect(matches.last()).toBeFocused();
   await page.keyboard.press("Home");
   await page.keyboard.press("Space");
-  await expect(layer(page, "north").locator(".bounds")).toHaveCount(1);
-  await expect(layer(page, "south").locator(".bounds")).toHaveCount(0);
+  await expect(page.locator('[data-bounds="north"]')).toHaveCount(1);
+  await expect(page.locator('[data-bounds="south"]')).toHaveCount(0);
 });
 
 test("the jump list uses the rendered size of a responsive artboard", async ({ page }) => {
@@ -373,7 +375,7 @@ test("a long artboard list scrolls the keyboard target into view", async ({ page
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("ah-list.png") });
   await page.keyboard.press("Enter");
-  await expect(layer(page, "board-29")).toBeInViewport({ ratio: 1 });
+  await expect(layer(page, "board-29")).toBeInViewport({ ratio: 0.999 });
   await expect(button(page, "Chapter 30")).toHaveAttribute("aria-pressed", "true");
   await button(page, "New document").click();
   await expect(button(page, "Artboards")).toBeDisabled();

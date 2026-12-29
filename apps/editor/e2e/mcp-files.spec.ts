@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
-import { openFiles } from "./menu.ts";
+import { addPage, openFiles } from "./menu.ts";
 
 const folder = Schema.decodeUnknownSync(Schema.Struct({ folderId: Schema.NonEmptyString }));
 
@@ -51,7 +51,11 @@ async function checkCanvasPermissions(page: Page, write: boolean) {
   try {
     const { tools } = await client.listTools();
     expect(tools.some((item) => item.name === "list_files")).toBe(false);
+    expect(tools.some((item) => item.name === "list_resources")).toBe(false);
+    expect(tools.some((item) => item.name === "open_file")).toBe(false);
     await refused(client, "list_files", {});
+    await refused(client, "list_resources", {});
+    await refused(client, "open_file", { fileId: "missing" });
     await refused(client, "create_folder", { name: "Rejected" });
     await refused(client, "create_file", { name: "Rejected" });
     await button(page, "Disconnect MCP").click();
@@ -84,7 +88,7 @@ test("Wharf file tokens and canvas tokens cannot cross scopes, and consent reset
     const { tools } = await client.listTools();
     expect(
       tools.filter((item) => item.annotations?.readOnlyHint === true).map((item) => item.name),
-    ).toEqual(["list_files"]);
+    ).toEqual(["list_files", "list_resources"]);
     expect(tools.some((item) => item.name === "get_basic_info")).toBe(false);
     await expect(button(page, "MCP connection")).toHaveText("MCP · Files");
     await expect(page.getByRole("checkbox", { name: "Allow local font lookup" })).toHaveCount(0);
@@ -208,7 +212,7 @@ test("Wharf keeps local undo inside the active file when prior files become arch
     const parent = folder(await invoke(client, "create_folder", { name: "Archive test" }));
     await invoke(client, "move_file", { fileId: currentFileId, ...parent });
     await button(page, "New document").click();
-    await button(page, "Add page").click();
+    await addPage(page);
     await invoke(client, "archive_folder", parent);
     await button(page, "Undo").click();
     await expect(button(page, "Undo")).toBeDisabled();

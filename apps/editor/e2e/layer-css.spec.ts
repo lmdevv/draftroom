@@ -162,7 +162,7 @@ test("the canvas menu, preview and downloaded CSS agree without changing the doc
   await download.saveAs(path);
   expect(await readFile(path, "utf8")).toBe(css);
   expect(await saved(page)).toBe(before);
-  await button(page, "Verse").click({ modifiers: ["Shift"] });
+  await button(page, "Verse").click({ modifiers: ["ControlOrMeta"] });
   await expect(button(page, "Inspect CSS")).toHaveCount(0);
   await expect(button(page, "Copy CSS")).toHaveCount(0);
 });

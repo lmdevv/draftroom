@@ -5,6 +5,7 @@ import {
   blurFilter,
   decodeLayers,
   defaultFilter,
+  nextFilter,
   encodeLayers,
   encodeStyles,
   filterKinds,
@@ -107,6 +108,27 @@ it.effect(
       assert.isFalse(hasVisibleFilters([blurFilter(4, "layer", false)], "layer"));
     }),
 );
+
+it("adds each filter kind once, in order, before starting again with blur", () => {
+  const filters: LayerFilter[] = [];
+
+  for (let count = 0; count < 9; count++) filters.push(nextFilter(filters));
+
+  assert.deepEqual(
+    filters.map((filter) => [filter.kind, filter.value]),
+    [
+      ["blur", 4],
+      ["brightness", 150],
+      ["contrast", 150],
+      ["grayscale", 100],
+      ["hue-rotate", 90],
+      ["invert", 100],
+      ["saturate", 150],
+      ["sepia", 100],
+      ["blur", 4],
+    ],
+  );
+});
 
 it.effect("enforces per-kind units and numeric ranges on LayerFilter", () =>
   Effect.gen(function* () {

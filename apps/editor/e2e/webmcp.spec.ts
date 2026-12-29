@@ -176,6 +176,9 @@ test("Botany browser tools require consent and follow live edits, activity and u
     false,
   );
   expect(writable.map((tool) => tool.name)).not.toContain("list_files");
+  // A page cannot parse JSX, so offering write_jsx here would only ever fail.
+  expect(writable.map((tool) => tool.name)).toContain("write_html");
+  expect(writable.map((tool) => tool.name)).not.toContain("write_jsx");
   expect(await invoke(page, "get_basic_info", {}, true)).toMatchObject(revoked);
   await page.keyboard.press("Escape");
   const change = { updates: [{ nodeId: "sprig", name: "Fern" }] };

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vitest";
 import { apply, LayerId, newLayer, type Layer, type Sheet, type Command } from "@draftroom/core";
-import { flowInsertion } from "./flow-insertion.ts";
+import { drawnBefore, flowInsertion, stackDropBefore } from "./flow-insertion.ts";
 
 const parentId = LayerId.make("stack");
 
@@ -143,5 +143,136 @@ describe("flowInsertion", () => {
 
     assert.strictEqual(flowInsertion([a], "row", a.id)({ x: 10, y: 20 }, true)?.before, a.id);
     assert.strictEqual(flowInsertion([a], "row", a.id)({ x: 50, y: 20 }, true)?.before, null);
+  });
+});
+
+it("puts a drawn layer in the slot where the drag started", () => {
+  const items = [box("a", 20, 20, 60, 80), box("b", 120, 20, 60, 80), box("c", 220, 20, 60, 80)];
+  const before = (x: number) => drawnBefore(items, "row", { x, y: 40 });
+
+  assert.deepEqual([30, 65, 100, 130, 292].map(before), ["a", "b", "b", "b", null]);
+  assert.isNull(drawnBefore([], "row", { x: 10, y: 10 }));
+});
+
+it("resolves grid drops before the visible flow child under the pointer, or last", () => {
+  const a = box("a", 10, 10, 80, 60);
+  const b = box("b", 100, 10, 80, 60);
+  const hidden = box("hidden", 10, 10, 80, 60, { hidden: true });
+
+  const pinned = box("pinned", 10, 10, 80, 60, {
+    pins: { horizontal: "start", vertical: "start" },
+  });
+
+  const gridFrame: Layer = {
+    ...newLayer(parentId, "Frame", { x: 0, y: 0, width: 300, height: 200 }),
+    layout: {
+      direction: "grid",
+      gap: 10,
+      padding: 10,
+      align: "start",
+      justify: "start",
+      grid: { columns: "repeat(2, 1fr)", rows: "auto", rowGap: 10, autoFlow: "row" },
+    },
+  };
+
+  const items = [a, hidden, pinned, b];
+  assert.strictEqual(stackDropBefore(gridFrame, items, { x: 50, y: 40 }), a.id);
+  assert.strictEqual(stackDropBefore(gridFrame, items, { x: 150, y: 40 }), b.id);
+  assert.isNull(stackDropBefore(gridFrame, items, { x: 250, y: 150 }));
+  // With A itself in the drag, its cell is free, and the drop goes in front of the next one.
+  assert.strictEqual(stackDropBefore(gridFrame, items, { x: 50, y: 40 }, new Set([a.id])), b.id);
+});
+
+function gridOf(autoFlow: "row" | "column"): Layer {
+  return {
+    ...newLayer(parentId, "Frame", { x: 0, y: 0, width: 300, height: 260 }),
+    layout: {
+      direction: "grid",
+      gap: 20,
+      padding: 20,
+      align: "start",
+      justify: "start",
+      grid: { columns: "80px 80px", rows: "40px 40px 40px", rowGap: 20, autoFlow },
+    },
+  };
+}
+
+/** The names of the cells that drops at these points go before, or null for the end. */
+function slots(
+  frame: Layer,
+  items: readonly Layer[],
+  points: readonly (readonly [number, number])[],
+): readonly (string | null)[] {
+  return points.map(([x, y]) => stackDropBefore(frame, items, { x, y }));
+}
+
+describe("grid drops outside a cell", () => {
+  const a = box("a", 20, 20);
+  const b = box("b", 120, 20);
+  const c = box("c", 20, 80);
+  const d = box("d", 120, 80);
+  const e = box("e", 20, 140);
+  const rows = [a, b, c, d, e];
+
+  it("goes between the cells on either side of a gap", () => {
+    const row = gridOf("row");
+    // Between two cells of a row, then the edges of a row.
+    assert.deepEqual(
+      slots(row, rows, [
+        [110, 40],
+        [110, 100],
+        [10, 100],
+        [250, 40],
+      ]),
+      ["b", "d", "c", "c"],
+    );
+    // Between two rows: the cell below the pointer, the crossing of both gaps, and past the last column.
+    assert.deepEqual(
+      slots(row, rows, [
+        [60, 70],
+        [160, 70],
+        [110, 70],
+        [250, 70],
+      ]),
+      ["c", "d", "d", "c"],
+    );
+    // Above the first row, and after the last cell.
+    assert.deepEqual(
+      slots(row, rows, [
+        [60, 10],
+        [160, 160],
+        [60, 230],
+      ]),
+      ["a", null, null],
+    );
+    assert.isNull(stackDropBefore(row, [], { x: 40, y: 40 }));
+  });
+
+  it("follows a grid that fills its columns first, and a cell that spans two rows", () => {
+    // Column order: a over c over e, then b over d.
+    const columns = [a, c, e, b, d];
+    assert.deepEqual(
+      slots(gridOf("column"), columns, [
+        [60, 70],
+        [110, 40],
+        [110, 100],
+        [60, 230],
+      ]),
+      ["c", "b", "d", "b"],
+    );
+
+    const tall = { ...a, height: 100 };
+    assert.deepEqual(
+      slots(
+        gridOf("row"),
+        [tall, b, d],
+        [
+          [110, 40],
+          [160, 70],
+          [110, 100],
+        ],
+      ),
+      ["b", "d", "d"],
+    );
   });
 });

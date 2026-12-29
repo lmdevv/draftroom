@@ -80,6 +80,8 @@ it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from
     tailwindClass("text-decoration-thickness", "2px"),
     tailwindClass("text-underline-offset", "4px"),
     tailwindClass("text-decoration-style", "wavy"),
+    tailwindClass("align-items", "baseline"),
+    tailwindClass("align-items", "last baseline"),
   ];
 
   for (const utility of extra) {
@@ -95,4 +97,6 @@ it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from
   expect(extraCss).toContain("text-decoration-thickness: 2px;");
   expect(extraCss).toContain("text-underline-offset: 4px;");
   expect(extraCss).toContain("text-decoration-style: wavy;");
+  expect(extraCss).toContain("align-items: baseline;");
+  expect(extraCss).toContain("align-items: last baseline;");
 });

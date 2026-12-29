@@ -56,6 +56,9 @@ const object = (page: Page, name: string) => page.locator('[data-name="' + name 
 
 const status = (page: Page) => page.locator("output.status");
 
+const outlineOf = (page: Page, id: string | null | undefined) =>
+  page.locator('[data-bounds="' + id + '"]');
+
 const read = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
@@ -85,7 +88,7 @@ test("copy snapshots nested artwork, pastes inside a frame and remaps every ID o
   await open(page);
   const before = await saved(page);
   await button(page, "Pass").click();
-  await button(page, "Trip").click({ modifiers: ["Shift"] });
+  await button(page, "Trip").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("ControlOrMeta+c");
   await expect(status(page)).toHaveText("Copied layers");
   expect(await saved(page)).toBe(before);
@@ -96,7 +99,7 @@ test("copy snapshots nested artwork, pastes inside a frame and remaps every ID o
   await expect(clone.locator('[data-name="Trip"]')).toHaveText("BAY TRIP");
   await expect(clone.locator('[data-name="Melon"]')).toHaveCSS("pointer-events", "none");
   await expect(clone.locator('[data-name="Stub"]')).toHaveCount(0);
-  await expect(clone.locator(":scope > .bounds")).toBeVisible();
+  await expect(outlineOf(page, await clone.getAttribute("data-id"))).toBeVisible();
   const pasted = await layers(page);
   expect(pasted).toHaveLength(10);
   const [root, circle, text, hidden] = pasted.slice(6);
@@ -313,15 +316,18 @@ test("pasting mixed siblings into a flex frame preserves stacking order, relativ
     layers: [source, tile, other, { ...mark, parent: source.id, y: 128 }, strip, first],
   });
   await button(page, "Moon").click();
-  await button(page, "Melon").click({ modifiers: ["Shift"] });
-  await button(page, "Sun").click({ modifiers: ["Shift"] });
+  await button(page, "Melon").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Sun").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("ControlOrMeta+c");
   await expect(status(page)).toHaveText("Copied layers");
   await button(page, "Sea").click();
   await page.keyboard.press("ControlOrMeta+v");
   const row = object(page, "Sea");
-  await expect(row.locator(".bounds")).toHaveCount(2);
   const [sun, moon] = (await layers(page)).slice(6);
+  await expect(page.locator(".bounds")).toHaveCount(2);
+  await expect(row.locator('[data-id="' + sun?.id + '"]')).toHaveCount(1);
+  await expect(outlineOf(page, sun?.id)).toBeVisible();
+  await expect(outlineOf(page, moon?.id)).toBeVisible();
   expect(sun).toMatchObject({ parent: target.id, name: "Sun" });
   expect(moon).toMatchObject({ parent: target.id, name: "Moon" });
 
@@ -372,7 +378,7 @@ test("roots from different rotated parents keep their rendered spacing and orien
     layers: [{ ...source, rotation: 30 }, left, { ...target, rotation: -15 }, right],
   });
   await button(page, "Left").click();
-  await button(page, "Right").click({ modifiers: ["Shift"] });
+  await button(page, "Right").click({ modifiers: ["ControlOrMeta"] });
   const a = await object(page, "Left").boundingBox();
   const b = await object(page, "Right").boundingBox();
 
@@ -391,4 +397,44 @@ test("roots from different rotated parents keep their rendered spacing and orien
   if (c === null || d === null) throw new Error("Missing pasted bounds");
   expect(d.x - c.x).toBeCloseTo(b.x - a.x, 1);
   expect(d.y - c.y).toBeCloseTo(b.y - a.y, 1);
+});
+
+test("a copy covers its original, and a copied artboard goes to the next free place on the right", async ({
+  page,
+}, info) => {
+  await open(page);
+  await button(page, "Pass").click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(status(page)).toHaveText("Copied layers");
+  await page.keyboard.press("ControlOrMeta+v");
+  const passes = object(page, "Pass");
+  await expect(passes).toHaveCount(2);
+  expect(await passes.last().boundingBox()).toEqual(await passes.first().boundingBox());
+  await button(page, "Undo").click();
+
+  // Nothing is selected, and the original is inside a frame, so the copy goes to the page.
+  await button(page, "Pass").click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.locator(".bounds")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(passes).toHaveCount(2);
+  const loose = (await layers(page)).filter((item) => item.name === "Pass");
+  expect(loose.map((item) => item.parent)).toEqual([source.id, null]);
+  await button(page, "Undo").click();
+
+  await button(page, "Sand").click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(status(page)).toHaveText("Copied layers");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(object(page, "Sand")).toHaveCount(2);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(object(page, "Sand")).toHaveCount(3);
+  const boards = (await layers(page)).filter((item) => item.parent === null);
+  // Sea covers the place beside Sand, so both copies pass it.
+  expect(boards.map(({ name, x, y }) => ({ name, x, y }))).toEqual([
+    { name: "Sand", x: 0, y: 0 },
+    { name: "Sand", x: 738, y: 0 },
+    { name: "Sand", x: 1078, y: 0 },
+    { name: "Sea", x: 388, y: 0 },
+  ]);
+  await page.screenshot({ path: info.outputPath("clip-artboards.png") });
 });

@@ -34,6 +34,26 @@ export function layersAt(stage: HTMLElement, scene: Scene, point: Point): Picker
   return { ...point, layers: [...found.values()] };
 }
 
+/** The layer that a click at this point would select, looking through the handles above the canvas. */
+export function layerAt(
+  stage: HTMLElement,
+  scene: Scene,
+  point: Point,
+  selection: ReadonlySet<LayerId>,
+  mode: "shallow" | "deep",
+): Layer | undefined {
+  for (const element of document.elementsFromPoint(point.x, point.y)) {
+    const id = stage.contains(element) ? canvasLayer(element)?.dataset.id : undefined;
+
+    const target =
+      id === undefined ? undefined : pointerTarget(scene, LayerId.make(id), selection, mode);
+
+    if (target !== undefined) return target;
+  }
+
+  return undefined;
+}
+
 /**
  * The selection a right-click acts on. A click inside a selected layer keeps the whole selection, any
  * other layer is selected first, and the empty canvas gives an empty selection.

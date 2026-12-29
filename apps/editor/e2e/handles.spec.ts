@@ -47,6 +47,25 @@ async function center(node: Locator) {
 
 const grip = (page: Page, handle: string) => page.locator('[data-handle="' + handle + '"]');
 
+/** Drag the ring outside the southeast corner around the middle of the selection. */
+async function turn(page: Page, degrees: number) {
+  const box = await page.locator(".bounds, .group-bounds").last().boundingBox();
+
+  if (!box) throw new Error("Missing selection");
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const start = { x: box.x + box.width + 12, y: box.y + box.height + 12 };
+  const angle = (degrees * Math.PI) / 180;
+  const dx = start.x - middle.x;
+  const dy = start.y - middle.y;
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(
+    middle.x + dx * Math.cos(angle) - dy * Math.sin(angle),
+    middle.y + dx * Math.sin(angle) + dy * Math.cos(angle),
+    { steps: 5 },
+  );
+}
+
 async function drag(page: Page, handle: string, dx: number, dy: number) {
   const start = await center(grip(page, handle));
   await page.mouse.move(start.x, start.y);
@@ -58,8 +77,8 @@ for (const handle of ["nw", "n", "ne", "w", "e", "sw", "s", "se"]) {
   test(
     handle + " anchors the opposite side and undoes in a single step",
     async ({ page }, info) => {
-      const target = await open(page);
-      await expect(target.locator("[data-resize]")).toHaveCount(8);
+      await open(page);
+      await expect(page.locator("[data-resize]")).toHaveCount(8);
 
       if (handle === "nw") await page.screenshot({ path: info.outputPath("petal-single.png") });
       await drag(page, handle, 24, 12);
@@ -104,12 +123,12 @@ test("rotation snaps to 15 degree steps, cancels and preserves the center throug
 }, info) => {
   const target = await open(page);
   const before = await center(target);
-  await drag(page, "rotate", 52, 20);
+  await turn(page, 50);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   expect(await stored(page)).toEqual([leaf]);
   await page.keyboard.down("Shift");
-  await drag(page, "rotate", 43, 10);
+  await turn(page, 43);
   await page.mouse.up();
   await page.keyboard.up("Shift");
   expect(await stored(page)).toEqual([{ ...leaf, rotation: 45 }]);
@@ -128,7 +147,7 @@ test("two roots scale and rotate about one measured selection in separate edits"
   const other = page.locator('[data-id="bud"]');
   await other.click({ modifiers: ["Shift"] });
   await expect(page.locator(".group-bounds")).toHaveCSS("width", "280px");
-  await expect(page.locator("[data-handle]")).toHaveCount(9);
+  await expect(page.locator("[data-handle]")).toHaveCount(12);
   await drag(page, "se", 140, 40);
   await page.mouse.up();
   expect(await stored(page)).toEqual([
@@ -137,7 +156,7 @@ test("two roots scale and rotate about one measured selection in separate edits"
   ]);
   await page.screenshot({ path: info.outputPath("petal-group.png") });
   await page.keyboard.down("Shift");
-  await drag(page, "rotate", 86, 86);
+  await turn(page, 88);
   await page.mouse.up();
   await page.keyboard.up("Shift");
   const result = await stored(page);
@@ -180,15 +199,15 @@ test("a projected west handle follows a rotated parent at fractional zoom", asyn
   await page.screenshot({ path: info.outputPath("petal-nested.png") });
 });
 
-test("dragging a west handle past its opposite edge respects limits without flipping", async ({
+test("dragging a west handle past its opposite edge continues there and respects limits", async ({
   page,
 }) => {
   const limited = { ...leaf, widthSizing: { mode: "fixed", min: 36, max: 240 } as const };
   const target = await open(page, [limited]);
-  await drag(page, "w", 200, 0);
+  await drag(page, "w", 180, 0);
   await page.mouse.up();
   await expect(target).toHaveCSS("width", "36px");
-  expect(await stored(page)).toEqual([{ ...limited, width: 36, x: 124 }]);
+  expect(await stored(page)).toEqual([{ ...limited, width: 36, x: 160 }]);
   await page.keyboard.press("Control+z");
   expect(await stored(page)).toEqual([limited]);
 });
@@ -205,15 +224,17 @@ test("small shapes remain draggable from the center", async ({ page }, info) => 
   expect(await stored(page)).toEqual([{ ...small, x: 60, y: 20 }]);
 });
 
-test("a group cannot flip or shrink below a single member's minimum", async ({ page }) => {
+test("a group crosses its opposite corner without shrinking below a single member's minimum", async ({
+  page,
+}) => {
   const limited = { ...leaf, widthSizing: { mode: "fixed", min: 80, max: null } as const };
   await open(page, [limited, bud]);
   await page.locator('[data-id="bud"]').click({ modifiers: ["Shift"] });
   await drag(page, "nw", 350, 100);
   await page.mouse.up();
   expect(await stored(page)).toEqual([
-    { ...limited, x: 140, y: 40, width: 80, height: 40 },
-    { ...bud, x: 240, y: 40, width: 40, height: 40 },
+    { ...limited, x: 280, y: 80, width: 80, height: 20 },
+    { ...bud, x: 380, y: 80, width: 40, height: 20 },
   ]);
   await page.keyboard.press("Control+z");
   expect(await stored(page)).toEqual([limited, bud]);

@@ -3,7 +3,7 @@ import { Redacted } from "effect";
 import { fromSheet, LayerId, newLayer, PageId, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
-import { pick } from "./menu.ts";
+import { addPage, pick } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -21,7 +21,7 @@ test("copies and opens local layer and page links, brings target into view, and 
   await button(page, "New document").click();
 
   // Create Page 2 and place a layer far away from the origin so camera focus is observable.
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(page.getByRole("button", { name: "Switch to Page 2", exact: true })).toBeVisible();
   await field(page, "Open file").setInputFiles({
     name: "distant.html",

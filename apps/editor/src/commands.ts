@@ -66,6 +66,8 @@ export const commands = [
     keys: ["Mod+Shift+KeyD"],
     view: true,
   },
+  { id: "duplicate-file", label: "Duplicate file", group: "Navigation", keys: [] },
+  { id: "set-cover", label: "Set as file thumbnail", group: "Navigation", keys: [] },
   {
     id: "next-page",
     label: "Next page",
@@ -153,6 +155,13 @@ export const commands = [
   {
     id: "zoom-centers-selection",
     label: "Zoom centers selection",
+    group: "Zoom",
+    keys: [],
+    view: true,
+  },
+  {
+    id: "zoom-number-keys",
+    label: "Zoom using number keys",
     group: "Zoom",
     keys: [],
     view: true,
@@ -384,8 +393,9 @@ export const commands = [
     id: "frame-selection",
     label: "Frame selection",
     group: "Layout",
-    keys: ["Mod+Alt+KeyG", "Shift+KeyF"],
+    keys: ["Mod+Alt+KeyG"],
   },
+  { id: "make-frame", label: "Make frame", group: "Layout", keys: ["Shift+KeyF"] },
   { id: "wrap-flex", label: "Wrap in flex", group: "Layout", keys: ["Shift+KeyA"] },
   { id: "remove-flex", label: "Remove flex", group: "Layout", keys: ["Alt+Shift+KeyA"] },
   { id: "group", label: "Group", group: "Layout", keys: ["Mod+g"], reserve: true },
@@ -402,6 +412,7 @@ export const commands = [
 
   { id: "create-component", label: "Create component", group: "Design", keys: ["Mod+Alt+KeyK"] },
   { id: "detach-instance", label: "Detach instance", group: "Design", keys: ["Mod+Alt+KeyB"] },
+  { id: "reset-instance", label: "Reset instance", group: "Design", keys: [] },
   { id: "swap-paints", label: "Swap fill and stroke", group: "Design", keys: ["Shift+KeyX"] },
   { id: "edit-gradient", label: "Edit gradient", group: "Design", keys: ["KeyG"] },
 
@@ -460,7 +471,12 @@ const otherKeys = [
   { id: "text-bold", label: "Bold", group: "Text", keys: ["Mod+b"] },
   { id: "text-italic", label: "Italic", group: "Text", keys: ["Mod+i"] },
   { id: "text-underline", label: "Underline", group: "Text", keys: ["Mod+u"] },
-  { id: "text-strike", label: "Strikethrough", group: "Text", keys: ["Mod+Shift+s"] },
+  {
+    id: "text-strike",
+    label: "Strikethrough",
+    group: "Text",
+    keys: ["Mod+Shift+s", "Mod+Shift+x"],
+  },
   { id: "text-left", label: "Align text left", group: "Text", keys: ["Mod+Alt+l"] },
   { id: "text-center", label: "Align text center", group: "Text", keys: ["Mod+Alt+t"] },
   { id: "text-right", label: "Align text right", group: "Text", keys: ["Mod+Alt+r"] },

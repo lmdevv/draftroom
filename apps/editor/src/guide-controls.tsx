@@ -9,31 +9,31 @@ export type GuideVisibility = {
 };
 
 const kinds: readonly Choice<LayoutGuide["kind"]>[] = [
+  { value: "grid", label: "Grid" },
   { value: "columns", label: "Columns" },
   { value: "rows", label: "Rows" },
-  { value: "grid", label: "Grid" },
 ];
 
 function changeKind(layer: Layer, kind: LayoutGuide["kind"], previous?: LayoutGuide): LayoutGuide {
   const { color, opacity, visible } = previous ?? {
-    color: "#7550ed",
-    opacity: 0.16,
+    color: "#003880",
+    opacity: 0.1,
     visible: true,
   };
 
-  if (kind === "grid") return { kind, size: 16, color, opacity, visible };
+  if (kind === "grid") return { kind, size: 8, color, opacity, visible };
 
   if (previous && previous.kind !== "grid") return { ...previous, kind };
   const area = paddingBox(layer);
   const span = kind === "columns" ? area.width : area.height;
-  // Reserve at least half the span for tracks on narrow frames.
-  const scale = Math.min(1, span / (2 * (2 * 16 + 3 * 12)));
+  // Leave at least a pixel for each track on a narrow frame.
+  const gap = Math.min(8, Math.max(0, span - 12) / 11);
 
   return {
     kind,
-    count: 4,
-    margin: 16 * scale,
-    gap: 12 * scale,
+    count: 12,
+    margin: 0,
+    gap,
     color,
     opacity,
     visible,
@@ -71,7 +71,7 @@ export function GuideControls({
           onClick={() => {
             const kind =
               kinds.find((option) => !guides.some((guide) => guide.kind === option.value))?.value ??
-              "columns";
+              "grid";
 
             update(layer.id, { layoutGuides: [...guides, changeKind(layer, kind)] });
             visibility.setShown(true);

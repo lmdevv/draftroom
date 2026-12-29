@@ -351,3 +351,96 @@ it("removes the Codex server's subtables with it, so no half-defined server is l
   expect(removed).toBe(true);
   expect(content).toBe(before + after);
 });
+
+it("sets up Antigravity and fx, and leaves an fx file with its older key alone", async () => {
+  const fakeHome = await tempDir("draftroom-new-agents-");
+
+  try {
+    const cliPath = join(fakeHome, "bin", "draftroom");
+
+    const configEnv: AgentConfigEnvironment = {
+      homeDir: fakeHome,
+      platform: "linux",
+      env: {},
+      cliPath,
+    };
+
+    const antigravityPath = join(fakeHome, ".gemini", "config", "mcp_config.json");
+    const fxPath = join(fakeHome, ".fx", "mcp.json");
+
+    const existing =
+      '{\n  "mcpServers": {\n    "docs": { "serverUrl": "https://example.com/mcp" }\n  }\n}\n';
+
+    await writeFixtureFile(antigravityPath, existing);
+
+    await Promise.all(
+      (["antigravity", "fx"] as const).map(async (id) => {
+        const preview = await Effect.runPromise(previewAgentChange(configEnv, id, "add"));
+        await Effect.runPromise(applyAgentChange(configEnv, id, "add", preview.expectedHash));
+      }),
+    );
+
+    expect(JSON.parse((await readText(antigravityPath)) ?? "")).toEqual({
+      mcpServers: {
+        docs: { serverUrl: "https://example.com/mcp" },
+        draftroom: { command: cliPath, args: ["mcp"] },
+      },
+    });
+
+    expect(JSON.parse((await readText(fxPath)) ?? "")).toEqual({
+      mcpServers: { draftroom: { type: "stdio", command: [cliPath, "mcp"] } },
+    });
+
+    const summary = await Effect.runPromise(inspectAllAgents(configEnv));
+    expect(summary.find((entry) => entry.id === "antigravity")?.state).toBe("configured");
+    expect(summary.find((entry) => entry.id === "fx")?.state).toBe("configured");
+
+    const older = '{ "mcp": { "docs": { "type": "http", "url": "https://example.com/mcp" } } }\n';
+    await writeFixtureFile(fxPath, older);
+
+    const refused = await Effect.runPromise(
+      previewAgentChange(configEnv, "fx", "add").pipe(Effect.flip),
+    );
+
+    expect(refused.message).toContain('older "mcp" key');
+    expect(await readText(fxPath)).toBe(older);
+  } finally {
+    await removeTree(fakeHome);
+  }
+});
+
+it("keeps the server layout that an OpenCode file already uses", async () => {
+  const fakeHome = await tempDir("draftroom-opencode-");
+
+  try {
+    const cliPath = join(fakeHome, "bin", "draftroom");
+
+    const configEnv: AgentConfigEnvironment = {
+      homeDir: fakeHome,
+      platform: "linux",
+      env: {},
+      cliPath,
+    };
+
+    const path = join(fakeHome, ".config", "opencode", "opencode.json");
+    const docs = { type: "local", command: ["docs"], enabled: true };
+    const original = JSON.stringify({ mcp: { docs } }, null, 2) + "\n";
+    await writeFixtureFile(path, original);
+
+    const add = await Effect.runPromise(previewAgentChange(configEnv, "opencode", "add"));
+    await Effect.runPromise(applyAgentChange(configEnv, "opencode", "add", add.expectedHash));
+
+    expect(JSON.parse((await readText(path)) ?? "")).toEqual({
+      mcp: { docs, draftroom: { type: "local", command: [cliPath, "mcp"] } },
+    });
+
+    const summary = await Effect.runPromise(inspectAllAgents(configEnv));
+    expect(summary.find((entry) => entry.id === "opencode")?.state).toBe("configured");
+
+    const remove = await Effect.runPromise(previewAgentChange(configEnv, "opencode", "remove"));
+    await Effect.runPromise(applyAgentChange(configEnv, "opencode", "remove", remove.expectedHash));
+    expect(JSON.parse((await readText(path)) ?? "")).toEqual({ mcp: { docs } });
+  } finally {
+    await removeTree(fakeHome);
+  }
+});

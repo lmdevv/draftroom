@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import type { Layer, LayerId } from "@draftroom/core";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import {
   ariaShortcuts,
@@ -18,6 +19,10 @@ export type MenuCommandId = CommandId | "paste" | "nudge-settings";
 export type CommandAction = {
   readonly run: () => void;
   readonly enabled?: () => boolean;
+  /** Whether a menu lists the command at all. It does unless this says otherwise. */
+  readonly shown?: () => boolean;
+  /** Another name, when the command does something more specific now. */
+  readonly label?: () => string;
   /** Present for settings that are on or off. */
   readonly checked?: () => boolean;
 };
@@ -28,6 +33,8 @@ export type CommandActions = Readonly<Record<MenuCommandId, CommandAction>>;
 export type EditorMenu = {
   readonly kind: "layers" | "tree" | "canvas" | "main" | "zoom";
   readonly anchor: MenuAnchor;
+  /** The layers at the pointer, topmost first. */
+  readonly under?: readonly Layer[];
 };
 
 type Submenu = {
@@ -46,6 +53,12 @@ const pasting = ["paste", "paste-over", "paste-replace", "duplicate"] as const;
 
 const styles = ["copy-styles", "paste-styles"] as const;
 
+/** Commands that only an instance has. */
+const instances = ["detach-instance", "reset-instance"] as const;
+
+/** Only the canvas shows these. A click there can be meant for another layer at the same place. */
+const reaching = ["select-parent", "clear-selection"] as const;
+
 const oneLayer: Layout = [
   [
     "copy",
@@ -59,16 +72,17 @@ const oneLayer: Layout = [
   ],
   pasting,
   styles,
-  ["rename", "frame-selection", "wrap-flex", "create-component"],
+  ["rename", "make-frame", "wrap-flex", "ungroup", "create-component", ...instances],
   order,
   protect,
+  ["set-cover"],
 ];
 
 const severalLayers: Layout = [
   ["copy", "cut", "copy-png"],
   pasting,
   styles,
-  ["frame-selection", "wrap-flex"],
+  ["make-frame", "wrap-flex", "ungroup"],
   order,
   protect,
 ];
@@ -81,10 +95,11 @@ const layouts: Readonly<Record<Exclude<EditorMenu["kind"], "layers" | "tree">, L
     ["dashboard"],
     [...viewSettings, "reduce-agent-motion", "deep-selection", "right-click-pan"],
     ["nudge-settings", "shortcuts"],
+    ["duplicate-file"],
   ],
   zoom: [
     ["zoom-in", "zoom-out", "zoom-actual", "zoom-fit", "zoom-selection"],
-    ["zoom-centers-selection", "invert-zoom", "wheel-zoom", "right-click-pan"],
+    ["zoom-centers-selection", "zoom-number-keys", "invert-zoom", "wheel-zoom", "right-click-pan"],
     [...viewSettings, "deep-selection"],
     ["show-comments"],
     [
@@ -110,17 +125,26 @@ export function EditorMenus({
   menu,
   actions,
   viewer,
+  instance,
   count,
+  nested,
   pngDetail,
+  choose,
   close,
 }: {
   readonly menu: EditorMenu;
   readonly actions: CommandActions;
   /** Viewers see only commands that leave the document alone. */
   readonly viewer: boolean;
+  /** Whether the selected layer belongs to an instance. */
+  readonly instance: boolean;
   /** Number of selected layers. */
   readonly count: number;
+  /** Whether the selected layer has a parent. */
+  readonly nested: boolean;
   readonly pngDetail: string;
+  /** Select one of the layers at the pointer. */
+  readonly choose: (id: LayerId) => void;
   readonly close: () => void;
 }) {
   const { kind } = menu;
@@ -134,13 +158,17 @@ export function EditorMenus({
     : layouts[kind];
 
   function allowed(id: MenuCommandId) {
+    if (!instance && instances.some((only) => only === id)) return false;
+
+    if (actions[id].shown?.() === false) return false;
+
     return !viewer || (id !== "nudge-settings" && describeCommand(id)?.view === true);
   }
 
   function entry(id: MenuCommandId): MenuItem {
     const action = actions[id];
     const command = id === "nudge-settings" ? undefined : describeCommand(id);
-    const label = command?.label ?? "Nudge settings";
+    const label = action.label?.() ?? command?.label ?? "Nudge settings";
 
     return {
       id,
@@ -154,7 +182,29 @@ export function EditorMenus({
     };
   }
 
-  const groups = layout.map((group) =>
+  const under = menu.under ?? [];
+
+  const reach: readonly MenuItem[] =
+    kind !== "layers" || count !== 1 || (under.length < 2 && !nested)
+      ? []
+      : [
+          ...(under.length < 2
+            ? []
+            : [
+                {
+                  id: "select-layer",
+                  label: "Select layer",
+                  items: [
+                    under
+                      .toReversed()
+                      .map(({ id, name }) => ({ id, label: name, run: () => choose(id) })),
+                  ],
+                },
+              ]),
+          ...reaching.flatMap((id) => (nested || id !== "select-parent" ? [entry(id)] : [])),
+        ];
+
+  const commands = layout.map((group) =>
     group.flatMap((item): readonly MenuItem[] => {
       if (Predicate.isString(item)) return allowed(item) ? [entry(item)] : [];
       const items = item.items.filter(allowed).map(entry);
@@ -166,7 +216,7 @@ export function EditorMenus({
   return (
     <Menu
       label={names[kind]}
-      groups={groups}
+      groups={[reach, ...commands]}
       anchor={menu.anchor}
       close={close}
       passKey={(event) =>

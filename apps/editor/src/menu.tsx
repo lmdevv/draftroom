@@ -14,6 +14,7 @@ export type MenuItem = {
   /** Extra detail beside the label, such as the scale of an image. */
   readonly detail?: string | undefined;
   readonly disabled?: boolean | undefined;
+  readonly danger?: boolean | undefined;
 } & (
   | { readonly run: () => void; readonly checked?: boolean | undefined }
   | { readonly items: readonly (readonly MenuItem[])[] }
@@ -135,7 +136,9 @@ function MenuColumn({
     else if (key === "Home") items[0]?.focus();
     else if (key === "End") items.at(-1)?.focus();
     else if (key === "Escape") {
-      if (back === undefined) close();
+      // A click on the item of an open submenu leaves the focus on that item.
+      if (open !== null) setOpen(null);
+      else if (back === undefined) close();
       else back();
     } else if (key === "Tab") close();
     else if (key === "ArrowLeft") back?.();
@@ -177,6 +180,7 @@ function MenuColumn({
                   tabIndex={-1}
                   data-menu-item={item.id}
                   data-label={item.label}
+                  data-danger={item.danger === true ? "true" : undefined}
                   aria-label={item.label}
                   aria-checked={checked}
                   aria-disabled={item.disabled === true ? true : undefined}

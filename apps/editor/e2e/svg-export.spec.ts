@@ -292,3 +292,195 @@ test("unequal oversized radii match Chromium hit testing on every corner", async
   expect(after).toEqual(before);
   await offline.close();
 });
+
+test("exports OKLAB hints and explicit radial radii natively with accurate sampled stops", async ({
+  page,
+}, info) => {
+  // 1. OKLAB linear gradient matches Chromium pixel-for-pixel across the full 280x180 surface.
+  const oklabLinear: Layer = {
+    ...board,
+    radius: 0,
+    fill: {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff2244", opacity: 1 },
+        { position: 100, color: "#1166ff", opacity: 1 },
+      ],
+    },
+  };
+
+  await open(page, [oklabLinear]);
+  await page.mouse.move(2, 2);
+  const linearCanvasShot = await canvas(page).screenshot();
+  const linearFile = info.outputPath("Reef.svg");
+  const linearOffline = await save(page, linearFile);
+  await expect(linearOffline.locator("foreignObject,image")).toHaveCount(0);
+  expect(await linearOffline.locator("linearGradient stop").count()).toBeGreaterThan(2);
+  await comparePixels(
+    page,
+    linearCanvasShot,
+    await linearOffline.locator("svg").screenshot(),
+    280,
+    180,
+  );
+  await linearOffline.close();
+
+  // 2. Explicit radial radii with OKLAB export natively with gradientTransform and match pixels.
+  const sizedRadial: Layer = {
+    ...board,
+    radius: 0,
+    fill: {
+      kind: "radial",
+      radius: { x: 35, y: 50 },
+      x: 50,
+      y: 30,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ffdd55", opacity: 1 },
+        { position: 100, color: "#223366", opacity: 1 },
+      ],
+    },
+  };
+
+  await open(page, [sizedRadial]);
+  await page.mouse.move(2, 2);
+  const radialCanvasShot = await canvas(page).screenshot();
+  const radialFile = info.outputPath("Reef-radial.svg");
+  const radialOffline = await save(page, radialFile);
+  await expect(radialOffline.locator("foreignObject,image")).toHaveCount(0);
+  await expect(radialOffline.locator("radialGradient")).toHaveAttribute(
+    "gradientTransform",
+    /matrix\(98 0 0 90 140 54\)/,
+  );
+  expect(await radialOffline.locator("radialGradient stop").count()).toBeGreaterThan(2);
+  await comparePixels(
+    page,
+    radialCanvasShot,
+    await radialOffline.locator("svg").screenshot(),
+    280,
+    180,
+  );
+  await radialOffline.close();
+
+  // Re-importing the exported SVG recovers the native explicit radial radii.
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles(radialFile);
+  await expect(page.locator("foreignObject div")).toHaveCSS(
+    "background-image",
+    /radial-gradient\(35% 50% at 50% 30%/,
+  );
+
+  // 3. Hinted OKLAB gradient exports natively and matches Chromium at the hint and midpoint.
+  const hintedLinear: Layer = {
+    ...board,
+    radius: 0,
+    fill: {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff2244", opacity: 1, hint: 28.91 },
+        { position: 100, color: "#1166ff", opacity: 1 },
+      ],
+    },
+  };
+
+  await open(page, [hintedLinear]);
+  await page.mouse.move(2, 2);
+  const hintedCanvas = await canvas(page).screenshot();
+  const hintedFile = info.outputPath("Reef-hinted.svg");
+  const hintedOffline = await save(page, hintedFile);
+  await expect(hintedOffline.locator("foreignObject,image")).toHaveCount(0);
+  expect(await hintedOffline.locator("linearGradient stop").count()).toBeGreaterThan(8);
+  const hintedSvg = await hintedOffline.locator("svg").screenshot();
+  await hintedOffline.close();
+
+  const probeDiff = await page.evaluate(
+    async ([a64, b64]) => {
+      const c = document.createElement("canvas");
+      c.width = 280;
+      c.height = 180;
+      const ctx = c.getContext("2d");
+
+      if (!ctx) throw new Error("Missing canvas");
+
+      const load = async (data: string) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + data;
+        await img.decode();
+        ctx.clearRect(0, 0, 280, 180);
+        ctx.drawImage(img, 0, 0);
+
+        return ctx.getImageData(0, 90, 280, 1).data;
+      };
+
+      const a = await load(a64);
+      const b = await load(b64);
+
+      return [81, 140, 210, 279].reduce((max, x) => {
+        const base = x * 4;
+
+        return Math.max(
+          max,
+          Math.abs((a[base] ?? 0) - (b[base] ?? 0)),
+          Math.abs((a[base + 1] ?? 0) - (b[base + 1] ?? 0)),
+          Math.abs((a[base + 2] ?? 0) - (b[base + 2] ?? 0)),
+        );
+      }, 0);
+    },
+    [hintedCanvas.toString("base64"), hintedSvg.toString("base64")] as const,
+  );
+
+  expect(probeDiff).toBeLessThanOrEqual(2);
+});
+
+test("see-through, wide and out-of-box gradients look the same in the exported SVG", async ({
+  page,
+}, info) => {
+  const strip = (name: string, y: number, fill: Layer["fill"]): Layer => ({
+    ...newLayer(LayerId.make(name), "Rectangle", { x: 0, y, width: 280, height: 45 }, board.id),
+    name,
+    fill,
+  });
+
+  const fade = [
+    { position: 0, color: "#ff2244", opacity: 1 },
+    { position: 100, color: "#1166ff", opacity: 0 },
+  ];
+
+  const layers: readonly Layer[] = [
+    { ...board, radius: 0, fill: "#ffffff" },
+    strip("Fade", 0, { kind: "linear", angle: 90, stops: fade }),
+    strip("Fade OKLAB", 45, { kind: "linear", angle: 90, mix: "oklab", stops: fade }),
+    strip("Beyond", 90, {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [
+        { position: -25, color: "#ffff00", opacity: 1 },
+        { position: 125, color: "#0000ff", opacity: 1 },
+      ],
+    }),
+    strip("Wide ring", 135, {
+      kind: "radial",
+      radius: { x: 20, y: 60 },
+      x: 50,
+      y: 50,
+      stops: [
+        { position: 0, color: "#ffff00", opacity: 1 },
+        { position: 200, color: "#0000ff", opacity: 1 },
+      ],
+    }),
+  ];
+
+  await open(page, layers);
+  await page.mouse.move(2, 2);
+  const shown = await canvas(page).screenshot({ path: info.outputPath("canvas.png") });
+  const offline = await save(page, info.outputPath("Reef.svg"));
+  await expect(offline.locator("foreignObject,image")).toHaveCount(0);
+  const exported = await offline.locator("svg").screenshot({ path: info.outputPath("svg.png") });
+  await comparePixels(page, shown, exported, 280, 180);
+  await offline.close();
+});

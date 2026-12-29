@@ -1,4 +1,6 @@
 import "./pages.css";
+import { dragRatio, dropEdgeOf, dropIndex, type DropEdge } from "./drag-order.ts";
+import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { useSidebarMenu } from "./sidebar-menu.ts";
 import {
   useEffect,
@@ -6,12 +8,16 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
   type ReactElement,
 } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Ellipsis,
   Files,
   Link2,
@@ -65,6 +71,20 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
   const [editingId, setEditingId] = useState<PageId | null>(null);
   const [draft, setDraft] = useState("");
 
+  const [listOpen, setListOpen] = useState(true);
+
+  const [rowMenu, setRowMenu] = useState<{
+    readonly id: PageId | DividerId;
+    readonly anchor: MenuAnchor;
+  } | null>(null);
+
+  const [dragging, setDragging] = useState<number | null>(null);
+
+  const [dropTarget, setDropTarget] = useState<{
+    readonly index: number;
+    readonly edge: DropEdge;
+  } | null>(null);
+
   const entries = pageList(design);
 
   const activeIndex = entries.findIndex(
@@ -86,7 +106,7 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
     if (restoreTrigger && hadFocus) triggerRef.current?.focus({ preventScroll: true });
   }
 
-  function startRename(page: PageEntry) {
+  function startRename(page: Pick<PageEntry, "id" | "name">) {
     closeMenu();
     renameHandledRef.current = false;
     setEditingId(page.id);
@@ -106,14 +126,6 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
     if (trimmed !== "" && trimmed !== page.name) {
       change({ kind: "rename", id: page.id, name: trimmed });
     }
-  }
-
-  function cancelRename(pageId: PageId) {
-    if (renameHandledRef.current) return;
-
-    renameHandledRef.current = true;
-    restoreFocusIdRef.current = pageId;
-    setEditingId(null);
   }
 
   useLayoutEffect(() => {
@@ -228,23 +240,170 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
 
     if (event.nativeEvent.isComposing) return;
 
-    if (event.key === "Enter") {
+    if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       commitRename(page, true);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      cancelRename(page.id);
     }
   }
 
+  /** A new page opens with its name ready to be replaced. */
   function handleAddPage() {
-    closeMenu();
-    change({
-      kind: "add",
-      id: PageId.make(crypto.randomUUID()),
-      name: nextPageName(design.pages),
-    });
+    const id = PageId.make(crypto.randomUUID());
+    const name = nextPageName(design.pages);
+    change({ kind: "add", id, name });
+    startRename({ id, name });
   }
+
+  function endDrag() {
+    setDragging(null);
+    setDropTarget(null);
+  }
+
+  function dividerCommands(id: DividerId): readonly (readonly MenuItem[])[] {
+    return [
+      [
+        {
+          id: "duplicate",
+          label: "Duplicate divider",
+          run: () =>
+            change({
+              kind: "insertDivider",
+              id: DividerId.make(crypto.randomUUID()),
+              after: id,
+            }),
+        },
+        {
+          id: "delete",
+          label: "Delete divider",
+          run: () => change({ kind: "removeDivider", id }),
+        },
+      ],
+    ];
+  }
+
+  /** Commands for any page or divider, without switching to it. */
+  function rowCommands(entryId: PageId | DividerId): readonly (readonly MenuItem[])[] {
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    const page = entries[index];
+
+    if (page === undefined) return [];
+
+    if (page.type === "divider") return dividerCommands(page.id);
+    const { id } = page;
+
+    const link: readonly MenuItem[] =
+      onCopyLink === undefined
+        ? []
+        : [{ id: "link", label: "Copy link", run: () => onCopyLink(id) }];
+
+    if (readOnly) return [link];
+
+    return [
+      [...link, { id: "rename", label: "Rename page", run: () => startRename(page) }],
+      [
+        {
+          id: "up",
+          label: "Move page up",
+          disabled: index === 0,
+          run: () => change({ kind: "move", id, index: index - 1 }),
+        },
+        {
+          id: "down",
+          label: "Move page down",
+          disabled: index === entries.length - 1,
+          run: () => change({ kind: "move", id, index: index + 1 }),
+        },
+      ],
+      [
+        {
+          id: "divider",
+          label: "Add divider",
+          run: () =>
+            change({
+              kind: "insertDivider",
+              id: DividerId.make(crypto.randomUUID()),
+              after: id,
+            }),
+        },
+        {
+          id: "icon",
+          label: "Page icon",
+          items: [
+            PAGE_ICON_OPTIONS.map((option) => ({
+              id: option.id,
+              label: option.label,
+              checked: page.icon === option.id,
+              run: () => change({ kind: "icon", id, icon: option.id }),
+            })),
+            [
+              {
+                id: "reset",
+                label: "Reset page icon",
+                disabled: page.icon === undefined,
+                run: () => change({ kind: "icon", id, icon: null }),
+              },
+            ],
+          ],
+        },
+      ],
+      [
+        {
+          id: "delete",
+          label: "Delete page",
+          disabled: !canDelete,
+          run: () => change({ kind: "delete", id }),
+        },
+      ],
+    ];
+  }
+
+  const dropProps = (index: number) => ({
+    "data-drop-edge": dropTarget?.index === index ? dropTarget.edge : undefined,
+    onDragOver: (event: DragEvent<HTMLLIElement>) => {
+      if (dragging === null || dragging === index) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const edge = dropEdgeOf(dragging, index, dragRatio(event));
+      setDropTarget((current) =>
+        current?.index === index && current.edge === edge ? current : { index, edge },
+      );
+    },
+    onDrop: (event: DragEvent<HTMLLIElement>) => {
+      const moved = dragging === null ? undefined : entries[dragging];
+
+      if (dragging === null || moved === undefined) return;
+      event.preventDefault();
+      const edge = dropEdgeOf(dragging, index, dragRatio(event));
+      endDrag();
+
+      if (dragging !== index)
+        change({ kind: "move", id: moved.id, index: dropIndex(dragging, index, edge) });
+    },
+  });
+
+  function openRowMenu(id: PageId | DividerId, event: MouseEvent) {
+    event.preventDefault();
+    closeMenu();
+    setRowMenu({ id, anchor: { x: event.clientX, y: event.clientY } });
+  }
+
+  const dragProps = (index: number, label: string) => ({
+    draggable: true,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", label);
+      setDragging(index);
+    },
+    onDragEnd: endDrag,
+  });
+
+  const dividerProps = (index: number, id: DividerId) =>
+    readOnly
+      ? undefined
+      : {
+          ...dragProps(index, "Page divider"),
+          onContextMenu: (event: MouseEvent<HTMLElement>) => openRowMenu(id, event),
+        };
 
   function handleRenameAction() {
     if (activePage === undefined) return;
@@ -312,17 +471,29 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
     if (restoreFocus) switchRefs.current.get(design.activePageId)?.focus({ preventScroll: true });
   }
 
+  const menuEntry = entries.find((entry) => entry.id === rowMenu?.id);
+
   return (
     <section className="pages-section" aria-labelledby={headingId}>
       <div className="pages-header">
         <h2 id={headingId} className="pages-heading">
-          <Files aria-hidden="true" />
-          Pages
+          <button
+            type="button"
+            className="pages-toggle"
+            aria-expanded={listOpen}
+            title={listOpen ? "Hide the page list" : "Show the page list"}
+            onKeyDown={handleButtonKeyDown}
+            onClick={() => setListOpen(!listOpen)}
+          >
+            {listOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+            <Files aria-hidden="true" />
+            <span>{listOpen ? "Pages" : (activePage?.name ?? "Pages")}</span>
+          </button>
         </h2>
         <span className="pages-count" aria-hidden="true">
           {design.pages.length}
         </span>
-        {readOnly ? null : (
+        {readOnly || !listOpen ? null : (
           <button
             type="button"
             className="pages-add"
@@ -336,11 +507,18 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
         )}
       </div>
 
-      <ul className="pages-list">
-        {entries.map((entry) => {
+      <ul className="pages-list" hidden={!listOpen}>
+        {entries.map((entry, index) => {
           if (entry.type === "divider") {
             return (
-              <li key={entry.id} className="pages-divider-row" data-divider-id={entry.id}>
+              <li
+                key={entry.id}
+                className="pages-divider-row"
+                data-divider-id={entry.id}
+                data-dragging={dragging === index ? "true" : undefined}
+                {...dropProps(index)}
+                {...dividerProps(index, entry.id)}
+              >
                 <hr className="pages-divider-line" aria-label="Page divider" />
                 {readOnly ? null : (
                   <button
@@ -364,7 +542,13 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
           const isEditing = !readOnly && editingId === entry.id;
 
           return (
-            <li key={entry.id} className="pages-row" data-active={isActive ? "true" : undefined}>
+            <li
+              key={entry.id}
+              className="pages-row"
+              data-active={isActive ? "true" : undefined}
+              data-dragging={dragging === index ? "true" : undefined}
+              {...dropProps(index)}
+            >
               <span className="pages-indicator" aria-hidden="true" />
               {isEditing ? (
                 <input
@@ -392,6 +576,8 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
                     }}
                     type="button"
                     className="pages-switch"
+                    {...(readOnly ? undefined : dragProps(index, entry.name))}
+                    onContextMenu={(event) => openRowMenu(entry.id, event)}
                     aria-label={"Switch to " + entry.name}
                     aria-current={isActive ? "page" : undefined}
                     title={entry.name}
@@ -559,6 +745,16 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
           </fieldset>
         </dialog>
       )}
+      {rowMenu !== null && menuEntry !== undefined ? (
+        <Menu
+          key={rowMenu.id}
+          label={menuEntry.type === "page" ? "Page menu" : "Divider menu"}
+          groups={rowCommands(rowMenu.id)}
+          anchor={rowMenu.anchor}
+          close={() => setRowMenu(null)}
+          passKey={() => false}
+        />
+      ) : null}
     </section>
   );
 }

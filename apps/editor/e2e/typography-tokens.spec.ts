@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
+import { addPage } from "./menu.ts";
 
 const quay =
   '<article layer-name="Quay" style="display:flex;flex-direction:column;gap:18px;padding:32px;width:440px;height:260px;background:#172e3d"><p layer-name="Masthead" style="font-family:serif;font-weight:700;font-size:46px;line-height:1.1;letter-spacing:-1px;color:#ffd898">Tide tables</p><p layer-name="Subhead" style="font-size:18px;color:#d9eff3">Low water at noon</p></article>';
@@ -76,7 +77,7 @@ test("Quay edits a shared style across pages in one undo step and reopens the fi
   page,
 }, info) => {
   const id = await start(page);
-  await button(page, "Add page").click();
+  await addPage(page);
   await importQuay(page);
   await button(page, "Subhead").click();
   await binding(page).selectOption(id);

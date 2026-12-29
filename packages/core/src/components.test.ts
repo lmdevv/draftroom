@@ -507,3 +507,620 @@ it.effect("validates, persists and clears component links and resets targeted ov
     );
   }),
 );
+
+it.effect(
+  "overrides border, radius, outline, shadows, filters and layout independently per layer and root",
+  () =>
+    Effect.gen(function* () {
+      const inner = newLayer(LayerId.make("inner"), "Frame", box, card.id);
+
+      const styledCard: Layer = {
+        ...card,
+        border: { width: 2, color: "#1f2937", placement: "inside" },
+        radius: 12,
+        outline: { width: 1, color: "#334155", style: "solid", enabled: true },
+        shadows: [
+          {
+            inset: false,
+            visible: true,
+            x: 0,
+            y: 2,
+            blur: 6,
+            spread: 0,
+            color: "#000000",
+            opacity: 0.2,
+          },
+        ],
+        filters: [{ kind: "blur", target: "layer", visible: true, value: 1, unit: "px" }],
+        layout: {
+          direction: "row",
+          gap: 8,
+          padding: 10,
+          align: "start",
+          justify: "start",
+        },
+      };
+
+      const styledInner: Layer = {
+        ...inner,
+        border: { width: 1, color: "#475569" },
+        radius: 4,
+        layout: {
+          direction: "column",
+          gap: 4,
+          padding: 6,
+          align: "center",
+          justify: "start",
+        },
+      };
+
+      const baseFile = fromSheet({
+        version: 1,
+        name: "Rich Overrides",
+        layers: [styledCard, styledInner, title],
+      });
+
+      const promoted = yield* changeComponent(baseFile, { kind: "promote", id: card.id });
+      const pair = yield* place(yield* place(promoted, first), second);
+      const firstInner = get(pair, first, inner.id);
+
+      const perSideBorder = {
+        width: 3,
+        color: "#dc2626",
+        style: "dashed" as const,
+        placement: "outside" as const,
+        enabled: true,
+        sides: {
+          right: { width: 1, color: "#2563eb", style: "dotted" as const },
+          bottom: { width: 4, color: "#16a34a" },
+          left: { width: 0, color: "#000000" },
+        },
+      };
+
+      const customCorners = { topLeft: 24, topRight: 8, bottomRight: 16, bottomLeft: 0 };
+
+      const customOutline = {
+        width: 2,
+        style: "dashed" as const,
+        color: "#2563eb",
+        offset: 3,
+        enabled: true,
+      };
+
+      const customShadows = [
+        {
+          inset: false,
+          visible: true,
+          x: 0,
+          y: 6,
+          blur: 16,
+          spread: 0,
+          color: "#000000",
+          opacity: 0.4,
+        },
+        {
+          inset: true,
+          visible: true,
+          x: 0,
+          y: 1,
+          blur: 3,
+          spread: 0,
+          color: "#ffffff",
+          opacity: 0.5,
+        },
+      ];
+
+      const customFilters = [
+        {
+          kind: "blur" as const,
+          target: "layer" as const,
+          visible: true,
+          value: 3,
+          unit: "px" as const,
+        },
+        {
+          kind: "contrast" as const,
+          target: "backdrop" as const,
+          visible: true,
+          value: 120,
+          unit: "%" as const,
+        },
+      ];
+
+      // Override only border, radius, outline, shadows, filters and padding on root;
+      // override per-side padding, direction, align (baseline), wrap and grid on inner frame.
+      const overridden = edit(pair, {
+        kind: "change",
+        edits: new Map([
+          [
+            first,
+            {
+              border: perSideBorder,
+              radius: customCorners,
+              outline: customOutline,
+              shadows: customShadows,
+              shadowType: "drop",
+              filters: customFilters,
+              layout: {
+                direction: "row",
+                gap: 8,
+                padding: 16,
+                paddingSides: { right: 24, bottom: 16, left: 24 },
+                align: "start",
+                justify: "start",
+              },
+            },
+          ],
+          [
+            firstInner.id,
+            {
+              radius: 20,
+              layout: {
+                direction: "row",
+                gap: 4,
+                padding: 6,
+                align: "baseline",
+                justify: "space-between",
+                wrap: { enabled: true, gap: 12, align: "space-around" },
+              },
+            },
+          ],
+        ]),
+      });
+
+      // Round-trip through JSON serialization.
+      const stored = yield* readDesign(yield* writeDesign(overridden));
+      assert.deepEqual(stored, overridden);
+
+      // Update main component: overridden properties stay on `first`, non-overridden ones follow!
+      const updatedMain = edit(stored, {
+        kind: "change",
+        edits: new Map([
+          [
+            card.id,
+            {
+              border: { width: 5, color: "#00aa00" },
+              radius: 2,
+              outline: { width: 4, color: "#ff00ff", enabled: true },
+              shadows: [
+                {
+                  inset: false,
+                  visible: true,
+                  x: 2,
+                  y: 4,
+                  blur: 8,
+                  spread: 1,
+                  color: "#111111",
+                  opacity: 0.5,
+                },
+              ],
+              filters: [{ kind: "sepia", target: "layer", visible: true, value: 80, unit: "%" }],
+              layout: {
+                direction: "row",
+                gap: 32,
+                padding: 4,
+                align: "last baseline",
+                justify: "end",
+              },
+            },
+          ],
+          [
+            inner.id,
+            {
+              border: { width: 4, color: "#aa00aa" },
+              radius: 9,
+              layout: {
+                direction: "column",
+                gap: 18,
+                padding: 14,
+                align: "end",
+                justify: "center",
+              },
+            },
+          ],
+        ]),
+      });
+
+      // Sibling `second` follows every main component change.
+      assert.deepEqual(get(updatedMain, second).border, { width: 5, color: "#00aa00" });
+      assert.equal(get(updatedMain, second).radius, 2);
+      assert.equal(get(updatedMain, second).layout?.gap, 32);
+      assert.equal(get(updatedMain, second).layout?.padding, 4);
+      assert.equal(get(updatedMain, second).layout?.align, "last baseline");
+      assert.equal(get(updatedMain, second).layout?.justify, "end");
+
+      // `first` kept its overridden values AND followed main's unedited layout properties (gap, align, justify)!
+      assert.deepEqual(get(updatedMain, first).border, perSideBorder);
+      assert.deepEqual(get(updatedMain, first).radius, customCorners);
+      assert.deepEqual(get(updatedMain, first).outline, customOutline);
+      assert.deepEqual(get(updatedMain, first).shadows, customShadows);
+      assert.equal(get(updatedMain, first).shadowType, "drop");
+      assert.deepEqual(get(updatedMain, first).filters, customFilters);
+      assert.equal(get(updatedMain, first).layout?.padding, 16);
+      assert.deepEqual(get(updatedMain, first).layout?.paddingSides, {
+        right: 24,
+        bottom: 16,
+        left: 24,
+      });
+      assert.equal(get(updatedMain, first).layout?.gap, 32);
+      assert.equal(get(updatedMain, first).layout?.align, "last baseline");
+      assert.equal(get(updatedMain, first).layout?.justify, "end");
+
+      // `first`'s inner slot kept radius, direction, baseline align, justify, wrap AND followed main's border, gap, padding!
+      const resolvedInner = get(updatedMain, first, inner.id);
+      assert.deepEqual(resolvedInner.border, { width: 4, color: "#aa00aa" });
+      assert.equal(resolvedInner.radius, 20);
+      assert.equal(resolvedInner.layout?.direction, "row");
+      assert.equal(resolvedInner.layout?.align, "baseline");
+      assert.equal(resolvedInner.layout?.justify, "space-between");
+      assert.deepEqual(resolvedInner.layout?.wrap, {
+        enabled: true,
+        gap: 12,
+        align: "space-around",
+      });
+      assert.equal(resolvedInner.layout?.gap, 18);
+      assert.equal(resolvedInner.layout?.padding, 14);
+
+      // Grid layout override on `first` preserves tracks across main updates.
+      const gridDef = {
+        columns: "1fr 2fr",
+        rows: "auto 40px",
+        rowGap: 14,
+        autoFlow: "column" as const,
+        packColumns: "center" as const,
+        packRows: "space-between" as const,
+        autoColumns: "80px",
+        autoRows: "40px",
+      };
+
+      const withGrid = edit(updatedMain, {
+        kind: "change",
+        edits: new Map([
+          [
+            first,
+            {
+              layout: {
+                direction: "grid",
+                gap: 32,
+                padding: 16,
+                paddingSides: { right: 24, bottom: 16, left: 24 },
+                align: "last baseline",
+                justify: "end",
+                grid: gridDef,
+              },
+            },
+          ],
+        ]),
+      });
+
+      assert.equal(get(withGrid, first).layout?.direction, "grid");
+      assert.deepEqual(get(withGrid, first).layout?.grid, gridDef);
+
+      // Individual field resets restore only that field.
+      const resetBorder = yield* changeComponent(withGrid, {
+        kind: "reset",
+        id: first,
+        field: { slot: card.id, key: "border" },
+      });
+
+      assert.deepEqual(get(resetBorder, first).border, { width: 5, color: "#00aa00" });
+      assert.deepEqual(get(resetBorder, first).radius, customCorners);
+
+      // Full reset restores every overridden field on root and child.
+      const fullyReset = yield* changeComponent(resetBorder, { kind: "reset", id: first });
+      assert.isUndefined(get(fullyReset, first).overrides);
+      assert.deepEqual(get(fullyReset, first).border, get(fullyReset, card.id).border);
+      assert.deepEqual(get(fullyReset, first).radius, get(fullyReset, card.id).radius);
+      assert.deepEqual(get(fullyReset, first).outline, get(fullyReset, card.id).outline);
+      assert.deepEqual(get(fullyReset, first).shadows, get(fullyReset, card.id).shadows);
+      assert.deepEqual(get(fullyReset, first).filters, get(fullyReset, card.id).filters);
+      assert.deepEqual(get(fullyReset, first).layout, get(fullyReset, card.id).layout);
+      assert.deepEqual(get(fullyReset, first, inner.id).layout, get(fullyReset, inner.id).layout);
+    }),
+);
+
+it.effect(
+  "setting a property back to main removes its override, and removed overrides survive save/reload",
+  () =>
+    Effect.gen(function* () {
+      const styledCard: Layer = {
+        ...card,
+        border: { width: 2, color: "#1f2937" },
+        radius: 12,
+        outline: { width: 2, color: "#2563eb", enabled: true },
+        shadows: [
+          {
+            inset: false,
+            visible: true,
+            x: 0,
+            y: 4,
+            blur: 10,
+            spread: 0,
+            color: "#000000",
+            opacity: 0.25,
+          },
+        ],
+        filters: [{ kind: "blur", target: "layer", visible: true, value: 2, unit: "px" }],
+        layout: {
+          direction: "row",
+          gap: 10,
+          padding: 12,
+          align: "start",
+          justify: "start",
+          wrap: { enabled: true, gap: 8, align: "start" },
+        },
+      };
+
+      const base = yield* changeComponent(
+        fromSheet({ version: 1, name: "Removals", layers: [styledCard, title] }),
+        { kind: "promote", id: card.id },
+      );
+
+      const paired = yield* place(yield* place(base, first), second);
+
+      // Edit radius 12 -> 24 -> 12: override is removed and radius follows subsequent main edits.
+      const changedRadius = edit(paired, {
+        kind: "change",
+        edits: new Map([[first, { radius: 24 }]]),
+      });
+
+      assert.equal(get(changedRadius, first).overrides?.[card.id]?.radius, 24);
+
+      const revertedRadius = edit(changedRadius, {
+        kind: "change",
+        edits: new Map([[first, { radius: 12 }]]),
+      });
+
+      assert.isUndefined(get(revertedRadius, first).overrides);
+
+      // Explicitly remove border (null), outline (null), shadows ([]), filters ([]), and wrap (disabled).
+      const removed = yield* changeComponent(revertedRadius, {
+        kind: "override",
+        id: first,
+        slot: card.id,
+        value: {
+          border: null,
+          outline: null,
+          shadows: { shadows: [] },
+          filters: [],
+          layout: { wrap: null },
+        },
+      });
+
+      assert.isUndefined(get(removed, first).border);
+      assert.isUndefined(get(removed, first).outline);
+      assert.deepEqual(get(removed, first).shadows, []);
+      assert.deepEqual(get(removed, first).filters, []);
+      assert.isUndefined(get(removed, first).layout?.wrap);
+      assert.strictEqual(get(removed, first).overrides?.[card.id]?.border, null);
+      assert.strictEqual(get(removed, first).overrides?.[card.id]?.outline, null);
+
+      // Survives JSON save/reload.
+      const reopened = yield* readDesign(yield* writeDesign(removed));
+      assert.deepEqual(reopened, removed);
+      assert.strictEqual(get(reopened, first).overrides?.[card.id]?.border, null);
+      assert.strictEqual(get(reopened, first).overrides?.[card.id]?.outline, null);
+
+      // Main edits border/outline/shadows/filters/radius:
+      // `first` keeps removals AND follows radius (whose override was cleared); `second` follows all.
+      const mainUpdated = edit(reopened, {
+        kind: "change",
+        edits: new Map([
+          [
+            card.id,
+            {
+              border: { width: 4, color: "#991b1b" },
+              radius: 30,
+              outline: { width: 3, color: "#059669", enabled: true },
+              shadows: [
+                {
+                  inset: false,
+                  visible: true,
+                  x: 1,
+                  y: 1,
+                  blur: 2,
+                  spread: 0,
+                  color: "#000000",
+                  opacity: 0.5,
+                },
+              ],
+              filters: [
+                { kind: "grayscale", target: "layer", visible: true, value: 100, unit: "%" },
+              ],
+            },
+          ],
+        ]),
+      });
+
+      assert.isUndefined(get(mainUpdated, first).border);
+      assert.isUndefined(get(mainUpdated, first).outline);
+      assert.deepEqual(get(mainUpdated, first).shadows, []);
+      assert.deepEqual(get(mainUpdated, first).filters, []);
+      assert.equal(get(mainUpdated, first).radius, 30);
+      assert.deepEqual(get(mainUpdated, second).border, { width: 4, color: "#991b1b" });
+
+      // Resetting restores main's latest values.
+      const resetAll = yield* changeComponent(mainUpdated, { kind: "reset", id: first });
+      assert.deepEqual(get(resetAll, first).border, { width: 4, color: "#991b1b" });
+      assert.deepEqual(get(resetAll, first).outline, { width: 3, color: "#059669", enabled: true });
+      assert.lengthOf(get(resetAll, first).shadows ?? [], 1);
+      assert.lengthOf(get(resetAll, first).filters ?? [], 1);
+    }),
+);
+
+it.effect(
+  "preserves new overrides across variant switches, copy/paste, nested instances and rejects bad data",
+  () =>
+    Effect.gen(function* () {
+      const compact = LayerId.make("compact");
+
+      const styledCard: Layer = {
+        ...card,
+        border: { width: 2, color: "#111827" },
+        radius: 8,
+        layout: { direction: "row", gap: 6, padding: 8, align: "start", justify: "start" },
+      };
+
+      const base = yield* changeComponent(
+        fromSheet({ version: 1, name: "Variants", layers: [styledCard, title, board] }),
+        { kind: "promote", id: card.id },
+      );
+
+      const withVariant = yield* changeComponent(base, {
+        kind: "variant",
+        id: compact,
+        source: card.id,
+        axis: "Size",
+        defaultValue: "Default",
+        option: "Compact",
+      });
+
+      const styledVariant = edit(withVariant, {
+        kind: "change",
+        edits: new Map([
+          [
+            compact,
+            {
+              width: 120,
+              border: { width: 1, color: "#94a3b8" },
+              layout: { direction: "row", gap: 4, padding: 4, align: "center", justify: "start" },
+            },
+          ],
+        ]),
+      });
+
+      const inst = yield* place(styledVariant, first);
+
+      const custom = yield* changeComponent(inst, {
+        kind: "override",
+        id: first,
+        slot: card.id,
+        value: { border: null, radius: 20, layout: { padding: { padding: 18 } } },
+      });
+
+      // Switch to Compact variant: overrides stay, non-overridden width/gap/align come from Compact.
+      const switched = yield* changeComponent(custom, {
+        kind: "switch",
+        id: first,
+        frame: compact,
+      });
+
+      assert.equal(get(switched, first).width, 120);
+      assert.isUndefined(get(switched, first).border);
+      assert.equal(get(switched, first).radius, 20);
+      assert.equal(get(switched, first).layout?.padding, 18);
+      assert.equal(get(switched, first).layout?.gap, 4);
+      assert.equal(get(switched, first).layout?.align, "center");
+
+      // Copy/duplicate preserves overrides independently.
+      const branch = indexBranches(switched)(first) ?? [];
+      let serial = 0;
+      const fresh = () => LayerId.make("dup-" + String(++serial));
+      const copied = copyLayers(branch, fresh, () => ({ parent: null, x: 400, y: 40 }));
+      const withCopy = edit(switched, { kind: "add", layers: copied.layers });
+      const dupId = LayerId.make("dup-1");
+      assert.isUndefined(get(withCopy, dupId).border);
+      assert.equal(get(withCopy, dupId).radius, 20);
+      assert.equal(get(withCopy, dupId).layout?.padding, 18);
+
+      // Legacy saved file with only old override keys opens unchanged.
+      const legacyJson = JSON.stringify({
+        version: 2,
+        name: "Legacy",
+        activePageId: "canvas",
+        pages: [
+          {
+            id: "canvas",
+            name: "Canvas",
+            layers: [
+              { ...card, componentId: card.id },
+              title,
+              {
+                ...card,
+                id: first,
+                x: 220,
+                instanceOf: card.id,
+                overrides: { [title.id]: { text: "Legacy text", opacity: 0.7 } },
+              },
+              {
+                ...title,
+                id: LayerId.make("one/title"),
+                parent: first,
+                sourceNodeId: title.id,
+                text: "Legacy text",
+                opacity: 0.7,
+              },
+            ],
+          },
+        ],
+      });
+
+      const legacyOpened = yield* readDesign(legacyJson);
+      assert.equal(get(legacyOpened, first, title.id).text, "Legacy text");
+
+      // Reject malformed override payloads with typed SchemaError (never silently drop).
+      const badPayloads = [
+        { [card.id]: { border: { width: -2, color: "#000000" } } },
+        { [card.id]: { radius: -5 } },
+        { [card.id]: { outline: { width: -1, color: "#000000" } } },
+        { [card.id]: { layout: {} } },
+        { [card.id]: { layout: { direction: "diagonal" } } },
+        { [card.id]: { unknownField: 123 } },
+        // Layout override on a Text slot is invalid.
+        { [title.id]: { layout: { gap: 8 } } },
+      ];
+
+      for (const badOverrides of badPayloads) {
+        const corrupted = JSON.stringify({
+          version: 2,
+          name: "Bad",
+          activePageId: "canvas",
+          pages: [
+            {
+              id: "canvas",
+              name: "Canvas",
+              layers: [
+                { ...card, componentId: card.id },
+                title,
+                { ...card, id: first, x: 220, instanceOf: card.id, overrides: badOverrides },
+                { ...title, id: LayerId.make("one/title"), parent: first, sourceNodeId: title.id },
+              ],
+            },
+          ],
+        });
+
+        assert.isTrue(yield* Effect.isFailure(readDesign(corrupted)));
+      }
+    }),
+);
+
+it.effect("keeps the fill blend mode an instance chose, also when it chose Normal", () =>
+  Effect.gen(function* () {
+    const blended = edit(start, {
+      kind: "change",
+      edits: new Map([[title.id, { fillBlendMode: "overlay" }]]),
+    });
+
+    const main = yield* changeComponent(blended, { kind: "promote", id: card.id });
+    const pair = yield* place(yield* place(main, first), second);
+
+    const custom = edit(pair, {
+      kind: "change",
+      edits: new Map([
+        [get(pair, first, title.id).id, { fillBlendMode: "screen" }],
+        [get(pair, second, title.id).id, { fillBlendMode: "normal" }],
+      ]),
+    });
+
+    const stored = yield* readDesign(yield* writeDesign(custom));
+
+    const updated = edit(stored, {
+      kind: "change",
+      edits: new Map([[title.id, { fillBlendMode: "darken", fontSize: 30 }]]),
+    });
+
+    assert.equal(get(updated, first, title.id).fillBlendMode, "screen");
+    assert.isUndefined(get(updated, second, title.id).fillBlendMode);
+    assert.equal(get(updated, second, title.id).fontSize, 30);
+  }),
+);

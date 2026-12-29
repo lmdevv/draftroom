@@ -1,7 +1,13 @@
-import { Effect, Schema } from "effect";
+import { Effect, Equal, Option, Predicate, Schema } from "effect";
 import { displayP3, oklch, parseColor } from "./color.ts";
-import { NumberVariable, TypographyToken } from "./model.ts";
-import { lineHeightFactor, Typography, typographyOf } from "./typography.ts";
+import { NumberVariable, type ThemeToken, TypographyToken, type ThemeTokenKind } from "./model.ts";
+import {
+  fontFamilyFor,
+  lineHeightFactor,
+  plainFamilyName,
+  Typography,
+  typographyOf,
+} from "./typography.ts";
 
 const channel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -130,4 +136,173 @@ export const decodeTypography = Effect.fn("tokens.typography")(function* (input:
     return yield* Effect.fail("Unsupported typography metrics.");
 
   return result;
+});
+
+/** Six decimals hide floating point noise, such as 0.07 × 100, without losing precision. */
+function rounded(value: number) {
+  return Number(value.toFixed(6));
+}
+
+/** A length relative to the font size. The format has no percentage, but tools read `em`. */
+function encodeRelative(value: string) {
+  return { unit: "em", value: rounded(Number.parseFloat(value) / 100) };
+}
+
+/** A value with the type that the design tokens format gives it. */
+type StandardValue = { readonly type: string; readonly value: Schema.Json };
+
+/**
+ * Encode a typed token with the standard type that keeps its unit.
+ *
+ * An automatic line height rounds 1.2 times the font size, so other tools get 1.2.
+ */
+export function encodeThemeValue(token: ThemeToken): StandardValue {
+  switch (token.kind) {
+    case "opacity":
+      return { type: "number", value: rounded(token.value / 100) };
+    case "radius":
+    case "spacing":
+    case "container":
+    case "breakpoint":
+    case "fontSize":
+      return { type: "dimension", value: encodeDimension(token.value) };
+    case "fontFamily":
+      return { type: "fontFamily", value: plainFamilyName(token.value) };
+    case "fontWeight":
+      return { type: "fontWeight", value: token.value };
+
+    case "lineHeight": {
+      const amount = Number.parseFloat(token.value);
+
+      if (token.value.endsWith("px")) return { type: "dimension", value: encodeDimension(amount) };
+
+      if (token.value === "auto") return { type: "number", value: 1.2 };
+
+      return {
+        type: "number",
+        value: token.value.endsWith("%") ? rounded(amount / 100) : amount,
+      };
+    }
+
+    case "letterSpacing":
+      return {
+        type: "dimension",
+        value: token.value.endsWith("%")
+          ? encodeRelative(token.value)
+          : encodeDimension(Number.parseFloat(token.value)),
+      };
+  }
+
+  return token satisfies never;
+}
+
+/**
+ * Apply an edited standard value to the exact style that Draftroom exported next to it.
+ *
+ * The style keeps what the standard has no field for, and its own unit wherever the two agree.
+ */
+export const mergeTypography = Effect.fn("tokens.mergeTypography")(function* (
+  style: TypographyToken["value"],
+  input: Schema.Json,
+) {
+  if (Equal.equals(encodeTypography(style), input)) return style;
+  const { fontSize, typography } = yield* decodeTypography(input);
+  const { family, weight, lineHeight, letterSpacing } = typography;
+  const stored = encodeTypography({ ...style, fontSize });
+  const next = encodeTypography({ fontSize, typography });
+
+  return {
+    fontSize,
+    typography: {
+      ...style.typography,
+      family,
+      weight,
+      ...(stored.lineHeight !== next.lineHeight && { lineHeight }),
+      ...(stored.letterSpacing.value !== next.letterSpacing.value && { letterSpacing }),
+    },
+  };
+});
+
+const length = Schema.Struct({ value: Schema.Finite, unit: Schema.Literals(["px", "em"]) });
+
+const decodeLength = Schema.decodeUnknownOption(length, { onExcessProperty: "error" });
+
+const decodeNumber = Schema.decodeUnknownOption(Schema.Finite);
+
+const decodeFamilies = Schema.decodeUnknownOption(
+  Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String)]),
+);
+
+/** Weight names from the design tokens format. */
+const weightNames: ReadonlyMap<string, number> = new Map([
+  ["thin", 100],
+  ["hairline", 100],
+  ["extra-light", 200],
+  ["ultra-light", 200],
+  ["light", 300],
+  ["normal", 400],
+  ["regular", 400],
+  ["book", 400],
+  ["medium", 500],
+  ["semi-bold", 600],
+  ["demi-bold", 600],
+  ["bold", 700],
+  ["extra-bold", 800],
+  ["ultra-bold", 800],
+  ["black", 900],
+  ["heavy", 900],
+  ["extra-black", 950],
+  ["ultra-black", 950],
+]);
+
+/** Read the standard value of a typed token. Only the first font of a list can be used. */
+export const decodeThemeValue = Effect.fn("tokens.themeValue")(function* (
+  kind: ThemeTokenKind,
+  input: Schema.Json,
+): Effect.fn.Return<string | number, string> {
+  const amount = Option.getOrUndefined(decodeNumber(input));
+  const size = Option.getOrUndefined(decodeLength(input));
+
+  switch (kind) {
+    case "opacity":
+      if (amount !== undefined && amount >= 0 && amount <= 1) return rounded(amount * 100);
+
+      return yield* Effect.fail("Use an opacity from 0 to 1.");
+    case "radius":
+    case "spacing":
+    case "container":
+    case "breakpoint":
+    case "fontSize":
+      return yield* decodeDimension(input);
+
+    case "fontFamily": {
+      const families = Option.getOrUndefined(decodeFamilies(input));
+      const name = Predicate.isString(families) ? families : families?.[0];
+      const family = name === undefined ? undefined : fontFamilyFor(name);
+
+      return family ?? (yield* Effect.fail("Use a font family name."));
+    }
+
+    case "fontWeight": {
+      const weight = Predicate.isString(input) ? weightNames.get(input.toLowerCase()) : amount;
+
+      return weight ?? (yield* Effect.fail("Use a font weight from 1 to 1000 or its name."));
+    }
+
+    case "lineHeight":
+      if (amount !== undefined) return String(amount);
+
+      if (size !== undefined) return String(size.value) + (size.unit === "px" ? "px" : "");
+
+      return yield* Effect.fail("Use a line height as a number or in pixels.");
+    case "letterSpacing":
+      if (size !== undefined)
+        return size.unit === "px"
+          ? String(size.value) + "px"
+          : String(rounded(size.value * 100)) + "%";
+
+      return yield* Effect.fail("Use a letter spacing in px or em.");
+  }
+
+  return kind satisfies never;
 });

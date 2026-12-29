@@ -85,8 +85,9 @@ function matchingStyles(
   filters: NonNullable<PreparedSearch["filters"]>,
   node: Layer,
   parent: Layer | undefined,
+  children: readonly Layer[] | undefined,
 ) {
-  const candidates = savedStyles(node, parent, {
+  const candidates = savedStyles(node, parent, children, {
     shader: shaderSurface(),
     fontFamily: cssFontFamily,
   });
@@ -127,6 +128,7 @@ function searchPage(
   context: SearchContext,
 ) {
   const byId = new Map(page.layers.map((item) => [item.id, item]));
+  const children = Map.groupBy(page.layers, (item) => item.parent);
   const branch = new Set<LayerId>();
   const results: Schema.JsonObject[] = [];
 
@@ -195,7 +197,11 @@ function searchPage(
     }
 
     const parent = item.parent === null ? undefined : byId.get(item.parent);
-    const styles = query.filters === undefined ? [] : matchingStyles(query.filters, item, parent);
+
+    const styles =
+      query.filters === undefined
+        ? []
+        : matchingStyles(query.filters, item, parent, children.get(item.id));
 
     if (styles === undefined) continue;
     const location: string[] = [];

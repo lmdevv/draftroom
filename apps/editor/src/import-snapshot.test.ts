@@ -1,4 +1,4 @@
-import { commit, LayerId, type Sheet } from "@draftroom/core";
+import { commit, LayerId, orderedFills, type Sheet } from "@draftroom/core";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -56,6 +56,8 @@ function makeStyle(overrides: Partial<SnapshotStyle> = {}): SnapshotStyle {
     backgroundColor: "rgba(0, 0, 0, 0)",
     backgroundImage: "none",
     backgroundSize: "auto",
+    backgroundPosition: "0% 0%",
+    backgroundRepeat: "repeat",
     backgroundClip: "border-box",
     borderTopWidth: "0px",
     borderTopStyle: "none",
@@ -100,6 +102,45 @@ function makeStyle(overrides: Partial<SnapshotStyle> = {}): SnapshotStyle {
     objectFit: "cover",
     ...overrides,
   };
+}
+
+function convertCard(style: Partial<SnapshotStyle>, bodyStyle: Partial<SnapshotStyle> = {}) {
+  const card: SnapshotNode = {
+    kind: "element",
+    tagName: "DIV",
+    name: "Card",
+    rect: { x: 10, y: 10, width: 160, height: 90 },
+    style: makeStyle(style),
+    children: [],
+    backgroundAsset: { src: "data:image/png;base64,iVBORw0KGgo=", width: 160, height: 90 },
+  };
+
+  const snapshot: SnapshotDocument = {
+    title: "Backgrounds",
+    viewportWidth: 320,
+    contentHeight: 200,
+    htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+    htmlBackgroundImage: "none",
+    omissions: [],
+    body: {
+      kind: "element",
+      tagName: "BODY",
+      name: undefined,
+      rect: { x: 0, y: 0, width: 320, height: 200 },
+      style: makeStyle(bodyStyle),
+      children: [card],
+    },
+  };
+
+  const result = Effect.runSync(
+    convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+  );
+
+  const layer = result.layers.find((item) => item.name === "Card");
+
+  if (layer === undefined) throw new Error("Expected the card");
+
+  return { layer, root: result.layers[0], omissions: result.omissions };
 }
 
 describe("isWebSnapshotMarkup", () => {
@@ -312,6 +353,8 @@ describe("convertSnapshotDocument", () => {
         boxShadow: "rgba(15, 23, 42, 0.12) 0px 12px 24px -4px",
         gridColumnStart: "1",
         gridColumnEnd: "span 1",
+        backgroundImage:
+          "radial-gradient(329px 177px at 164.5px 0px in oklab, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
       }),
       children: [
         {
@@ -457,6 +500,8 @@ describe("convertSnapshotDocument", () => {
 
     expect(byName.get("feature-card")).toMatchObject({
       kind: "Frame",
+      // The card is 660 by 180 px, and its gradient fills the 658 by 177 px inside the border.
+      fill: { kind: "radial", radius: { x: 50, y: 100 }, x: 25, y: 0, mix: "oklab" },
       radius: { topLeft: 16, topRight: 16, bottomRight: 8, bottomLeft: 8 },
       layout: {
         direction: "column",
@@ -570,5 +615,160 @@ describe("convertSnapshotDocument", () => {
       { kind: "contrast", target: "layer", visible: true, value: 140, unit: "%" },
     ]);
     expect(result.omissions).toContain("unsupported filters");
+  });
+
+  it("imports baseline and last baseline on flex rows and grids while columns fall back to start", () => {
+    const child = (name: string, x: number): SnapshotNode => ({
+      kind: "element",
+      tagName: "DIV",
+      name,
+      rect: { x, y: 0, width: 60, height: 32 },
+      style: makeStyle({ backgroundColor: "rgb(30, 41, 59)" }),
+      children: [],
+    });
+
+    const rowFirst: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "RowFirst",
+      rect: { x: 0, y: 0, width: 240, height: 64 },
+      style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "baseline" }),
+      children: [child("A", 0), child("B", 70)],
+    };
+
+    const rowLast: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "RowLast",
+      rect: { x: 0, y: 80, width: 240, height: 64 },
+      style: makeStyle({ display: "flex", flexDirection: "row", alignItems: "last baseline" }),
+      children: [child("C", 0), child("D", 70)],
+    };
+
+    const colBaseline: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "ColBaseline",
+      rect: { x: 0, y: 160, width: 240, height: 80 },
+      style: makeStyle({ display: "flex", flexDirection: "column", alignItems: "last baseline" }),
+      children: [child("E", 0), child("F", 0)],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Baselines",
+      viewportWidth: 320,
+      contentHeight: 260,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 320, height: 260 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [rowFirst, rowLast, colBaseline],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("RowFirst")?.layout?.align).toBe("baseline");
+    expect(byName.get("RowLast")?.layout?.align).toBe("last baseline");
+    expect(byName.get("ColBaseline")?.layout?.align).toBe("start");
+  });
+
+  it("leaves out sized backgrounds with a notice and repeats a short blend mode list", () => {
+    const image = "linear-gradient(#ff0000, #ff0000), linear-gradient(#0000ff, #0000ff)";
+    const notice = "unsupported backgrounds";
+
+    const tiled = convertCard({
+      backgroundImage: image,
+      backgroundSize: "20px 20px, 50px 50px",
+      backgroundRepeat: "no-repeat",
+      backgroundColor: "rgb(0, 255, 0)",
+    });
+
+    expect(tiled.layer.fill).toBe("#00ff00");
+    expect(tiled.layer.fillStack).toBeUndefined();
+    expect(tiled.omissions).toContain(notice);
+
+    const three = convertCard({
+      backgroundImage: image + ", linear-gradient(#00ff00, #00ff00)",
+      backgroundBlendMode: "multiply, screen",
+    });
+
+    expect(orderedFills(three.layer).map((row) => row.fillBlendMode)).toEqual([
+      "multiply",
+      "screen",
+      "multiply",
+    ]);
+    expect(three.omissions).not.toContain(notice);
+  });
+
+  it("keeps the shade over a photo and the backgrounds of the page itself", () => {
+    const shade = "linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5))";
+
+    const { layer, root, omissions } = convertCard(
+      {
+        backgroundImage: shade + ', url("data:image/png;base64,iVBORw0KGgo=")',
+        backgroundSize: "cover",
+      },
+      { backgroundImage: shade + ", linear-gradient(#ff0000, #ff0000)" },
+    );
+
+    expect(orderedFills(layer)).toMatchObject([
+      { fill: "#000000", fillOpacity: 0.5 },
+      { fill: { kind: "image", fit: "cover" } },
+    ]);
+    expect(root).toMatchObject({ fill: "#000000", fillOpacity: 0.5 });
+    expect(root.fillStack?.below).toMatchObject([{ fill: "#ff0000" }]);
+    expect(omissions).not.toContain("unsupported backgrounds");
+  });
+
+  it("imports multi-layer backgroundImage with backgroundBlendMode into stacked fills", () => {
+    const card: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "Blended",
+      rect: { x: 10, y: 10, width: 160, height: 90 },
+      style: makeStyle({
+        backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+        backgroundBlendMode: "multiply, normal",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Blends",
+      viewportWidth: 320,
+      contentHeight: 200,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 320, height: 200 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [card],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 320, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const blended = result.layers.find((layer) => layer.name === "Blended");
+    expect(blended?.fill).toBe("#ff8080");
+    expect(blended?.fillBlendMode).toBe("multiply");
+    expect(blended?.fillStack).toEqual({
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    });
   });
 });

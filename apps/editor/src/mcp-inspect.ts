@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect";
 import {
   activePage,
+  extractFillImage,
+  getGuide,
   type ComponentId,
   type DesignFile,
   type Layer,
@@ -13,14 +15,18 @@ import {
   type PageId,
   type Camera,
   getCommentThread,
+  listCommentThreadAuthors,
   listCommentThreads,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
-import { fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
+import { fontFamilyBatchInfo, fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
-import { linkedComponentIndex, renderBranch } from "./export-html.ts";
+import { exportIdiomaticComponent, formatCopiedCode } from "./code-export.ts";
+import { collectVisibleSubtree, linkedComponentIndex, renderBranch } from "./export-html.ts";
 import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
+import { exportNodesForMcp } from "./mcp-export.ts";
 import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
@@ -79,6 +85,7 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
     boxShadow: box.getPropertyValue("--layer-shadow").trim() || "none",
     backgroundColor: box.backgroundColor,
     backgroundImage: box.backgroundImage,
+    backgroundBlendMode: box.backgroundBlendMode,
     backgroundClip: box.backgroundClip,
     border: stroke.border,
     borderTop: stroke.borderTop,
@@ -136,30 +143,68 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
   };
 }
 
+/** Every layer with saved export rows that is not inside a hidden branch, in page order. */
+function savedExportIds(design: DesignFile): readonly LayerId[] {
+  return design.pages.flatMap(({ layers }) => {
+    const hidden = new Set<LayerId>();
+    const ids: LayerId[] = [];
+
+    for (const layer of layers) {
+      if (layer.hidden || (layer.parent !== null && hidden.has(layer.parent))) hidden.add(layer.id);
+      else if ((layer.exports ?? []).length > 0) ids.push(layer.id);
+    }
+
+    return ids;
+  });
+}
+
 /** Resolve all IDs against a single file revision and retain the caller's order. */
 export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
   const { design, stage, camera, selection } = view;
 
   if (call.name === "get_font_family_info") {
     const catalog = yield* loadGoogleFontCatalog.pipe(Effect.orElseSucceed(() => undefined));
+    const web = Array.from(stage.ownerDocument.fonts);
+
+    if (call.arguments.familyNames !== undefined) {
+      return {
+        data: fontFamilyBatchInfo(call.arguments.familyNames, web, view.localFonts, catalog),
+      };
+    }
 
     return {
-      data: fontFamilyInfo(
-        call.arguments.family,
-        Array.from(stage.ownerDocument.fonts),
-        view.localFonts,
-        catalog,
-      ),
+      data: fontFamilyInfo(call.arguments.family ?? "", web, view.localFonts, catalog),
     };
   }
+
+  if (call.name === "get_guide") return { data: getGuide(call.arguments.topic) };
 
   if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
 
+  if (call.name === "get_fill_image") {
+    return yield* extractFillImage(design, call.arguments.nodeId, call.arguments.fillIndex).pipe(
+      Effect.catchTag("FillImageLayerNotFound", ({ nodeId }) =>
+        Effect.fail(new NodeNotFound({ nodeId })),
+      ),
+    );
+  }
+
   if (call.name === "list_comment_threads") {
     return {
       data: listCommentThreads(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        sceneOverrideForPage(design.activePageId, indexScene(view.sheet, stage)),
+      ),
+    };
+  }
+
+  if (call.name === "list_comment_thread_authors") {
+    return {
+      data: listCommentThreadAuthors(
         design,
         commentStore.getSnapshot().threads,
         call.arguments,
@@ -282,7 +327,25 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     return yield* combineArtboards(design, targets, order, scale, quality);
   }
 
-  if (call.name === "get_jsx_component") {
+  if (call.name === "export") {
+    if (call.arguments.format === "webm") {
+      return yield* exportNodesForMcp([], call.arguments);
+    }
+
+    const { nodeId, nodeIds } = call.arguments;
+    const ids = nodeIds ?? (nodeId === undefined ? savedExportIds(design) : [nodeId]);
+
+    const active = activePage(design);
+
+    if (ids.some((id) => owners.get(id) === active)) yield* layout(active);
+
+    const targets = yield* Effect.forEach(ids, target);
+
+    return yield* exportNodesForMcp(targets, call.arguments);
+  }
+
+  if (call.name === "get_jsx_component" || call.name === "export_jsx_component") {
+    const clean = call.name === "export_jsx_component";
     const mains = new Map<ComponentId, Layer>();
 
     for (const page of design.pages) {
@@ -341,16 +404,24 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const styleMode = call.arguments.styles ?? "inline";
 
-    const { code: jsx, missingFonts } = yield* exportComponent(
-      mainTree.scene,
-      mainMeasured,
-      styleMode,
-      {
-        variants: measuredVariants,
-        linkedComponents: linkedComponentIndex(design),
-        liveShaders: call.arguments.liveShaders === true,
-      },
-    );
+    const {
+      code: jsx,
+      missingFonts,
+      componentName,
+    } = clean
+      ? yield* exportIdiomaticComponent(mainTree.scene, mainMeasured, styleMode, {
+          variants: measuredVariants,
+          linkedComponents: linkedComponentIndex(design),
+          liveShaders: call.arguments.liveShaders === true,
+          named: true,
+          embedFonts: true,
+        })
+      : yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
+          variants: measuredVariants,
+          linkedComponents: linkedComponentIndex(design),
+          liveShaders: call.arguments.liveShaders === true,
+          clean: false,
+        });
 
     const propDescriptors: Schema.JsonObject[] = [];
 
@@ -401,6 +472,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         nodeId: main.id,
         pageId: mainPage.id,
         name: main.name,
+        ...(clean && { componentName }),
         styles: styleMode,
         jsx,
         props: propDescriptors,
@@ -413,7 +485,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     };
   }
 
-  if (call.name === "get_screenshot" || call.name === "get_jsx") {
+  if (call.name === "get_screenshot" || call.name === "get_jsx" || call.name === "export_jsx") {
     const { nodeId } = call.arguments;
     const { scene, node, pageId } = yield* target(nodeId);
 
@@ -428,7 +500,28 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       return { data, attachment: { mimeType: "image/png" as const, data: png } };
     }
 
+    const clean = call.name === "export_jsx";
     const linkedComponents = linkedComponentIndex(design);
+
+    if (clean) {
+      if (call.arguments.liveShaders !== true) {
+        yield* prepareShaderAssets(collectVisibleSubtree(scene, node));
+      }
+
+      const { code: jsx, imports } = formatCopiedCode(
+        scene,
+        node,
+        call.arguments.styles ?? "inline",
+        {
+          linkedComponents,
+          liveShaders: call.arguments.liveShaders === true,
+        },
+      );
+
+      if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
+
+      return { data: { nodeId, pageId, jsx } };
+    }
 
     const { selected, props, linked, liveShaders } = yield* renderBranch(scene, node, "jsx", {
       linkedComponents,
@@ -442,6 +535,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       undefined,
       linked,
       liveShaders,
+      false,
     );
 
     if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };

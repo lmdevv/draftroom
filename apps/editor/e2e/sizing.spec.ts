@@ -186,7 +186,7 @@ test("manual resize starts at the rendered width and keeps vertical fill", async
   });
   await button(page, "Card").click();
   const layer = page.locator('[data-id="card"]');
-  await layer.locator('[data-resize][data-handle="se"]').hover();
+  await page.locator('[data-resize="card"][data-handle="se"]').hover();
   const box = await layer.boundingBox();
 
   if (box === null) throw new Error("Missing card");
@@ -213,7 +213,9 @@ test("keyboard resize starts at rendered fill, respects limits and leaves untouc
   const left = page.locator('[data-id="card"]');
   await button(page, "Card").click();
   expect(await size(left)).toEqual({ width: 250, height: 120 });
+  // The card is in a row, so the arrow moves it one place and adds its own undo step.
   await page.keyboard.press("ArrowRight");
+  expect(await size(left)).toEqual({ width: 250, height: 120 });
   await page.keyboard.press("Control+Shift+ArrowLeft");
   expect(await size(left)).toEqual({ width: 247, height: 120 });
   await expect(page.getByLabel("Width sizing")).toHaveValue("fixed");
@@ -223,6 +225,8 @@ test("keyboard resize starts at rendered fill, respects limits and leaves untouc
   expect(await size(left)).toEqual({ width: 250, height: 120 });
   await button(page, "Card").click();
   await expect(page.getByLabel("Width sizing")).toHaveValue("fill");
+  await page.keyboard.press("Control+z");
+  await expect(left).toHaveCount(1);
   await page.keyboard.press("Control+z");
   await expect(left).toHaveCount(0);
 });

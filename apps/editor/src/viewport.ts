@@ -37,16 +37,20 @@ function pageBounds(scene: Scene) {
 /** "page" is the opening view and never enlarges artwork. "all" fills the window with it. */
 export type FitTarget = "page" | "all" | ReadonlySet<LayerId>;
 
-/** Next power of two in a direction, so 412% steps to 800% or 400%. */
-export function nextZoom(zoom: number, direction: "in" | "out"): number {
-  const power = Math.log2(zoom);
+// Doubling steps as whole percentages, which are also the numbers the zoom menu can show.
+const zoomSteps = [0.02, 0.03, 0.06, 0.13, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256];
 
-  return clampZoom(
-    2 ** (direction === "in" ? Math.floor(power + 1e-6) + 1 : Math.ceil(power - 1e-6) - 1),
-  );
+/** Next step in a direction, so 412% goes to 800% or 400%. */
+export function nextZoom(zoom: number, direction: "in" | "out"): number {
+  const next =
+    direction === "in"
+      ? zoomSteps.find((step) => step > zoom * 1.0001)
+      : zoomSteps.findLast((step) => step < zoom * 0.9999);
+
+  return next ?? clampZoom(zoom);
 }
 
-/** Fit rotated bounds in the measured scene. An empty selection leaves the camera alone. */
+/** Fit rotated bounds in the measured scene. With nothing to fit, only opening a page moves the camera. */
 export function fit(
   scene: Scene,
   width: number,
@@ -56,15 +60,45 @@ export function fit(
   const whole = target === "page" || target === "all";
   const box = whole ? pageBounds(scene) : selectionBounds(scene, target);
 
-  if (box === undefined) return whole ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
+  if (box === undefined)
+    return target === "page" ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
 
-  // Leave room for the canvas controls above and the taller drawing toolbar below.
-  const scale = Math.min((width - 110) / box.width, (height - 145) / box.height);
-  const zoom = clampZoom(target === "page" ? Math.min(1, scale) : scale);
+  return fitBox(box, width, height, target === "page" ? 1 : Infinity);
+}
+
+/** Center a box at the largest zoom that shows all of it, up to a limit. */
+function fitBox(box: Box, width: number, height: number, limit: number): Camera {
+  // Paper leaves 48 px at the sides and 50 px above and below.
+  const scale = Math.min((width - 96) / box.width, (height - 100) / box.height);
+  const zoom = clampZoom(Math.min(limit, scale));
 
   return {
     x: width / 2 - (box.x + box.width / 2) * zoom,
-    y: height / 2 - 18 - (box.y + box.height / 2) * zoom,
+    y: height / 2 - (box.y + box.height / 2) * zoom,
+    zoom,
+  };
+}
+
+/** Pixels between a revealed box and the edge of the window. */
+const revealMargin = 30;
+
+/** How far an interval has to move to lie within the margins. */
+function shift(start: number, length: number, room: number): number {
+  return Math.max(revealMargin - start, 0) + Math.min(room - revealMargin - (start + length), 0);
+}
+
+/** Move the view just enough to show a box. A box that is too large for that is fitted instead. */
+export function reveal(camera: Camera, box: Box, width: number, height: number): Camera {
+  const { zoom } = camera;
+  const wide = box.width * zoom;
+  const tall = box.height * zoom;
+
+  if (wide > width - 2 * revealMargin || tall > height - 2 * revealMargin)
+    return fitBox(box, width, height, zoom);
+
+  return {
+    x: camera.x + shift(camera.x + box.x * zoom, wide, width),
+    y: camera.y + shift(camera.y + box.y * zoom, tall, height),
     zoom,
   };
 }

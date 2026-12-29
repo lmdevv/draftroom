@@ -67,8 +67,15 @@ export function copyStyle(layer: Layer): CSSProperties {
   return { ...typeStyle(type, layer.runs), ...textWrapCss(layer, type), ...textBox(type) };
 }
 
-function adjustMetric(saved: string, step: number, leading: boolean) {
-  const value = saved === "auto" ? String(automaticLineHeight) : saved;
+/** Bold sets 700. Semibold text already counts as bold, so the same key makes it regular. */
+export const boldWeight = 700;
+
+export function isBold(weight: number) {
+  return weight >= 600;
+}
+
+function adjustMetric(saved: string, step: number, leading: boolean, fontSize: number) {
+  const value = saved === "auto" ? String(automaticLineHeight(fontSize)) + "px" : saved;
   const percent = value.endsWith("%");
   const pixels = value.endsWith("px");
   const unit = percent ? "%" : pixels ? "px" : "";
@@ -94,9 +101,9 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
 
   if (command && !shiftKey) {
     if (!altKey && code === "KeyB") {
-      const bold = style.weight < 700;
+      const bold = !isBold(style.weight);
 
-      return { bold, typography: { ...style, weight: bold ? 800 : 400 } };
+      return { bold, typography: { ...style, weight: bold ? boldWeight : 400 } };
     }
 
     if (!altKey && code === "KeyI")
@@ -117,7 +124,7 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
     }
   }
 
-  if (command && shiftKey && !altKey && code === "KeyS")
+  if (command && shiftKey && !altKey && (code === "KeyS" || code === "KeyX"))
     return {
       typography: {
         ...style,
@@ -141,7 +148,9 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
   if (!command && altKey) {
     const field = shiftKey ? "lineHeight" : "letterSpacing";
 
-    return { typography: { ...style, [field]: adjustMetric(style[field], step, shiftKey) } };
+    return {
+      typography: { ...style, [field]: adjustMetric(style[field], step, shiftKey, layer.fontSize) },
+    };
   }
 
   return undefined;

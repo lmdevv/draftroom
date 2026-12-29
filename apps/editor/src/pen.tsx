@@ -6,15 +6,17 @@ import {
   type Layer,
   type LayerId,
   type Point,
+  type PageFill,
   type Sheet,
 } from "@draftroom/core";
 import { indexScene, insideParent, localPoint, type Scene } from "./geometry.ts";
 import { relativePose, worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
-import { drawPath, refitPath, toggleCurve, penDrag, type Contour } from "./pen-motion.ts";
+import { penPath, refitPath, toggleCurve, penDrag, type Contour } from "./pen-motion.ts";
 import { pathData, sizedContours } from "./path-geometry.ts";
 import type { Tool } from "./panels.tsx";
 import { session } from "./session.ts";
+import { readableColor } from "./text-defaults.ts";
 import "./pen.css";
 
 type Mode =
@@ -88,6 +90,7 @@ function targetOf(target: EventTarget | null) {
 
 type Options = {
   doc: Sheet;
+  pageFill: PageFill | undefined;
   stage: RefObject<HTMLElement | null>;
   tool: Tool;
   zoom: number;
@@ -101,6 +104,7 @@ type Options = {
 /** Drawing stays local until completion. Editing previews one change against the pressed path. */
 export function usePen({
   doc,
+  pageFill,
   stage,
   tool,
   zoom,
@@ -171,7 +175,11 @@ export function usePen({
     const id = fresh();
     // Drawing cleared the selection, but undo should bring back what was selected before.
     session.select(mode.previous);
-    session.dispatch({ kind: "add", layers: [drawPath(id, mode.parent, { nodes, closed })] });
+    const color = readableColor(mode.scene, mode.parent, pageFill);
+    session.dispatch({
+      kind: "add",
+      layers: [penPath(id, mode.parent, { nodes, closed }, color)],
+    });
     reset();
     select(new Set([id]));
     choose("Select");
@@ -268,7 +276,7 @@ export function usePen({
       return false;
 
     if (e.key === "Escape" || e.key === "Enter") {
-      if (e.key === "Enter" && mode.kind === "draw" && nodes.length >= 2) finishDrawing(false);
+      if (mode.kind === "draw" && nodes.length >= 2) finishDrawing(false);
       else if (drag && mode.kind === "edit") setDrag(null);
       else {
         reset();
@@ -345,7 +353,7 @@ export function usePen({
       tool === "Path"
         ? nodes.length === 0
           ? "Click to add points · Drag for curves"
-          : "Enter to finish · Click the first point to close · Esc to cancel"
+          : "Enter or Esc to finish · Click the first point to close"
         : mode?.kind === "edit"
           ? "Click a segment to add a point · Drag to bend · Esc to finish"
           : null,

@@ -22,7 +22,7 @@ import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 import { zoomBy } from "./zoom.ts";
-import { pick } from "./menu.ts";
+import { addPage, pick } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -50,6 +50,82 @@ const pass = `<article layer-name="Field pass" style="display:flex;flex-directio
   <p layer-name="Date" data-paper-locked style="font-size:14px;letter-spacing:1px">JUNE 15</p>
 </article>`;
 
+test("copied words become one text layer in the middle of the view", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await button(page, "Frame").click();
+  await page.locator("main").click({ position: { x: 120, y: 160 } });
+  await expect(page.locator(".bounds")).toBeVisible();
+
+  const put = (types: Readonly<Record<string, string>>) =>
+    page.evaluate((entries) => {
+      const clipboardData = new DataTransfer();
+
+      for (const [type, value] of Object.entries(entries)) clipboardData.setData(type, value);
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    }, types);
+
+  await put({ "text/plain": "A line of words to keep\r\nand another" });
+  const text = object(page, "A line of words to k…");
+  await expect(text.locator(".copy")).toHaveText("A line of words to keep\nand another");
+  await expect(text).toHaveCSS("font-size", "16px");
+  await expect(text.locator(".copy")).toHaveCSS("font-weight", "600");
+  const box = await text.boundingBox();
+  const stage = await page.locator("main").boundingBox();
+
+  if (box === null || stage === null) throw new Error("The canvas has no size.");
+  expect(box.height).toBe(40);
+  expect(Math.abs(box.x + box.width / 2 - stage.x - stage.width / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.y + box.height / 2 - stage.y - stage.height / 2)).toBeLessThanOrEqual(1);
+  await expect(page.locator('.camera [data-kind="Frame"] [data-kind="Text"]')).toHaveCount(0);
+
+  await put({
+    "text/plain": "Red words",
+    "text/html": '<meta charset="utf-8"><span style="color:red;font-size:22px">Red words</span>',
+  });
+  await expect(object(page, "Red words")).toHaveCSS("font-size", "16px");
+  await button(page, "Undo").click();
+  await expect(object(page, "Red words")).toHaveCount(0);
+
+  await put({ "text/plain": "   " });
+  await expect(page.locator(".camera [data-id]")).toHaveCount(2);
+
+  // The next words take the style of the text that was selected last.
+  await text.click();
+  await page.keyboard.press("ControlOrMeta+Shift+Period");
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(text).toHaveCSS("font-size", "17px");
+  await put({ "text/plain": "Same style" });
+  const next = object(page, "Same style");
+  await expect(next).toHaveCSS("font-size", "17px");
+  await expect(next.locator(".copy")).toHaveCSS("font-weight", "400");
+  const placed = await next.boundingBox();
+
+  if (placed === null) throw new Error("The pasted text has no size.");
+  expect(Math.abs(placed.x + placed.width / 2 - stage.x - stage.width / 2)).toBeLessThanOrEqual(1);
+});
+
+test.describe("on a sharp screen", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test("a pasted picture is as large as it was on the screen", async ({ page }) => {
+    await page.goto("/");
+    await button(page, "New document").click();
+    await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(161, 91);
+      canvas.getContext("2d")?.fillRect(0, 0, 161, 91);
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(
+        new File([await canvas.convertToBlob()], "tile.png", { type: "image/png" }),
+      );
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    });
+    const picture = object(page, "tile");
+    await expect(picture).toHaveCSS("width", "80.5px");
+    await expect(picture).toHaveCSS("height", "45.5px");
+  });
+});
+
 test("a raw HTML paste creates editable stacks and typography with one undo", async ({
   page,
   context,
@@ -63,7 +139,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   const card = object(page, "Field pass");
   await expect(card).toBeVisible();
   await expect(page.locator("output.status")).toHaveText("Saved locally");
-  expect(await card.locator(":scope > .bounds").boundingBox()).toEqual(await card.boundingBox());
+  expect(await page.locator(".bounds").boundingBox()).toEqual(await card.boundingBox());
   await expect(card).toHaveCSS("width", "380px");
   await expect(card).toHaveCSS("border-top-width", "3px");
   await expect(card).toHaveCSS("border-top-color", "rgb(24, 79, 69)");
@@ -123,6 +199,8 @@ test("paste never activates original nodes, non-image external resources or even
     `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img layer-name="Missing" src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
   );
   await expect(object(page, "Local")).toHaveText("Safe & sound");
+  // The handles around both pasted layers would take the click.
+  await page.keyboard.press("Escape");
   await object(page, "Local").click();
   expect(await page.title()).not.toBe("changed");
   expect(requests).not.toContain("https://fixture.invalid/one");
@@ -387,6 +465,7 @@ test("HTML clones insert repeated native branches in order with independent edit
   await expect(row.locator('[data-name="Dot"]')).toHaveCount(2);
   const labels = row.locator('[data-name="Stop"]');
   await expect(labels).toHaveText(["Pier", "Pier"]);
+  await labels.first().click({ modifiers: ["ControlOrMeta"] });
   await labels.first().dblclick();
   await page.getByLabel("Edit on canvas").fill("Port");
   await page.keyboard.press("Escape");
@@ -445,7 +524,7 @@ test("Open resolves clone sources from another page and preserves protected desc
   const id = await source.getAttribute("data-id");
 
   if (id === null) throw new Error("Missing field pass");
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(source).toHaveCount(0);
   await page.getByLabel("Open file").setInputFiles({
     name: "invite.html",
@@ -474,7 +553,7 @@ test("clones inside inline wrappers and absolute clones retain their own paint a
   page,
 }) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   await paste(
     page,
     `<section layer-name="Program" style="display:flex;gap:12px;width:550px;height:180px;color:#ff7744">
@@ -500,7 +579,7 @@ test("clones inside inline wrappers and absolute clones retain their own paint a
 
 test("Duplicate preserves absolute positioning on a pinned clone", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   await paste(
     page,
     `<section layer-name="Poster strip" style="display:flex;gap:12px;width:410px;height:225px">
@@ -547,7 +626,7 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await title.dblclick();
   await page.getByLabel("Edit on canvas").fill("Recent changes");
   await page.keyboard.press("Escape");
-  await button(page, "Add page").click();
+  await addPage(page);
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
   await button(page, "Undo").click();
@@ -884,4 +963,30 @@ test("native data-draftroom-locked, x-draftroom-clone, inputs and token-bound cl
   // Single undo removes the entire pasted section
   await button(page, "Undo").click();
   await expect(object(page, "Native")).toHaveCount(0);
+});
+
+test("HTML paste imports baseline, first baseline and last baseline rows", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<section layer-name="Board" style="display:flex;flex-direction:column;gap:12px;width:420px;height:260px;padding:12px">
+      <div layer-name="First" style="display:flex;gap:8px;align-items:baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+      <div layer-name="ExplicitFirst" style="display:flex;gap:8px;align-items:first baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+      <div layer-name="Last" style="display:flex;gap:8px;align-items:last baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+    </section>`,
+  );
+
+  await expect(object(page, "First").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "baseline",
+  );
+  await expect(object(page, "ExplicitFirst").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "baseline",
+  );
+  await expect(object(page, "Last").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "last baseline",
+  );
 });

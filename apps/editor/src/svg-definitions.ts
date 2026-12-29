@@ -177,7 +177,7 @@ export function readGradient(
     cy = coord("cy", 0.5),
     r = coord("r", 0.5);
 
-  if (cx === undefined || cy === undefined || r === undefined || r <= 0) return undefined;
+  if (cx === undefined || cy === undefined || r === undefined || r < 0) return undefined;
   const center = transform.transformPoint({ x: cx, y: cy });
 
   const x = (center.x / box.width) * 100,
@@ -191,26 +191,34 @@ export function readGradient(
   const rx = Math.abs(transform.a * r),
     ry = Math.abs(transform.d * r);
 
-  const contour = close(rx, ry) ? "circle" : "ellipse";
-  const scale = contour === "circle" ? rx / Math.hypot(dx, dy) : rx / (dx * Math.SQRT2);
+  if (rx > 0 && ry > 0 && close(rx, ry) && close(rx, Math.hypot(dx, dy))) {
+    return {
+      kind: "radial",
+      contour: "circle",
+      x: percent(x),
+      y: percent(y),
+      stops,
+    };
+  }
 
-  if (
-    !Number.isFinite(scale) ||
-    scale <= 0 ||
-    scale > 1.000001 ||
-    (contour === "ellipse" && !close(scale, ry / (dy * Math.SQRT2)))
-  )
+  if (rx > 0 && ry > 0 && close(rx, dx * Math.SQRT2) && close(ry, dy * Math.SQRT2)) {
+    return {
+      kind: "radial",
+      contour: "ellipse",
+      x: percent(x),
+      y: percent(y),
+      stops,
+    };
+  }
+
+  if (box.width <= 0 || box.height <= 0 || !Number.isFinite(rx) || !Number.isFinite(ry))
     return undefined;
 
   return {
     kind: "radial",
-    contour,
+    radius: { x: (rx / box.width) * 100, y: (ry / box.height) * 100 },
     x: percent(x),
     y: percent(y),
-    stops: stops.map((stop) => ({
-      color: stop.color,
-      opacity: stop.opacity,
-      position: percent(stop.position * scale),
-    })),
+    stops,
   };
 }

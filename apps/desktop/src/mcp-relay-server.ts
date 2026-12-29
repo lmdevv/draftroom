@@ -232,12 +232,12 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
               notifyToolsChanged();
             }
           },
-          Result: ({ callId, isError, data: payload, attachment }) => {
+          Result: ({ callId, isError, data: payload, attachment, attachments }) => {
             const entry = pendingCalls.get(callId);
 
             if (entry === undefined) return;
             pendingCalls.delete(callId);
-            entry.finish(toolResult(isError, payload, attachment));
+            entry.finish(toolResult(isError, payload, attachment, attachments));
           },
           Pong: () => undefined,
         });
@@ -410,6 +410,9 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
 
       const onAbort = () => {
         if (!pendingCalls.delete(callId)) return;
+
+        if (activeSocket.readyState === WebSocket.OPEN)
+          activeSocket.send(JSON.stringify(RelayToHostMessage.cases.Cancel.make({ callId })));
         resolveCall(
           isEdit
             ? toolResult(true, {

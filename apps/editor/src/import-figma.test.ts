@@ -317,3 +317,88 @@ it("imports vertical alignment, and shadows that follow glyphs instead of the te
   expect(box).toMatchObject({ shadows: [{ x: 2, y: 4, blur: 6 }] });
   expect(box).not.toHaveProperty("shadowType");
 });
+
+it("imports Figma BASELINE alignment on horizontal auto-layout frames and falls back in columns", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        type: "FRAME",
+        name: "PriceRow",
+        width: 240,
+        height: 64,
+        layoutMode: "HORIZONTAL",
+        counterAxisAlignItems: "BASELINE",
+        primaryAxisAlignItems: "MIN",
+        itemSpacing: 8,
+        padding: 12,
+      },
+      {
+        type: "FRAME",
+        name: "PriceCol",
+        width: 240,
+        height: 120,
+        layoutMode: "VERTICAL",
+        counterAxisAlignItems: "BASELINE",
+        primaryAxisAlignItems: "MIN",
+        itemSpacing: 8,
+        padding: 12,
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  const [row, col] = design.pages[0].layers;
+  expect(row?.layout).toMatchObject({ direction: "row", align: "baseline" });
+  expect(col?.layout).toMatchObject({ direction: "column", align: "start" });
+  expect(omissions).toEqual(["alignment"]);
+
+  const rowOnly = Effect.runSync(
+    importFigma(
+      JSON.stringify({
+        type: "FRAME",
+        name: "CleanRow",
+        width: 240,
+        height: 64,
+        layoutMode: "HORIZONTAL",
+        counterAxisAlignItems: "BASELINE",
+        itemSpacing: 8,
+      }),
+      ids(),
+    ),
+  );
+
+  expect(rowOnly.omissions).toEqual([]);
+  expect(rowOnly.design.pages[0].layers[0]?.layout).toMatchObject({
+    direction: "row",
+    align: "baseline",
+  });
+});
+
+it("imports per-fill blend modes from Figma JSON in front-to-back order", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        type: "RECTANGLE",
+        name: "BlendedCard",
+        width: 160,
+        height: 100,
+        fills: [
+          { type: "SOLID", color: { r: 0.5, g: 0.75, b: 1 }, blendMode: "NORMAL" },
+          { type: "SOLID", color: { r: 0.2, g: 0.6, b: 0.4 }, blendMode: "LINEAR_DODGE" },
+          { type: "SOLID", color: { r: 1, g: 0.5, b: 0.5 }, blendMode: "MULTIPLY" },
+        ],
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  // A single fill cannot use Linear Dodge, so it gets Screen and a notice.
+  expect(omissions).toEqual(["blend modes"]);
+  const card = design.pages[0].layers[0];
+  expect(card?.fill).toBe("#ff8080");
+  expect(card?.fillBlendMode).toBe("multiply");
+  expect(card?.fillStack?.below).toEqual([
+    { fill: "#339966", fillEnabled: true, fillOpacity: 1, fillBlendMode: "screen" },
+    { fill: "#80bfff", fillEnabled: true, fillOpacity: 1 },
+  ]);
+});

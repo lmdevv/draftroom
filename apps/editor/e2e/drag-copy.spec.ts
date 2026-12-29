@@ -79,8 +79,8 @@ test("Alt-drag leaves the original, selects the copy and commits one undoable ed
   await expect(tags).toHaveCount(2);
   await expect(original).toHaveCSS("left", "0px");
   await expect(tags.last()).toHaveCSS("left", "132px");
-  await expect(tags.last().locator(".bounds")).toHaveCount(1);
   const id = await tags.last().getAttribute("data-id");
+  await expect(page.locator('[data-bounds="' + id + '"]')).toHaveCount(1);
   expect(id).not.toBe("tag");
   expect(await saved(page)).toEqual(before);
   await page.screenshot({ path: info.outputPath("dup-preview.png") });
@@ -148,7 +148,8 @@ test("Duplicate repeats the last drag offset and compounds rotation until select
   await page.screenshot({ path: info.outputPath("dup-repeat.png") });
   await original.click();
   await page.keyboard.press("Control+d");
-  expect((await saved(page)).at(-1)).toMatchObject({ x: 0, y: 0, rotation: 0 });
+  // A copy sits directly above the layer it was made from.
+  expect((await saved(page))[1]).toMatchObject({ x: 0, y: 0, rotation: 0 });
 });
 
 test("a title drag copies selected branches with independent IDs and hidden descendants", async ({
@@ -163,10 +164,11 @@ test("a title drag copies selected branches with independent IDs and hidden desc
   await page.mouse.up();
   await page.keyboard.up("Alt");
   const layers = await saved(page);
-  expect(layers.slice(0, 4)).toEqual([tag, card, dot, secret]);
+  // Each copy sits directly above its source.
+  expect(layers.slice(0, 1).concat(layers.slice(2, 5))).toEqual([tag, card, dot, secret]);
   expect(layers).toHaveLength(8);
   expect(new Set(layers.map((layer) => layer.id)).size).toBe(8);
-  expect(layers[4]).toMatchObject({ name: "Tag", x: 0, y: 168 });
+  expect(layers[1]).toMatchObject({ name: "Tag", x: 0, y: 168 });
   expect(layers[5]).toMatchObject({ name: "Card", x: 150, y: 168, parent: null });
   expect(layers[6]).toMatchObject({ name: "Dot", x: 20, y: 20, parent: layers[5]?.id });
   expect(layers[7]).toMatchObject({ name: "Draft", hidden: true, parent: layers[5]?.id });
@@ -279,7 +281,7 @@ test("Shift constrains a copy and Space keeps the original parent during a frame
   const result = await saved(page);
   expect(result).toHaveLength(3);
   expect(result[0]).toEqual(tag);
-  expect(result[2]).toMatchObject({ x: 200, y: 0, parent: null });
+  expect(result[1]).toMatchObject({ x: 200, y: 0, parent: null });
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual([tag, card]);
 });

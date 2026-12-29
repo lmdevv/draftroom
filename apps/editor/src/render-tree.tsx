@@ -2,19 +2,18 @@ import { RichText } from "./rich-text.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
-import { borderInsets, borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
   dropShadows,
   isShaderFill,
-  layerFlipCss,
   typographyOf,
   type Command,
   type Layer,
   type LayerId,
+  isHollow,
 } from "@draftroom/core";
-import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
-import { TransformHandles } from "./transform-handles.tsx";
+import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -27,10 +26,7 @@ export type InlineTextEditor = {
   readonly render: (layer: Layer) => ReactNode;
 };
 
-const emptyIds: ReadonlySet<LayerId> = new Set();
-
 type AncestorFlags = {
-  readonly selected: ReadonlySet<LayerId>;
   readonly edited: ReadonlySet<LayerId>;
   readonly pending: ReadonlySet<LayerId>;
 };
@@ -46,25 +42,21 @@ function addAncestors(target: Set<LayerId>, scene: Scene, id: LayerId | null) {
 
 function ancestorFlags(
   scene: Scene,
-  selection: ReadonlySet<LayerId>,
   editor: InlineTextEditor | null,
   pending: Command | null,
 ): AncestorFlags {
-  const selected = new Set<LayerId>();
-
-  for (const id of selection) addAncestors(selected, scene, id);
-
   const edited = new Set<LayerId>();
 
   if (editor !== null) addAncestors(edited, scene, editor.id);
 
   const pendingTargets = new Set<LayerId>();
 
-  if (pending?.kind === "reparent" && pending.parent !== null)
+  if (pending?.kind === "reparent" && pending.parent !== null) {
+    if (pending.before !== undefined) pendingTargets.add(pending.parent);
     addAncestors(pendingTargets, scene, pending.parent);
-  else if (pending?.kind === "insert") addAncestors(pendingTargets, scene, pending.id);
+  } else if (pending?.kind === "insert") addAncestors(pendingTargets, scene, pending.id);
 
-  return { selected, edited, pending: pendingTargets };
+  return { edited, pending: pendingTargets };
 }
 
 function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
@@ -92,18 +84,17 @@ function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
 /** A drop shadow would also follow the outline that the canvas draws around an artboard. */
 const plainArtboard = { "--artboard-shadow": "initial" };
 
+type Insertion = "row" | "column" | "row-end" | "column-end";
+
+const endInsertion = { row: "row-end", column: "column-end" } as const;
+
 type LayerBranchProps = {
   readonly scene: Scene;
   readonly node: Layer;
   readonly container: Layer | undefined;
-  readonly selected: boolean;
-  readonly subtreeSelected: boolean;
-  readonly selection: ReadonlySet<LayerId>;
-  readonly activeZoom: number;
-  readonly handles: boolean;
   readonly editor: InlineTextEditor | null;
   readonly dropTarget: boolean;
-  readonly insertion: "row" | "column" | undefined;
+  readonly insertion: Insertion | undefined;
   readonly pending: Command | null;
   readonly ancestors: AncestorFlags;
 };
@@ -112,38 +103,12 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
   if (
     prev.node !== next.node ||
     prev.container !== next.container ||
-    prev.selected !== next.selected ||
-    prev.subtreeSelected !== next.subtreeSelected ||
-    prev.activeZoom !== next.activeZoom ||
-    prev.handles !== next.handles ||
     prev.editor !== next.editor ||
     prev.dropTarget !== next.dropTarget ||
     prev.insertion !== next.insertion ||
     prev.pending !== next.pending
   )
     return false;
-
-  if (next.selected && prev.scene !== next.scene) {
-    const prevAncestors = ancestry(prev.scene, next.node.id);
-    const nextAncestors = ancestry(next.scene, next.node.id);
-
-    if (
-      prevAncestors.length !== nextAncestors.length ||
-      prevAncestors.some((item, index) => {
-        const nextItem = nextAncestors[index];
-
-        return (
-          nextItem === undefined ||
-          item.rotation !== nextItem.rotation ||
-          item.flipX !== nextItem.flipX ||
-          item.flipY !== nextItem.flipY
-        );
-      })
-    )
-      return false;
-  }
-
-  if (next.subtreeSelected && prev.selection !== next.selection) return false;
 
   if (next.node.kind === "Frame" && !sameBranchLayers(prev.scene, next.scene, next.node.id))
     return false;
@@ -155,10 +120,6 @@ const LayerBranch = memo(function LayerBranch({
   scene,
   node,
   container,
-  selected,
-  selection,
-  activeZoom,
-  handles,
   editor,
   dropTarget,
   insertion,
@@ -183,6 +144,7 @@ const LayerBranch = memo(function LayerBranch({
   const style = layerStyle(node, container, {
     liveShader: liveShader !== undefined,
     canvas: true,
+    hollow: isHollow(node, scene.children.get(node.id)),
   });
 
   const edge = borderOverlay(node);
@@ -216,9 +178,9 @@ const LayerBranch = memo(function LayerBranch({
       {liveShader ? (
         <ShaderFillCanvas
           fill={liveShader}
-          width={node.width}
-          height={node.height}
+          {...paddingBox(node)}
           opacity={node.fillOpacity ?? 1}
+          radius={innerRadius(node)}
         />
       ) : null}
       {node.path ? <PathArt path={node.path} layer={node} /> : null}
@@ -242,25 +204,15 @@ const LayerBranch = memo(function LayerBranch({
             position: direction === undefined ? "absolute" : "relative",
             height:
               direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
+            minHeight: direction === undefined ? undefined : innerMinHeight(node),
+            borderRadius: innerRadius(node),
             ...frameStyle(node),
           }}
         >
-          {renderChildren(
-            scene,
-            node.id,
-            selection,
-            activeZoom,
-            editor,
-            pending,
-            handles,
-            ancestors,
-          )}
+          {renderChildren(scene, node.id, editor, pending, ancestors)}
         </div>
       ) : null}
       {edge ? <span aria-hidden="true" data-border={node.border?.placement} style={edge} /> : null}
-      {selected ? (
-        <SelectionBounds scene={scene} layer={node} zoom={activeZoom} handles={handles} />
-      ) : null}
     </div>
   );
 }, sameBranch);
@@ -268,11 +220,8 @@ const LayerBranch = memo(function LayerBranch({
 function renderChildren(
   scene: Scene,
   parent: LayerId | null,
-  selection: ReadonlySet<LayerId>,
-  zoom: number,
   editor: InlineTextEditor | null,
   pending: Command | null,
-  handles: boolean,
   ancestors: AncestorFlags,
   visibleRoots?: ReadonlySet<LayerId>,
 ): ReactNode {
@@ -280,6 +229,15 @@ function renderChildren(
 
   if (siblings === undefined) return null;
   const container = parent === null ? undefined : scene.byId.get(parent);
+
+  const reparentBefore =
+    pending?.kind === "reparent" && pending.parent === parent ? pending.before : undefined;
+
+  const lastFlowId =
+    reparentBefore === null
+      ? siblings.findLast((item) => !item.hidden && item.pins == null)?.id
+      : undefined;
+
   const items: ReactNode[] = [];
 
   for (const node of siblings) {
@@ -287,17 +245,23 @@ function renderChildren(
 
     if (parent === null && visibleRoots !== undefined && !visibleRoots.has(node.id)) continue;
 
-    const selected = selection.has(node.id);
-    const subtreeSelected = ancestors.selected.has(node.id);
-    const activeSelection = selected || subtreeSelected;
-
     const activeEditor =
       editor !== null && (editor.id === node.id || ancestors.edited.has(node.id)) ? editor : null;
 
     const dropTarget = pending?.kind === "reparent" && pending.parent === node.id;
 
-    const insertion =
-      pending?.kind === "insert" && pending.id === node.id ? flowAxis(container, node) : undefined;
+    let insertion: Insertion | undefined;
+
+    if (pending?.kind === "insert" && pending.id === node.id) {
+      insertion = flowAxis(container, node);
+    } else if (reparentBefore !== undefined) {
+      if (reparentBefore !== null && reparentBefore === node.id) {
+        insertion = flowAxis(container, node);
+      } else if (reparentBefore === null && lastFlowId === node.id) {
+        const flow = flowAxis(container, node);
+        insertion = flow === undefined ? undefined : endInsertion[flow];
+      }
+    }
 
     const subtreePending = ancestors.pending.has(node.id) ? pending : null;
 
@@ -307,11 +271,6 @@ function renderChildren(
         scene={scene}
         node={node}
         container={container}
-        selected={selected}
-        subtreeSelected={subtreeSelected}
-        selection={subtreeSelected ? selection : emptyIds}
-        activeZoom={activeSelection ? zoom : 1}
-        handles={activeSelection ? handles : false}
         editor={activeEditor}
         dropTarget={dropTarget}
         insertion={insertion}
@@ -334,56 +293,11 @@ function renderChildren(
 export function renderTree(
   scene: Scene,
   parent: LayerId | null,
-  selection: ReadonlySet<LayerId>,
-  zoom: number,
   editor: InlineTextEditor | null,
   pending: Command | null,
-  handles = selection.size === 1,
   visibleRoots?: ReadonlySet<LayerId>,
 ): ReactNode {
-  const ancestors = ancestorFlags(scene, selection, editor, pending);
+  const ancestors = ancestorFlags(scene, editor, pending);
 
-  return renderChildren(
-    scene,
-    parent,
-    selection,
-    zoom,
-    editor,
-    pending,
-    handles,
-    ancestors,
-    visibleRoots,
-  );
-}
-
-/** Keep individual outlines when a shared set of handles surrounds multiple layers. */
-export function SelectionBounds({
-  scene,
-  layer,
-  zoom,
-  handles,
-}: {
-  scene: Scene;
-  layer: Layer;
-  zoom: number;
-  handles: boolean;
-}) {
-  const inset = borderInsets(layer.path ? undefined : layer.border);
-
-  return (
-    <span
-      className="bounds"
-      style={{
-        top: -inset.top,
-        right: -inset.right,
-        bottom: -inset.bottom,
-        left: -inset.left,
-        transform: layerFlipCss(layer),
-      }}
-    >
-      {handles && !layer.locked ? (
-        <TransformHandles scene={scene} layer={layer.id} zoom={zoom} />
-      ) : null}
-    </span>
-  );
+  return renderChildren(scene, parent, editor, pending, ancestors, visibleRoots);
 }

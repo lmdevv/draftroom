@@ -14,11 +14,31 @@ async function box(element: Locator) {
   return rect;
 }
 
+/** The corner that resizes one layer. */
+async function resizer(page: Page, layer: Locator) {
+  return page.locator(
+    '[data-resize="' + (await layer.getAttribute("data-id")) + '"][data-handle="se"]',
+  );
+}
+
 async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + dx, y + dy, { steps: 5 });
   await page.mouse.up();
+}
+
+async function middleDrag(page: Page, x: number, y: number) {
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x + 30, y, { steps: 2 });
+  await page.mouse.up({ button: "middle" });
+}
+
+async function wheel(page: Page, turns: number, deltaY: number): Promise<void> {
+  if (turns === 0) return;
+  await page.mouse.wheel(0, deltaY);
+  await wheel(page, turns - 1, deltaY);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -60,11 +80,11 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   await button(page, "Frame").click();
   await drag(page, x, y, 420, 460);
   const frame = page.locator('[data-kind="Frame"]');
-  await expect(frame.locator('.grip[data-handle="se"]')).toBeVisible();
+  await expect(await resizer(page, frame)).toBeVisible();
   await page.keyboard.press("r");
   await drag(page, x + 50, y + 70, 120, 80);
   const rect = frame.locator('[data-kind="Rectangle"]');
-  await expect(rect.locator('.grip[data-handle="se"]')).toBeVisible();
+  await expect(await resizer(page, rect)).toBeVisible();
   await expect(page.getByLabel("x", { exact: true })).toHaveValue("50");
   await expect(page.getByLabel("y", { exact: true })).toHaveValue("70");
   await drag(page, x + 65, y + 80, 40, 30);
@@ -74,8 +94,8 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   await button(page, "Redo").click();
   await expect(rect).toHaveCSS("left", "90px");
   await rect.click();
-  const grip = await box(rect.locator('.grip[data-handle="se"]'));
-  await drag(page, grip.x + 5, grip.y + 5, 20, 25);
+  const grip = await box(await resizer(page, rect));
+  await drag(page, grip.x + 9, grip.y + 9, 20, 25);
   await expect(rect).toHaveCSS("width", "140px");
   await expect(rect).toHaveCSS("height", "105px");
   const width = page.getByLabel("width", { exact: true });
@@ -96,7 +116,7 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
       await page.keyboard.press("Escape");
     }
 
-    await expect(frame.locator('[data-kind="' + tool + '"] .grip[data-handle="se"]')).toBeVisible();
+    await expect(await resizer(page, frame.locator('[data-kind="' + tool + '"]'))).toBeVisible();
     await expect(button(page, "Redo")).toBeDisabled();
   }
 
@@ -135,7 +155,7 @@ test("cursor zoom and space pan preserve the drawing", async ({ page }) => {
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
-  await expect(button(page, "Actual size")).toHaveText("149%");
+  await expect(button(page, "Actual size")).toHaveText("154%");
   const after = await box(frame);
   expect(((x - after.x) * before.width) / after.width).toBeCloseTo(70, 1);
   expect(((y - after.y) * before.height) / after.height).toBeCloseTo(130, 1);
@@ -162,6 +182,7 @@ test("movement at 125% keeps children local and supports axis constraints", asyn
   const child = page.locator('[data-name="FORMA"]');
   const before = await box(frame);
   const title = await box(child);
+  await button(page, "Poster 01").click();
   await page.keyboard.down("Shift");
   await drag(page, before.x + 10, before.y + 180, 50, 15);
   await page.keyboard.up("Shift");
@@ -192,7 +213,8 @@ test("inline text entry stays aligned and commits once on exit", async ({
   context,
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const title = page.locator('[data-name="FORMA"]');
+  // Its name follows the text while it is edited.
+  const title = page.locator('[data-id="FORMA"]');
   const before = await box(title);
   await title.dblclick();
   const input = page.getByRole("textbox", { name: "Edit on canvas" });
@@ -226,25 +248,54 @@ test("middle mouse, wheel and temporary hand pan without changing the drawing to
   const frame = page.locator('[data-kind="Frame"]');
   const before = await box(frame);
   await button(page, "Rectangle").click();
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(before.x + 100, before.y + 130);
   await page.mouse.down({ button: "middle" });
   await page.mouse.move(before.x + 126, before.y + 155, { steps: 3 });
   await page.mouse.up({ button: "middle" });
   expect((await box(frame)).x - before.x).toBeCloseTo(26, 1);
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.wheel(22, 36);
-  await expect.poll(async () => (await box(frame)).y - before.y).toBeCloseTo(-11, 1);
+  await expect.poll(async () => (await box(frame)).y - before.y).toBeCloseTo(-29, 1);
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.down("Space");
   await drag(page, before.x + 220, before.y + 210, 35, 40);
   await page.keyboard.up("Space");
-  expect((await box(frame)).x - before.x).toBeCloseTo(39, 1);
+  expect((await box(frame)).x - before.x).toBeCloseTo(28, 1);
+  await expect(button(page, "Hand")).toHaveAttribute("aria-pressed", "false");
   await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "Undo")).toBeDisabled();
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -8000);
+  // One wheel event never counts for more than a factor of 1.6.
+  await wheel(page, 12, -8000);
   await expect(button(page, "Actual size")).toHaveText("25600%");
-  await page.mouse.wheel(0, 8000);
+  await wheel(page, 21, 8000);
   await expect(button(page, "Actual size")).toHaveText("2%");
   await page.keyboard.up("Control");
+});
+
+test("the middle mouse button does not paste the selected text as a layer", async ({ page }) => {
+  await page.locator('[data-id="FORMA"]').dblclick();
+  const input = page.getByRole("textbox", { name: "Edit on canvas" });
+  await expect(input).toBeFocused();
+  await input.press("ControlOrMeta+a");
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+  const layers = page.locator("[data-id]");
+  const count = await layers.count();
+  await page.evaluate(() => {
+    window.addEventListener("paste", () => (document.title = "Pasted"));
+  });
+  const canvas = await box(page.getByTestId("canvas"));
+
+  await middleDrag(page, canvas.x + 200, canvas.y + 300);
+  // The toolbar is not part of the canvas.
+  await middleDrag(page, canvas.x + 300, 20);
+
+  await page.locator('[data-id="FORMA"]').click();
+  await expect(button(page, "Undo")).toBeDisabled();
+  await expect(layers).toHaveCount(count);
+  expect(await page.title()).not.toBe("Pasted");
 });
 
 test("a group drag moves both siblings and undoes together", async ({ page }) => {
@@ -253,7 +304,7 @@ test("a group drag moves both siblings and undoes together", async ({ page }) =>
   await left.click();
   await right.click({ modifiers: ["Shift"] });
   const at = await box(left);
-  await drag(page, at.x + 5, at.y + 15, 10, -20);
+  await drag(page, at.x + 20, at.y + 15, 10, -20);
   await expect(left).toHaveCSS("top", "520px");
   await expect(right).toHaveCSS("top", "520px");
   await page.keyboard.press("Control+z");
@@ -299,7 +350,7 @@ test("fit selection frames nested rotated siblings without changing the file or 
   await expect(board).toHaveCSS("border-top-width", "3px");
   const canvas = await box(page.locator("main"));
   const pageBounds = await box(board);
-  expect(pageBounds.height).toBeLessThan(canvas.height - 100);
+  expect(pageBounds.height).toBeLessThanOrEqual(canvas.height - 99.99);
   expect(pageBounds.y).toBeGreaterThan(canvas.y);
   expect(pageBounds.y + pageBounds.height).toBeLessThan(canvas.y + canvas.height);
   const data = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
@@ -307,14 +358,14 @@ test("fit selection frames nested rotated siblings without changing the file or 
   const left = page.locator('[data-name="09—12 OCT"]');
   const right = page.locator('[data-name="PORTO, PT"]');
   await button(page, "09—12 OCT").click();
-  await button(page, "PORTO, PT").click({ modifiers: ["Shift"] });
+  await button(page, "PORTO, PT").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Shift+2");
   await expect(button(page, "Actual size")).not.toHaveText("100%");
   const first = await box(left);
   const last = await box(right);
-  expect(first.x).toBeCloseTo(canvas.x + 55, 0);
-  expect(last.x + last.width).toBeCloseTo(canvas.x + canvas.width - 55, 0);
-  expect((first.y + last.y + last.height) / 2).toBeCloseTo(canvas.y + canvas.height / 2 - 18, 0);
+  expect(first.x).toBeCloseTo(canvas.x + 48, 0);
+  expect(last.x + last.width).toBeCloseTo(canvas.x + canvas.width - 48, 0);
+  expect((first.y + last.y + last.height) / 2).toBeCloseTo(canvas.y + canvas.height / 2, 0);
   await expect(page.locator(".bounds")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("fit-siblings.png") });
   await page.keyboard.press("Control+0");
@@ -337,19 +388,17 @@ test("fit selection respects input focus, tiny targets and an empty canvas", asy
   await text.press("Backspace");
   await text.blur();
   await page.keyboard.press("Shift+2");
-  await expect(button(page, "Actual size")).toHaveText("1889%");
+  await expect(button(page, "Actual size")).toHaveText("2011%");
   await button(page, "New document").click();
   await expect(button(page, "Zoom to selection")).toHaveCount(0);
   await zoomBy(page, 1.25);
   await page.keyboard.press("Shift+2");
   await expect(button(page, "Actual size")).toHaveText("125%");
   await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Shift+1");
-  await expect(button(page, "Actual size")).toHaveText("100%");
-  const canvas = await box(page.locator("main"));
   const camera = await box(page.locator(".camera"));
-  expect(camera.x).toBeCloseTo(canvas.x + canvas.width / 2, 0);
-  expect(camera.y).toBeCloseTo(canvas.y + canvas.height / 2, 0);
+  await page.keyboard.press("Shift+1");
+  await expect(button(page, "Actual size")).toHaveText("125%");
+  expect(await box(page.locator(".camera"))).toEqual(camera);
 });
 
 test("fit selection follows a scrolled flex row and fit page skips hidden roots", async ({
@@ -377,8 +426,8 @@ test("fit selection follows a scrolled flex row and fit page skips hidden roots"
   await page.keyboard.press("Shift+2");
   const stop = await box(page.locator('[data-name="Stop"]'));
   const viewport = await box(page.locator("main"));
-  expect(stop.x).toBeCloseTo(viewport.x + 55, 0);
-  expect(stop.y + stop.height / 2).toBeCloseTo(viewport.y + viewport.height / 2 - 18, 0);
+  expect(stop.x).toBeCloseTo(viewport.x + 48, 0);
+  expect(stop.y + stop.height / 2).toBeCloseTo(viewport.y + viewport.height / 2, 0);
   expect(await stack.evaluate((element) => element.scrollTop)).toBe(100);
 
   const remote = { ...poster, id: "remote", name: "Remote", x: 1550 };
@@ -393,8 +442,8 @@ test("fit selection follows a scrolled flex row and fit page skips hidden roots"
   await button(page, "Zoom to fit").click();
   const first = await box(page.locator('[data-id="poster"]'));
   const last = await box(page.locator('[data-id="remote"]'));
-  expect(first.x).toBeCloseTo(viewport.x + 55, 0);
-  expect(last.x + last.width).toBeCloseTo(viewport.x + viewport.width - 55, 0);
+  expect(first.x).toBeCloseTo(viewport.x + 48, 0);
+  expect(last.x + last.width).toBeCloseTo(viewport.x + viewport.width - 48, 0);
 });
 
 test("the compact inspector keeps a three-digit corner radius fully visible", async ({

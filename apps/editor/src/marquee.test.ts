@@ -63,7 +63,7 @@ describe("marqueeHits", () => {
     );
   });
 
-  it("requires positive intersection area and ignores degenerate drags or edge contact", () => {
+  it("selects along a straight drag and ignores a click or edge contact", () => {
     const box = newLayer(LayerId.make("box"), "Rectangle", {
       x: 100,
       y: 100,
@@ -73,8 +73,9 @@ describe("marqueeHits", () => {
 
     const scene = indexScene(makeDoc([box]));
 
-    assert.deepEqual(marqueeHits(scene, { x: 120, y: 120 }, { x: 120, y: 180 }), new Set());
-    assert.deepEqual(marqueeHits(scene, { x: 120, y: 120 }, { x: 180, y: 120 }), new Set());
+    assert.deepEqual(marqueeHits(scene, { x: 120, y: 120 }, { x: 120, y: 180 }), new Set([box.id]));
+    assert.deepEqual(marqueeHits(scene, { x: 120, y: 120 }, { x: 180, y: 120 }), new Set([box.id]));
+    assert.deepEqual(marqueeHits(scene, { x: 120, y: 120 }, { x: 120, y: 120 }), new Set());
     assert.deepEqual(marqueeHits(scene, { x: 0, y: 100 }, { x: 100, y: 200 }), new Set());
     assert.deepEqual(marqueeHits(scene, { x: 200, y: 200 }, { x: 250, y: 250 }), new Set());
     assert.deepEqual(

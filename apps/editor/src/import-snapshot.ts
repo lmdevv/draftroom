@@ -4,21 +4,27 @@ import {
   GridPlacement,
   ImageFill,
   blendModes,
+  borderInsets,
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
   newLayer,
   parseFilterCss,
+  type BasicAlign,
   type Border,
   type BorderEdge,
   type Fill,
+  type FillPaint,
+  type GradientBox,
   type Layer,
   type LayerId,
   type Point,
+  type RowAlign,
   type Typography,
 } from "@draftroom/core";
 import { parseRadius } from "./corners.ts";
 import { inline } from "./html-tags.ts";
+import { importBackgrounds } from "./import-backgrounds.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows, importStroke } from "./import-paint.ts";
 import { importSvg } from "./import-svg.ts";
@@ -109,7 +115,10 @@ export type SnapshotStyle = {
   readonly maxHeight: string;
   readonly backgroundColor: string;
   readonly backgroundImage: string;
+  readonly backgroundBlendMode?: string;
   readonly backgroundSize: string;
+  readonly backgroundPosition: string;
+  readonly backgroundRepeat: string;
   readonly backgroundClip: string;
   readonly borderTopWidth: string;
   readonly borderTopStyle: string;
@@ -768,10 +777,20 @@ function extractRotation(transform: string): RotationExtraction {
   return { angle: cleanNumber((Math.atan2(b, a) * 180) / Math.PI), unsupported: false };
 }
 
-function alignment(value: string): NonNullable<Layer["layout"]>["align"] {
+function basicAlignment(value: string): BasicAlign {
   if (value === "center") return "center";
 
   return value === "end" || value === "flex-end" ? "end" : "start";
+}
+
+function rowAlignment(value: string): RowAlign {
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, " ");
+
+  if (normalized === "baseline" || normalized === "first baseline") return "baseline";
+
+  if (normalized === "last baseline") return "last baseline";
+
+  return basicAlignment(normalized);
 }
 
 function lineAlignment(value: string): NonNullable<NonNullable<Layer["layout"]>["wrap"]>["align"] {
@@ -785,7 +804,7 @@ function lineAlignment(value: string): NonNullable<NonNullable<Layer["layout"]>[
     case "":
       return "stretch";
     default:
-      return alignment(value);
+      return basicAlignment(value);
   }
 }
 
@@ -873,14 +892,31 @@ function snapshotBorder(
 }
 
 function borderInsetsOf(border: Border | undefined) {
-  if (border === undefined) return { top: 0, right: 0, bottom: 0, left: 0 };
+  return borderInsets(border);
+}
 
-  return {
-    top: border.width,
-    right: border.sides?.right.width ?? border.width,
-    bottom: border.sides?.bottom.width ?? border.width,
-    left: border.sides?.left.width ?? border.width,
-  };
+/** The capture holds one embedded picture per element. */
+function snapshotBackgrounds(
+  style: SnapshotStyle,
+  asset: SnapshotImageAsset | undefined,
+  overColor: boolean,
+  box: GradientBox,
+) {
+  return importBackgrounds(
+    {
+      image: style.backgroundImage,
+      blendMode: style.backgroundBlendMode ?? "",
+      size: style.backgroundSize,
+      position: style.backgroundPosition,
+      repeat: style.backgroundRepeat,
+    },
+    {
+      overColor,
+      box,
+      loadImage: (url) =>
+        asset !== undefined && asset.src === url ? decodeImageFill(asset, "cover") : undefined,
+    },
+  );
 }
 
 function resolveCornerRadius(raw: string, reference: number): number | undefined {
@@ -1149,11 +1185,11 @@ function snapshotLayout(style: SnapshotStyle, omissions: Set<string>): SnapshotL
         autoLayout: true,
         layout: {
           direction: "grid",
-          align: alignment(style.alignItems),
+          align: rowAlignment(style.alignItems),
           justify:
             style.justifyContent === "space-between"
               ? "space-between"
-              : alignment(style.justifyContent),
+              : basicAlignment(style.justifyContent),
           gap: columnGap,
           ...paddingFields(style),
           grid: parsedGrid.value,
@@ -1177,36 +1213,49 @@ function snapshotLayout(style: SnapshotStyle, omissions: Set<string>): SnapshotL
     const column = style.flexDirection === "column";
 
     const justify =
-      style.justifyContent === "space-between" ? "space-between" : alignment(style.justifyContent);
+      style.justifyContent === "space-between"
+        ? "space-between"
+        : basicAlignment(style.justifyContent);
 
     if (style.justifyContent === "space-around" || style.justifyContent === "space-evenly")
       addOmission(omissions, "flex spacing distribution");
 
-    const base: NonNullable<Layer["layout"]> = {
-      direction: column ? "column" : "row",
-      align: alignment(style.alignItems),
-      justify,
-      gap: column ? rowGap : columnGap,
-      ...paddingFields(style),
-    };
-
     if (style.flexWrap === "wrap-reverse") addOmission(omissions, "reverse flex wrapping");
 
-    if (style.flexWrap === "wrap") {
-      return {
-        autoLayout: true,
-        layout: {
-          ...base,
-          wrap: {
+    const wrap =
+      style.flexWrap === "wrap"
+        ? {
             enabled: true,
             gap: column ? columnGap : rowGap,
             align: lineAlignment(style.alignContent),
-          },
+          }
+        : undefined;
+
+    if (column) {
+      return {
+        autoLayout: true,
+        layout: {
+          direction: "column",
+          align: basicAlignment(style.alignItems),
+          justify,
+          gap: rowGap,
+          ...paddingFields(style),
+          ...(wrap !== undefined && { wrap }),
         },
       };
     }
 
-    return { autoLayout: true, layout: base };
+    return {
+      autoLayout: true,
+      layout: {
+        direction: "row",
+        align: rowAlignment(style.alignItems),
+        justify,
+        gap: columnGap,
+        ...paddingFields(style),
+        ...(wrap !== undefined && { wrap }),
+      },
+    };
   }
 
   return {
@@ -1399,15 +1448,37 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       ? htmlBgColor
       : { color: "#ffffff", opacity: 1 };
 
-  const bodyGradient = importGradient(body.style.backgroundImage);
-  const htmlGradient = importGradient(doc.htmlBackgroundImage);
+  const rootBox = { width: rootWidth, height: rootHeight };
+  const bodyColor = isOpaqueOrVisibleSolid(bodyBgColor) ? bodyBgColor : undefined;
+
+  const bodyBackgrounds = snapshotBackgrounds(
+    body.style,
+    body.backgroundAsset,
+    bodyColor !== undefined,
+    rootBox,
+  );
+
+  const bodyPaint = bodyBackgrounds.paints?.[0];
+  const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
+  const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
 
   const bodyBgImage =
-    body.backgroundAsset !== undefined
+    body.backgroundAsset !== undefined && bodyBackgrounds.paints === undefined
       ? decodeImageFill(body.backgroundAsset, imageFitFromBackgroundSize(body.style.backgroundSize))
       : undefined;
 
-  const rootPrimaryPaint: Fill = bodyBgImage ?? bodyGradient ?? htmlGradient ?? pageSolid.color;
+  const bodyFill =
+    bodyBackgrounds.paints === undefined ? (bodyBgImage ?? bodyGradient) : bodyPaint?.fill;
+
+  if (
+    bodyBackgrounds.skipped ||
+    (bodyFill === undefined && !["", "none"].includes(body.style.backgroundImage))
+  )
+    addOmission(omissions, "unsupported backgrounds");
+
+  if (bodyBackgrounds.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+  const rootPrimaryPaint: Fill = bodyFill ?? htmlGradient ?? pageSolid.color;
   const rootType = snapshotType(body.style);
   const rootBorder = snapshotBorder(body.style, rootType.current);
 
@@ -1435,18 +1506,17 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       body.style.overflow === "scroll" || body.style.overflow === "auto" ? "scroll" : "hidden",
   };
 
-  if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
+  if (bodyPaint !== undefined) rootLayer = { ...rootLayer, ...bodyPaint };
+  else if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
     rootLayer = { ...rootLayer, fillOpacity: pageSolid.opacity };
 
-  if (!Predicate.isString(rootPrimaryPaint) && isOpaqueOrVisibleSolid(bodyBgColor)) {
-    rootLayer = {
-      ...rootLayer,
-      fillStack: {
-        above: [],
-        below: [{ fill: bodyBgColor.color, fillEnabled: true, fillOpacity: bodyBgColor.opacity }],
-      },
-    };
-  }
+  const rootBelow: FillPaint[] = bodyBackgrounds.paints?.slice(1) ?? [];
+
+  if (bodyColor !== undefined && (bodyFill !== undefined || htmlGradient !== undefined))
+    rootBelow.push({ fill: bodyColor.color, fillEnabled: true, fillOpacity: bodyColor.opacity });
+
+  if (rootBelow.length > 0)
+    rootLayer = { ...rootLayer, fillStack: { above: [], below: rootBelow } };
 
   if (rootBorder.border !== undefined) rootLayer = { ...rootLayer, border: rootBorder.border };
 
@@ -1592,19 +1662,42 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const type = snapshotType(style);
       const bgColor = importColor(style.backgroundColor);
       const solid = isOpaqueOrVisibleSolid(bgColor) ? bgColor : undefined;
-      const gradient = importGradient(style.backgroundImage);
+
+      const borderResult = snapshotBorder(style, type.current);
+      const insets = borderInsetsOf(borderResult.border);
+
+      const bgBox = {
+        width: rawWidth - insets.left - insets.right,
+        height: rawHeight - insets.top - insets.bottom,
+      };
+
+      const multiBg = snapshotBackgrounds(
+        style,
+        node.backgroundAsset,
+        solid !== undefined && style.backgroundClip !== "text",
+        bgBox,
+      );
+
+      if (multiBg.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+      if (multiBg.skipped || multiBg.failedImage !== undefined)
+        addOmission(omissions, "unsupported backgrounds");
+
+      // CSS paints a gradient inside the border, so its pixel sizes count from there.
+      const gradient =
+        multiBg.paints !== undefined ? undefined : importGradient(style.backgroundImage, bgBox);
 
       const rasterFill =
         node.image !== undefined
           ? decodeImageFill(node.image, imageFitFromObjectFit(style.objectFit))
-          : node.backgroundAsset !== undefined
+          : node.backgroundAsset !== undefined && multiBg.paints === undefined
             ? decodeImageFill(
                 node.backgroundAsset,
                 imageFitFromBackgroundSize(style.backgroundSize),
               )
             : undefined;
 
-      const backgroundPaint: Fill | undefined = rasterFill ?? gradient;
+      const backgroundPaint: Fill | undefined = rasterFill ?? multiBg.paints?.[0]?.fill ?? gradient;
       const clippedText = backgroundPaint !== undefined && style.backgroundClip === "text";
 
       if (
@@ -1617,8 +1710,6 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const shadows = importShadows(style, type.current);
 
       if (shadows.skipped) addOmission(omissions, "unsupported shadows");
-
-      const borderResult = snapshotBorder(style, type.current);
 
       if (borderResult.skipped) addOmission(omissions, "unsupported borders");
 
@@ -1782,8 +1873,21 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         if (text === "") return;
         let textLayer: Layer = { ...layer, ...type.fields, text };
 
-        if (clippedText)
-          textLayer = { ...textLayer, fill: backgroundPaint, fillEnabled: true, fillOpacity: 1 };
+        if (clippedText) {
+          const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+          const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+          textLayer = {
+            ...textLayer,
+            fill: backgroundPaint,
+            fillEnabled: true,
+            fillOpacity: firstMulti?.fillOpacity ?? 1,
+            ...(firstMulti?.fillBlendMode !== undefined && {
+              fillBlendMode: firstMulti.fillBlendMode,
+            }),
+            ...(restMulti.length > 0 && { fillStack: { above: [], below: restMulti } }),
+          };
+        }
 
         layers.push(textLayer);
 
@@ -1794,6 +1898,16 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         ? solid?.color
         : (backgroundPaint ?? solid?.color);
 
+      const firstMulti = rasterFill === undefined ? multiBg.paints?.[0] : undefined;
+      const restMulti = rasterFill === undefined ? (multiBg.paints?.slice(1) ?? []) : [];
+
+      const belowMulti: FillPaint[] = [
+        ...restMulti,
+        ...(backgroundPaint !== undefined && solid !== undefined
+          ? [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }]
+          : []),
+      ];
+
       if (kind !== "Frame") {
         let surfaceLayer: Layer = {
           ...layer,
@@ -1801,16 +1915,19 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
           fillEnabled: paint !== undefined,
         };
 
-        if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+        if (firstMulti !== undefined) {
+          if (firstMulti.fillOpacity < 1)
+            surfaceLayer = { ...surfaceLayer, fillOpacity: firstMulti.fillOpacity };
+
+          if (firstMulti.fillBlendMode !== undefined)
+            surfaceLayer = { ...surfaceLayer, fillBlendMode: firstMulti.fillBlendMode };
+        } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
           surfaceLayer = { ...surfaceLayer, fillOpacity: solid.opacity };
 
-        if (backgroundPaint !== undefined && solid !== undefined) {
+        if (belowMulti.length > 0) {
           surfaceLayer = {
             ...surfaceLayer,
-            fillStack: {
-              above: [],
-              below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-            },
+            fillStack: { above: [], below: belowMulti },
           };
         }
 
@@ -1848,22 +1965,24 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
               : "visible",
       };
 
-      if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
+      if (firstMulti !== undefined) {
+        if (firstMulti.fillOpacity < 1)
+          frameLayer = { ...frameLayer, fillOpacity: firstMulti.fillOpacity };
+
+        if (firstMulti.fillBlendMode !== undefined)
+          frameLayer = { ...frameLayer, fillBlendMode: firstMulti.fillBlendMode };
+      } else if (backgroundPaint === undefined && solid !== undefined && solid.opacity < 1)
         frameLayer = { ...frameLayer, fillOpacity: solid.opacity };
 
-      if (backgroundPaint !== undefined && solid !== undefined) {
+      if (belowMulti.length > 0) {
         frameLayer = {
           ...frameLayer,
-          fillStack: {
-            above: [],
-            below: [{ fill: solid.color, fillEnabled: true, fillOpacity: solid.opacity }],
-          },
+          fillStack: { above: [], below: belowMulti },
         };
       }
 
       layers.push(frameLayer);
 
-      const insets = borderInsetsOf(borderResult.border);
       const padLeft = effectiveAutoLayout ? nonNegativePixels(style.paddingLeft) : 0;
       const padRight = effectiveAutoLayout ? nonNegativePixels(style.paddingRight) : 0;
       const padTop = effectiveAutoLayout ? nonNegativePixels(style.paddingTop) : 0;
@@ -1961,7 +2080,10 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     maxHeight: style.maxHeight,
     backgroundColor: style.backgroundColor,
     backgroundImage: style.backgroundImage,
+    backgroundBlendMode: style.backgroundBlendMode,
     backgroundSize: style.backgroundSize,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
     backgroundClip: style.backgroundClip,
     borderTopWidth: style.borderTopWidth,
     borderTopStyle: style.borderTopStyle,

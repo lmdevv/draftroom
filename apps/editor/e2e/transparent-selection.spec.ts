@@ -67,7 +67,7 @@ test("a zero-opacity text layer keeps the same selection outline and resize grip
   expect(await accentPixels(page, png)).toBe(0);
 });
 
-test("an ancestor's opacity leaves a rotated child clipped and aligned with its scroller at fractional zoom", async ({
+test("an outline follows a rotated child of a transparent scroller at fractional zoom, even out of view", async ({
   page,
 }, info) => {
   const board = {
@@ -103,20 +103,20 @@ test("an ancestor's opacity leaves a rotated child clipped and aligned with its 
   await zoomBy(page, 1.25);
   await page.keyboard.press("Control+Period");
   await page.mouse.move(20, 90);
-  expect(await selectionPixels(page)).toBe(0);
   const scroller = page.locator('[data-id="board"] > .contents');
+  const item = page.locator('[data-id="ticket"]');
+  const bounds = page.locator(".bounds");
+  expect(await bounds.boundingBox()).toEqual(await item.boundingBox());
+  expect(await selectionPixels(page)).toBeGreaterThan(50);
   await scroller.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
-  const item = page.locator('[data-id="ticket"]');
-  const bounds = page.locator(".bounds");
   await expect.poll(() => bounds.boundingBox()).toEqual(await item.boundingBox());
-  const count = await selectionPixels(page, info.outputPath("clear-scroll.png"));
-  expect(count).toBeGreaterThan(50);
+  await page.screenshot({ path: info.outputPath("clear-scroll.png") });
   await scroller.evaluate((node) => {
     node.scrollTop = 0;
   });
-  await expect.poll(() => selectionPixels(page)).toBe(0);
+  await expect.poll(() => bounds.boundingBox()).toEqual(await item.boundingBox());
 });
 
 test("selections follow flex sizing across opacity changes and undo", async ({ page }) => {
@@ -163,7 +163,7 @@ test("selections follow flex sizing across opacity changes and undo", async ({ p
   await page.keyboard.type("05");
   await expect(ribbon).toHaveCSS("opacity", "0.05");
   expect(await bounds.boundingBox()).toEqual(position);
-  await button(page, "Badge").click({ modifiers: ["Shift"] });
+  await button(page, "Badge").click({ modifiers: ["ControlOrMeta"] });
   await expect(bounds).toHaveCount(2);
   await button(page, "Undo").click();
   await expect(ribbon).toHaveCSS("opacity", "1");

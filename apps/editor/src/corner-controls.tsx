@@ -1,10 +1,11 @@
-import type { Layer } from "@draftroom/core";
+import type { DesignFile, Layer } from "@draftroom/core";
 import { Predicate } from "effect";
 import { Scan } from "lucide-react";
 import { expandedCorners } from "./corners.ts";
 import { NumberField } from "./inspector-fields.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { session } from "./session.ts";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 
 const fields = [
   ["topLeft", "Top left", "╭"],
@@ -16,7 +17,13 @@ const fields = [
 const kinds = ["Rectangle", "Ellipse"] as const;
 
 /** Ellipses keep the shape menu but only rectangular surfaces expose their corners. */
-export function CornerControls({ layers }: { layers: readonly Layer[] }) {
+export function CornerControls({
+  layers,
+  themeTokens,
+}: {
+  layers: readonly Layer[];
+  themeTokens?: DesignFile["themeTokens"];
+}) {
   const convertible = layers.filter(
     (layer) =>
       layer.sourceNodeId === undefined && (layer.kind === "Rectangle" || layer.kind === "Ellipse"),
@@ -124,6 +131,34 @@ export function CornerControls({ layers }: { layers: readonly Layer[] }) {
               ))}
             </div>
           )}
+          {(() => {
+            const single = targets.length === 1 ? targets[0] : undefined;
+
+            if (single === undefined) return null;
+
+            return Predicate.isNumber(single.radius) ? (
+              <TokenBindingSelect
+                layerId={single.id}
+                property="radius"
+                label="Radius token"
+                binding={single.tokenBindings?.radius}
+                tokens={themeTokens}
+              />
+            ) : (
+              <>
+                {fields.map(([key, name]) => (
+                  <TokenBindingSelect
+                    key={key}
+                    layerId={single.id}
+                    property={key}
+                    label={name + " radius token"}
+                    binding={single.tokenBindings?.[key]}
+                    tokens={themeTokens}
+                  />
+                ))}
+              </>
+            );
+          })()}
         </div>
       ) : null}
     </section>

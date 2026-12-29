@@ -45,7 +45,7 @@ it.effect("preserves parent links through a save and reload", () =>
   }),
 );
 
-it.effect("inserts an independent branch only before a sibling in the destination", () =>
+it.effect("inserts a branch before a sibling, or in front without one", () =>
   Effect.gen(function* () {
     const card = { ...frame, id: LayerId.make("card"), parent: frame.id };
     const label = { ...text, id: LayerId.make("caption"), parent: card.id };
@@ -53,8 +53,9 @@ it.effect("inserts an independent branch only before a sibling in the destinatio
     const next = yield* commit(doc, { ...add, before: text.id });
     assert.deepEqual(next.layers, [frame, card, label, text]);
     assert.deepEqual(yield* readSheet(yield* writeSheet(next)), next);
-    assert.strictEqual(apply(doc, { ...add, before: frame.id }), doc);
-    assert.strictEqual(apply(doc, { ...add, before: LayerId.make("missing") }), doc);
+    const front = apply(doc, add);
+    assert.deepEqual(apply(doc, { ...add, before: frame.id }), front);
+    assert.deepEqual(apply(doc, { ...add, before: LayerId.make("missing") }), front);
   }),
 );
 
@@ -208,7 +209,7 @@ it.effect("moves a subtree without cycles or orphaning descendants", () =>
       moved.layers.map((layer) => layer.id),
       [target.id, frame.id, text.id],
     );
-    assert.deepEqual(moved.layers[1]?.pins, { horizontal: "start", vertical: "start" });
+    assert.isNull(moved.layers[1]?.pins);
     assert.strictEqual(
       apply(moved, {
         kind: "reparent",
@@ -312,36 +313,170 @@ it.effect("rejects an invalid source or destination without moving the rest", ()
   }),
 );
 
-it.effect("mixed drops preserve pins, pin new stack children and clear pins on lift", () =>
+it.effect(
+  "stack drops join the flow, keep absolute stack children pinned and clear pins on lift",
+  () =>
+    Effect.gen(function* () {
+      const stack = {
+        ...frame,
+        layout: { direction: "row", padding: 8, gap: 8, align: "start", justify: "start" } as const,
+      };
+
+      const free = { ...frame, id: LayerId.make("free") };
+      const pinned = { ...text, pins: { horizontal: "end", vertical: "center" } as const };
+
+      const edgePinned = {
+        ...text,
+        id: LayerId.make("edge-pinned"),
+        parent: free.id,
+        pins: { horizontal: "end", vertical: "start" } as const,
+      };
+
+      const incoming = { ...frame, id: LayerId.make("incoming") };
+      const other = { ...frame, id: LayerId.make("other") };
+      const sheet = { ...doc, layers: [stack, pinned, free, edgePinned, incoming, other] };
+
+      const placements = new Map([
+        [incoming.id, { x: 50, y: 10, rotation: 0 }],
+        [edgePinned.id, { x: 30, y: 10, rotation: 0 }],
+        [pinned.id, { x: 10, y: 10, rotation: 0 }],
+      ]);
+
+      const move = { kind: "reparent", parent: stack.id, placements } as const;
+      const moved = yield* commit(sheet, move);
+      assert.strictEqual(apply(moved, move), moved);
+      assert.deepEqual(
+        moved.layers.map((layer) => layer.id),
+        [stack.id, pinned.id, free.id, other.id, edgePinned.id, incoming.id],
+      );
+      assert.deepEqual(moved.layers[1]?.pins, pinned.pins);
+      assert.isNull(moved.layers[4]?.pins);
+      assert.isNull(moved.layers[5]?.pins);
+      const lifted = yield* commit(moved, { ...move, parent: null });
+      assert.deepEqual(
+        lifted.layers.map((layer) => layer.id),
+        [stack.id, pinned.id, edgePinned.id, incoming.id, free.id, other.id],
+      );
+      assert.isNull(lifted.layers[1]?.pins);
+      assert.isNull(lifted.layers[2]?.pins);
+      assert.isNull(lifted.layers[3]?.pins);
+      assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
+    }),
+);
+
+it.effect("reparent with before orders same-parent and cross-parent drops in one command", () =>
   Effect.gen(function* () {
     const stack = {
       ...frame,
+      id: LayerId.make("stack"),
       layout: { direction: "row", padding: 8, gap: 8, align: "start", justify: "start" } as const,
     };
 
-    const pinned = { ...text, pins: { horizontal: "end", vertical: "center" } as const };
-    const incoming = { ...frame, id: LayerId.make("incoming") };
-    const other = { ...frame, id: LayerId.make("other") };
-    const sheet = { ...doc, layers: [stack, pinned, incoming, other] };
+    const otherStack = {
+      ...stack,
+      id: LayerId.make("other-stack"),
+      layout: {
+        direction: "grid",
+        padding: 8,
+        gap: 8,
+        align: "start",
+        justify: "start",
+        grid: { columns: "repeat(2, 1fr)", rows: "auto", rowGap: 8, autoFlow: "row" },
+      } as const,
+    };
 
-    const placements = new Map([
-      [incoming.id, { x: 50, y: 10, rotation: 0 }],
-      [pinned.id, { x: 10, y: 10, rotation: 0 }],
-    ]);
+    const a = { ...text, id: LayerId.make("a"), parent: stack.id, pins: null };
+    const b = { ...text, id: LayerId.make("b"), parent: stack.id, pins: null };
 
-    const move = { kind: "reparent", parent: stack.id, placements } as const;
-    const moved = yield* commit(sheet, move);
-    assert.strictEqual(apply(moved, move), moved);
+    const abs = {
+      ...text,
+      id: LayerId.make("abs"),
+      parent: stack.id,
+      pins: { horizontal: "end", vertical: "start" } as const,
+    };
+
+    const loose = { ...text, id: LayerId.make("loose"), parent: null };
+    const branch = { ...frame, id: LayerId.make("branch"), parent: null };
+    const nested = { ...text, id: LayerId.make("nested"), parent: branch.id };
+    const sheet = { ...doc, layers: [stack, a, b, abs, otherStack, loose, branch, nested] };
+    const at = { x: 10, y: 20, rotation: 0 };
+
+    // Drop two roots together before b: they keep document order (loose, branch+nested) and join flow.
+    const joined = yield* commit(sheet, {
+      kind: "reparent",
+      parent: stack.id,
+      before: b.id,
+      placements: new Map([
+        [branch.id, at],
+        [loose.id, at],
+      ]),
+    });
+
     assert.deepEqual(
-      moved.layers.map((layer) => layer.id),
-      [stack.id, other.id, pinned.id, incoming.id],
+      joined.layers.filter((layer) => layer.parent === stack.id).map((layer) => layer.id),
+      [a.id, loose.id, branch.id, b.id, abs.id],
     );
-    assert.deepEqual(moved.layers[2]?.pins, pinned.pins);
-    assert.deepEqual(moved.layers[3]?.pins, { horizontal: "start", vertical: "start" });
-    const lifted = yield* commit(moved, { ...move, parent: null });
-    assert.isNull(lifted.layers[2]?.pins);
-    assert.isNull(lifted.layers[3]?.pins);
-    assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
+    assert.isNull(joined.layers.find((layer) => layer.id === loose.id)?.pins);
+    assert.isNull(joined.layers.find((layer) => layer.id === branch.id)?.pins);
+    assert.strictEqual(joined.layers.find((layer) => layer.id === nested.id)?.parent, branch.id);
+
+    // Reorder an absolute child inside its own stack: it stays absolute and moves in one command.
+    const reorderedAbs = yield* commit(joined, {
+      kind: "reparent",
+      parent: stack.id,
+      before: a.id,
+      placements: new Map([[abs.id, { x: abs.x, y: abs.y, rotation: abs.rotation }]]),
+    });
+
+    assert.deepEqual(
+      reorderedAbs.layers.filter((layer) => layer.parent === stack.id).map((layer) => layer.id),
+      [abs.id, a.id, loose.id, branch.id, b.id],
+    );
+    assert.deepEqual(reorderedAbs.layers.find((layer) => layer.id === abs.id)?.pins, abs.pins);
+
+    // No-op same-parent reorder returns the original sheet unchanged.
+    assert.strictEqual(
+      apply(reorderedAbs, {
+        kind: "reparent",
+        parent: stack.id,
+        before: a.id,
+        placements: new Map([[abs.id, { x: abs.x, y: abs.y, rotation: abs.rotation }]]),
+      }),
+      reorderedAbs,
+    );
+
+    // Moving abs and a from stack to grid keeps abs pinned and puts a into grid flow.
+    const intoGrid = yield* commit(reorderedAbs, {
+      kind: "reparent",
+      parent: otherStack.id,
+      before: null,
+      placements: new Map([
+        [abs.id, at],
+        [a.id, at],
+      ]),
+    });
+
+    assert.deepEqual(
+      intoGrid.layers.filter((layer) => layer.parent === otherStack.id).map((layer) => layer.id),
+      [abs.id, a.id],
+    );
+    assert.deepEqual(intoGrid.layers.find((layer) => layer.id === abs.id)?.pins, abs.pins);
+    assert.isNull(intoGrid.layers.find((layer) => layer.id === a.id)?.pins);
+
+    // If the anchor sibling disappeared, moved layers land last.
+    const fallback = yield* commit(intoGrid, {
+      kind: "reparent",
+      parent: otherStack.id,
+      before: LayerId.make("deleted"),
+      placements: new Map([[b.id, at]]),
+    });
+
+    assert.deepEqual(
+      fallback.layers.filter((layer) => layer.parent === otherStack.id).map((layer) => layer.id),
+      [abs.id, a.id, b.id],
+    );
+    assert.isNull(fallback.layers.find((layer) => layer.id === b.id)?.pins);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(fallback)), fallback);
   }),
 );
 

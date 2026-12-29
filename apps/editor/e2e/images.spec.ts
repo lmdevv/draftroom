@@ -256,7 +256,9 @@ test("a pending decoder cannot append to the next document", async ({ page }) =>
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
 });
 
-test("an image can replace a solid fill and undo restores its color", async ({ page }) => {
+test("a fill shows a sample picture until one is chosen and undo restores its color", async ({
+  page,
+}) => {
   await field(page, "Open file").setInputFiles({
     name: "tile.html",
     mimeType: "text/html",
@@ -266,9 +268,14 @@ test("an image can replace a solid fill and undo restores its color", async ({ p
   });
   const tile = page.locator('[data-name="Tile"]');
   await expect(tile).toHaveCSS("background-color", "rgb(248, 237, 198)");
-  const picker = page.waitForEvent("filechooser");
   await field(page, "Fill type").selectOption("image");
+  await expect(tile).toHaveCSS("background-size", "cover");
+  const sample = await tile.evaluate((el) => getComputedStyle(el).backgroundImage);
+  expect(sample).toContain("data:image/png");
+  const picker = page.waitForEvent("filechooser");
+  await button(page, "Replace image").click();
   await (await picker).setFiles({ ...(await fixture(page)), mimeType: "application/octet-stream" });
+  await expect(tile).not.toHaveCSS("background-image", sample);
   await expect(tile).toHaveCSS("background-size", "cover");
   await expect(tile).toHaveCSS("width", "144px");
   await button(page, "Show fill").click();
@@ -276,5 +283,8 @@ test("an image can replace a solid fill and undo restores its color", async ({ p
   await button(page, "Undo").click();
   await expect(tile).toHaveCSS("background-size", "cover");
   await button(page, "Undo").click();
+  await expect(tile).toHaveCSS("background-image", sample);
+  await button(page, "Undo").click();
+  await expect(tile).toHaveCSS("background-image", "none");
   await expect(tile).toHaveCSS("background-color", "rgb(248, 237, 198)");
 });

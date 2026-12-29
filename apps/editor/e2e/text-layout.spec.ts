@@ -305,8 +305,8 @@ test("an empty line height is automatic, follows the size and shows its value in
   await input.fill("");
   await input.press("Enter");
   await expect(input).toHaveValue("");
-  await expect(input).toHaveAttribute("placeholder", "25");
-  await expect(copy).toHaveCSS("line-height", "25px");
+  await expect(input).toHaveAttribute("placeholder", "24");
+  await expect(copy).toHaveCSS("line-height", "24px");
   await page.screenshot({ path: info.outputPath("automatic-line-height.png") });
   await field(page, "fontSize").fill("32");
   await field(page, "fontSize").press("Enter");
@@ -593,7 +593,7 @@ test("agents read and update text layout, and copied styles carry it", async ({ 
             textWrap: "balance",
             wordBreak: "keep-all",
             alignContent: "safe end",
-            lineHeight: "25px",
+            lineHeight: "24px",
           },
         },
       ],
@@ -609,6 +609,6 @@ test("agents read and update text layout, and copied styles carry it", async ({ 
   const copy = layer(page, "Plain").locator(".copy");
   await expect(copy).toHaveCSS("text-wrap-style", "balance");
   await expect(copy).toHaveCSS("word-break", "keep-all");
-  await expect(copy).toHaveCSS("line-height", "25px");
+  await expect(copy).toHaveCSS("line-height", "24px");
   await expect(layer(page, "Plain")).toHaveCSS("align-content", "safe end");
 });

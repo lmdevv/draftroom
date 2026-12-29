@@ -9,8 +9,14 @@ export function isTypeMetric(field: "lineHeight" | "letterSpacing", value: strin
   return Number.isFinite(number) && (field === "letterSpacing" || number > 0);
 }
 
-/** Line height as a multiple of the font size while a layer leaves it automatic. */
-export const automaticLineHeight = 1.25;
+/** Automatic line height in CSS: 1.2 times the font size, rounded up to an even pixel. */
+export const automaticLineHeightCss = "round(up, 1.2em, 2px)";
+
+/** The same height in pixels for a font size. */
+export function automaticLineHeight(fontSize: number): number {
+  // Floating point can leave a whole number a hair too high.
+  return Math.ceil(Number((fontSize * 0.6).toFixed(6))) * 2;
+}
 
 /** Line heights are positive numbers, pixels, percentages or `auto`. */
 export function isLineHeight(value: string): boolean {
@@ -19,7 +25,7 @@ export function isLineHeight(value: string): boolean {
 
 /** Resolve a saved line height to a multiple of the font size. */
 export function lineHeightFactor(lineHeight: string, fontSize: number): number {
-  if (lineHeight === "auto") return automaticLineHeight;
+  if (lineHeight === "auto") return automaticLineHeight(fontSize) / fontSize;
   const amount = Number.parseFloat(lineHeight);
 
   if (lineHeight.endsWith("%")) return amount / 100;
@@ -244,4 +250,26 @@ export function webFontFor(name: string) {
   return webFontFamilies.find(
     (family) => family.toLowerCase() === key || webFonts[family].label.toLowerCase() === key,
   );
+}
+
+const isLocalFamily = Schema.is(LocalFamily);
+
+/** Resolve a family name from CSS or another design tool. Other names become Google Fonts. */
+export function fontFamilyFor(value: string): Typography["family"] | undefined {
+  const name = value
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
+
+  if (name === "") return undefined;
+  const generic = genericFontFamilies.find((family) => family === name.toLowerCase());
+
+  return webFontFor(name) ?? generic ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
+}
+
+/** The family name that other tools know, without Draftroom's prefix for its source. */
+export function plainFamilyName(family: Typography["family"]): string {
+  const web = webFontFor(family);
+
+  return web === undefined ? family.replace(/^(?:local|google):/, "") : webFonts[web].label;
 }

@@ -2,6 +2,7 @@ import { assert, describe, it } from "vitest";
 import { Effect, Predicate, Schema } from "effect";
 import {
   commit,
+  edgeVisible,
   FontAxisTag,
   FontFeatureTag,
   LayerId,
@@ -34,6 +35,15 @@ function succeedPatch(layer: Layer, styles: Readonly<Record<string, string | num
 function failStyle(layer: Layer, styles: Readonly<Record<string, string | number>>): InvalidStyle {
   return Effect.runSync(Effect.flip(stylePatch(layer, styles)));
 }
+
+const shown = (layer: Layer) => [
+  layer.border !== undefined && edgeVisible(layer.border),
+  ...(["right", "bottom", "left"] as const).map((side) => {
+    const edge = layer.border?.sides?.[side];
+
+    return edge !== undefined && edgeVisible(edge);
+  }),
+];
 
 describe("stylePatch grammar and camelCase/kebab-case mapping", () => {
   it("parses pixel strings, numbers, opacity, and hex colors on non-Text layers", () => {
@@ -762,5 +772,176 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(group, { boxShadow: "0 1px #000" }).property, "boxShadow");
     assert.equal(failStyle(rect, { boxShadow: "0 1em #000" }).property, "boxShadow");
     assert.equal(failStyle(rect, { filter: "drop-shadow(0 1px 2px 3px #000)" }).property, "filter");
+  });
+
+  it("writes and validates CSS gradient fills including mixing, hints, and radial radii", () => {
+    const linearPatch = succeedPatch(rect, {
+      backgroundImage: "linear-gradient(180deg in oklab, #112233 0%, 28.91%, #445566 100%)",
+    });
+
+    assert.deepEqual(linearPatch.fill, {
+      kind: "linear",
+      angle: 180,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+        { position: 100, color: "#445566", opacity: 1 },
+      ],
+    });
+
+    // Pixel radial radii resolve against the updated width and height from the same payload.
+    const radialPatch = succeedPatch(rect, {
+      "background-image":
+        "radial-gradient(40px 40px at 60px 20px in oklch, #ff0000 0%, #0000ff 100%)",
+      width: "120px",
+      height: "80px",
+    });
+
+    assert.equal(radialPatch.width, 120);
+    assert.equal(radialPatch.height, 80);
+    assert.deepEqual(radialPatch.fill, {
+      kind: "radial",
+      radius: { x: (40 / 120) * 100, y: 50 },
+      x: 50,
+      y: 25,
+      mix: "oklch",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    });
+
+    assert.equal(
+      failStyle(rect, { backgroundImage: "linear-gradient(in lab, #ff0000, #0000ff)" }).property,
+      "backgroundImage",
+    );
+    assert.equal(
+      failStyle(group, { backgroundImage: "linear-gradient(in oklab, #ff0000, #0000ff)" }).property,
+      "backgroundImage",
+    );
+    assert.equal(
+      failStyle(rect, {
+        backgroundColor: "#112233",
+        backgroundImage: "linear-gradient(in oklab, #ff0000, #0000ff)",
+      }).property,
+      "backgroundImage",
+    );
+  });
+
+  it("updates alignItems with first and last baseline on rows and rejects columns or shapes", () => {
+    const row: Layer = {
+      ...newLayer(LayerId.make("row"), "Frame", { x: 0, y: 0, width: 200, height: 80 }),
+      layout: { direction: "row", gap: 8, padding: 8, align: "start", justify: "start" },
+    };
+
+    const col: Layer = {
+      ...row,
+      id: LayerId.make("col"),
+      layout: {
+        direction: "column",
+        gap: 8,
+        padding: 8,
+        align: "start",
+        baseline: "baseline",
+        justify: "start",
+      },
+    };
+
+    assert.equal(succeedPatch(row, { alignItems: "baseline" }).layout?.align, "baseline");
+    assert.equal(
+      succeedPatch(row, { "align-items": "last baseline" }).layout?.align,
+      "last baseline",
+    );
+    assert.equal(succeedPatch(row, { alignItems: "first baseline" }).layout?.align, "baseline");
+    const colPatch = succeedPatch(col, { alignItems: "center" });
+    assert.equal(colPatch.layout?.align, "center");
+    assert.isFalse("baseline" in (colPatch.layout ?? {}));
+
+    assert.equal(failStyle(col, { alignItems: "baseline" }).property, "alignItems");
+    assert.equal(failStyle(col, { alignItems: "last baseline" }).property, "alignItems");
+    assert.equal(failStyle(rect, { alignItems: "baseline" }).property, "alignItems");
+    assert.equal(failStyle(group, { alignItems: "baseline" }).property, "alignItems");
+  });
+
+  it("updates multi-layer backgroundImage, backgroundBlendMode, and per-side border visibility", () => {
+    const stacked = succeedPatch(rect, {
+      backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+      backgroundBlendMode: "multiply, normal",
+    });
+
+    assert.equal(stacked.fill, "#ff8080");
+    assert.equal(stacked.fillBlendMode, "multiply");
+    assert.deepEqual(stacked.fillStack, {
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    });
+
+    const withStack: Layer = { ...rect, ...stacked };
+    const updatedMode = succeedPatch(withStack, { "background-blend-mode": "screen, normal" });
+    assert.equal(updatedMode.fillBlendMode, "screen");
+
+    const resetMode = succeedPatch(withStack, { backgroundBlendMode: "normal, normal" });
+    assert.equal(resetMode.fillBlendMode, "normal");
+
+    assert.equal(
+      failStyle(withStack, { backgroundBlendMode: "bogus, normal" }).property,
+      "backgroundBlendMode",
+    );
+
+    const bordered = succeedPatch(rect, {
+      borderTop: "6px solid #112233",
+      borderBottom: "4px dashed #445566",
+      borderLeft: "2px dotted #778899",
+    });
+
+    assert.equal(bordered.border?.width, 6);
+    assert.equal(bordered.border?.sides?.bottom.width, 4);
+    assert.equal(bordered.border?.sides?.bottom.style, "dashed");
+    assert.equal(bordered.border?.sides?.left.width, 2);
+
+    const withBorder: Layer = { ...rect, ...bordered };
+    const hiddenTop = succeedPatch(withBorder, { "border-top": "none" });
+    assert.equal(hiddenTop.border?.visible, false);
+    assert.equal(hiddenTop.border?.width, 6);
+    assert.equal(hiddenTop.border?.color, "#112233");
+    assert.equal(hiddenTop.border?.sides?.bottom.width, 4);
+
+    const restoredTop = succeedPatch(
+      { ...withBorder, ...hiddenTop },
+      { borderTop: "6px solid #112233" },
+    );
+
+    assert.equal(restoredTop.border?.visible, undefined);
+    assert.equal(restoredTop.border?.width, 6);
+
+    // A side adjusts the border before it. The other order would drop the side again.
+    const threeSides = succeedPatch(withBorder, { border: "2px solid #000000", borderTop: "none" });
+    assert.equal(threeSides.border?.visible, false);
+    assert.equal(threeSides.border?.sides?.left.width, 2);
+    assert.equal(
+      failStyle(withBorder, { borderTop: "none", border: "2px solid #000000" }).property,
+      "border",
+    );
+  });
+
+  it("shows only the side that is set on a border that is off", () => {
+    const boxed: Layer = { ...rect, border: { width: 4, color: "#123456" } };
+    const off = { ...boxed, ...succeedPatch(boxed, { border: "none" }) };
+    const top = { ...off, ...succeedPatch(off, { borderTop: "2px solid #ff0000" }) };
+    assert.deepEqual(shown(top), [true, false, false, false]);
+    assert.equal(top.border?.enabled, true);
+    assert.equal(top.border?.width, 2);
+    assert.equal(top.border?.sides?.left.width, 4);
+
+    const left = { ...off, ...succeedPatch(off, { "border-left": "2px solid #ff0000" }) };
+    assert.deepEqual(shown(left), [false, false, false, true]);
+
+    const together = succeedPatch(boxed, { border: "none", borderTop: "2px solid #ff0000" });
+    assert.deepEqual(together.border, top.border);
+
+    // Hiding one more side of a border that is off leaves the others for later.
+    const stillOff = { ...off, ...succeedPatch(off, { borderTop: "none" }) };
+    assert.equal(stillOff.border?.enabled, false);
+    assert.equal(stillOff.border?.sides?.left.visible, undefined);
   });
 });

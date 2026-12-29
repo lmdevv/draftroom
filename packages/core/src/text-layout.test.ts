@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import {
+  automaticLineHeight,
   activePage,
   applyPatch,
   changeComponent,
@@ -54,7 +55,7 @@ const opId = (client: string): OpId => ({
 });
 
 const cssOf = (layer: Layer) =>
-  savedStyles(layer, undefined, {
+  savedStyles(layer, undefined, undefined, {
     shader: () => ({
       backgroundImage: "none",
       backgroundSize: "auto",
@@ -131,17 +132,21 @@ it("renders each setting as CSS and leaves an ellipsis on one line", () => {
   assert.strictEqual(css.get("word-break"), "keep-all");
   assert.strictEqual(css.get("overflow-wrap"), "normal");
   assert.strictEqual(css.get("align-content"), "safe center");
-  assert.strictEqual(css.get("line-height"), "1.25");
+  assert.strictEqual(css.get("line-height"), "round(up, 1.2em, 2px)");
   assert.strictEqual(cssOf({ ...plain, textWrap: "none" }).get("white-space"), "pre");
   assert.strictEqual(cssOf({ ...plain, verticalAlign: "bottom" }).get("align-content"), "safe end");
   const typography = { ...typographyOf(plain), overflow: "ellipsis" as const };
   assert.isFalse(cssOf({ ...styled, typography }).has("text-wrap"));
 });
 
-it("writes an automatic line height as a number in token files", () => {
+it("rounds an automatic line height up to an even pixel, and writes a number in token files", () => {
   const typography = { ...typographyOf(plain), lineHeight: "auto" };
-  assert.strictEqual(encodeTypography({ fontSize: 32, typography }).lineHeight, 1.25);
-  assert.strictEqual(typeCss(typography, (family) => family).lineHeight, "1.25");
+  assert.strictEqual(encodeTypography({ fontSize: 32, typography }).lineHeight, 40 / 32);
+  assert.strictEqual(typeCss(typography, (family) => family).lineHeight, "round(up, 1.2em, 2px)");
+
+  // Read from Paper on 2026-12-27.
+  const heights = [16, 17, 18, 19, 20, 21, 22].map(automaticLineHeight);
+  assert.deepEqual(heights, [20, 22, 22, 24, 24, 26, 28]);
 });
 
 it("replaces wrapping that an import kept in the extra CSS", () => {

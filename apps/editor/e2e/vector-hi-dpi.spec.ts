@@ -477,7 +477,7 @@ test.describe("HiDPI DPR 2 sharpness and 250-layer frame pacing", () => {
       .poll(async () =>
         Math.round((await box(page.locator('[data-id="board-0"]'))).x - beforePan.x),
       )
-      .toBe(-240);
+      .toBe(-360);
     expect((await clock()) - panStart).toBeLessThan(1500);
 
     // Zoom with pinch wheel burst and verify responsive camera zoom.

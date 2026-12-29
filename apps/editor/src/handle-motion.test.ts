@@ -28,16 +28,16 @@ it("stops the entire selection at the tightest size limit without reversing orde
   assert.deepEqual(
     shrunk.layers.map((item) => [item.x, item.y, item.width, item.height]),
     [
-      [0, 0, 40, 20],
-      [60, 0, 40, 20],
+      [-100, -10, 40, 10],
+      [-40, -10, 40, 10],
     ],
   );
   const grown = resize(layers, "se", { x: 200, y: 40 });
   assert.deepEqual(
     grown.layers.map((item) => [item.x, item.y, item.width, item.height]),
     [
-      [0, 0, 120, 60],
-      [180, 0, 120, 60],
+      [0, 0, 120, 80],
+      [180, 0, 120, 80],
     ],
   );
 });
@@ -122,4 +122,91 @@ it("resizes flipped layers keeping the opposite visual edge anchored", () => {
   assert.isDefined(resizedChild);
   assert.equal(resizedChild.x, 20);
   assert.equal(resizedChild.width, 80);
+});
+
+it("Shift rotates to steps of 15 degrees inside a mirrored parent", () => {
+  const parent: Layer = {
+    ...newLayer(LayerId.make("parent"), "Frame", { x: 0, y: 0, width: 200, height: 200 }),
+    flipX: true,
+  };
+
+  const child: Layer = {
+    ...newLayer(LayerId.make("child"), "Rectangle", { x: 60, y: 60, width: 80, height: 80 }),
+    parent: parent.id,
+    rotation: 350,
+  };
+
+  const scene = indexScene({ version: 1, name: "Mirror", layers: [parent, child] });
+
+  for (const [degrees, rotation] of [
+    [12, 345],
+    [-12, 0],
+  ] as const) {
+    const angle = (degrees * Math.PI) / 180;
+
+    const edits = transformSelection(
+      scene,
+      new Set([child.id]),
+      "rotate",
+      { x: 200, y: 100 },
+      { x: 100 + 100 * Math.cos(angle), y: 100 + 100 * Math.sin(angle) },
+      { pixels: pixelSnapping(true), shift: true, centered: false },
+    );
+
+    assert.deepEqual(edits.get(child.id), { rotation });
+  }
+});
+
+const tile = newLayer(LayerId.make("tile"), "Rectangle", { x: 0, y: 0, width: 100, height: 80 });
+
+const boxes = (sheet: { readonly layers: readonly Layer[] }) =>
+  sheet.layers.map(({ x, y, width, height }) => [x, y, width, height]);
+
+it("resizes one layer as Paper does, including Shift and a drag past the fixed edge", () => {
+  for (const [handle, end, shift, box] of [
+    ["se", { x: 30, y: 40 }, false, [0, 0, 130, 120]],
+    ["se", { x: 30, y: 40 }, true, [0, 0, 150, 120]],
+    ["nw", { x: -20, y: -30 }, true, [-37, -30, 137, 110]],
+    ["e", { x: 40, y: 10 }, true, [0, -16, 140, 112]],
+    ["se", { x: -150, y: -120 }, false, [-50, -40, 50, 40]],
+    ["e", { x: -150, y: 0 }, false, [-50, 0, 50, 80]],
+    ["se", { x: -150, y: -100 }, true, [-50, -40, 50, 40]],
+    ["se", { x: -100, y: -80 }, false, [0, 0, 1, 1]],
+  ] as const)
+    assert.deepEqual(boxes(resize([tile], handle, end, shift)), [[...box]]);
+});
+
+it("scales several layers as Paper does, keeping proportions only with Shift", () => {
+  const first = { ...tile, width: 60, height: 60 };
+  const second = { ...tile, id: LayerId.make("second"), x: 120, y: 80, width: 40, height: 40 };
+
+  for (const [handle, end, shift, one, two] of [
+    ["se", { x: 60, y: 20 }, false, [0, 0, 83, 70], [165, 93, 55, 47]],
+    ["se", { x: 60, y: 20 }, true, [0, 0, 83, 83], [165, 110, 55, 55]],
+    ["e", { x: 60, y: 0 }, true, [0, -22, 83, 82], [165, 88, 55, 55]],
+    ["e", { x: -220, y: 0 }, false, [-60, 0, 23, 60], [-15, 80, 15, 40]],
+    ["se", { x: -220, y: -180 }, false, [-60, -60, 23, 30], [-15, -20, 15, 20]],
+  ] as const)
+    assert.deepEqual(boxes(resize([first, second], handle, end, shift)), [[...one], [...two]]);
+});
+
+it("a stacked child stops at one pixel instead of crossing over", () => {
+  const stack: Layer = {
+    ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 400, height: 200 }),
+    layout: { direction: "row", gap: 0, padding: 0, align: "start", justify: "start" },
+  };
+
+  const child = { ...tile, parent: stack.id };
+  const doc = { version: 1, name: "Stack", layers: [stack, child] } as const;
+
+  const edits = transformSelection(
+    indexScene(doc),
+    new Set([child.id]),
+    "e",
+    { x: 100, y: 0 },
+    { x: -80, y: 0 },
+    { pixels: pixelSnapping(true), shift: false, centered: false },
+  );
+
+  assert.equal(edits.get(child.id)?.width, 1);
 });

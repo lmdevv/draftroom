@@ -188,6 +188,7 @@ test("opens a REST export as one file change and reflows native layers after edi
   await expect(route).toHaveCSS("width", "296px");
   await field(page, "Color").fill("#f67855");
   await setNumber(page, "Border width", "5");
+  await title.click({ modifiers: ["ControlOrMeta"] });
   await title.dblclick();
   await field(page, "Edit on canvas").fill("Cove Pier");
   await field(page, "Edit on canvas").press("Escape");

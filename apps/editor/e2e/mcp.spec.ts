@@ -585,6 +585,17 @@ test("MCP edits an artboard, reports rendered bounds and undoes each batch in on
     });
 
     expect(relocated).toMatchObject({ nodes: [{ parent: artboard }] });
+
+    const rejoined = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, parentId: stack.id, index: 0 }],
+    });
+
+    expect(rejoined).toMatchObject({
+      measured: true,
+      nodes: [{ id: badge.id, parent: stack.id, geometry: { x: 20, width: 64 } }],
+    });
+    await expect(flag).toHaveCSS("position", "relative");
+    await page.keyboard.press("Control+z");
     await page.keyboard.press("Control+z");
 
     const replacement = await invoke(client, "write_html", {
@@ -794,8 +805,8 @@ test("MCP respects active edits, locked descendants and surviving selections", a
 
     expect(blocked.isError).toBe(true);
     await expect(label).toBeVisible();
-    await button(page, "FORMA").click();
-    await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
+    await button(page, "Draft").click();
+    await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
     await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
     await expect(page.getByLabel("Export format")).toBeVisible();
     expect(await invoke(client, "get_selection")).toMatchObject({ selection: [{ id: "FORMA" }] });
@@ -1465,7 +1476,7 @@ test("mixed-page batches reject partial changes and undo text, styles and deleti
     });
 
     expect(renamed).toMatchObject({ nodes: [{ name: "Departure" }, { name: "Pier" }] });
-    await button(page, "FORMA").click();
+    await button(page, "PIER").click();
     const beforeDelete = await saved();
     await invoke(client, "delete_nodes", { nodeIds: ["FORMA", mark] });
     await expect(copy).toHaveCount(0);
@@ -1882,7 +1893,7 @@ test("the pixel grid stays out of MCP screenshots and PNG downloads", async ({ p
     const initial = await capture(client, "®");
     const exported = await download();
     await button(page, "Zoom to selection").click();
-    await expect(button(page, "Actual size")).toHaveText("1889%");
+    await expect(button(page, "Actual size")).toHaveText("2011%");
     await expect(button(page, "Pixel grid")).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: info.outputPath("grid-export.png") });
     expect((await capture(client, "®")).equals(initial)).toBe(true);
@@ -1910,7 +1921,7 @@ test("hover measurements stay outside MCP captures of the surrounding artboard",
     await page.locator('[data-id="DESIGN & SOUND"]').hover();
     await page.keyboard.down("Alt");
     const guides = page.getByRole("img", { name: "Layer measurements" });
-    await expect(guides.locator("text")).toHaveText(["9"]);
+    await expect(guides.locator("text")).toHaveText(["7", "213", "9"]);
     expect((await capture(client, "poster")).equals(original)).toBe(true);
     await expect(guides).toBeVisible();
     await page.keyboard.up("Alt");
@@ -2599,6 +2610,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const expected = {
       colorTokens: [{ id: leaf, name: "Grove / Leaf", value: "#3e6953" }],
+      themeTokens: [],
       numberVariables: [{ id: gap, name: "Grove / Gap", value: 16 }],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2650,6 +2662,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const edited = {
       colorTokens: [{ id: leaf, name: "Grove / Fern", value: "#238966" }],
+      themeTokens: [],
       numberVariables: [],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2861,6 +2874,140 @@ test("MCP write_html loads images and rejects the whole edit when one cannot loa
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused)).toContain("Could not load image: Absent");
     await expect(page.locator('[data-name="Absent"]')).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP reads, searches, updates and exports first and last baseline alignment", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const inserted = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html:
+        '<section layer-name="BaselineRow" style="display:flex;gap:12px;align-items:baseline;width:320px;height:96px">' +
+        '<p layer-name="Big" style="font-size:32px">Alpha<br>Beta</p>' +
+        '<p layer-name="Small" style="font-size:14px">gamma</p>' +
+        "</section>",
+    });
+
+    const rowId = changedIds(inserted).nodes[0]?.id;
+
+    if (rowId === undefined) throw new Error("Missing baseline row");
+
+    expect(await invoke(client, "get_node_info", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, layout: { direction: "row", align: "baseline" } }],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, styles: { alignItems: "baseline" } }],
+    });
+    expect(
+      await invoke(client, "find_nodes", {
+        filters: [{ styleName: "align-items", styleValue: "baseline" }],
+      }),
+    ).toMatchObject({ total: 1, nodes: [{ id: rowId }] });
+
+    const tailwindFirst = await invoke(client, "get_jsx", { nodeId: rowId, styles: "tailwind" });
+    expect(JSON.stringify(tailwindFirst)).toContain("items-baseline");
+
+    await invoke(client, "update_styles", {
+      updates: [{ nodeIds: [rowId], styles: { alignItems: "last baseline" } }],
+    });
+
+    expect(await invoke(client, "get_node_info", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, layout: { direction: "row", align: "last baseline" } }],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [rowId] })).toMatchObject({
+      nodes: [{ id: rowId, styles: { alignItems: "last baseline" } }],
+    });
+    expect(
+      await invoke(client, "find_nodes", {
+        filters: [{ styleName: "alignItems", styleValue: "last baseline" }],
+      }),
+    ).toMatchObject({ total: 1, nodes: [{ id: rowId }] });
+
+    const tailwindLast = await invoke(client, "get_jsx", { nodeId: rowId, styles: "tailwind" });
+    expect(JSON.stringify(tailwindLast)).toContain("items-baseline-last");
+
+    const column = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<div layer-name="Col" style="display:flex;flex-direction:column;width:120px;height:80px"></div>',
+    });
+
+    const colId = changedIds(column).nodes[0]?.id;
+
+    if (colId === undefined) throw new Error("Missing column");
+
+    const rejected = await client.callTool({
+      name: "update_styles",
+      arguments: { updates: [{ nodeIds: [colId], styles: { alignItems: "baseline" } }] },
+    });
+
+    expect(rejected.isError).toBe(true);
+
+    // Per-fill blend modes and per-side border visibility through write_html, update_styles, get_computed_styles, and get_jsx.
+    const blended = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<div layer-name="BlendedCard" style="width:180px;height:100px;background-image:linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff);background-blend-mode:multiply, normal;border-top:6px solid #112233;border-bottom:4px dashed #445566;border-left:2px dotted #778899"></div>',
+    });
+
+    const cardId = changedIds(blended).nodes[0]?.id;
+
+    if (cardId === undefined) throw new Error("Missing blended card");
+
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [cardId] })).toMatchObject({
+      nodes: [
+        {
+          id: cardId,
+          styles: {
+            backgroundBlendMode: "multiply, normal",
+            borderTop: "6px solid rgb(17, 34, 51)",
+            borderBottom: "4px dashed rgb(68, 85, 102)",
+          },
+        },
+      ],
+    });
+
+    await invoke(client, "update_styles", {
+      updates: [
+        {
+          nodeIds: [cardId],
+          styles: { backgroundBlendMode: "screen, normal", borderTop: "none" },
+        },
+      ],
+    });
+
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [cardId] })).toMatchObject({
+      nodes: [
+        {
+          id: cardId,
+          styles: {
+            backgroundBlendMode: "screen, normal",
+            borderTop: expect.stringMatching(/^0px none /),
+            borderBottom: "4px dashed rgb(68, 85, 102)",
+          },
+        },
+      ],
+    });
+
+    const cardJsxInline = await invoke(client, "get_jsx", { nodeId: cardId, styles: "inline" });
+    expect(JSON.stringify(cardJsxInline)).toContain(
+      '\\"backgroundBlendMode\\":\\"screen, normal\\"',
+    );
+    expect(JSON.stringify(cardJsxInline)).not.toContain("borderTop");
+    expect(JSON.stringify(cardJsxInline)).toContain("borderBottom");
+
+    const cardJsxTailwind = await invoke(client, "get_jsx", { nodeId: cardId, styles: "tailwind" });
+    expect(JSON.stringify(cardJsxTailwind)).toContain("[background-blend-mode:screen,_normal]");
   } finally {
     await client.close();
   }

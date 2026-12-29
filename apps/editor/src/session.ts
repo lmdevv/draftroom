@@ -1,4 +1,4 @@
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload } from "./desktop-access.ts";
 import { figmaJson, figmaPayload, importFigma, type MissingFigmaImage } from "./import-figma.ts";
 import { decodeFigmaClipboard, isFigmaBinaryClipboard } from "./figma-clipboard.ts";
 import { importFigmaArchive } from "./figma-kiwi-translate.ts";
@@ -6,12 +6,23 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from "effect";
+import {
+  assignExportFileNames,
   ClientId,
   OperationSeq,
   PageId,
   type ComponentCommand,
+  type LayerExport,
   changeComponent,
   propagateComponents,
   commit,
@@ -26,6 +37,7 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  type Box,
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
@@ -34,11 +46,15 @@ import {
   changeBreakpoint,
   changeColorToken,
   changeTheme,
+  changeThemeToken,
   changeNumberVariable,
+  convertNumberVariableKind,
   designToReplica,
   diffReplica,
   normalizeReplica,
   reconcileTokens,
+  findLostEdit,
+  lostEditReason,
   settleEdit,
   changeTypographyToken,
   fromSheet,
@@ -47,10 +63,15 @@ import {
   withSheet,
   writeDesign,
   writeDesignWithComments,
+  dropLostOverrideTokens,
   importTokens,
   exportTokens,
   type BreakpointCommand,
   type DesignFile,
+  type NumberVariableId,
+  type NumberConversionEdit,
+  type NumericThemeTokenKind,
+  type OpId,
   type PageCommand,
   type RegisterDelta,
   type Replica,
@@ -61,8 +82,10 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { themeCss } from "./theme-css.ts";
+import { tailwindThemeCss, themeCss } from "./theme-css.ts";
+import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
+import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
@@ -75,13 +98,17 @@ import {
   readClipboardText,
   writeClipboardText,
   copyLayer,
+  type CopyCodeContext,
   type LayerSource,
   readPaste,
 } from "./copy-layer.ts";
-import { exportLayer, type ExportRequest } from "./export-layer.ts";
+import { buildDeepLink, type DeepLinkContext } from "./deep-link.ts";
+import { linkedComponentIndex } from "./export-html.ts";
+import { exportLayer, exportOptionsFromRow, type ExportRequest } from "./export-layer.ts";
 import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
-import type { Scene } from "./geometry.ts";
+import { indexScene, type Scene } from "./geometry.ts";
+import { keepEmptiedStacks } from "./stack-size.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
 import type { FileCall } from "./mcp-protocol.ts";
@@ -123,6 +150,9 @@ type HistoryEntry = HistoryMark &
 
 let selected: readonly LayerId[] = [];
 
+/** The view measures the sizes that only a browser layout knows. */
+let measure: (sheet: Sheet) => Scene = indexScene;
+
 function mark(merge: string | undefined): HistoryMark {
   return merge === undefined
     ? { selection: selected }
@@ -157,12 +187,18 @@ type State = {
   readonly future: readonly HistoryEntry[];
 };
 
+/** Set while a batch of saved rows exports, so a second one cannot mix its files into it. */
+let exportingRows = false;
+
+/** Space consecutive browser downloads slightly so Chromium/Safari do not drop bursts. */
+const multiDownloadDelay = Duration.millis(120);
+
 const download = Effect.fn("document.download")(function* (blob: Blob, name: string) {
   yield* Effect.try({
     try: () => {
       const a = document.createElement("a");
       const url = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
       a.href = url;
       a.download = name;
       a.click();
@@ -171,23 +207,66 @@ const download = Effect.fn("document.download")(function* (blob: Blob, name: str
   });
 });
 
+function formatDownloadSummary(
+  name: string,
+  missingFonts: readonly string[],
+  warnings?: readonly string[],
+): string {
+  const base =
+    missingFonts.length > 0
+      ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
+      : "Downloaded " + name;
+
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+}
+
+function layerCodeContext(current: State, layerId: LayerId): CopyCodeContext {
+  let link: string | undefined;
+
+  if (
+    typeof window !== "undefined" &&
+    window.location.origin !== "" &&
+    window.location.origin !== "null"
+  ) {
+    const collabSnap = collab.getSnapshot();
+
+    const context: DeepLinkContext = desktopKey
+      ? { kind: "desktop" }
+      : collabSnap.roomId !== null && collabSnap.wsUrl !== null
+        ? { kind: "room", roomId: collabSnap.roomId, wsUrl: collabSnap.wsUrl }
+        : { kind: "local", fileId: current.directory.current.id };
+
+    link = buildDeepLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      context,
+      pageId: current.design.activePageId,
+      layerId,
+    }).url;
+  }
+
+  return {
+    ...(link !== undefined && { link }),
+    linkedComponents: linkedComponentIndex(current.design),
+  };
+}
+
 const sendLayer = Effect.fn("layer.send")(function* (
   scene: Scene,
   layer: Layer,
   request: ExportRequest,
+  fileName?: string,
 ) {
-  if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
+  const current = yield* SubscriptionRef.get(state);
+  const context = layerCodeContext(current, layer.id);
 
-  const exported = yield* exportLayer(scene, layer, request);
+  if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request, context);
+
+  const exported = yield* exportLayer(scene, layer, request, fileName, context);
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  const base =
-    exported.missingFonts.length > 0
-      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
-      : "Downloaded " + exported.name;
-
-  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+  return formatDownloadSummary(exported.name, exported.missingFonts, warnings);
 });
 
 const initial = desktopKey
@@ -379,7 +458,13 @@ function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
-    : record(current, reconcileTokens(next, current.design), false, syncFrom, merge);
+    : record(
+        current,
+        dropLostOverrideTokens(reconcileTokens(next, current.design)),
+        false,
+        syncFrom,
+        merge,
+      );
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -459,7 +544,11 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 });
 
 function designAction<
-  Action extends { readonly kind: string },
+  Action extends {
+    readonly kind: string;
+    readonly layerId?: LayerId;
+    readonly frameId?: LayerId;
+  },
   Failure extends { readonly reason: string },
 >(change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>) {
   return (command: Action) => {
@@ -468,18 +557,27 @@ function designAction<
         change(current.design, command).pipe(
           Effect.matchEffect({
             onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
-            onSuccess: (design) => {
+            onSuccess: (design): Effect.Effect<readonly [string | undefined, State]> => {
               if (design === current.design) return Effect.succeed([undefined, current] as const);
 
               // Binding a token edits a single slot. Global token edits already update every use.
+              const target = command.layerId ?? command.frameId;
+
               const linked =
-                "layerId" in command || "frameId" in command
-                  ? propagateComponents(design, current.design)
-                  : design;
+                target === undefined ? design : propagateComponents(design, current.design);
+
+              if (
+                target !== undefined &&
+                findLostEdit(current.design, design, linked, { changed: [target], removed: [] }) !==
+                  undefined
+              )
+                return Effect.succeed([lostEditReason, current] as const);
 
               return record(
                 current,
-                linked === design ? design : reconcileTokens(linked, design),
+                dropLostOverrideTokens(
+                  linked === design ? design : reconcileTokens(linked, design),
+                ),
               ).pipe(Effect.map((next) => [undefined, next] as const));
             },
           }),
@@ -623,18 +721,24 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
     Effect.gen(function* () {
       if (target.file !== current.file || target.design !== current.design)
         return yield* new StaleDocument();
-      const design = yield* importTokens(current.design, source);
+      const { design, skipped } = yield* importTokens(current.design, source);
 
-      if (design === current.design) return { ...current, message: "Tokens already imported" };
+      const left =
+        skipped.length === 0
+          ? ""
+          : ". Could not read " + skipped.map(({ path }) => path).join(", ");
+
+      if (design === current.design)
+        return { ...current, message: "Tokens already imported" + left };
       const next = yield* record(current, design);
 
-      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" };
+      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" + left };
     }),
   );
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; fresh: () => LayerId }
+  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -657,7 +761,16 @@ const placeImages = Effect.fn("document.images")(function* (
 
       const fill = yield* readImage(file);
 
-      return { kind: "raster", width: fill.width, height: fill.height, fill, name } as const;
+      // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
+      const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+
+      return {
+        kind: "raster",
+        width: fill.width / density,
+        height: fill.height / density,
+        fill,
+        name,
+      } as const;
     }),
   );
 
@@ -693,10 +806,13 @@ const placeImages = Effect.fn("document.images")(function* (
               ? existing.fit
               : first.fill.fit;
 
-          edits.set(
-            layer.id,
-            paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
-          );
+          const patch = paintPatch(layer, target.index, {
+            fill: { ...first.fill, fit },
+            fillEnabled: true,
+          });
+
+          // A layer that nobody has named takes the name of its picture.
+          edits.set(layer.id, layer.name === layer.kind ? { ...patch, name: first.name } : patch);
         }
 
         command = { kind: "change", edits };
@@ -804,7 +920,8 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
-  const images = yield* resolveHtmlRemoteImages(html);
+  const markup = jsxToHtml(html) ?? html;
+  const images = yield* resolveHtmlRemoteImages(markup);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -815,7 +932,7 @@ const paste = Effect.fn("document.paste")(function* (
         return yield* new StaleDocument();
 
       const { layers, root, skipped, failedImages } = yield* importHtml(
-        html,
+        markup,
         center,
         fresh,
         current.design,
@@ -947,7 +1064,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   input: LayerSource,
   scene: Scene,
   selection: readonly Layer[],
-  center: Point,
+  view: Box,
   fresh: () => LayerId,
 ) {
   const target = yield* SubscriptionRef.get(state);
@@ -962,7 +1079,8 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
           fileKey: null,
         };
 
-  const { layers, roots } = placeBranches(imported.layers, scene, selection, center, fresh);
+  const placed = placeBranches(imported.layers, scene, selection, view, fresh);
+  const { layers, roots, before } = placed;
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -976,7 +1094,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
         current.sheet !== target.sheet
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const sheet = yield* commit(current.sheet, { kind: "add", layers, before });
       const next = yield* replace(current, sheet);
       const outcome: PasteOutcome = { roots, pendingImages };
 
@@ -1016,8 +1134,9 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const images = yield* resolveHtmlRemoteImages(input.text);
-  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design, { images });
+  const markup = jsxToHtml(input.text) ?? input.text;
+  const images = yield* resolveHtmlRemoteImages(markup);
+  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
@@ -1158,6 +1277,11 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
             (summary.typographyTokens === 1 ? " type token" : " type tokens"),
         );
 
+      if (summary.themeTokens > 0)
+        parts.push(
+          String(summary.themeTokens) + (summary.themeTokens === 1 ? " token" : " tokens"),
+        );
+
       if (summary.modesAdded > 0)
         parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
 
@@ -1214,14 +1338,30 @@ function libraryHistory(current: State, directory: Directory) {
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      if (collab.isCollaborative() && call.name !== "list_files")
+      const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
+
+      if (collab.isCollaborative() && !readOnlyLibraryCall)
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
 
       if (current.autosave !== "ready")
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
       const plan = yield* planLibrary(call, current.directory, current.design);
 
-      if (call.name === "list_files") return [plan.data, current] as const;
+      if (readOnlyLibraryCall) return [plan.data, current] as const;
+
+      if (plan.openTarget !== undefined) {
+        const next = yield* persist(
+          { ...current, ...switchTo(current, plan.openTarget), past: [], future: [] },
+          current,
+        );
+
+        if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+
+        return [plan.data, next] as const;
+      }
+
+      if (plan.directory === current.directory && plan.design === current.design)
+        return [plan.data, current] as const;
 
       const next =
         plan.directory === current.directory
@@ -1243,74 +1383,58 @@ type ConvertedRoomHistory = {
   readonly future: readonly HistoryEntry[];
 };
 
-function convertHistoryForRoom(current: State): ConvertedRoomHistory {
+/**
+ * Turn snapshots into register deltas, starting at the room's own state. Each step continues from
+ * the replica before it, so list items that have no ID in the document keep the same name.
+ */
+function convertSnapshots(
+  current: State,
+  replica: Replica,
+  entries: readonly HistoryEntry[],
+  nextOpId: () => OpId,
+): readonly HistoryEntry[] {
   const fileId = current.directory.current.id;
+  const converted: HistoryEntry[] = [];
+  let from = replica;
+  let page = current.design.activePageId;
+
+  for (const entry of entries.toReversed()) {
+    if (entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      converted.push(entry);
+      continue;
+    }
+
+    const patch = diffReplica(from, entry.design, nextOpId());
+    const target = applyPatch(from, patch);
+    const { inverse } = buildUndoPatch(target, captureUndoEntry(from, patch), nextOpId());
+
+    converted.push({
+      selection: entry.selection,
+      kind: "patch",
+      fileId,
+      returnPage: page,
+      beforePage: entry.design.activePageId,
+      deltas: inverse,
+    });
+
+    from = target;
+    page = entry.design.activePageId;
+  }
+
+  return converted.toReversed();
+}
+
+function convertHistoryForRoom(current: State, replica: Replica): ConvertedRoomHistory {
   const syntheticClient = ClientId.make("local-pre-share");
   let seq = 1;
 
   const nextOpId = () => ({ clientId: syntheticClient, seq: OperationSeq.make(seq++) });
 
-  const convertedPastReversed: HistoryEntry[] = [];
-  let afterDesign = current.design;
-
-  for (let i = current.past.length - 1; i >= 0; i -= 1) {
-    const entry = current.past[i];
-
-    if (entry === undefined || entry.fileId !== fileId) break;
-
-    if (entry.kind === "patch") {
-      convertedPastReversed.push(entry);
-      continue;
-    }
-
-    const rBefore = designToReplica(entry.design);
-    const patch = diffReplica(rBefore, afterDesign, nextOpId());
-    const deltas = captureUndoEntry(rBefore, patch);
-
-    convertedPastReversed.push({
-      selection: entry.selection,
-      kind: "patch",
-      fileId,
-      returnPage: afterDesign.activePageId,
-      beforePage: entry.design.activePageId,
-      deltas,
-    });
-
-    afterDesign = entry.design;
-  }
-
-  const convertedFutureReversed: HistoryEntry[] = [];
-  let prevDesign = current.design;
-
-  for (let i = current.future.length - 1; i >= 0; i -= 1) {
-    const entry = current.future[i];
-
-    if (entry === undefined || entry.fileId !== fileId) break;
-
-    if (entry.kind === "patch") {
-      convertedFutureReversed.push(entry);
-      continue;
-    }
-
-    const rTarget = designToReplica(entry.design);
-    const reversePatch = diffReplica(rTarget, prevDesign, nextOpId());
-    const deltas = captureUndoEntry(rTarget, reversePatch);
-
-    convertedFutureReversed.push({
-      selection: entry.selection,
-      kind: "patch",
-      fileId,
-      returnPage: prevDesign.activePageId,
-      beforePage: entry.design.activePageId,
-      deltas,
-    });
-
-    prevDesign = entry.design;
-  }
-
   return {
-    past: convertedPastReversed.toReversed(),
-    future: convertedFutureReversed.toReversed(),
+    past: convertSnapshots(current, replica, current.past, nextOpId),
+    future: convertSnapshots(current, replica, current.future, nextOpId),
   };
 }
 
@@ -1341,7 +1465,7 @@ export const session = {
     Effect.runSync(
       SubscriptionRef.modify(state, (current) => {
         const replica = current.replica ?? designToReplica(current.design);
-        const converted = convertHistoryForRoom(current);
+        const converted = convertHistoryForRoom(current, replica);
 
         return [
           replica,
@@ -1514,11 +1638,11 @@ export const session = {
     input: LayerSource,
     scene: Scene,
     selection: readonly Layer[],
-    center: Point,
+    view: Box,
     fresh: () => LayerId,
   ) =>
     Effect.runPromise(
-      pasteLayers(input, scene, selection, center, fresh).pipe(
+      pasteLayers(input, scene, selection, view, fresh).pipe(
         Effect.catchTags({
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
@@ -1569,10 +1693,58 @@ export const session = {
   component: designAction((design, command: ComponentCommand) =>
     changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
   ),
+  /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
+  promoteAs: designAction(
+    (
+      design,
+      {
+        framing,
+        id,
+      }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
+    ) => {
+      return commit(project(design), framing).pipe(
+        Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
+        Effect.flatMap((sheet) =>
+          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+        ),
+        Effect.map((next) => reconcileTokens(next, design)),
+      );
+    },
+  ),
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
   typographyToken: designAction(changeTypographyToken),
+  themeToken: designAction(changeThemeToken),
+  convertNumberVariableKind: designAction(
+    (
+      design,
+      command: {
+        readonly kind: "convert";
+        readonly id: NumberVariableId;
+        readonly targetKind: NumericThemeTokenKind;
+      } & NumberConversionEdit,
+    ) => convertNumberVariableKind(design, command.id, command.targetKind, command),
+  ),
+  applyStarterTheme: (): number =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const { design, added } = applyStarterTheme(current.design);
+
+          if (design === current.design) {
+            return [0, { ...current, message: "Starter theme tokens already exist." }] as const;
+          }
+
+          const next = yield* record(current, design);
+
+          return [
+            added,
+            next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
+          ] as const;
+        }),
+      ),
+    ),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
@@ -1650,11 +1822,23 @@ export const session = {
   select: (ids: ReadonlySet<LayerId>) => {
     selected = [...ids];
   },
+  measureWith: (measured: (sheet: Sheet) => Scene) => {
+    measure = measured;
+
+    return () => {
+      measure = indexScene;
+    };
+  },
   /** Edits that share a merge key within a second become one undo step. */
   dispatch: (command: Command, merge?: string) =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
         commit(current.sheet, command).pipe(
+          Effect.map((sheet) =>
+            sheet === current.sheet
+              ? sheet
+              : keepEmptiedStacks(current.sheet, sheet, () => measure(current.sheet)),
+          ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
             onSuccess: (sheet) =>
@@ -1687,6 +1871,34 @@ export const session = {
         );
       }),
     ),
+  /** Put a copy of the open file in My files, and stay in the open one. */
+  duplicateFile: () => {
+    Effect.runSync(
+      SubscriptionRef.updateEffect(state, (current) => {
+        if (collab.isCollaborative())
+          return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
+
+        if (current.autosave !== "ready") return Effect.succeed(current);
+        const name = current.design.name + " copy";
+
+        const copy: FileEntry = {
+          ...current.directory.current,
+          id: FileId.make(crypto.randomUUID()),
+          design: { ...current.design, name },
+        };
+
+        const directory = { ...current.directory, files: [copy, ...current.directory.files] };
+
+        return persist({ ...current, directory }, current).pipe(
+          Effect.map((next) =>
+            next.autosave === "ready"
+              ? { ...next, message: "Saved “" + name + "” in My files" }
+              : next,
+          ),
+        );
+      }),
+    );
+  },
   undo: () => step(false),
   redo: () => step(true),
   empty: () => {
@@ -1715,12 +1927,34 @@ export const session = {
           ),
         ),
   /** Export every layer. The result tells whether all of them succeeded. */
-  exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) =>
-    Effect.runPromise(
+  exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) => {
+    const names =
+      request.destination === "download"
+        ? assignExportFileNames(
+            layers.map((layer) => ({
+              layerName: layer.name,
+              format: request.format,
+            })),
+          )
+        : undefined;
+
+    return Effect.runPromise(
       Effect.forEach(
         layers,
-        (layer) =>
-          sendLayer(scene, scene.byId.get(layer.id) ?? layer, request).pipe(Effect.flatMap(report)),
+        (layer, index) =>
+          Effect.gen(function* () {
+            if (request.destination === "download" && index > 0)
+              yield* Effect.sleep(multiDownloadDelay);
+
+            const message = yield* sendLayer(
+              scene,
+              scene.byId.get(layer.id) ?? layer,
+              request,
+              names?.[index],
+            );
+
+            yield* report(message);
+          }),
         { discard: true },
       ).pipe(
         Effect.as(true),
@@ -1752,7 +1986,158 @@ export const session = {
         }),
         Effect.map((done) => done === true),
       ),
-    ),
+    );
+  },
+  /**
+   * Export saved rows across one or more layers. A failing row does not stop subsequent rows,
+   * and the status message names every failure.
+   */
+  exportSavedRows: (
+    scene: Scene,
+    entries: readonly { readonly layer: Layer; readonly row: LayerExport }[],
+    /** Names of selected layers without saved rows. */
+    skipped: readonly string[],
+  ) => {
+    if (entries.length === 0) return Promise.resolve(false);
+
+    if (exportingRows)
+      return Effect.runPromise(
+        report("Files are still exporting. Try again when they are done.").pipe(Effect.as(false)),
+      );
+
+    exportingRows = true;
+
+    const names = assignExportFileNames(
+      entries.map(({ layer, row }) => ({
+        layerName: layer.name,
+        suffix: row.suffix,
+        format: row.format,
+      })),
+    );
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const desktop = entries.length > 1 ? desktopPreload : undefined;
+
+        if (desktop !== undefined && !(yield* Effect.promise(() => desktop.chooseExportFolder())))
+          return false;
+
+        const succeeded: {
+          readonly name: string;
+          readonly missingFonts: readonly string[];
+          readonly warnings: readonly string[];
+        }[] = [];
+
+        const failed: { readonly name: string; readonly reason: string }[] = [];
+
+        for (const [index, entry] of entries.entries()) {
+          const targetName = names[index] ?? entry.layer.name;
+          const options = exportOptionsFromRow(entry.row);
+          const measured = scene.byId.get(entry.layer.id) ?? entry.layer;
+
+          const current = yield* SubscriptionRef.get(state);
+          const context = layerCodeContext(current, measured.id);
+
+          const outcome = yield* exportLayer(scene, measured, options, targetName, context).pipe(
+            Effect.flatMap((exported) =>
+              (succeeded.length > 0 ? Effect.sleep(multiDownloadDelay) : Effect.void).pipe(
+                Effect.flatMap(() => download(exported.blob, exported.name)),
+                Effect.as({
+                  ok: true as const,
+                  name: exported.name,
+                  missingFonts: exported.missingFonts,
+                  warnings: "warnings" in exported ? exported.warnings : [],
+                }),
+              ),
+            ),
+            Effect.catchTags({
+              VectorFailure: () =>
+                Effect.succeed({ ok: false as const, reason: "Could not export SVG." }),
+              HtmlFailure: (error) => Effect.succeed({ ok: false as const, reason: error.reason }),
+              PdfFailure: () =>
+                Effect.succeed({ ok: false as const, reason: "Could not export PDF." }),
+              ShaderAssetFailure: ({ reason }) =>
+                Effect.succeed({
+                  ok: false as const,
+                  reason:
+                    reason === "AssetTimeout"
+                      ? "Timed out waiting for shader image to load."
+                      : "Could not export because a shader image failed to load.",
+                }),
+              RasterFailure: ({ reason }) =>
+                Effect.succeed({
+                  ok: false as const,
+                  reason: {
+                    InvalidRegion: "Image too small. Increase the scale.",
+                    ImageTooLarge: "Image too large. Reduce the scale or layer size.",
+                    RenderFailed: "Image export failed. Try another format.",
+                  }[reason],
+                }),
+              StorageFailure: (error) =>
+                Effect.succeed({ ok: false as const, reason: error.reason }),
+            }),
+          );
+
+          if (outcome.ok) {
+            succeeded.push({
+              name: outcome.name,
+              missingFonts: outcome.missingFonts,
+              warnings: outcome.warnings,
+            });
+          } else {
+            failed.push({ name: targetName, reason: outcome.reason });
+          }
+        }
+
+        desktop?.exportFinished(succeeded.length);
+
+        const missingFonts = Array.from(new Set(succeeded.flatMap((item) => item.missingFonts)));
+        const warnings = Array.from(new Set(succeeded.flatMap((item) => item.warnings)));
+        const failedText = failed.map((item) => item.name + " (" + item.reason + ")").join(", ");
+
+        const fonts =
+          missingFonts.length > 0 ? " (missing fonts: " + missingFonts.join(", ") + ")" : "";
+
+        const notes = [...warnings];
+
+        if (skipped.length === 1)
+          notes.push((skipped[0] ?? "One layer") + " has no saved exports.");
+
+        if (skipped.length > 1)
+          notes.push(String(skipped.length) + " layers have no saved exports.");
+
+        let message: string;
+
+        if (failed.length === 0 && succeeded.length === 1 && succeeded[0] !== undefined) {
+          message = "Downloaded " + succeeded[0].name + fonts;
+        } else if (failed.length === 0) {
+          message = "Exported " + String(succeeded.length) + " files" + fonts;
+        } else if (succeeded.length === 0) {
+          message = "Export failed: " + failedText;
+        } else {
+          message =
+            "Exported " +
+            String(succeeded.length) +
+            " of " +
+            String(entries.length) +
+            " files" +
+            fonts +
+            ". Failed: " +
+            failedText;
+        }
+
+        yield* report(notes.length > 0 ? message + " · " + notes.join(" ") : message);
+
+        return failed.length === 0 && succeeded.length > 0;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            exportingRows = false;
+          }),
+        ),
+      ),
+    );
+  },
   /** Export videos. The result is false after a failure or when the person cancels. */
   exportVideoSelection: (scene: Scene, layers: readonly Layer[], options: VideoExportOptions) =>
     Effect.runPromise(
@@ -1843,6 +2228,21 @@ export const session = {
         ),
         Effect.matchEffect({
           onSuccess: () => report("Downloaded theme CSS"),
+          onFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadTailwindTheme: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) =>
+          download(
+            new Blob([tailwindThemeCss(design)], { type: "text/css" }),
+            design.name + ".tailwind.css",
+          ),
+        ),
+        Effect.matchEffect({
+          onSuccess: () => report("Downloaded Tailwind theme CSS"),
           onFailure: (error) => report(error.reason),
         }),
       ),

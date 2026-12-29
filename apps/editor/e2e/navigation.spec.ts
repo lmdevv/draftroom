@@ -139,6 +139,8 @@ async function openSwatch(page: Page, width: number) {
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ version: 1, name: "Palette", layers: [swatch] })),
   });
+  // The last swatch has the same name, so wait for the new one.
+  await expect(page.locator('[data-id="sample"]')).toHaveCSS("width", String(width) + "px");
   await button(page, "Apricot").click();
   await page.keyboard.press("Shift+2");
   await page.mouse.move(8, 8);
@@ -203,6 +205,7 @@ async function gridPixels(page: Page, scale: number) {
 test("pixel grid starts at 600%, has single intersections and tracks fractional zoom and pan", async ({
   page,
 }, info) => {
+  await page.setViewportSize({ width: 1426, height: 900 });
   await page.goto("/");
   const toggle = button(page, "Pixel grid");
   await openSwatch(page, 144);
@@ -226,7 +229,7 @@ test("pixel grid starts at 600%, has single intersections and tracks fractional 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
 
-  await page.setViewportSize({ width: 1432, height: 900 });
+  await page.setViewportSize({ width: 1418, height: 900 });
   await openSwatch(page, 136);
   await expect(button(page, "Actual size")).toHaveText("625%");
   await page.mouse.move(710, 436);
@@ -326,9 +329,9 @@ test("wheel bursts apply every pan and pinch delta in order before repaint", asy
   );
 
   expect(accepted).toEqual([false, false, false]);
-  await expect.poll(async () => (await box(poster)).y - before.y).toBe(-60);
+  await expect.poll(async () => (await box(poster)).y - before.y).toBe(-90);
   const panned = await box(poster);
-  expect(panned.x - before.x).toBeCloseTo(-4.5);
+  expect(panned.x - before.x).toBeCloseTo(-6.75);
   const at = { clientX: Math.round(panned.x + 112), clientY: Math.round(panned.y + 220) };
 
   const pinches = await stage.evaluate(
@@ -348,7 +351,7 @@ test("wheel bursts apply every pan and pinch delta in order before repaint", asy
   );
 
   expect(pinches).toEqual([false, false, false]);
-  await expect(button(page, "Actual size")).toHaveText("149%");
+  await expect(button(page, "Actual size")).toHaveText("154%");
   const after = await box(poster);
   const zoom = after.width / before.width;
   expect((at.clientX - after.x) / zoom).toBeCloseTo(at.clientX - panned.x, 1);
@@ -365,9 +368,9 @@ test("Shift-wheel pans horizontally without double converting a native horizonta
   await poster.hover();
   await page.keyboard.down("Shift");
   await page.mouse.wheel(0, 63);
-  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-63);
+  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-94.5);
   await page.mouse.wheel(-20, 0);
-  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-43);
+  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-64.5);
   await page.keyboard.up("Shift");
   expect((await box(poster)).y).toBe(before.y);
   await expect(page.getByTestId("canvas")).toHaveCSS("overscroll-behavior", "contain");
@@ -389,7 +392,7 @@ test("scroll to zoom anchors at the pointer and inversion leaves pinch and Shift
   const y = Math.round(before.y + 196);
   await page.mouse.move(x, y);
   await page.mouse.wheel(0, -100);
-  await expect(button(page, "Actual size")).toHaveText("149%");
+  await expect(button(page, "Actual size")).toHaveText("154%");
   const after = await box(poster);
   const zoom = after.width / before.width;
   expect((x - after.x) / zoom).toBeCloseTo(x - before.x, 1);
@@ -403,7 +406,7 @@ test("scroll to zoom anchors at the pointer and inversion leaves pinch and Shift
   await expect(invertZoom(page)).toBeChecked();
   await page.mouse.move(x, y);
   await page.mouse.wheel(0, -100);
-  await expect(button(page, "Actual size")).toHaveText("67%");
+  await expect(button(page, "Actual size")).toHaveText("65%");
   await page.screenshot({ path: info.outputPath("wheel-inverted.png") });
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -100);
@@ -412,9 +415,9 @@ test("scroll to zoom anchors at the pointer and inversion leaves pinch and Shift
   await page.keyboard.down("Shift");
   await page.mouse.wheel(0, 42);
   await page.keyboard.up("Shift");
-  await expect.poll(async () => (await box(poster)).x - before.x).toBeCloseTo(-42, 1);
+  await expect.poll(async () => (await box(poster)).x - before.x).toBeCloseTo(-63, 1);
   await page.mouse.wheel(12, 25);
-  await expect.poll(async () => (await box(poster)).y - before.y).toBeCloseTo(-25, 1);
+  await expect.poll(async () => (await box(poster)).y - before.y).toBeCloseTo(-37.5, 1);
   await expect(button(page, "Actual size")).toHaveText("100%");
   expect(await saved()).toBe(original);
   await expect(button(page, "Undo")).toBeDisabled();
@@ -437,7 +440,7 @@ test("wheel line and page units use canvas dimensions in CSS pixels", async ({ p
       }),
     );
   });
-  await expect.poll(() => box(poster)).toMatchObject({ x: before.x - 19, y: before.y + 38 });
+  await expect.poll(() => box(poster)).toMatchObject({ x: before.x - 28.5, y: before.y + 57 });
   await stage.evaluate((el) => {
     el.dispatchEvent(
       new WheelEvent("wheel", {
@@ -457,7 +460,7 @@ test("wheel line and page units use canvas dimensions in CSS pixels", async ({ p
   });
   await expect
     .poll(() => box(poster))
-    .toMatchObject({ x: before.x - 19 - viewport.width, y: before.y + 38 - viewport.height });
+    .toMatchObject({ x: before.x - 28.5 - viewport.width, y: before.y + 57 - viewport.height });
 });
 
 test("a scrolling frame consumes ordinary wheel input while a pinch zooms the canvas", async ({
@@ -512,7 +515,7 @@ test("a scrolling frame consumes ordinary wheel input while a pinch zooms the ca
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
-  await expect(button(page, "Actual size")).toHaveText("149%");
+  await expect(button(page, "Actual size")).toHaveText("154%");
   await page.screenshot({ path: info.outputPath("wheel-nested.png") });
   await button(page, "Undo").click();
   await expect(button(page, "FORMA")).toBeVisible();
@@ -570,7 +573,7 @@ test("invalid wheel preferences stay intact until edited and a failed save appli
   await expect(page.getByRole("alert")).toContainText("this tab only");
   await page.locator('[data-id="poster"]').hover();
   await page.mouse.wheel(0, -100);
-  await expect(button(page, "Actual size")).toHaveText("67%");
+  await expect(button(page, "Actual size")).toHaveText("65%");
   expect(await stored()).toBe(valid);
   await page.reload();
   await expect(scrollZoom(page)).toBeChecked();

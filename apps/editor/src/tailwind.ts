@@ -11,6 +11,9 @@ const keywords: ReadonlyMap<string, string> = new Map([
   ["align-items:start", "items-start"],
   ["align-items:center", "items-center"],
   ["align-items:end", "items-end"],
+  ["align-items:baseline", "items-baseline"],
+  ["align-items:first baseline", "items-baseline"],
+  ["align-items:last baseline", "items-baseline-last"],
   ["justify-content:start", "justify-start"],
   ["justify-content:center", "justify-center"],
   ["justify-content:end", "justify-end"],
@@ -94,6 +97,16 @@ export function tailwindClass(property: string, value: string): string {
   const keyword = keywords.get(property + ":" + trimmed);
 
   if (keyword !== undefined) return keyword;
+
+  if (trimmed.startsWith("var(")) {
+    const encoded = encode(trimmed).replaceAll('"', "'");
+
+    if (property === "font-family") return "font-[family-name:" + encoded + "]";
+
+    if (property === "font-weight") return "font-[number:" + encoded + "]";
+
+    if (property === "font-size") return "text-[length:" + encoded + "]";
+  }
 
   if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
 

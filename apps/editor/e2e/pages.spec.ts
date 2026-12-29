@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign, activePage } from "@draftroom/core";
 import { zoomBy } from "./zoom.ts";
+import { addPage, expectItems, menuItem, pick } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -35,7 +36,7 @@ test("pages isolate layer trees, camera and selection and survive download, reop
   await expect(button(page, "Actual size")).toHaveText("125%");
   const original = await poster.boundingBox();
   await button(page, "FORMA").click();
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(tab(page, "Page 2")).toHaveAttribute("aria-current", "page");
   await expect(poster).toHaveCount(0);
   await expect(page.getByLabel("Small nudge")).toBeVisible();
@@ -59,7 +60,8 @@ test("pages isolate layer trees, camera and selection and survive download, reop
   await expect(button(page, "Actual size")).toHaveText("125%");
   await expect(poster).toBeVisible();
   expect(await poster.boundingBox()).toEqual(original);
-  await expect(page.locator(".bounds")).toHaveCount(0);
+  // Coming back to a page brings its selection back too.
+  await expect(button(page, "FORMA")).toHaveAttribute("aria-pressed", "true");
   await tab(page, "Wayfinding").click();
   await expect(button(page, "Actual size")).toHaveText("80%");
   expect(await circle.boundingBox()).toEqual(second);
@@ -99,11 +101,13 @@ test("pages isolate layer trees, camera and selection and survive download, reop
 
 test("switching pages preserves redo and undo follows the edited page", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   await tab(page, "Page 2").dblclick();
   const input = page.getByLabel("Page name", { exact: true });
-  await input.fill("Uncommitted");
+  await input.fill("Kept on Escape");
   await input.press("Escape");
+  await expect(tab(page, "Kept on Escape")).toBeVisible();
+  await button(page, "Undo").click();
   await expect(tab(page, "Page 2")).toBeVisible();
   await tab(page, "Canvas").click();
   await button(page, "FORMA").click();
@@ -134,7 +138,7 @@ test("unreadable multi-page autosave and invalid imports keep the original data 
   await page.evaluate((raw) => localStorage.setItem("draftroom.document.v1", raw), damaged);
   await page.reload();
   await expect(page.locator("output.status")).toContainText("Autosave paused");
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(tab(page, "Page 2")).toBeVisible();
   await page.getByLabel("Open file").setInputFiles({
     name: "bad.json",
@@ -152,6 +156,8 @@ test("keyboard page actions skip disabled items and do not trigger canvas shortc
   await page.goto("/");
   await button(page, "FORMA").click();
   await button(page, "Add page").press("Enter");
+  await expect(page.getByLabel("Page name", { exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(tab(page, "Page 2")).toBeVisible();
   await button(page, "Page actions").click();
   await expect(button(page, "Rename page")).toBeFocused();
@@ -178,7 +184,7 @@ test("page icons and dividers support keyboard, undo, switching and reset withou
   const canvas = tab(page, "Canvas");
   const menu = button(page, "Page actions");
   const divider = page.getByRole("separator", { name: "Page divider" });
-  await button(page, "Add page").click();
+  await addPage(page);
   await canvas.click();
   const before = await savedFile(page);
   await button(page, "FORMA").click();
@@ -227,7 +233,7 @@ test("a failed autosave keeps the prior file and the user can recover unsaved pa
   page,
 }, info) => {
   await page.goto("/");
-  await button(page, "Add page").click();
+  await addPage(page);
   const before = await savedFile(page);
   await page.evaluate(() => {
     const save = localStorage.setItem.bind(localStorage);
@@ -240,7 +246,7 @@ test("a failed autosave keeps the prior file and the user can recover unsaved pa
   await action(page, "Use Design icon");
   await expect(page.locator("output.status")).toHaveText("Save failed. Download a copy.");
   await action(page, "Add divider");
-  await button(page, "Add page").click();
+  await addPage(page);
   await expect(tab(page, "Page 3")).toHaveAttribute("aria-current", "page");
   await expect(page.locator("output.status")).toHaveText("Save failed. Download a copy.");
   expect(await savedFile(page)).toEqual(before);
@@ -264,4 +270,96 @@ test("a failed autosave keeps the prior file and the user can recover unsaved pa
   expect(after.pages[0]).toEqual(before.pages[0]);
   expect(after.pages[1]).toEqual({ ...before.pages[1], icon: "design" });
   expect(after.pages[2]?.name).toBe("Page 3");
+});
+
+test("a new page asks for its name, and any page has a menu without being opened", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "Add page").click();
+  const name = page.getByLabel("Page name", { exact: true });
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Signs");
+  await page.keyboard.press("Enter");
+  await expect(tab(page, "Signs")).toHaveAttribute("aria-current", "page");
+  await tab(page, "Canvas").click({ button: "right" });
+  await expect(tab(page, "Signs")).toHaveAttribute("aria-current", "page");
+  await expectItems(page, "Page menu", [
+    "Copy link",
+    "Rename page",
+    "Move page up",
+    "Move page down",
+    "Add divider",
+    "Page icon",
+    "Delete page",
+  ]);
+  await expect(menuItem(page, "Move page up")).toHaveAttribute("aria-disabled", "true");
+  await page.screenshot({ path: info.outputPath("page-menu.png") });
+  await pick(page, "Page icon", "Table");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(tab(page, "Canvas").locator("svg")).toHaveAttribute("data-page-icon", "table");
+  await tab(page, "Canvas").click({ button: "right" });
+  await pick(page, "Rename page");
+  await expect(name).toHaveValue("Canvas");
+  await name.fill("Poster");
+  await name.press("Enter");
+  await expect(tab(page, "Signs")).toHaveAttribute("aria-current", "page");
+  await tab(page, "Poster").click({ button: "right" });
+  await pick(page, "Delete page");
+  await expect(tab(page, "Poster")).toHaveCount(0);
+  await expect(tab(page, "Signs")).toHaveAttribute("aria-current", "page");
+  await button(page, "Undo").click();
+  await expect(tab(page, "Poster")).toBeVisible();
+});
+
+test("dragging a page moves it past pages and dividers in one undo step", async ({ page }) => {
+  await page.goto("/");
+  await addPage(page);
+  await addPage(page);
+  const rows = page.getByRole("region", { name: "Pages" }).getByRole("listitem");
+  await tab(page, "Canvas").click({ button: "right" });
+  await pick(page, "Add divider");
+  const names = () => rows.evaluateAll((list) => list.map((row) => row.textContent));
+  expect(await names()).toEqual(["Canvas", "", "Page 2", "Page 3"]);
+  await tab(page, "Page 3").dragTo(rows.first(), { targetPosition: { x: 60, y: 3 } });
+  expect(await names()).toEqual(["Page 3", "Canvas", "", "Page 2"]);
+  await expect(tab(page, "Page 3")).toHaveAttribute("aria-current", "page");
+  await tab(page, "Canvas").dragTo(rows.last(), { targetPosition: { x: 60, y: 26 } });
+  expect(await names()).toEqual(["Page 3", "", "Page 2", "Canvas"]);
+  await button(page, "Undo").click();
+  expect(await names()).toEqual(["Page 3", "Canvas", "", "Page 2"]);
+});
+
+test("a divider can be dragged, duplicated and deleted, and the page list folds", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await addPage(page);
+  const region = page.locator(".pages-section");
+  const rows = region.getByRole("listitem");
+  const names = () => rows.evaluateAll((list) => list.map((row) => row.textContent));
+  await tab(page, "Page 2").click({ button: "right" });
+  await pick(page, "Add divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+  await rows.last().dragTo(rows.first(), { targetPosition: { x: 60, y: 3 } });
+  expect(await names()).toEqual(["", "Canvas", "Page 2"]);
+  await button(page, "Undo").click();
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+
+  await rows.last().click({ button: "right" });
+  await expectItems(page, "Divider menu", ["Duplicate divider", "Delete divider"]);
+  await pick(page, "Duplicate divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", "", ""]);
+  await rows.last().click({ button: "right" });
+  await pick(page, "Delete divider");
+  expect(await names()).toEqual(["Canvas", "Page 2", ""]);
+
+  // The folded list still says which page is open.
+  await region.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(button(page, "Add page")).toHaveCount(0);
+  await region.getByRole("button", { name: "Page 2", exact: true }).click();
+  await expect(rows).toHaveCount(3);
 });

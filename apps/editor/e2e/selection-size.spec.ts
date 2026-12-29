@@ -61,7 +61,7 @@ test("selection dimensions follow live resize, rotation and shared bounds", asyn
   await page.mouse.move(grip.x + grip.width / 2 + 20, grip.y + grip.height / 2 + 30);
   await expect(label).toHaveText("220 × 150");
   await page.mouse.up();
-  await button(page, "Dot").click({ modifiers: ["Shift"] });
+  await button(page, "Dot").click({ modifiers: ["ControlOrMeta"] });
   await expect(label).toHaveText("252 × 150");
   await button(page, "Card").click();
   const rotation = page.getByLabel("rotation", { exact: true });

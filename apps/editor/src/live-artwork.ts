@@ -23,6 +23,8 @@ export const problems = {
   unauthorized: "OpenRouter rejected this key. Check your settings.",
   credits: "Check your OpenRouter credit balance or spending budget.",
   denied: "Check the key’s permissions and spending limit.",
+  unrouted:
+    "Your OpenRouter account allows no provider for this model. Choose another model, or check your OpenRouter privacy settings.",
   large: "The image is too large. Try a smaller image.",
   limited: "Too many requests. Wait before submitting again.",
   busy: "The provider is busy. Try again later.",
